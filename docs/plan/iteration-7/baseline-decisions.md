@@ -49,7 +49,7 @@
 
 2026-11-23。隔离数据库来自 Compose 新建项目 open-ads-i7，MariaDB 10.6、Valkey 7.2 与 ClickHouse 24.3 分别映射到本机 13306、16379、19000。SSP、DSP、DMP 从当前源码编译为临时进程，使用本机回环网络和临时素材目录。旧容器和旧卷未用于此次验证。
 
-- 首次运行发现两个缺少种子的入口。DMP 独立脚本在无 provider 时失败，现先创建命名空间、provider 和分群。DSP 新库中没有开发租户，创建广告主返回 422 invalid_reference，现增加独立的沙箱初始化种子。对本轮已初始化的隔离卷手动执行了同一 SQL。
+- 首次运行发现两个缺少种子的入口。DMP 独立脚本在无 provider 时失败，现先创建命名空间、provider 和分群。DSP 新库中没有开发租户，创建广告主返回 422 invalid_reference，现增加独立的沙箱初始化种子。对本轮已初始化的隔离卷手动执行了同一 SQL，随后用第二个全新卷确认 Compose 会自动初始化该租户。
 - SSP 控制面、filled-path、DMP 独立冒烟最终通过。投放验证覆盖 SDK 和 Supply、渲染、曝光去重、SSP 应付、outbox 投递、DSP 支出和点击跳转。filled-path 失败时显示 DSP 创建错误，常规日志去掉含令牌的完整投放响应。
 - 用既有 gate-drills 的第 0–2 段，替换容器目标为隔离环境，并同时删除测试主体 deny 和 epoch。重建期间 resolve 返回 503，恢复后被撤回主体无分群、对照主体可正常解析。ClickHouse 停机时 readyz 和 resolve fail closed，恢复后撤回仍生效。
 - [值班手册](operations.md) 的只读对账查询在隔离 MariaDB 验证。跨库币种比较显式指定相同排序规则，四条样本均已送达，通知、应付及支出均为 4,200 USD micros，双方分录可关联。
