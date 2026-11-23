@@ -33,18 +33,18 @@ func (f *fakeOutbox) ClaimDue(context.Context, time.Time, int, time.Duration) ([
 	return items, nil
 }
 
-func (f *fakeOutbox) MarkDelivered(_ context.Context, eventID string, httpStatus int) error {
-	f.delivered = append(f.delivered, recordedCall{eventID: eventID, httpStatus: httpStatus})
+func (f *fakeOutbox) MarkDelivered(_ context.Context, item ledger.OutboxItem, httpStatus int) error {
+	f.delivered = append(f.delivered, recordedCall{eventID: item.EventID, httpStatus: httpStatus})
 	return nil
 }
 
-func (f *fakeOutbox) MarkRetry(_ context.Context, eventID string, httpStatus int, errText string, next time.Time) error {
-	f.retried = append(f.retried, recordedCall{eventID: eventID, httpStatus: httpStatus, errText: errText, next: next})
+func (f *fakeOutbox) MarkRetry(_ context.Context, item ledger.OutboxItem, httpStatus int, errText string, next time.Time) error {
+	f.retried = append(f.retried, recordedCall{eventID: item.EventID, httpStatus: httpStatus, errText: errText, next: next})
 	return nil
 }
 
-func (f *fakeOutbox) MarkQuarantined(_ context.Context, eventID string, httpStatus int, errText string) error {
-	f.quarantine = append(f.quarantine, recordedCall{eventID: eventID, httpStatus: httpStatus, errText: errText})
+func (f *fakeOutbox) MarkQuarantined(_ context.Context, item ledger.OutboxItem, httpStatus int, errText string) error {
+	f.quarantine = append(f.quarantine, recordedCall{eventID: item.EventID, httpStatus: httpStatus, errText: errText})
 	return nil
 }
 

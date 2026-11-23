@@ -121,24 +121,24 @@ func (s *Store) ClaimDue(ctx context.Context, now time.Time, limit int, lease ti
 }
 
 // MarkDelivered records a confirmed DSP settlement.
-func (s *Store) MarkDelivered(ctx context.Context, eventID string, httpStatus int) error {
-	return s.mutateOutbox(ctx, eventID, `UPDATE ssp_billable_outbox
+func (s *Store) MarkDelivered(ctx context.Context, item OutboxItem, httpStatus int) error {
+	return s.mutateOutbox(ctx, item, `UPDATE ssp_billable_outbox
 		SET status = 'delivered', published_at = ?, last_http_status = ?, last_error_sanitized = NULL
-		WHERE tenant_id = ? AND event_id = ?`, time.Now().UTC(), httpStatus, s.tenant)
+		WHERE tenant_id = ? AND event_id = ? AND status = 'sending' AND attempt_count = ? AND published_at IS NULL`, time.Now().UTC(), httpStatus, s.tenant)
 }
 
 // MarkRetry schedules another attempt with a bounded backoff.
-func (s *Store) MarkRetry(ctx context.Context, eventID string, httpStatus int, sanitized string, next time.Time) error {
-	return s.mutateOutbox(ctx, eventID, `UPDATE ssp_billable_outbox
+func (s *Store) MarkRetry(ctx context.Context, item OutboxItem, httpStatus int, sanitized string, next time.Time) error {
+	return s.mutateOutbox(ctx, item, `UPDATE ssp_billable_outbox
 		SET status = 'pending', last_http_status = ?, last_error_sanitized = ?, next_attempt_at = ?
-		WHERE tenant_id = ? AND event_id = ?`, httpStatus, sanitized, next.UTC(), s.tenant)
+		WHERE tenant_id = ? AND event_id = ? AND status = 'sending' AND attempt_count = ? AND published_at IS NULL`, httpStatus, sanitized, next.UTC(), s.tenant)
 }
 
 // MarkQuarantined parks a row for operator disposition.
-func (s *Store) MarkQuarantined(ctx context.Context, eventID string, httpStatus int, sanitized string) error {
-	return s.mutateOutbox(ctx, eventID, `UPDATE ssp_billable_outbox
+func (s *Store) MarkQuarantined(ctx context.Context, item OutboxItem, httpStatus int, sanitized string) error {
+	return s.mutateOutbox(ctx, item, `UPDATE ssp_billable_outbox
 		SET status = 'quarantined', last_http_status = ?, last_error_sanitized = ?
-		WHERE tenant_id = ? AND event_id = ?`, httpStatus, sanitized, s.tenant)
+		WHERE tenant_id = ? AND event_id = ? AND status = 'sending' AND attempt_count = ? AND published_at IS NULL`, httpStatus, sanitized, s.tenant)
 }
 
 // ListOutbox returns outbox rows, optionally filtered by status.
@@ -220,12 +220,13 @@ func (s *Store) ResolveOutbox(ctx context.Context, eventID string, accept bool, 
 	return nil
 }
 
-func (s *Store) mutateOutbox(ctx context.Context, eventID, query string, args ...any) error {
-	eventBytes, ok := encodeID(eventID)
+func (s *Store) mutateOutbox(ctx context.Context, item OutboxItem, query string, args ...any) error {
+	eventBytes, ok := encodeID(item.EventID)
 	if !ok {
 		return fmt.Errorf("event_id must be a 32-hex UUID")
 	}
-	args = append(args, eventBytes)
+	// ClaimDue increments the stored count after reading the item.
+	args = append(args, eventBytes, item.AttemptCount+1)
 	if _, err := s.db.ExecContext(ctx, query, args...); err != nil {
 		return fmt.Errorf("update billable outbox: %w", err)
 	}
@@ -235,9 +236,9 @@ func (s *Store) mutateOutbox(ctx context.Context, eventID, query string, args ..
 // OutboxStore is the persistence the sender needs. *Store implements it.
 type OutboxStore interface {
 	ClaimDue(ctx context.Context, now time.Time, limit int, lease time.Duration) ([]OutboxItem, error)
-	MarkDelivered(ctx context.Context, eventID string, httpStatus int) error
-	MarkRetry(ctx context.Context, eventID string, httpStatus int, sanitized string, next time.Time) error
-	MarkQuarantined(ctx context.Context, eventID string, httpStatus int, sanitized string) error
+	MarkDelivered(ctx context.Context, item OutboxItem, httpStatus int) error
+	MarkRetry(ctx context.Context, item OutboxItem, httpStatus int, sanitized string, next time.Time) error
+	MarkQuarantined(ctx context.Context, item OutboxItem, httpStatus int, sanitized string) error
 }
 
 // Sender delivers due billable notices to the DSP callback.
@@ -264,23 +265,23 @@ func (s *Sender) Drain(ctx context.Context) (int, error) {
 		status, sendErr := s.send(ctx, item)
 		switch {
 		case sendErr == nil && status >= 200 && status < 300:
-			if err := s.Store.MarkDelivered(ctx, item.EventID, status); err != nil {
+			if err := s.Store.MarkDelivered(ctx, item, status); err != nil {
 				s.log().Warn("failed to mark billable notice delivered", slog.String("event_id", item.EventID), slog.Any("error", err))
 			}
 			sent++
 		case status == http.StatusTooManyRequests || status >= 500 || sendErr != nil:
 			if item.AttemptCount >= s.maxAttempts() {
-				if err := s.Store.MarkQuarantined(ctx, item.EventID, status, "retry_budget_exhausted"); err != nil {
+				if err := s.Store.MarkQuarantined(ctx, item, status, "retry_budget_exhausted"); err != nil {
 					s.log().Warn("failed to quarantine billable notice", slog.String("event_id", item.EventID), slog.Any("error", err))
 				}
 				continue
 			}
-			if err := s.Store.MarkRetry(ctx, item.EventID, status, "transport_error", now.Add(backoff(item.AttemptCount))); err != nil {
+			if err := s.Store.MarkRetry(ctx, item, status, "transport_error", now.Add(backoff(item.AttemptCount))); err != nil {
 				s.log().Warn("failed to reschedule billable notice", slog.String("event_id", item.EventID), slog.Any("error", err))
 			}
 		default:
 			// Any other 4xx is a permanent rejection; retrying cannot help.
-			if err := s.Store.MarkQuarantined(ctx, item.EventID, status, fmt.Sprintf("http_%d", status)); err != nil {
+			if err := s.Store.MarkQuarantined(ctx, item, status, fmt.Sprintf("http_%d", status)); err != nil {
 				s.log().Warn("failed to quarantine billable notice", slog.String("event_id", item.EventID), slog.Any("error", err))
 			}
 		}
