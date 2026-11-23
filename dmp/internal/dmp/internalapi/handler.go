@@ -619,10 +619,16 @@ func (h *handler) revokeIdentity(w http.ResponseWriter, r *http.Request) {
 		registered += count
 	}
 
-	tombstoneErr := h.revocations.Record(r.Context(), request)
+	requestID := observability.RequestIDFromContext(r.Context())
+	if err := h.revocations.Record(r.Context(), request); err != nil {
+		h.logger.Error("DMP revocation tombstone could not be persisted",
+			slog.String("request_id", requestID), slog.Any("error", err))
+		h.fail(w, r, err)
+		return
+	}
 	remaining, drainErr := h.waitForDrain(r.Context(), request)
 	onlineStatus := revocation.OnlineDenied
-	if tombstoneErr != nil || drainErr != nil || remaining > 0 {
+	if drainErr != nil || remaining > 0 {
 		onlineStatus = revocation.OnlinePending
 	}
 
@@ -647,17 +653,12 @@ func (h *handler) revokeIdentity(w http.ResponseWriter, r *http.Request) {
 		response["status"] = "completed"
 	}
 	if statusErr != nil {
-		response["warning"] = "revocation status could not be persisted"
 		h.logger.Error("DMP revocation status could not be persisted",
-			slog.String("request_id", observability.RequestIDFromContext(r.Context())), slog.Any("error", statusErr))
-	} else {
-		response["status_version"] = status.StatusVersion
+			slog.String("request_id", requestID), slog.Any("error", statusErr))
+		h.fail(w, r, statusErr)
+		return
 	}
-	if tombstoneErr != nil {
-		response["warning"] = "revocation tombstone is pending; the online deny gate is already active"
-		h.logger.Error("DMP revocation tombstone could not be persisted",
-			slog.String("request_id", observability.RequestIDFromContext(r.Context())), slog.Any("error", tombstoneErr))
-	}
+	response["status_version"] = status.StatusVersion
 	writeJSON(w, http.StatusAccepted, response)
 }
 

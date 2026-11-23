@@ -777,7 +777,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "503":
-          description: deny gate 不可用（拒绝谎报完成）
+          description: deny gate 或撤回存储不可用，请重试
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

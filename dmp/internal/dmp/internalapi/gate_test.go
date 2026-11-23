@@ -72,9 +72,10 @@ func (g *fakeGate) Epoch(context.Context) (uint64, error) {
 }
 
 type fakeRevocations struct {
-	mu       sync.Mutex
-	requests []revocation.Request
-	statuses map[string]revocation.Status
+	mu        sync.Mutex
+	requests  []revocation.Request
+	recordErr error
+	statuses  map[string]revocation.Status
 }
 
 func newFakeRevocations() *fakeRevocations {
@@ -84,6 +85,9 @@ func newFakeRevocations() *fakeRevocations {
 func (f *fakeRevocations) Record(_ context.Context, request revocation.Request) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.recordErr != nil {
+		return f.recordErr
+	}
 	f.requests = append(f.requests, request)
 	return nil
 }
@@ -263,5 +267,25 @@ func TestRevokeRequiresGateAndFailsClosedOnGateErrors(t *testing.T) {
 		`{"namespace":"publisher-account-v1","subject_tokens":[{"token":"`+strings.Repeat("44", 32)+`","key_version":1}]}`)
 	if status != http.StatusServiceUnavailable || payload["code"] != "internal_api_unconfigured" {
 		t.Fatalf("unconfigured gate must be 503, got %d %v", status, payload)
+	}
+}
+
+func TestRevokeRequiresDurableTombstoneBeforeAcceptance(t *testing.T) {
+	_, denyGate, revocations, server, _ := newGatedServer(t)
+	token := strings.Repeat("55", 32)
+	body := `{"namespace":"publisher-account-v1","subject_tokens":[{"token":"` + token + `","key_version":1}]}`
+	revocations.recordErr = revocation.ErrStoreUnavailable
+	status, payload := call(t, server, testToken, http.MethodPost, "/internal/v1/identity:revoke", body)
+	if status != http.StatusServiceUnavailable || payload["code"] != "dependency_unavailable" {
+		t.Fatalf("tombstone failure must leave the request retryable, got %d %v", status, payload)
+	}
+	if !denyGate.denied["publisher-account-v1:"+token] || len(revocations.statuses) != 0 {
+		t.Fatal("the temporary deny must remain without publishing an accepted status")
+	}
+
+	revocations.recordErr = nil
+	status, payload = call(t, server, testToken, http.MethodPost, "/internal/v1/identity:revoke", body)
+	if status != http.StatusAccepted || len(revocations.requests) != 1 {
+		t.Fatalf("retry must persist the tombstone before acceptance, got %d %v", status, payload)
 	}
 }
