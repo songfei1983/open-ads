@@ -4,7 +4,7 @@ help:
 	@printf '%s\n' \
 		'Open Ads Build & Run targets:' \
 		'  make build       Build all three Go applications (ssp, dsp, dmp) into bin/' \
-		'  make test        Run all unit tests across ssp, dsp, and dmp' \
+		'  make test        Run tests across all five Go modules' \
 		'  make migration-check Validate migration files and compose wiring' \
 		'  make run-ssp     Run SSP application locally (port 8080)' \
 		'  make run-dsp     Run DSP application locally (port 8081)' \
@@ -30,6 +30,10 @@ test:
 	cd dsp && go test -v -race ./...
 	@echo "==> Testing DMP..."
 	cd dmp && go test -v -race ./...
+	@echo "==> Testing Identity..."
+	cd identity && go test -v -race ./...
+	@echo "==> Testing Console..."
+	cd console && go test -v -race ./...
 	@echo "==> All tests passed!"
 
 migration-check:
@@ -62,6 +66,12 @@ migration-check:
 	@test -s dmp/migrations/000003_dmp_snapshot_import.down.sql
 	@test -s dmp/migrations/000004_dmp_retention.up.sql
 	@test -s dmp/migrations/000004_dmp_retention.down.sql
+	@test -s dmp/migrations/000005_dmp_snapshot_purge.up.sql
+	@test -s dmp/migrations/000005_dmp_snapshot_purge.down.sql
+	@test -s dmp/migrations/000006_dmp_control_audit_phases.up.sql
+	@test -s dmp/migrations/000006_dmp_control_audit_phases.down.sql
+	@test -s dmp/migrations/000007_dmp_idempotency.up.sql
+	@test -s dmp/migrations/000007_dmp_idempotency.down.sql
 	@echo "==> Migration files and compose wiring are valid"
 
 run-ssp:

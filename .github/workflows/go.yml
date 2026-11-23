@@ -8,7 +8,7 @@ jobs:
   verify:
     strategy:
       matrix:
-        service: [identity, ssp, dsp, dmp]
+        service: [identity, ssp, dsp, dmp, console]
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: ${{ matrix.service }}/go.mod
-          cache: true
+          cache: ${{ matrix.service != 'console' }}
       - name: Check formatting
         run: test -z "$(gofmt -l .)"
       - name: Vet
@@ -53,6 +53,11 @@ jobs:
             dmp_namespace_version dmp_provider_version dmp_control_audit; do
             echo "$tables" | grep -qx "$table" || { echo "missing table: $table"; exit 1; }
           done
+      - name: Verify DMP with ClickHouse and Valkey
+        env:
+          DMP_CLICKHOUSE_TEST_ADDR: 127.0.0.1:9000
+          DMP_VALKEY_TEST_ADDR: 127.0.0.1:6379
+        run: go test -race -count=1 ./dmp/...
       - name: Start SSP and DSP for the control-plane and filled-path smoke tests
         run: |
           mkdir -p "$RUNNER_TEMP/assets"

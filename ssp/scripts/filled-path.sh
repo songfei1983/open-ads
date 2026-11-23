@@ -51,7 +51,14 @@ wait_for() {
 
 dsp_create() {
   local resource="$1" body="$2"
-  curl --fail --silent -X POST "$DSP_BASE/admin/v1/$resource" "${dsp_auth[@]}" -d "$body" | json_field id
+  local code
+  code="$(curl -sS -o "$workdir/dsp-create.json" -w '%{http_code}' -X POST \
+    "$DSP_BASE/admin/v1/$resource" "${dsp_auth[@]}" -d "$body")"
+  if [ "$code" != "201" ]; then
+    echo "DSP create $resource failed: $code $(cat "$workdir/dsp-create.json")" >&2
+    return 1
+  fi
+  json_field id < "$workdir/dsp-create.json"
 }
 
 dsp_publish() {
@@ -150,7 +157,6 @@ for _ in $(seq 1 30); do
   fi
   sleep 1
 done
-echo "$sdk"
 test "$sdk_code" = "200"
 echo "$sdk" | grep -q '"status":"filled"'
 render_url="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["ad"]["render_url"])' <<<"$sdk")"
@@ -239,7 +245,6 @@ supply_body="{\"id\":\"filled-path-supply-1\",\"imp\":[{\"id\":\"1\",\"tagid\":\
 supply_response="$(curl -s -w '\n%{http_code}' -X POST "$SSP_BASE/openrtb2/auction" -H 'Content-Type: application/json' -H "X-Supply-Key: $SUPPLY_KEY" -d "$supply_body")"
 supply_code="${supply_response##*$'\n'}"
 response="${supply_response%$'\n'*}"
-echo "$response"
 echo "$response" | grep -q '"seatbid"'
 
 echo "==> Supply reports the impression through the shared ledger"
