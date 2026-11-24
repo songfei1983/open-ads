@@ -3,21 +3,45 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
 type sample struct {
-	elapsed time.Duration
-	status  int
-	outcome string
+	elapsed       time.Duration
+	dispatchDelay time.Duration
+	status        int
+	outcome       string
+	transport     string
+}
+
+func transportReason(err error) string {
+	var networkErr net.Error
+	switch {
+	case errors.Is(err, syscall.EADDRNOTAVAIL):
+		return "address_unavailable"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "connection_refused"
+	case errors.Is(err, syscall.ECONNRESET):
+		return "connection_reset"
+	case errors.Is(err, syscall.EMFILE), errors.Is(err, syscall.ENFILE):
+		return "file_descriptor_limit"
+	case errors.As(err, &networkErr) && networkErr.Timeout():
+		return "timeout"
+	default:
+		return "other"
+	}
 }
 
 func probe(client *http.Client, body, origin string) sample {
@@ -30,7 +54,7 @@ func probe(client *http.Client, body, origin string) sample {
 	request.Header.Set("Origin", origin)
 	response, err := client.Do(request)
 	if err != nil {
-		return sample{elapsed: time.Since(start), outcome: "transport_error"}
+		return sample{elapsed: time.Since(start), outcome: "transport_error", transport: transportReason(err)}
 	}
 	defer response.Body.Close()
 	var payload struct {
@@ -77,7 +101,8 @@ func main() {
 	start := time.Now()
 	sent := 0
 	for batch := range int(*duration / interval) {
-		time.Sleep(time.Until(start.Add(time.Duration(batch) * interval)))
+		scheduled := start.Add(time.Duration(batch) * interval)
+		time.Sleep(time.Until(scheduled))
 		if time.Since(start) >= *duration {
 			break
 		}
@@ -88,7 +113,10 @@ func main() {
 				sent++
 				group.Go(func() {
 					defer func() { <-inflight }()
-					results[index] = probe(client, body, *origin)
+					dispatchDelay := time.Since(scheduled)
+					result := probe(client, body, *origin)
+					result.dispatchDelay = dispatchDelay
+					results[index] = result
 				})
 			default:
 			}
@@ -99,23 +127,31 @@ func main() {
 
 	statuses := map[int]int{}
 	outcomes := map[string]int{}
+	transport := map[string]int{}
+	dispatchDelays := make([]time.Duration, 0, sent)
 	latencies := make([]time.Duration, 0, sent)
 	for _, result := range results[:sent] {
 		statuses[result.status]++
 		outcomes[result.outcome]++
+		if result.transport != "" {
+			transport[result.transport]++
+		}
+		dispatchDelays = append(dispatchDelays, result.dispatchDelay)
 		latencies = append(latencies, result.elapsed)
 	}
 	slices.Sort(latencies)
-	percentile := func(p int) float64 {
+	slices.Sort(dispatchDelays)
+	percentile := func(values []time.Duration, p int) float64 {
 		if sent == 0 {
 			return 0
 		}
-		return float64(latencies[(p*sent+99)/100-1]) / float64(time.Millisecond)
+		return float64(values[(p*sent+99)/100-1]) / float64(time.Millisecond)
 	}
-	if err := json.NewEncoder(log.Writer()).Encode(map[string]any{
+	if err := json.NewEncoder(os.Stdout).Encode(map[string]any{
 		"window_seconds": duration.Seconds(), "target_qps": *rate, "target": target,
 		"sent": sent, "not_sent": target - sent, "http_status": statuses, "outcomes": outcomes,
-		"p50_ms": percentile(50), "p95_ms": percentile(95), "p99_ms": percentile(99),
+		"p50_ms": percentile(latencies, 50), "p95_ms": percentile(latencies, 95), "p99_ms": percentile(latencies, 99),
+		"dispatch_p99_ms": percentile(dispatchDelays, 99), "transport_errors": transport,
 	}); err != nil {
 		log.Fatal(err)
 	}
