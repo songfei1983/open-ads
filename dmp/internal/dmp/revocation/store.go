@@ -155,6 +155,9 @@ func (s *Store) AppendStatus(ctx context.Context, status Status) (Status, error)
 	switch {
 	case err == nil:
 		status.StatusVersion = latest.StatusVersion + 1
+		if latest.PhysicalDeleteStatus == DeleteCompleted {
+			status.PhysicalDeleteStatus = DeleteCompleted
+		}
 	case errors.Is(err, ErrNotFound):
 		status.StatusVersion = 1
 	default:
@@ -192,7 +195,7 @@ func (s *Store) LatestStatus(ctx context.Context, revocationID string) (Status, 
 			covered_key_versions, gate_epoch, drained_lookup_count, updated_at
 		FROM dmp_identity_revocation_status
 		WHERE tenant_id = ? AND revocation_id = ?
-		ORDER BY status_version DESC
+		ORDER BY status_version DESC, (physical_delete_status = 'completed') DESC, updated_at DESC
 		LIMIT 1`, s.tenant, id)
 	if err != nil {
 		return Status{}, fmt.Errorf("%w: read status: %v", ErrStoreUnavailable, err)
@@ -219,14 +222,48 @@ func (s *Store) ListStatuses(ctx context.Context, limit int) ([]Status, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := s.conn.Query(ctx, `SELECT revocation_id, status_version, online_status, physical_delete_status,
+	return s.listStatuses(ctx, `SELECT revocation_id, status_version, online_status, physical_delete_status,
 			covered_key_versions, gate_epoch, drained_lookup_count, updated_at
-		FROM dmp_identity_revocation_status
-		WHERE tenant_id = ? AND (revocation_id, status_version) IN (
-			SELECT revocation_id, max(status_version) FROM dmp_identity_revocation_status
-			WHERE tenant_id = ? GROUP BY revocation_id)
+		FROM (
+			SELECT revocation_id, status_version, online_status, physical_delete_status,
+				covered_key_versions, gate_epoch, drained_lookup_count, updated_at
+			FROM dmp_identity_revocation_status WHERE tenant_id = ?
+			ORDER BY status_version DESC, (physical_delete_status = 'completed') DESC, updated_at DESC
+			LIMIT 1 BY revocation_id
+		)
 		ORDER BY updated_at DESC
-		LIMIT ?`, s.tenant, s.tenant, uint64(limit))
+		LIMIT ?`, s.tenant, uint64(limit))
+}
+
+// ListPendingPurges includes durable tombstones whose initial status write failed.
+func (s *Store) ListPendingPurges(ctx context.Context, cutoff time.Time, limit int) ([]Status, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 200
+	}
+	return s.listStatuses(ctx, `WITH latest AS (
+			SELECT revocation_id, status_version, online_status, physical_delete_status,
+				covered_key_versions, gate_epoch, drained_lookup_count, updated_at
+			FROM dmp_identity_revocation_status WHERE tenant_id = ?
+			ORDER BY status_version DESC, (physical_delete_status = 'completed') DESC, updated_at DESC
+			LIMIT 1 BY revocation_id
+		)
+		SELECT * FROM (
+			SELECT * FROM latest WHERE physical_delete_status = 'pending'
+			UNION ALL
+			SELECT revocation_id, toUInt64(0), 'pending', 'pending',
+				arraySort(groupUniqArray(subject_token_key_version)), toUInt64(0), toUInt64(0),
+				min(received_at)
+			FROM dmp_identity_revocation
+			WHERE tenant_id = ? AND revocation_id NOT IN (SELECT revocation_id FROM latest)
+			GROUP BY revocation_id
+		)
+		WHERE updated_at <= fromUnixTimestamp64Milli(?)
+		ORDER BY updated_at, revocation_id
+		LIMIT ?`, s.tenant, s.tenant, cutoff.UnixMilli(), uint64(limit))
+}
+
+func (s *Store) listStatuses(ctx context.Context, query string, args ...any) ([]Status, error) {
+	rows, err := s.conn.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("%w: list statuses: %v", ErrStoreUnavailable, err)
 	}

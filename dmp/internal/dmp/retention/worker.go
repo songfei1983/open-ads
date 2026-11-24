@@ -31,7 +31,7 @@ type Snapshots interface {
 
 // Revocations is the tombstone surface the worker needs.
 type Revocations interface {
-	ListStatuses(ctx context.Context, limit int) ([]revocation.Status, error)
+	ListPendingPurges(ctx context.Context, cutoff time.Time, limit int) ([]revocation.Status, error)
 	TokensOf(ctx context.Context, revocationID string) ([]revocation.Tombstone, error)
 	PurgeSubject(ctx context.Context, namespace, token string) (uint64, error)
 	AppendStatus(ctx context.Context, status revocation.Status) (revocation.Status, error)
@@ -141,11 +141,11 @@ func (w *Worker) RunOnce(ctx context.Context) (Report, error) {
 		report.DeletedRows += deleted
 	}
 
-	statuses, err := w.revocations.ListStatuses(ctx, 200)
+	graceCutoff := report.StartedAt.Add(-w.policy.PhysicalDeleteGrace)
+	statuses, err := w.revocations.ListPendingPurges(ctx, graceCutoff, 200)
 	if err != nil {
 		return report, fmt.Errorf("list revocations: %w", err)
 	}
-	graceCutoff := report.StartedAt.Add(-w.policy.PhysicalDeleteGrace)
 	slaCutoff := report.StartedAt.Add(-w.policy.PhysicalDeleteSLA)
 	for _, status := range statuses {
 		if status.PhysicalDeleteStatus != revocation.DeletePending {
@@ -158,6 +158,9 @@ func (w *Worker) RunOnce(ctx context.Context) (Report, error) {
 			report.Failures = append(report.Failures, "revocation "+status.RevocationID+" exceeded the physical-delete SLA")
 		}
 		tombstones, tokenErr := w.revocations.TokensOf(ctx, status.RevocationID)
+		if tokenErr == nil && len(tombstones) == 0 {
+			tokenErr = revocation.ErrNotFound
+		}
 		if tokenErr != nil {
 			report.Failures = append(report.Failures, "tokens "+status.RevocationID+": "+tokenErr.Error())
 			report.PendingPurges++

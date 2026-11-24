@@ -659,6 +659,7 @@ func (h *handler) revokeIdentity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response["status_version"] = status.StatusVersion
+	response["physical_delete_status"] = status.PhysicalDeleteStatus
 	writeJSON(w, http.StatusAccepted, response)
 }
 
