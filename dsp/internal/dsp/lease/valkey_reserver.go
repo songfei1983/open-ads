@@ -79,8 +79,8 @@ func (r *ValkeyReserver) Reserve(id string, demands []Demand, now time.Time) (Re
 	if len(demands) == 0 {
 		return Reservation{}, ErrInvalidReservation
 	}
-	grants := make(map[string]LeaseGrant, len(r.grants))
 	r.mu.Lock()
+	grants := make(map[string]LeaseGrant, len(r.grants))
 	for scope, grant := range r.grants {
 		grants[scope] = grant
 	}
