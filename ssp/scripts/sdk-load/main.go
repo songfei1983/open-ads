@@ -74,7 +74,7 @@ func probe(client *http.Client, body, origin string) sample {
 func main() {
 	placement := flag.String("placement", "", "sandbox placement ID")
 	origin := flag.String("origin", "", "sandbox placement origin")
-	rate := flag.Int("qps", 3000, "scheduled requests per second, in multiples of 100")
+	rate := flag.Int("qps", 300, "scheduled requests per second, in multiples of 100")
 	duration := flag.Duration("duration", 20*time.Second, "measurement window, in multiples of one second")
 	concurrency := flag.Int("concurrency", 512, "maximum simultaneous requests")
 	flag.Parse()
