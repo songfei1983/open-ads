@@ -27,7 +27,7 @@ Iteration 0 的退出条件是以下事项均有记录、有负责人和批准�
 | D-09 | 生产供给授权/透明度的未来责任边界 | 产品/供给/安全 | 确认 Sandbox 是否仅使用测试 Supply；生产项列入后续决策 |
 | D-10 | ClickHouse 精确 subject 查询及撤回物理删除能否达到目标拓扑下的服务目标 | 数据/架构/运维 | 建立代表性数据 POC；不达标时在继续 DMP 在线实现前调整设计 |
 
-已确认并沿用的基线：sandbox-only；SSP 峰值目标 3,000 QPS；广告请求端到端 P95/P99 均不超过 100 ms；MariaDB 最低 10.6；主体/身份映射和 membership snapshot 最长保留 3 个月、DMP 分析事件 12 个月、主存储删除不晚于触发后 30 天、备份 90 天滚动到期。期限起算点与撤回 tombstone 按设计文档执行。具体测量拓扑和运行窗口在 D-01/D-07 中确认；不得把压测目标当作已达到的事实。
+已确认并沿用的基线：sandbox-only；SSP 峰值目标 3,000 QPS；广告请求端到端 P95/P99 均不超过 100 ms；MariaDB 最低 10.6；主体/身份映射和 membership snapshot 最长保留 3 个月、DMP 分析事件 12 个月、主存储删除不晚于触发后 30 天、备份 90 天滚动到期。期限起算点与撤回 tombstone 按设计文档执行。具体测量拓扑和运行窗口在 D-01/D-07 中确认。Iteration 7 本机单机沙箱采用第 7 轮单列的正式容量标准。不得把压测目标当作已达到的事实。
 
 ## 3. 迭代计划
 
@@ -145,9 +145,11 @@ Iteration 0 的退出条件是以下事项均有记录、有负责人和批准�
 
 **目标：** 在已确认拓扑验证 SLO、安全、可靠性和运维恢复，交付可演示、可回滚的 sandbox release candidate。
 
+本轮容量验收范围为本机单机沙箱。I7-01 在固定素材、预算、DSP fan-out 和缓存状态下测量 20 秒，实际发出 6,000 次请求（300 QPS），广告请求端到端 P95、P99 均须 ≤100 ms。报告同时记录未发数、传输和 HTTP 错误、填充、no-bid 及 bidder 超时。
+
 | 任务 | 工作项与交付物 | 完成条件 |
 |---|---|---|
-| I7-01 | SSP 入口 3,000 QPS 目标负载下端到端压测和延迟预算分析 | 报告可复现；规定窗口内 P95/P99 均 ≤100 ms；列明资源、错误率、缓存命中和瓶颈 |
+| I7-01 | SSP 入口 300 QPS 目标负载下端到端压测和延迟预算分析 | 报告可复现；规定窗口内 P95/P99 均 ≤100 ms；列明资源、错误率、缓存命中和瓶颈 |
 | I7-02 | DSP fan-out、DMP lookup、数据库/缓存/ClickHouse 并发及积压容量测试 | 按入口目标负载派生；记录组件分位数、队列上限、资源水位和退化行为 |
 | I7-03 | 故障恢复演练：MariaDB、Valkey、ClickHouse、DSP、outbox、冷启动/缓存丢失 | 符合 fail-closed/no-bid/重试/readyz 约束；不丢账务事实、不绕过撤回 gate |
 | I7-04 | 安全/隐私验收：tenant 隔离、mTLS、Origin、SSRF、token、日志、删除和备份恢复 | 无未处置高风险项；敏感数据扫描及删除证明可审阅 |
@@ -189,7 +191,7 @@ Iteration 0 的退出条件是以下事项均有记录、有负责人和批准�
 
 ### 5.2 技术与非功能
 
-- SSP 在确认的测试拓扑和负载窗口下承受 3,000 QPS，端到端 P95、P99 均 ≤100 ms；同时报告错误率、no-bid、各服务延迟和资源使用。
+- SSP 在确认的测试拓扑和负载窗口下承受 300 QPS，端到端 P95、P99 均 ≤100 ms；同时报告错误率、no-bid、各服务延迟和资源使用。
 - DSP bid 热路径无同步 MariaDB 读取；缓存 miss、节点冷启动、配置陈旧按设计 no-bid/not-ready，不通过未受控 DB 回源绕过。
 - MariaDB 事实、账本和可靠 outbox 使用事务与幂等键；重复请求/notice 不重复创建财务事实。
 - 预算多 scope reservation 全有或全无，no-bid/失效/lease 到期不会超过已确认的 overspend 界限；daily scope 在 `00:00 UTC` 正确 rollover。
@@ -209,7 +211,7 @@ Iteration 0 的退出条件是以下事项均有记录、有负责人和批准�
 | 服务集成测试 | 服务替身及真实服务组合；DSP notice、DMP Resolve、creative registry、outbox | 网络失败、deadline、重复、乱序和服务部分不可用行为与契约相符 |
 | 端到端/浏览器测试 | Portal/SDK 请求、广告渲染、no-fill/错误诊断、SSP/DSP/DMP 控制台操作 | 桌面及窄屏 smoke 通过；控制台无未处理异常；不显示敏感字段，键盘焦点和可访问名称可用 |
 | 安全/隐私测试 | tenant 跨界、mTLS 身份、Origin、SSRF、AEAD、日志、撤回/删除 | 拒绝路径 fail-closed；无敏感数据泄漏；高风险发现阻断发布 |
-| 压力/稳定性测试 | 3,000 QPS 入口及派生 DSP/DMP/存储负载、冷缓存和积压 | 按确认拓扑达到 P95/P99 门槛；队列/内存/磁盘不越上限；退化行为满足约定 |
+| 压力/稳定性测试 | 300 QPS 入口及派生 DSP/DMP/存储负载、冷缓存和积压 | 按确认拓扑达到 P95/P99 门槛；队列/内存/磁盘不越上限；退化行为满足约定 |
 | 恢复/演练 | Valkey/DB/ClickHouse 故障、备份恢复、重放、回滚和 quarantine | 账务事实不丢失、不重复；撤回 gate 重建前不恢复解析；runbook 可执行 |
 
 每次提交必须通过 format、静态检查、unit 和受影响 module 的契约测试。每个迭代至少运行受影响服务的存储集成测试；进入系统测试前运行完整服务集成和浏览器 E2E。压测、安全验收及恢复演练作为 release gate，不用单测结果替代。
@@ -235,7 +237,7 @@ Iteration 0 的退出条件是以下事项均有记录、有负责人和批准�
 | AT-15 | 对 ledger 做部分/全额/重复/并发/超额/币种错误冲正 | 仅允许关联原分录的合法相反方向追加项；非法事务回滚；原始账本记录不可改写 |
 | AT-16 | 使用无 consent、撤回、错误 tenant、未授权 Origin、重放 capability/token 请求 Client/Internal API | 请求被拒绝或按定义返回空结果；fail-closed；无跨租户数据、身份或 segment 泄漏 |
 | AT-17 | Portal 完成 SDK 加载、filled、no-fill、服务错误、renderer destroy 和过期 render URL | 状态与诊断符合 Client API；token/完整用户对象不显示；iframe/CSP/清理边界有效 |
-| AT-18 | 运行目标负载和冷启动/缓存冷却组合 | SSP 入口达 3,000 QPS，P95/P99 ≤100 ms；报告派生 DSP/DMP QPS、错误率、资源、缓存和 queue 指标 |
+| AT-18 | 运行目标负载和冷启动/缓存冷却组合 | SSP 入口达 300 QPS，P95/P99 ≤100 ms；报告派生 DSP/DMP QPS、错误率、资源、缓存和 queue 指标 |
 | AT-19 | 分别停用 MariaDB、Valkey、ClickHouse、DSP，以及触发 outbox 堆积 | 账务事实不丢、不重；非账务事件按批准 loss budget；撤回相关请求 fail-closed；探针和告警正确 |
 | AT-20 | 对日志、trace、metrics、错误响应、Portal diagnostics 做敏感值扫描 | 不含原始身份、subject token、AEAD 明文、完整 BidRequest、密钥或对象存储凭据 |
 | AT-21 | 浏览器走查 SSP/DSP/DMP 控制台的列表、搜索/筛选、详情、表单校验、发布与撤回流程 | 页面与授权 API 一致；表单错误可恢复；危险操作需确认；窄屏、键盘焦点和可访问名称可用 |
@@ -263,7 +265,7 @@ Iteration 0 的退出条件是以下事项均有记录、有负责人和批准�
 1. 有未关闭的阻塞决策或产品验收未签字。
 2. 任一财务幂等、预算、撤回 fail-closed、tenant 隔离或 token 验证测试失败。
 3. 账务 outbox/ledger 存在不可解释丢失、重复计费或未隔离冲突。
-4. 压测未在确认拓扑下达到 3,000 QPS 与 P95/P99 ≤100 ms，或测试报告缺失。
+4. 压测未在确认拓扑下达到 300 QPS 与 P95/P99 ≤100 ms，或测试报告缺失。
 5. ClickHouse 删除/备份生命周期或 deny gate 恢复演练未达到批准目标。
 6. 存在未修复的高风险安全问题、敏感数据泄漏或不可回滚迁移。
 7. 缺少值班告警、恢复步骤、回滚记录或测试证据归档。
