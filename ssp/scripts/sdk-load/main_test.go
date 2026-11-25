@@ -64,3 +64,28 @@ func TestProbeScheduledSkipsExpiredRequests(t *testing.T) {
 		})
 	}
 }
+
+func TestClassifyComponentResponses(t *testing.T) {
+	for _, tc := range []struct {
+		kind   string
+		status int
+		body   string
+		want   string
+	}{
+		{"impression", 202, `{"status":"accepted"}`, "accepted"},
+		{"impression", 200, `{"status":"duplicate"}`, "duplicate"},
+		{"impression", 200, `{"status":"accepted"}`, "unexpected_response"},
+		{"settlement", 204, "", "settled"},
+		{"bid", 200, `{"seatbid":[{"bid":[{"id":"bid-1"}]}]}`, "bid"},
+		{"bid", 200, `{"nbr":0}`, "no_bid"},
+		{"bid", 200, `{"seatbid":[{"bid":[]}]}`, "unexpected_response"},
+		{"resolve", 200, `{"segments":[{"id":"seg-tech-enthusiasts"}]}`, "segments"},
+		{"resolve", 200, `{"segments":[{"id":"wrong"}]}`, "unexpected_response"},
+		{"resolve", 200, `{"segments":[]}`, "empty"},
+		{"resolve", 200, `{"segments":null}`, "unexpected_response"},
+	} {
+		if got := classifyResponse(tc.kind, tc.status, []byte(tc.body)); got != tc.want {
+			t.Errorf("%s HTTP %d %s: outcome %s, want %s", tc.kind, tc.status, tc.body, got, tc.want)
+		}
+	}
+}

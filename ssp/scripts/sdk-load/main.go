@@ -24,6 +24,8 @@ type sample struct {
 	status        int
 	outcome       string
 	transport     string
+	group         string
+	expect        string
 }
 
 func transportReason(err error) string {
@@ -47,23 +49,41 @@ func transportReason(err error) string {
 }
 
 func probeScheduled(client *http.Client, body, origin string, scheduled, windowEnd time.Time) sample {
+	return schedule(scheduled, windowEnd, func() sample { return probe(client, body, origin) })
+}
+
+func schedule(scheduled, windowEnd time.Time, run func() sample) sample {
 	start := time.Now()
 	if !start.Before(windowEnd) || !start.Before(scheduled.Add(batchInterval)) {
 		return sample{}
 	}
-	result := probe(client, body, origin)
+	result := run()
 	result.elapsed = time.Since(start)
 	result.dispatchDelay = start.Sub(scheduled)
 	return result
 }
 
 func probe(client *http.Client, body, origin string) sample {
-	request, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:8080/sdk/v1/ad-requests", strings.NewReader(body))
+	return probeCase(client, "sdk", loadCase{Body: json.RawMessage(body)}, origin)
+}
+
+func probeCase(client *http.Client, kind string, item loadCase, origin string) (result sample) {
+	defer func() {
+		result.group = item.Group
+		result.expect = item.Expect
+	}()
+	url, err := caseURL(kind, item.Body)
+	if err != nil {
+		return sample{outcome: "request_error"}
+	}
+	request, err := http.NewRequest(http.MethodPost, url, strings.NewReader(string(item.Body)))
 	if err != nil {
 		return sample{outcome: "request_error"}
 	}
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Origin", origin)
+	if origin != "" {
+		request.Header.Set("Origin", origin)
+	}
 	response, err := client.Do(request)
 	if err != nil {
 		return sample{outcome: "transport_error", transport: transportReason(err)}
@@ -73,17 +93,7 @@ func probe(client *http.Client, body, origin string) sample {
 	if err != nil {
 		return sample{status: response.StatusCode, outcome: "transport_error", transport: transportReason(err)}
 	}
-	var payload struct {
-		Status string `json:"status"`
-	}
-	outcome := "unexpected_response"
-	if err := json.Unmarshal(data, &payload); err == nil && response.StatusCode == http.StatusOK {
-		switch payload.Status {
-		case "filled", "no_fill":
-			outcome = payload.Status
-		}
-	}
-	return sample{status: response.StatusCode, outcome: outcome}
+	return sample{status: response.StatusCode, outcome: classifyResponse(kind, response.StatusCode, data)}
 }
 
 const batchInterval = 10 * time.Millisecond
@@ -94,9 +104,10 @@ func main() {
 	rate := flag.Int("qps", 300, "scheduled requests per second, in multiples of 100")
 	duration := flag.Duration("duration", 20*time.Second, "measurement window, in multiples of one second")
 	concurrency := flag.Int("concurrency", 512, "maximum simultaneous requests")
+	scenario := flag.String("scenario", "", "local workload JSON prepared by release-load")
 	flag.Parse()
-	if *placement == "" || *origin == "" || *rate <= 0 || *rate%100 != 0 || *duration < time.Second || *duration%time.Second != 0 || *concurrency <= 0 {
-		log.Fatal("provide placement, origin, positive qps (multiple of 100), whole-second duration and positive concurrency")
+	if (*scenario == "" && (*placement == "" || *origin == "")) || *rate <= 0 || *rate%100 != 0 || *duration < time.Second || *duration%time.Second != 0 || *concurrency <= 0 {
+		log.Fatal("provide a scenario or placement and origin, positive qps (multiple of 100), whole-second duration and positive concurrency")
 	}
 
 	body := fmt.Sprintf(`{"placement_id":%q,"slot":{"id":"leaderboard","width":728,"height":90},"page":{"origin":%q,"path":"/demo"}}`, *placement, *origin)
@@ -111,6 +122,14 @@ func main() {
 	defer client.CloseIdleConnections()
 
 	target := *rate * int(*duration/time.Second)
+	var plan workload
+	if *scenario != "" {
+		var err error
+		plan, err = readWorkload(*scenario, target)
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
 	results := make([]sample, target)
 	inflight := make(chan struct{}, *concurrency)
 	var group sync.WaitGroup
@@ -127,14 +146,21 @@ func main() {
 		if !now.Before(scheduled.Add(batchInterval)) {
 			continue
 		}
-		for range *rate / 100 {
+		for offset := range *rate / 100 {
+			caseIndex := batch*(*rate/100) + offset
 			select {
 			case inflight <- struct{}{}:
 				index := launched
 				launched++
 				group.Go(func() {
 					defer func() { <-inflight }()
-					results[index] = probeScheduled(client, body, *origin, scheduled, windowEnd)
+					if *scenario == "" {
+						results[index] = probeScheduled(client, body, *origin, scheduled, windowEnd)
+						return
+					}
+					results[index] = schedule(scheduled, windowEnd, func() sample {
+						return probeCase(client, plan.Kind, plan.Cases[caseIndex], *origin)
+					})
 				})
 			default:
 				concurrencyLimited++
@@ -146,6 +172,8 @@ func main() {
 
 	statuses := map[int]int{}
 	outcomes := map[string]int{}
+	groupLatencies := map[string][]time.Duration{}
+	mismatches := map[string]int{}
 	transport := map[string]int{}
 	dispatchDelays := make([]time.Duration, 0, launched)
 	latencies := make([]time.Duration, 0, launched)
@@ -155,6 +183,12 @@ func main() {
 		}
 		statuses[result.status]++
 		outcomes[result.outcome]++
+		if result.group != "" {
+			groupLatencies[result.group] = append(groupLatencies[result.group], result.elapsed)
+			if result.expect != result.outcome {
+				mismatches[result.group]++
+			}
+		}
 		if result.transport != "" {
 			transport[result.transport]++
 		}
@@ -165,17 +199,25 @@ func main() {
 	slices.Sort(latencies)
 	slices.Sort(dispatchDelays)
 	percentile := func(values []time.Duration, p int) float64 {
-		if sent == 0 {
+		if len(values) == 0 {
 			return 0
 		}
-		return float64(values[(p*sent+99)/100-1]) / float64(time.Millisecond)
+		return float64(values[(p*len(values)+99)/100-1]) / float64(time.Millisecond)
+	}
+	groups := map[string]map[string]any{}
+	for group, values := range groupLatencies {
+		slices.Sort(values)
+		groups[group] = map[string]any{
+			"sent": len(values), "mismatched": mismatches[group],
+			"p95_ms": percentile(values, 95), "p99_ms": percentile(values, 99),
+		}
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(map[string]any{
 		"window_seconds": duration.Seconds(), "target_qps": *rate, "target": target,
 		"sent": sent, "not_sent": target - sent, "http_status": statuses, "outcomes": outcomes,
 		"missed_schedule": target - sent - concurrencyLimited, "concurrency_limited": concurrencyLimited,
 		"p50_ms": percentile(latencies, 50), "p95_ms": percentile(latencies, 95), "p99_ms": percentile(latencies, 99),
-		"dispatch_p99_ms": percentile(dispatchDelays, 99), "transport_errors": transport,
+		"dispatch_p99_ms": percentile(dispatchDelays, 99), "transport_errors": transport, "groups": groups,
 	}); err != nil {
 		log.Fatal(err)
 	}
