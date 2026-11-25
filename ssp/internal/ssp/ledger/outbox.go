@@ -12,6 +12,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -250,52 +252,86 @@ type Sender struct {
 	MaxAttempts uint32
 }
 
-// Drain claims and delivers one batch, returning how many notices were sent.
+const (
+	outboxBatchSize   = 32
+	outboxParallelism = 8
+	outboxClaimLease  = time.Minute
+)
+
+// Drain claims and delivers one batch, returning how many notices received 2xx.
 func (s *Sender) Drain(ctx context.Context) (int, error) {
-	if s.Store == nil {
-		return 0, errors.New("billable outbox store is not configured")
-	}
-	now := s.now()
-	items, err := s.Store.ClaimDue(ctx, now, 20, 60*time.Second)
-	if err != nil {
-		return 0, err
-	}
-	sent := 0
-	for _, item := range items {
-		status, sendErr := s.send(ctx, item)
-		switch {
-		case sendErr == nil && status >= 200 && status < 300:
-			if err := s.Store.MarkDelivered(ctx, item, status); err != nil {
-				s.log().Warn("failed to mark billable notice delivered", slog.String("event_id", item.EventID), slog.Any("error", err))
-			}
-			sent++
-		case status == http.StatusTooManyRequests || status >= 500 || sendErr != nil:
-			if item.AttemptCount >= s.maxAttempts() {
-				if err := s.Store.MarkQuarantined(ctx, item, status, "retry_budget_exhausted"); err != nil {
-					s.log().Warn("failed to quarantine billable notice", slog.String("event_id", item.EventID), slog.Any("error", err))
-				}
-				continue
-			}
-			if err := s.Store.MarkRetry(ctx, item, status, "transport_error", now.Add(backoff(item.AttemptCount))); err != nil {
-				s.log().Warn("failed to reschedule billable notice", slog.String("event_id", item.EventID), slog.Any("error", err))
-			}
-		default:
-			// Any other 4xx is a permanent rejection; retrying cannot help.
-			if err := s.Store.MarkQuarantined(ctx, item, status, fmt.Sprintf("http_%d", status)); err != nil {
-				s.log().Warn("failed to quarantine billable notice", slog.String("event_id", item.EventID), slog.Any("error", err))
-			}
-		}
-	}
-	return sent, nil
+	sent, _, err := s.drain(ctx)
+	return sent, err
 }
 
-// Run polls the outbox until the context is cancelled.
+func (s *Sender) drain(ctx context.Context) (sent, claimed int, err error) {
+	if s.Store == nil {
+		return 0, 0, errors.New("billable outbox store is not configured")
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, 0, err
+	}
+	items, err := s.Store.ClaimDue(ctx, s.now(), outboxBatchSize, outboxClaimLease)
+	if err != nil || len(items) == 0 {
+		return 0, 0, err
+	}
+
+	// Keep the number of callbacks below the DSP's SQL connection limit.
+	batchCtx, cancel := context.WithTimeout(ctx, outboxClaimLease/2)
+	defer cancel()
+	var completed atomic.Int32
+	var workers sync.WaitGroup
+	for worker := range min(outboxParallelism, len(items)) {
+		workers.Go(func() {
+			for i := worker; i < len(items) && batchCtx.Err() == nil; i += outboxParallelism {
+				if s.deliver(batchCtx, items[i]) {
+					completed.Add(1)
+				}
+			}
+		})
+	}
+	workers.Wait()
+	return int(completed.Load()), len(items), nil
+}
+
+func (s *Sender) deliver(ctx context.Context, item OutboxItem) bool {
+	status, sendErr := s.send(ctx, item)
+	switch {
+	case sendErr == nil && status >= 200 && status < 300:
+		if err := s.Store.MarkDelivered(ctx, item, status); err != nil {
+			s.log().Warn("failed to mark billable notice delivered", slog.String("event_id", item.EventID), slog.Any("error", err))
+		}
+		return true
+	case status == http.StatusTooManyRequests || status >= 500 || sendErr != nil:
+		if item.AttemptCount >= s.maxAttempts() {
+			if err := s.Store.MarkQuarantined(ctx, item, status, "retry_budget_exhausted"); err != nil {
+				s.log().Warn("failed to quarantine billable notice", slog.String("event_id", item.EventID), slog.Any("error", err))
+			}
+			return false
+		}
+		if err := s.Store.MarkRetry(ctx, item, status, "transport_error", s.now().Add(backoff(item.AttemptCount))); err != nil {
+			s.log().Warn("failed to reschedule billable notice", slog.String("event_id", item.EventID), slog.Any("error", err))
+		}
+	default:
+		if err := s.Store.MarkQuarantined(ctx, item, status, fmt.Sprintf("http_%d", status)); err != nil {
+			s.log().Warn("failed to quarantine billable notice", slog.String("event_id", item.EventID), slog.Any("error", err))
+		}
+	}
+	return false
+}
+
+// Run drains due work without waiting between batches. The poll interval
+// limits idle and failed claim attempts, not delivery throughput.
 func (s *Sender) Run(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	for {
-		if _, err := s.Drain(ctx); err != nil && ctx.Err() == nil {
+	for ctx.Err() == nil {
+		_, claimed, err := s.drain(ctx)
+		if err != nil && ctx.Err() == nil {
 			s.log().Warn("billable outbox drain failed", slog.Any("error", err))
+		}
+		if claimed > 0 {
+			continue
 		}
 		select {
 		case <-ctx.Done():
