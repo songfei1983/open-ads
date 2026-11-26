@@ -283,13 +283,11 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 		var lineItemBytes []byte
 		var scope string
 		var periodStart time.Time
-		var held int64
 		var graceUntil time.Time
-		var materialized bool
-		err = tx.QueryRowContext(ctx, `SELECT line_item_id, budget_scope, period_start, held_micros,
+		err = tx.QueryRowContext(ctx, `SELECT line_item_id, budget_scope, period_start,
 			settlement_grace_until
 			FROM budget_lease WHERE tenant_id = ? AND lease_id = ? FOR UPDATE`,
-			s.tenantID, leaseBytes).Scan(&lineItemBytes, &scope, &periodStart, &held, &graceUntil)
+			s.tenantID, leaseBytes).Scan(&lineItemBytes, &scope, &periodStart, &graceUntil)
 		if errors.Is(err, sql.ErrNoRows) {
 			// Runtime budget holds live in Valkey; the settleable reservation is
 			// bound to a scope id, not to a MariaDB lease row. Materialise the
@@ -298,30 +296,26 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 			if err != nil {
 				return err
 			}
-			materialized = true
-			graceUntil = now
 		} else if err != nil {
 			return fmt.Errorf("query lease: %w", err)
-		}
-		if settledLineItem == nil {
-			settledLineItem = lineItemBytes
-		}
-		if !materialized && now.After(graceUntil) {
+		} else if now.After(graceUntil) {
 			if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
 				return fmt.Errorf("rollback expired settlement: %w", err)
 			}
 			s.quarantineLateNotice(ctx, params, "grace_expired")
 			return fmt.Errorf("%w: scope %q grace ended at %s", ErrSettlementExpired,
 				demand.ScopeID, graceUntil.UTC().Format(time.RFC3339))
+		} else {
+			// Persisted leases may contain holds for multiple reservations.
+			if _, err := tx.ExecContext(ctx, `UPDATE budget_lease
+				SET held_micros = GREATEST(0, held_micros - ?), status = 'settled'
+				WHERE tenant_id = ? AND lease_id = ?`,
+				demand.AmountMicros, s.tenantID, leaseBytes); err != nil {
+				return fmt.Errorf("update lease held micros: %w", err)
+			}
 		}
-
-		// Deduct held amount from lease
-		_, err = tx.ExecContext(ctx, `UPDATE budget_lease
-			SET held_micros = GREATEST(0, held_micros - ?), status = 'settled'
-			WHERE tenant_id = ? AND lease_id = ?`,
-			demand.AmountMicros, s.tenantID, leaseBytes)
-		if err != nil {
-			return fmt.Errorf("update lease held micros: %w", err)
+		if settledLineItem == nil {
+			settledLineItem = lineItemBytes
 		}
 
 		// The account is the money authority; a hold smaller than the settled
@@ -508,10 +502,10 @@ func (s *SQLBudgetStore) materializeLease(ctx context.Context, tx *sql.Tx, param
 	if _, err := tx.ExecContext(ctx, `INSERT INTO budget_lease
 		(tenant_id, lease_id, line_item_id, budget_scope, period_start, owner_instance, amount_micros,
 		 held_micros, settlement_grace_until, status, expires_at)
-		VALUES (?, ?, ?, ?, ?, 'settlement', ?, ?, ?, 'settled', ?)
-		ON DUPLICATE KEY UPDATE held_micros = VALUES(held_micros), status = 'settled'`,
+		VALUES (?, ?, ?, ?, ?, 'settlement', ?, 0, ?, 'settled', ?)
+		ON DUPLICATE KEY UPDATE held_micros = 0, status = 'settled'`,
 		s.tenantID, leaseBytes, lineItemBytes, scope, periodStart, int64(demand.AmountMicros),
-		int64(demand.AmountMicros), now.UTC(), now.UTC()); err != nil {
+		now.UTC(), now.UTC()); err != nil {
 		return nil, "", time.Time{}, nil, fmt.Errorf("materialize settlement lease: %w", err)
 	}
 	return lineItemBytes, scope, periodStart, leaseBytes, nil

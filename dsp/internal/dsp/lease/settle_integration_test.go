@@ -245,6 +245,65 @@ func TestSettleReservationPersistsBillableSpend(t *testing.T) {
 	}
 }
 
+func TestValkeyLeaseSettlementReplaysAgainstDurableLedger(t *testing.T) {
+	db := newIntegrationDB(t)
+	ctx := t.Context()
+	tenant := randomHex(t, 16)
+	lineItem := randomHex(t, 16)
+	seedLineItem(t, ctx, db, tenant, randomHex(t, 16), randomHex(t, 16), lineItem, "USD")
+	tenantID, lineItemID := hex.EncodeToString(tenant), hex.EncodeToString(lineItem)
+	store, err := lease.NewSQLBudgetStore(db, tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	params := lease.SettlementParams{
+		TenantID: tenantID, ReservationID: randomUUIDString(t), Outcome: lease.OutcomeBillable,
+		ActualAmount: 4200, Currency: "USD", SourceEventKey: randomUUIDString(t),
+		LeaseIDs: make(map[string]string), EventID: randomUUIDString(t),
+		AuctionID: "runtime-auction", BidID: "runtime-bid", ImpID: "1", OccurredAt: now,
+	}
+	for _, scope := range []string{"daily", "lifetime"} {
+		if err := store.EnsureAccount(ctx, lineItemID, scope, now, "USD", 10_000_000); err != nil {
+			t.Fatal(err)
+		}
+		scopeID := lineItemID + ":" + scope
+		params.Demands = append(params.Demands, lease.Demand{ScopeID: scopeID, AmountMicros: 5000})
+		params.LeaseIDs[scopeID] = "lease-" + scopeID
+	}
+	if err := store.SettleReservation(ctx, params); err != nil {
+		t.Fatalf("first settlement: %v", err)
+	}
+	// Repeat the notice with a fresh store and connection pool, as when a
+	// committed request is retried after the caller loses the response.
+	restarted, err := lease.NewSQLBudgetStore(newIntegrationDB(t), tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.SettleReservation(ctx, params); err != nil {
+		t.Fatalf("replayed settlement: %v", err)
+	}
+	var leases, held, reserved int64
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(l.held_micros), 0), COALESCE(SUM(l.amount_micros), 0)
+		FROM budget_reservation_settlement r
+		JOIN budget_lease l ON l.tenant_id = r.tenant_id AND l.lease_id = r.lease_id
+		WHERE r.tenant_id = ? AND l.status = 'settled' AND l.owner_instance = 'settlement'`, tenant).
+		Scan(&leases, &held, &reserved); err != nil {
+		t.Fatal(err)
+	}
+	if leases != 2 || held != 0 || reserved != 10_000 {
+		t.Fatalf("audit leases = %d, held = %d, reserved = %d", leases, held, reserved)
+	}
+	var entries, spend int64
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(amount_micros), 0)
+		FROM advertiser_spend_ledger WHERE tenant_id = ?`, tenant).Scan(&entries, &spend); err != nil {
+		t.Fatal(err)
+	}
+	if entries != 1 || spend != 4200 {
+		t.Fatalf("ledger entries = %d, spend = %d", entries, spend)
+	}
+}
+
 func TestSettleReservationQuarantinesConflictingOutcome(t *testing.T) {
 	db := newIntegrationDB(t)
 	ctx := context.Background()
