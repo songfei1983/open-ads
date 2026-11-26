@@ -128,6 +128,9 @@ func main() {
 		}
 		server.SetReserver(reserver)
 		if budgetStore != nil {
+			if cfg.SettlementCacheEpoch != "" {
+				budgetStore.EnableSettlementCache(valkeyClient, cfg.SettlementCacheEpoch)
+			}
 			server.SetSettlementStore(budgetStore)
 		} else {
 			logger.Warn("DSP settlement persistence is disabled; notices settle in Valkey only")

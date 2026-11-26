@@ -74,8 +74,9 @@ type LeaseRecord struct {
 
 // SQLBudgetStore manages persistent budget accounts, leases, and settlements in MariaDB.
 type SQLBudgetStore struct {
-	db       *sql.DB
-	tenantID []byte
+	db              *sql.DB
+	tenantID        []byte
+	settlementCache settlementCache
 }
 
 // NewSQLBudgetStore creates a new MariaDB budget repository scoped to a tenant.
@@ -215,6 +216,13 @@ func (s *SQLBudgetStore) SettleReservation(ctx context.Context, params Settlemen
 	if err != nil {
 		return fmt.Errorf("invalid reservation ID: %w", err)
 	}
+	if s.settlementCache.client == nil || len(params.Demands) == 0 {
+		return s.settleReservation(ctx, params, resBytes)
+	}
+	return s.settlementCache.settle(ctx, params, resBytes, s.settleReservation)
+}
+
+func (s *SQLBudgetStore) settleReservation(ctx context.Context, params SettlementParams, resBytes []byte) error {
 	sourceKeyBytes := normalize32Bytes(params.SourceEventKey)
 
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})

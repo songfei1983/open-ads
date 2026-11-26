@@ -42,9 +42,10 @@ type Config struct {
 	CreativeWhitelist []domain.WhiteListEntry
 
 	// Budget reservation notice and token configuration.
-	BaseNoticeURL   string
-	LeaseKeyVersion string
-	LeaseTokenKey   string
+	BaseNoticeURL        string
+	LeaseKeyVersion      string
+	LeaseTokenKey        string
+	SettlementCacheEpoch string
 
 	// SSP creative whitelist sync (DSP is the only writer).
 	SSPInternalURL   string
@@ -97,33 +98,34 @@ func Load() (*Config, error) {
 		}
 	}
 	cfg := &Config{
-		ServiceName:       getEnv("SERVICE_NAME", "open-ads-dsp"),
-		Environment:       getEnv("ENVIRONMENT", "development"),
-		ConfigVersion:     getEnv("CONFIG_VERSION", "dev"),
-		Port:              port,
-		DBHost:            getEnv("DSP_DB_HOST", "127.0.0.1"),
-		DBPort:            dbPort,
-		DBUser:            getEnv("DSP_DB_USER", "dsp_user"),
-		DBPassword:        getEnv("DSP_DB_PASSWORD", "dsp_pass"),
-		DBName:            getEnv("DSP_DB_NAME", "dsp_db"),
-		AdminTenantID:     getEnv("DSP_ADMIN_TENANT_ID", ""),
-		AdminToken:        getEnv("DSP_ADMIN_TOKEN", ""),
-		FinanceToken:      getEnv("DSP_FINANCE_TOKEN", ""),
-		ConfigPublisher:   configPublisher,
-		AssetStoreRoot:    getEnv("OPENADS_ASSET_STORE_ROOT", "/var/openads/assets/dsp-write"),
-		ValkeyAddr:        valkeyAddr,
-		ValkeyUser:        getEnv("DSP_VALKEY_USER", "dsp"),
-		ValkeyPassword:    getEnv("DSP_VALKEY_PASSWORD", "dsp_valkey_password"),
-		ValkeyTLS:         valkeyTLS,
-		CreativeWhitelist: creativeWhitelist,
-		BaseNoticeURL:     strings.TrimRight(getEnv("DSP_BASE_NOTICE_URL", fmt.Sprintf("http://127.0.0.1:%d", port)), "/"),
-		SSPInternalURL:    strings.TrimRight(getEnv("SSP_INTERNAL_URL", ""), "/"),
-		SSPInternalToken:  getEnv("SSP_INTERNAL_TOKEN", ""),
-		SSPEndpointID:     strings.ToLower(strings.ReplaceAll(getEnv("SSP_DSP_ENDPOINT_ID", ""), "-", "")),
-		LeaseKeyVersion:   leaseKeyVersion,
-		LeaseTokenKey:     leaseTokenKey,
-		BidTimeout:        time.Duration(bidTimeout) * time.Millisecond,
-		LogLevel:          getEnv("LOG_LEVEL", "INFO"),
+		ServiceName:          getEnv("SERVICE_NAME", "open-ads-dsp"),
+		Environment:          getEnv("ENVIRONMENT", "development"),
+		ConfigVersion:        getEnv("CONFIG_VERSION", "dev"),
+		Port:                 port,
+		DBHost:               getEnv("DSP_DB_HOST", "127.0.0.1"),
+		DBPort:               dbPort,
+		DBUser:               getEnv("DSP_DB_USER", "dsp_user"),
+		DBPassword:           getEnv("DSP_DB_PASSWORD", "dsp_pass"),
+		DBName:               getEnv("DSP_DB_NAME", "dsp_db"),
+		AdminTenantID:        getEnv("DSP_ADMIN_TENANT_ID", ""),
+		AdminToken:           getEnv("DSP_ADMIN_TOKEN", ""),
+		FinanceToken:         getEnv("DSP_FINANCE_TOKEN", ""),
+		ConfigPublisher:      configPublisher,
+		AssetStoreRoot:       getEnv("OPENADS_ASSET_STORE_ROOT", "/var/openads/assets/dsp-write"),
+		ValkeyAddr:           valkeyAddr,
+		ValkeyUser:           getEnv("DSP_VALKEY_USER", "dsp"),
+		ValkeyPassword:       getEnv("DSP_VALKEY_PASSWORD", "dsp_valkey_password"),
+		ValkeyTLS:            valkeyTLS,
+		CreativeWhitelist:    creativeWhitelist,
+		BaseNoticeURL:        strings.TrimRight(getEnv("DSP_BASE_NOTICE_URL", fmt.Sprintf("http://127.0.0.1:%d", port)), "/"),
+		SSPInternalURL:       strings.TrimRight(getEnv("SSP_INTERNAL_URL", ""), "/"),
+		SSPInternalToken:     getEnv("SSP_INTERNAL_TOKEN", ""),
+		SSPEndpointID:        strings.ToLower(strings.ReplaceAll(getEnv("SSP_DSP_ENDPOINT_ID", ""), "-", "")),
+		LeaseKeyVersion:      leaseKeyVersion,
+		LeaseTokenKey:        leaseTokenKey,
+		SettlementCacheEpoch: strings.TrimSpace(getEnv("DSP_SETTLEMENT_CACHE_EPOCH", "")),
+		BidTimeout:           time.Duration(bidTimeout) * time.Millisecond,
+		LogLevel:             getEnv("LOG_LEVEL", "INFO"),
 	}
 	if !validLogLevel(cfg.LogLevel) {
 		return nil, fmt.Errorf("invalid log level: %q", cfg.LogLevel)

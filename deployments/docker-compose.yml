@@ -82,6 +82,7 @@ services:
       DSP_DB_PASSWORD: "dsp_pass"
       DSP_DB_NAME: "dsp_db"
       DSP_VALKEY_ADDR: "valkey:6379"
+      DSP_SETTLEMENT_CACHE_EPOCH: "${DSP_SETTLEMENT_CACHE_EPOCH:-}"
       # Creative serving whitelist: landing host=MIME pairs.
       DSP_CREATIVE_WHITELIST: "example.com=image/png"
       DSP_LEASE_TOKEN_KEY: "0f5e1b20a3c94d57b8e6f2a1d7c35e9b4a8d6c2e7f1b9d3a5c8e0f2b4d6a8c1e"

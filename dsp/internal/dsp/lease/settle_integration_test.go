@@ -14,6 +14,7 @@ import (
 
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/domain"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/lease"
+	"github.com/songfei1983/open-ads/dsp/internal/dsp/valkey"
 )
 
 // newIntegrationDB connects to a real MariaDB instance. The test is skipped
@@ -114,6 +115,16 @@ func TestSettleReservationPersistsBillableSpend(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new budget store: %v", err)
 	}
+	cacheAddr := os.Getenv("DSP_VALKEY_TEST_ADDR")
+	var cache *valkey.Client
+	if cacheAddr != "" {
+		cache = &valkey.Client{Address: cacheAddr, Username: os.Getenv("DSP_VALKEY_TEST_USER"), Password: os.Getenv("DSP_VALKEY_TEST_PASSWORD")}
+		t.Cleanup(func() { _ = cache.Close() })
+		if result, err := cache.Do(t.Context(), "PING"); err != nil || result != "PONG" {
+			t.Fatalf("test Valkey PING = %v, %v", result, err)
+		}
+		store.EnableSettlementCache(cache, "integration-original")
+	}
 	now := time.Now().UTC()
 	if err := store.EnsureAccount(ctx, lineItemID, "daily", now, "USD", 10_000_000); err != nil {
 		t.Fatalf("ensure account: %v", err)
@@ -187,6 +198,32 @@ func TestSettleReservationPersistsBillableSpend(t *testing.T) {
 	}
 
 	assertSpend(2500, 1)
+
+	if cache != nil {
+		t.Run("committed receipt serves exact replay without database", func(t *testing.T) {
+			closedDB := newIntegrationDB(t)
+			if err := closedDB.Close(); err != nil {
+				t.Fatal(err)
+			}
+			replay, err := lease.NewSQLBudgetStore(closedDB, tenantID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			replay.EnableSettlementCache(cache, "integration-original")
+			if err := replay.SettleReservation(t.Context(), params); err != nil {
+				t.Fatalf("cached replay: %v", err)
+			}
+			conflict := params
+			conflict.ActualAmount++
+			if err := replay.SettleReservation(t.Context(), conflict); err == nil {
+				t.Fatal("receipt accepted a different amount without a database")
+			}
+			replay.EnableSettlementCache(cache, "integration-after-restore")
+			if err := replay.SettleReservation(t.Context(), params); err == nil {
+				t.Fatal("receipt survived an epoch rotation")
+			}
+		})
+	}
 
 	// A replay with the same terminal state must be an idempotent success.
 	if err := store.SettleReservation(ctx, params); err != nil {
