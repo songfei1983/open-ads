@@ -1,0 +1,2112 @@
+{
+  "baseline": {
+    "run": {
+      "started_at": "2026-11-26T00:21:45.412552+00:00",
+      "finished_at": "2026-11-26T00:23:02.111662+00:00",
+      "outcomes": {
+        "bid-1": 1,
+        "bid-2": 0,
+        "bid-3": 1
+      }
+    },
+    "reports": {
+      "bid-1": {
+        "scenario": "bid",
+        "target_qps": 300,
+        "duration_seconds": 20,
+        "component_p99_limit_ms": null,
+        "drain_timeout_seconds": 60,
+        "max_end_backlog": null,
+        "revision": "531646fc24fa14034d67552a1b91caaa4cbd02dc",
+        "started_at": "2026-11-26T00:21:58.573076+00:00",
+        "status": "failed",
+        "setup": {},
+        "load": {
+          "concurrency_limited": 0,
+          "dispatch_p99_ms": 1.148417,
+          "groups": {
+            "bid": {
+              "mismatched": 0,
+              "p95_ms": 4.012542,
+              "p99_ms": 7.671167,
+              "sent": 5999
+            }
+          },
+          "http_status": {
+            "200": 5999
+          },
+          "missed_schedule": 1,
+          "not_sent": 1,
+          "outcomes": {
+            "bid": 5999
+          },
+          "p50_ms": 1.914083,
+          "p95_ms": 4.012542,
+          "p99_ms": 7.671167,
+          "sent": 5999,
+          "target": 6000,
+          "target_qps": 300,
+          "transport_errors": {},
+          "window_seconds": 20
+        },
+        "checks": {
+          "sent_target": false,
+          "no_transport_errors": true,
+          "no_unexpected_responses": true,
+          "expected_outcomes": true
+        },
+        "metrics_delta": {
+          "8081": {
+            "open_ads_http_requests_total": 6001.0,
+            "open_ads_http_errors_total": 0.0,
+            "open_ads_http_request_duration_seconds_sum": 10.685456234,
+            "open_ads_http_request_duration_seconds_count": 6001.0,
+            "open_ads_dsp_decision_candidates_total": 5999.0,
+            "open_ads_dsp_decision_no_bids_total": 0.0,
+            "open_ads_dsp_decision_errors_total": 2.0,
+            "open_ads_dsp_decision_timeouts_total": 2.0,
+            "open_ads_dsp_decision_duration_seconds_sum": 10.369356348,
+            "open_ads_dsp_decision_duration_seconds_count": 5999.0,
+            "open_ads_dsp_snapshot_loads_total": 21.0,
+            "open_ads_dsp_snapshot_load_errors_total": 0.0,
+            "open_ads_dsp_snapshot_staleness_seconds": 20.999695038,
+            "open_ads_dsp_snapshot_load_duration_seconds_sum": 0.044971874,
+            "open_ads_dsp_snapshot_load_duration_seconds_count": 21.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.005\"}": 5947.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.010\"}": 5969.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.025\"}": 5983.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.050\"}": 5997.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.100\"}": 6001.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.250\"}": 6001.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"+Inf\"}": 6001.0
+          }
+        },
+        "finished_at": "2026-11-26T00:22:19.731680+00:00"
+      },
+      "bid-2": {
+        "scenario": "bid",
+        "target_qps": 300,
+        "duration_seconds": 20,
+        "component_p99_limit_ms": null,
+        "drain_timeout_seconds": 60,
+        "max_end_backlog": null,
+        "revision": "531646fc24fa14034d67552a1b91caaa4cbd02dc",
+        "started_at": "2026-11-26T00:22:19.828385+00:00",
+        "status": "passed",
+        "setup": {},
+        "load": {
+          "concurrency_limited": 0,
+          "dispatch_p99_ms": 1.023834,
+          "groups": {
+            "bid": {
+              "mismatched": 0,
+              "p95_ms": 4.5005,
+              "p99_ms": 5.843334,
+              "sent": 6000
+            }
+          },
+          "http_status": {
+            "200": 6000
+          },
+          "missed_schedule": 0,
+          "not_sent": 0,
+          "outcomes": {
+            "bid": 6000
+          },
+          "p50_ms": 3.350583,
+          "p95_ms": 4.5005,
+          "p99_ms": 5.843334,
+          "sent": 6000,
+          "target": 6000,
+          "target_qps": 300,
+          "transport_errors": {},
+          "window_seconds": 20
+        },
+        "checks": {
+          "sent_target": true,
+          "no_transport_errors": true,
+          "no_unexpected_responses": true,
+          "expected_outcomes": true
+        },
+        "metrics_delta": {
+          "8081": {
+            "open_ads_http_requests_total": 6001.0,
+            "open_ads_http_errors_total": 0.0,
+            "open_ads_http_request_duration_seconds_sum": 17.07248059,
+            "open_ads_http_request_duration_seconds_count": 6001.0,
+            "open_ads_dsp_decision_candidates_total": 6000.0,
+            "open_ads_dsp_decision_no_bids_total": 0.0,
+            "open_ads_dsp_decision_errors_total": 0.0,
+            "open_ads_dsp_decision_timeouts_total": 0.0,
+            "open_ads_dsp_decision_duration_seconds_sum": 16.855079523,
+            "open_ads_dsp_decision_duration_seconds_count": 6000.0,
+            "open_ads_dsp_snapshot_loads_total": 20.0,
+            "open_ads_dsp_snapshot_load_errors_total": 0.0,
+            "open_ads_dsp_snapshot_staleness_seconds": 19.98455651,
+            "open_ads_dsp_snapshot_load_duration_seconds_sum": 0.067092127,
+            "open_ads_dsp_snapshot_load_duration_seconds_count": 20.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.005\"}": 5948.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.010\"}": 5996.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.025\"}": 6000.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.050\"}": 6001.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.100\"}": 6001.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.250\"}": 6001.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"+Inf\"}": 6001.0
+          }
+        },
+        "finished_at": "2026-11-26T00:22:40.869013+00:00"
+      },
+      "bid-3": {
+        "scenario": "bid",
+        "target_qps": 300,
+        "duration_seconds": 20,
+        "component_p99_limit_ms": null,
+        "drain_timeout_seconds": 60,
+        "max_end_backlog": null,
+        "revision": "531646fc24fa14034d67552a1b91caaa4cbd02dc",
+        "started_at": "2026-11-26T00:22:40.961862+00:00",
+        "status": "failed",
+        "setup": {},
+        "load": {
+          "concurrency_limited": 0,
+          "dispatch_p99_ms": 1.059291,
+          "groups": {
+            "bid": {
+              "mismatched": 1,
+              "p95_ms": 4.480708,
+              "p99_ms": 8.086875,
+              "sent": 6000
+            }
+          },
+          "http_status": {
+            "200": 6000
+          },
+          "missed_schedule": 0,
+          "not_sent": 0,
+          "outcomes": {
+            "bid": 5999,
+            "no_bid": 1
+          },
+          "p50_ms": 3.266334,
+          "p95_ms": 4.480708,
+          "p99_ms": 8.086875,
+          "sent": 6000,
+          "target": 6000,
+          "target_qps": 300,
+          "transport_errors": {},
+          "window_seconds": 20
+        },
+        "checks": {
+          "sent_target": true,
+          "no_transport_errors": true,
+          "no_unexpected_responses": true,
+          "expected_outcomes": false
+        },
+        "metrics_delta": {
+          "8081": {
+            "open_ads_http_requests_total": 6001.0,
+            "open_ads_http_errors_total": 0.0,
+            "open_ads_http_request_duration_seconds_sum": 17.567203353,
+            "open_ads_http_request_duration_seconds_count": 6001.0,
+            "open_ads_dsp_decision_candidates_total": 6000.0,
+            "open_ads_dsp_decision_no_bids_total": 1.0,
+            "open_ads_dsp_decision_errors_total": 6.0,
+            "open_ads_dsp_decision_timeouts_total": 6.0,
+            "open_ads_dsp_decision_duration_seconds_sum": 17.349819533,
+            "open_ads_dsp_decision_duration_seconds_count": 6000.0,
+            "open_ads_dsp_snapshot_loads_total": 20.0,
+            "open_ads_dsp_snapshot_load_errors_total": 0.0,
+            "open_ads_dsp_snapshot_staleness_seconds": 19.983223828,
+            "open_ads_dsp_snapshot_load_duration_seconds_sum": 0.06579279,
+            "open_ads_dsp_snapshot_load_duration_seconds_count": 20.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.005\"}": 5880.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.010\"}": 5962.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.025\"}": 5980.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.050\"}": 5995.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.100\"}": 6001.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.250\"}": 6001.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"+Inf\"}": 6001.0
+          }
+        },
+        "finished_at": "2026-11-26T00:23:01.960273+00:00"
+      }
+    }
+  },
+  "candidate": {
+    "run": {
+      "started_at": "2026-11-26T00:25:34.429374+00:00",
+      "finished_at": "2026-11-26T00:28:49.589340+00:00",
+      "outcomes": {
+        "bid-1": 1,
+        "bid-2": 0,
+        "bid-3": 0,
+        "replay-1": 1,
+        "settlement-1": 1
+      }
+    },
+    "reports": {
+      "bid-1": {
+        "scenario": "bid",
+        "target_qps": 300,
+        "duration_seconds": 20,
+        "component_p99_limit_ms": null,
+        "drain_timeout_seconds": 60,
+        "max_end_backlog": null,
+        "revision": "e107b55fbef6272230189b45b68a056eac567e8c",
+        "started_at": "2026-11-26T00:25:45.883456+00:00",
+        "status": "failed",
+        "setup": {},
+        "load": {
+          "concurrency_limited": 0,
+          "dispatch_p99_ms": 2.151542,
+          "groups": {
+            "bid": {
+              "mismatched": 0,
+              "p95_ms": 2.140458,
+              "p99_ms": 2.859625,
+              "sent": 5997
+            }
+          },
+          "http_status": {
+            "200": 5997
+          },
+          "missed_batch_schedule": 3,
+          "missed_schedule": 3,
+          "missed_worker_schedule": 0,
+          "not_sent": 3,
+          "outcomes": {
+            "bid": 5997
+          },
+          "p50_ms": 1.209291,
+          "p95_ms": 2.140458,
+          "p99_ms": 2.859625,
+          "sent": 5997,
+          "target": 6000,
+          "target_qps": 300,
+          "transport_errors": {},
+          "window_seconds": 20
+        },
+        "checks": {
+          "sent_target": false,
+          "no_transport_errors": true,
+          "no_unexpected_responses": true,
+          "expected_outcomes": true
+        },
+        "metrics_delta": {
+          "8081": {
+            "open_ads_http_requests_total": 5999.0,
+            "open_ads_http_errors_total": 0.0,
+            "open_ads_http_request_duration_seconds_sum": 3.126800838,
+            "open_ads_http_request_duration_seconds_count": 5999.0,
+            "open_ads_dsp_decision_candidates_total": 5997.0,
+            "open_ads_dsp_decision_no_bids_total": 0.0,
+            "open_ads_dsp_decision_errors_total": 0.0,
+            "open_ads_dsp_decision_timeouts_total": 0.0,
+            "open_ads_dsp_decision_duration_seconds_sum": 2.804042338,
+            "open_ads_dsp_decision_duration_seconds_count": 5997.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.001\"}": 11976.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.005\"}": 11994.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.010\"}": 11994.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.025\"}": 11994.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"+Inf\"}": 11994.0,
+            "open_ads_dsp_budget_duration_seconds_sum{operation=\"availability\"}": 1.308607072,
+            "open_ads_dsp_budget_duration_seconds_count{operation=\"availability\"}": 11994.0,
+            "open_ads_dsp_budget_failures_total{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_timeouts_total{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.001\"}": 5982.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.005\"}": 5997.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.010\"}": 5997.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.025\"}": 5997.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"+Inf\"}": 5997.0,
+            "open_ads_dsp_budget_duration_seconds_sum{operation=\"reserve\"}": 1.323104695,
+            "open_ads_dsp_budget_duration_seconds_count{operation=\"reserve\"}": 5997.0,
+            "open_ads_dsp_budget_failures_total{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_budget_timeouts_total{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_snapshot_loads_total": 21.0,
+            "open_ads_dsp_snapshot_load_errors_total": 0.0,
+            "open_ads_dsp_snapshot_staleness_seconds": 20.998189079,
+            "open_ads_dsp_snapshot_load_duration_seconds_sum": 0.009314417,
+            "open_ads_dsp_snapshot_load_duration_seconds_count": 21.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.005\"}": 5995.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.010\"}": 5999.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.025\"}": 5999.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.050\"}": 5999.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.100\"}": 5999.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.250\"}": 5999.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"+Inf\"}": 5999.0
+          }
+        },
+        "finished_at": "2026-11-26T00:26:07.055850+00:00"
+      },
+      "bid-2": {
+        "scenario": "bid",
+        "target_qps": 300,
+        "duration_seconds": 20,
+        "component_p99_limit_ms": null,
+        "drain_timeout_seconds": 60,
+        "max_end_backlog": null,
+        "revision": "e107b55fbef6272230189b45b68a056eac567e8c",
+        "started_at": "2026-11-26T00:26:07.152492+00:00",
+        "status": "passed",
+        "setup": {},
+        "load": {
+          "concurrency_limited": 0,
+          "dispatch_p99_ms": 2.136667,
+          "groups": {
+            "bid": {
+              "mismatched": 0,
+              "p95_ms": 2.010084,
+              "p99_ms": 2.7545,
+              "sent": 6000
+            }
+          },
+          "http_status": {
+            "200": 6000
+          },
+          "missed_batch_schedule": 0,
+          "missed_schedule": 0,
+          "missed_worker_schedule": 0,
+          "not_sent": 0,
+          "outcomes": {
+            "bid": 6000
+          },
+          "p50_ms": 1.287791,
+          "p95_ms": 2.010084,
+          "p99_ms": 2.7545,
+          "sent": 6000,
+          "target": 6000,
+          "target_qps": 300,
+          "transport_errors": {},
+          "window_seconds": 20
+        },
+        "checks": {
+          "sent_target": true,
+          "no_transport_errors": true,
+          "no_unexpected_responses": true,
+          "expected_outcomes": true
+        },
+        "metrics_delta": {
+          "8081": {
+            "open_ads_http_requests_total": 6001.0,
+            "open_ads_http_errors_total": 0.0,
+            "open_ads_http_request_duration_seconds_sum": 3.382375157,
+            "open_ads_http_request_duration_seconds_count": 6001.0,
+            "open_ads_dsp_decision_candidates_total": 6000.0,
+            "open_ads_dsp_decision_no_bids_total": 0.0,
+            "open_ads_dsp_decision_errors_total": 0.0,
+            "open_ads_dsp_decision_timeouts_total": 0.0,
+            "open_ads_dsp_decision_duration_seconds_sum": 3.043742593,
+            "open_ads_dsp_decision_duration_seconds_count": 6000.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.001\"}": 11986.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.005\"}": 11996.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.010\"}": 12000.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.025\"}": 12000.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"+Inf\"}": 12000.0,
+            "open_ads_dsp_budget_duration_seconds_sum{operation=\"availability\"}": 1.371123554,
+            "open_ads_dsp_budget_duration_seconds_count{operation=\"availability\"}": 12000.0,
+            "open_ads_dsp_budget_failures_total{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_timeouts_total{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.001\"}": 5992.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.005\"}": 6000.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.010\"}": 6000.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.025\"}": 6000.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"+Inf\"}": 6000.0,
+            "open_ads_dsp_budget_duration_seconds_sum{operation=\"reserve\"}": 1.489401696,
+            "open_ads_dsp_budget_duration_seconds_count{operation=\"reserve\"}": 6000.0,
+            "open_ads_dsp_budget_failures_total{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_budget_timeouts_total{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_snapshot_loads_total": 20.0,
+            "open_ads_dsp_snapshot_load_errors_total": 0.0,
+            "open_ads_dsp_snapshot_staleness_seconds": 19.997896203,
+            "open_ads_dsp_snapshot_load_duration_seconds_sum": 0.006136917,
+            "open_ads_dsp_snapshot_load_duration_seconds_count": 20.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.005\"}": 5995.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.010\"}": 6001.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.025\"}": 6001.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.050\"}": 6001.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.100\"}": 6001.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.250\"}": 6001.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"+Inf\"}": 6001.0
+          }
+        },
+        "finished_at": "2026-11-26T00:26:28.420287+00:00"
+      },
+      "bid-3": {
+        "scenario": "bid",
+        "target_qps": 300,
+        "duration_seconds": 20,
+        "component_p99_limit_ms": null,
+        "drain_timeout_seconds": 60,
+        "max_end_backlog": null,
+        "revision": "e107b55fbef6272230189b45b68a056eac567e8c",
+        "started_at": "2026-11-26T00:26:28.518636+00:00",
+        "status": "passed",
+        "setup": {},
+        "load": {
+          "concurrency_limited": 0,
+          "dispatch_p99_ms": 2.126666,
+          "groups": {
+            "bid": {
+              "mismatched": 0,
+              "p95_ms": 2.121833,
+              "p99_ms": 3.022625,
+              "sent": 6000
+            }
+          },
+          "http_status": {
+            "200": 6000
+          },
+          "missed_batch_schedule": 0,
+          "missed_schedule": 0,
+          "missed_worker_schedule": 0,
+          "not_sent": 0,
+          "outcomes": {
+            "bid": 6000
+          },
+          "p50_ms": 1.206042,
+          "p95_ms": 2.121833,
+          "p99_ms": 3.022625,
+          "sent": 6000,
+          "target": 6000,
+          "target_qps": 300,
+          "transport_errors": {},
+          "window_seconds": 20
+        },
+        "checks": {
+          "sent_target": true,
+          "no_transport_errors": true,
+          "no_unexpected_responses": true,
+          "expected_outcomes": true
+        },
+        "metrics_delta": {
+          "8081": {
+            "open_ads_http_requests_total": 6001.0,
+            "open_ads_http_errors_total": 0.0,
+            "open_ads_http_request_duration_seconds_sum": 3.237047056,
+            "open_ads_http_request_duration_seconds_count": 6001.0,
+            "open_ads_dsp_decision_candidates_total": 6000.0,
+            "open_ads_dsp_decision_no_bids_total": 0.0,
+            "open_ads_dsp_decision_errors_total": 0.0,
+            "open_ads_dsp_decision_timeouts_total": 0.0,
+            "open_ads_dsp_decision_duration_seconds_sum": 2.906312153,
+            "open_ads_dsp_decision_duration_seconds_count": 6000.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.001\"}": 11995.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.005\"}": 12000.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.010\"}": 12000.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.025\"}": 12000.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"+Inf\"}": 12000.0,
+            "open_ads_dsp_budget_duration_seconds_sum{operation=\"availability\"}": 1.294534006,
+            "open_ads_dsp_budget_duration_seconds_count{operation=\"availability\"}": 12000.0,
+            "open_ads_dsp_budget_failures_total{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_timeouts_total{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.001\"}": 5994.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.005\"}": 6000.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.010\"}": 6000.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.025\"}": 6000.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"+Inf\"}": 6000.0,
+            "open_ads_dsp_budget_duration_seconds_sum{operation=\"reserve\"}": 1.423987666,
+            "open_ads_dsp_budget_duration_seconds_count{operation=\"reserve\"}": 6000.0,
+            "open_ads_dsp_budget_failures_total{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_budget_timeouts_total{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_snapshot_loads_total": 20.0,
+            "open_ads_dsp_snapshot_load_errors_total": 0.0,
+            "open_ads_dsp_snapshot_staleness_seconds": 19.99656637,
+            "open_ads_dsp_snapshot_load_duration_seconds_sum": 0.006078249,
+            "open_ads_dsp_snapshot_load_duration_seconds_count": 20.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.005\"}": 5999.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.010\"}": 6001.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.025\"}": 6001.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.050\"}": 6001.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.100\"}": 6001.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.250\"}": 6001.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"+Inf\"}": 6001.0
+          }
+        },
+        "finished_at": "2026-11-26T00:26:49.466977+00:00"
+      },
+      "replay-1": {
+        "scenario": "replay",
+        "target_qps": 300,
+        "duration_seconds": 20,
+        "component_p99_limit_ms": null,
+        "drain_timeout_seconds": 60,
+        "max_end_backlog": null,
+        "revision": "e107b55fbef6272230189b45b68a056eac567e8c",
+        "started_at": "2026-11-26T00:26:49.555289+00:00",
+        "status": "failed",
+        "setup": {},
+        "load": {
+          "concurrency_limited": 0,
+          "dispatch_p99_ms": 2.124167,
+          "groups": {
+            "impression": {
+              "mismatched": 0,
+              "p95_ms": 2.209083,
+              "p99_ms": 3.469209,
+              "sent": 5999
+            }
+          },
+          "http_status": {
+            "200": 5999
+          },
+          "missed_batch_schedule": 0,
+          "missed_schedule": 1,
+          "missed_worker_schedule": 1,
+          "not_sent": 1,
+          "outcomes": {
+            "duplicate": 5999
+          },
+          "p50_ms": 1.351166,
+          "p95_ms": 2.209083,
+          "p99_ms": 3.469209,
+          "sent": 5999,
+          "target": 6000,
+          "target_qps": 300,
+          "transport_errors": {},
+          "window_seconds": 20
+        },
+        "checks": {
+          "sent_target": false,
+          "no_transport_errors": true,
+          "no_unexpected_responses": true,
+          "expected_outcomes": true,
+          "ledger_reconciled": true
+        },
+        "metrics_delta": {
+          "8080": {
+            "open_ads_http_requests_total": 6000.0,
+            "open_ads_http_errors_total": 0.0,
+            "open_ads_audience_resolves_total": 0.0,
+            "open_ads_ssp_auctions_total": 0.0,
+            "open_ads_ssp_auctions_filled_total": 0.0,
+            "open_ads_ssp_auctions_no_fill_total": 0.0,
+            "open_ads_ssp_dsp_calls_total": 0.0,
+            "open_ads_ssp_dsp_errors_total": 0.0,
+            "open_ads_ssp_dsp_timeouts_total": 0.0,
+            "open_ads_ssp_bids_invalid_response_total": 0.0,
+            "open_ads_ssp_bids_below_floor_total": 0.0,
+            "open_ads_ssp_bids_currency_mismatch_total": 0.0,
+            "open_ads_ssp_bids_creative_rejected_total": 0.0,
+            "open_ads_ssp_bids_deadline_expired_total": 0.0,
+            "open_ads_ssp_notices_sent_total": 0.0,
+            "open_ads_ssp_notices_failed_total": 0.0,
+            "open_ads_ssp_renders_served_total": 0.0,
+            "open_ads_ssp_renders_failed_total": 0.0,
+            "open_ads_ssp_assets_tampered_total": 0.0,
+            "open_ads_ssp_snapshot_loads_total": 20.0,
+            "open_ads_ssp_snapshot_load_errors_total": 0.0,
+            "open_ads_ssp_config_syncs_total": 20.0,
+            "open_ads_ssp_snapshot_staleness_seconds": 20.002,
+            "open_ads_ssp_snapshot_load_duration_seconds_sum": 0.034550792,
+            "open_ads_ssp_snapshot_load_duration_seconds_count": 20.0,
+            "open_ads_http_request_duration_seconds_sum": 5.052914246,
+            "open_ads_http_request_duration_seconds_count": 6000.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.005\"}": 5976.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.010\"}": 5996.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.025\"}": 5996.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.050\"}": 5998.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.100\"}": 6000.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.250\"}": 6000.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"+Inf\"}": 6000.0
+          },
+          "8081": {
+            "open_ads_http_requests_total": 9.0,
+            "open_ads_http_errors_total": 0.0,
+            "open_ads_http_request_duration_seconds_sum": 0.057891125,
+            "open_ads_http_request_duration_seconds_count": 9.0,
+            "open_ads_dsp_decision_candidates_total": 0.0,
+            "open_ads_dsp_decision_no_bids_total": 0.0,
+            "open_ads_dsp_decision_errors_total": 0.0,
+            "open_ads_dsp_decision_timeouts_total": 0.0,
+            "open_ads_dsp_decision_duration_seconds_sum": 0.0,
+            "open_ads_dsp_decision_duration_seconds_count": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.001\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.005\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.010\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.025\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"+Inf\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_sum{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_count{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_failures_total{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_timeouts_total{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.001\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.005\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.010\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.025\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"+Inf\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_sum{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_count{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_budget_failures_total{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_budget_timeouts_total{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_snapshot_loads_total": 20.0,
+            "open_ads_dsp_snapshot_load_errors_total": 0.0,
+            "open_ads_dsp_snapshot_staleness_seconds": 20.001208704,
+            "open_ads_dsp_snapshot_load_duration_seconds_sum": 0.007127623,
+            "open_ads_dsp_snapshot_load_duration_seconds_count": 20.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.005\"}": 3.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.010\"}": 8.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.025\"}": 9.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.050\"}": 9.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.100\"}": 9.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.250\"}": 9.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"+Inf\"}": 9.0
+          }
+        },
+        "drain": [
+          {
+            "seconds_after_load": 0.178,
+            "spend": [
+              6000,
+              25200000
+            ],
+            "payable": [
+              6000,
+              25200000
+            ],
+            "events": [
+              6000
+            ],
+            "outbox": {
+              "created": 6000,
+              "delivered": 6000,
+              "quarantined_or_rejected": 0,
+              "oldest_pending_seconds": 0,
+              "attempts": 6000,
+              "pending": 0
+            }
+          }
+        ],
+        "finished_at": "2026-11-26T00:27:24.227573+00:00"
+      },
+      "settlement-1": {
+        "scenario": "settlement",
+        "target_qps": 300,
+        "duration_seconds": 20,
+        "component_p99_limit_ms": null,
+        "drain_timeout_seconds": 60,
+        "max_end_backlog": null,
+        "revision": "e107b55fbef6272230189b45b68a056eac567e8c",
+        "started_at": "2026-11-26T00:27:24.322113+00:00",
+        "status": "failed",
+        "setup": {},
+        "load": {
+          "concurrency_limited": 0,
+          "dispatch_p99_ms": 1.351875,
+          "groups": {
+            "settlement": {
+              "mismatched": 0,
+              "p95_ms": 7.712959,
+              "p99_ms": 18.11075,
+              "sent": 5997
+            }
+          },
+          "http_status": {
+            "204": 5997
+          },
+          "missed_batch_schedule": 3,
+          "missed_schedule": 3,
+          "missed_worker_schedule": 0,
+          "not_sent": 3,
+          "outcomes": {
+            "settled": 5997
+          },
+          "p50_ms": 3.946709,
+          "p95_ms": 7.712959,
+          "p99_ms": 18.11075,
+          "sent": 5997,
+          "target": 6000,
+          "target_qps": 300,
+          "transport_errors": {},
+          "window_seconds": 20
+        },
+        "checks": {
+          "sent_target": false,
+          "no_transport_errors": true,
+          "no_unexpected_responses": true,
+          "expected_outcomes": true,
+          "ledger_reconciled": false
+        },
+        "metrics_delta": {
+          "8081": {
+            "open_ads_http_requests_total": 5998.0,
+            "open_ads_http_errors_total": 0.0,
+            "open_ads_http_request_duration_seconds_sum": 23.644906198,
+            "open_ads_http_request_duration_seconds_count": 5998.0,
+            "open_ads_dsp_decision_candidates_total": 0.0,
+            "open_ads_dsp_decision_no_bids_total": 0.0,
+            "open_ads_dsp_decision_errors_total": 0.0,
+            "open_ads_dsp_decision_timeouts_total": 0.0,
+            "open_ads_dsp_decision_duration_seconds_sum": 0.0,
+            "open_ads_dsp_decision_duration_seconds_count": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.001\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.005\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.010\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.025\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"+Inf\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_sum{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_count{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_failures_total{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_timeouts_total{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.001\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.005\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.010\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.025\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"+Inf\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_sum{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_count{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_budget_failures_total{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_budget_timeouts_total{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_snapshot_loads_total": 21.0,
+            "open_ads_dsp_snapshot_load_errors_total": 0.0,
+            "open_ads_dsp_snapshot_staleness_seconds": 21.000089412,
+            "open_ads_dsp_snapshot_load_duration_seconds_sum": 0.00366296,
+            "open_ads_dsp_snapshot_load_duration_seconds_count": 21.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.005\"}": 5267.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.010\"}": 5835.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.025\"}": 5984.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.050\"}": 5998.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.100\"}": 5998.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.250\"}": 5998.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"+Inf\"}": 5998.0
+          }
+        },
+        "drain": [
+          {
+            "seconds_after_load": 0.246,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 1.344,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 2.442,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 3.579,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 4.677,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 5.784,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 6.883,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 7.999,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 9.112,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 10.226,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 11.357,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 12.482,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 13.607,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 14.72,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 15.837,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 16.939,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 18.053,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 19.171,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 20.254,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 21.388,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 22.502,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 23.625,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 24.751,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 25.868,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 26.995,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 28.118,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 29.226,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 30.332,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 31.441,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 32.572,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 33.679,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 34.789,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 35.9,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 37.02,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 38.13,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 39.242,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 40.363,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 41.47,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 42.584,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 43.692,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 44.813,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 45.918,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 47.027,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 48.153,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 49.244,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 50.348,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 51.454,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 52.808,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 53.923,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 55.028,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 56.15,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 57.275,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 58.474,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 59.62,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 60.731,
+            "spend": [
+              5997,
+              25187400
+            ]
+          }
+        ],
+        "finished_at": "2026-11-26T00:28:49.460702+00:00"
+      }
+    }
+  },
+  "verify": {
+    "run": {
+      "started_at": "2026-11-26T00:29:13.485377+00:00",
+      "finished_at": "2026-11-26T00:31:32.551577+00:00",
+      "outcomes": {
+        "replay-1": 1,
+        "settlement-1": 1,
+        "settlement-2": 0
+      }
+    },
+    "reports": {
+      "replay-1": {
+        "scenario": "replay",
+        "target_qps": 300,
+        "duration_seconds": 20,
+        "component_p99_limit_ms": null,
+        "drain_timeout_seconds": 60,
+        "max_end_backlog": null,
+        "revision": "e107b55fbef6272230189b45b68a056eac567e8c",
+        "started_at": "2026-11-26T00:29:34.803640+00:00",
+        "status": "failed",
+        "error": "prepared 1946/6000 valid exposures; placement did not fill",
+        "finished_at": "2026-11-26T00:29:42.000200+00:00"
+      },
+      "settlement-1": {
+        "scenario": "settlement",
+        "target_qps": 300,
+        "duration_seconds": 20,
+        "component_p99_limit_ms": null,
+        "drain_timeout_seconds": 60,
+        "max_end_backlog": null,
+        "revision": "e107b55fbef6272230189b45b68a056eac567e8c",
+        "started_at": "2026-11-26T00:29:42.133159+00:00",
+        "status": "failed",
+        "setup": {},
+        "load": {
+          "concurrency_limited": 0,
+          "dispatch_p99_ms": 1.204166,
+          "groups": {
+            "settlement": {
+              "mismatched": 0,
+              "p95_ms": 345.976834,
+              "p99_ms": 757.933584,
+              "sent": 5997
+            }
+          },
+          "http_status": {
+            "204": 5997
+          },
+          "missed_batch_schedule": 0,
+          "missed_schedule": 3,
+          "missed_worker_schedule": 3,
+          "not_sent": 3,
+          "outcomes": {
+            "settled": 5997
+          },
+          "p50_ms": 5.272625,
+          "p95_ms": 345.976834,
+          "p99_ms": 757.933584,
+          "sent": 5997,
+          "target": 6000,
+          "target_qps": 300,
+          "transport_errors": {},
+          "window_seconds": 20
+        },
+        "checks": {
+          "sent_target": false,
+          "no_transport_errors": true,
+          "no_unexpected_responses": true,
+          "expected_outcomes": true,
+          "ledger_reconciled": false
+        },
+        "metrics_delta": {
+          "8081": {
+            "open_ads_http_requests_total": 5998.0,
+            "open_ads_http_errors_total": 0.0,
+            "open_ads_http_request_duration_seconds_sum": 333.622172186,
+            "open_ads_http_request_duration_seconds_count": 5998.0,
+            "open_ads_dsp_decision_candidates_total": 0.0,
+            "open_ads_dsp_decision_no_bids_total": 0.0,
+            "open_ads_dsp_decision_errors_total": 0.0,
+            "open_ads_dsp_decision_timeouts_total": 0.0,
+            "open_ads_dsp_decision_duration_seconds_sum": 0.0,
+            "open_ads_dsp_decision_duration_seconds_count": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.001\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.005\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.010\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.025\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"+Inf\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_sum{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_count{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_failures_total{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_timeouts_total{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.001\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.005\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.010\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.025\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"+Inf\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_sum{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_count{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_budget_failures_total{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_budget_timeouts_total{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_snapshot_loads_total": 20.0,
+            "open_ads_dsp_snapshot_load_errors_total": 0.0,
+            "open_ads_dsp_snapshot_staleness_seconds": 20.000435121,
+            "open_ads_dsp_snapshot_load_duration_seconds_sum": 0.005740915,
+            "open_ads_dsp_snapshot_load_duration_seconds_count": 20.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.005\"}": 3440.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.010\"}": 4554.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.025\"}": 4727.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.050\"}": 4899.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.100\"}": 5154.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.250\"}": 5541.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"+Inf\"}": 5998.0
+          }
+        },
+        "drain": [
+          {
+            "seconds_after_load": 0.082,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 1.2,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 2.317,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 3.438,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 4.533,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 5.652,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 6.769,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 7.921,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 9.092,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 10.206,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 11.31,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 12.41,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 13.492,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 14.602,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 15.712,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 16.819,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 17.924,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 19.037,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 20.166,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 21.283,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 22.401,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 23.502,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 24.612,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 25.715,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 26.817,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 27.905,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 29.027,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 30.118,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 31.204,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 32.312,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 33.415,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 34.633,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 35.72,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 36.825,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 37.934,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 39.032,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 40.148,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 41.259,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 42.377,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 43.484,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 44.593,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 45.708,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 46.823,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 47.942,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 49.054,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 50.157,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 51.262,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 52.374,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 53.469,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 54.583,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 55.682,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 56.807,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 57.918,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 59.034,
+            "spend": [
+              5997,
+              25187400
+            ]
+          },
+          {
+            "seconds_after_load": 60.126,
+            "spend": [
+              5997,
+              25187400
+            ]
+          }
+        ],
+        "finished_at": "2026-11-26T00:31:06.818269+00:00"
+      },
+      "settlement-2": {
+        "scenario": "settlement",
+        "target_qps": 300,
+        "duration_seconds": 20,
+        "component_p99_limit_ms": null,
+        "drain_timeout_seconds": 60,
+        "max_end_backlog": null,
+        "revision": "e107b55fbef6272230189b45b68a056eac567e8c",
+        "started_at": "2026-11-26T00:31:06.938284+00:00",
+        "status": "passed",
+        "setup": {},
+        "load": {
+          "concurrency_limited": 0,
+          "dispatch_p99_ms": 1.153958,
+          "groups": {
+            "settlement": {
+              "mismatched": 0,
+              "p95_ms": 17.710209,
+              "p99_ms": 41.168709,
+              "sent": 6000
+            }
+          },
+          "http_status": {
+            "204": 6000
+          },
+          "missed_batch_schedule": 0,
+          "missed_schedule": 0,
+          "missed_worker_schedule": 0,
+          "not_sent": 0,
+          "outcomes": {
+            "settled": 6000
+          },
+          "p50_ms": 4.686958,
+          "p95_ms": 17.710209,
+          "p99_ms": 41.168709,
+          "sent": 6000,
+          "target": 6000,
+          "target_qps": 300,
+          "transport_errors": {},
+          "window_seconds": 20
+        },
+        "checks": {
+          "sent_target": true,
+          "no_transport_errors": true,
+          "no_unexpected_responses": true,
+          "expected_outcomes": true,
+          "ledger_reconciled": true
+        },
+        "metrics_delta": {
+          "8081": {
+            "open_ads_http_requests_total": 6001.0,
+            "open_ads_http_errors_total": 0.0,
+            "open_ads_http_request_duration_seconds_sum": 34.90299221,
+            "open_ads_http_request_duration_seconds_count": 6001.0,
+            "open_ads_dsp_decision_candidates_total": 0.0,
+            "open_ads_dsp_decision_no_bids_total": 0.0,
+            "open_ads_dsp_decision_errors_total": 0.0,
+            "open_ads_dsp_decision_timeouts_total": 0.0,
+            "open_ads_dsp_decision_duration_seconds_sum": 0.0,
+            "open_ads_dsp_decision_duration_seconds_count": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.001\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.005\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.010\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.025\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"+Inf\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_sum{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_count{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_failures_total{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_timeouts_total{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.001\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.005\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.010\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.025\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"+Inf\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_sum{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_count{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_budget_failures_total{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_budget_timeouts_total{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_snapshot_loads_total": 20.0,
+            "open_ads_dsp_snapshot_load_errors_total": 0.0,
+            "open_ads_dsp_snapshot_staleness_seconds": 19.997431662,
+            "open_ads_dsp_snapshot_load_duration_seconds_sum": 0.00447079,
+            "open_ads_dsp_snapshot_load_duration_seconds_count": 20.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.005\"}": 4308.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.010\"}": 5587.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.025\"}": 5834.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.050\"}": 5955.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.100\"}": 5981.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.250\"}": 6001.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"+Inf\"}": 6001.0
+          }
+        },
+        "drain": [
+          {
+            "seconds_after_load": 0.204,
+            "spend": [
+              6000,
+              25200000
+            ]
+          }
+        ],
+        "finished_at": "2026-11-26T00:31:32.451162+00:00"
+      }
+    }
+  },
+  "replay-final": {
+    "run": {
+      "started_at": "2026-11-26T00:31:51.843039+00:00",
+      "finished_at": "2026-11-26T00:33:28.233066+00:00",
+      "outcomes": {
+        "replay-1": 1,
+        "replay-2": 1
+      }
+    },
+    "reports": {
+      "replay-1": {
+        "scenario": "replay",
+        "target_qps": 300,
+        "duration_seconds": 20,
+        "component_p99_limit_ms": null,
+        "drain_timeout_seconds": 60,
+        "max_end_backlog": null,
+        "revision": "e107b55fbef6272230189b45b68a056eac567e8c",
+        "started_at": "2026-11-26T00:32:04.697049+00:00",
+        "status": "failed",
+        "setup": {},
+        "load": {
+          "concurrency_limited": 0,
+          "dispatch_p99_ms": 2.936334,
+          "groups": {
+            "impression": {
+              "mismatched": 0,
+              "p95_ms": 4.385584,
+              "p99_ms": 28.073667,
+              "sent": 5991
+            }
+          },
+          "http_status": {
+            "200": 5991
+          },
+          "missed_batch_schedule": 6,
+          "missed_schedule": 9,
+          "missed_worker_schedule": 3,
+          "not_sent": 9,
+          "outcomes": {
+            "duplicate": 5991
+          },
+          "p50_ms": 1.78825,
+          "p95_ms": 4.385584,
+          "p99_ms": 28.073667,
+          "sent": 5991,
+          "target": 6000,
+          "target_qps": 300,
+          "transport_errors": {},
+          "window_seconds": 20
+        },
+        "checks": {
+          "sent_target": false,
+          "no_transport_errors": true,
+          "no_unexpected_responses": true,
+          "expected_outcomes": true,
+          "ledger_reconciled": true
+        },
+        "metrics_delta": {
+          "8080": {
+            "open_ads_http_requests_total": 5992.0,
+            "open_ads_http_errors_total": 0.0,
+            "open_ads_audience_resolves_total": 0.0,
+            "open_ads_ssp_auctions_total": 0.0,
+            "open_ads_ssp_auctions_filled_total": 0.0,
+            "open_ads_ssp_auctions_no_fill_total": 0.0,
+            "open_ads_ssp_dsp_calls_total": 0.0,
+            "open_ads_ssp_dsp_errors_total": 0.0,
+            "open_ads_ssp_dsp_timeouts_total": 0.0,
+            "open_ads_ssp_bids_invalid_response_total": 0.0,
+            "open_ads_ssp_bids_below_floor_total": 0.0,
+            "open_ads_ssp_bids_currency_mismatch_total": 0.0,
+            "open_ads_ssp_bids_creative_rejected_total": 0.0,
+            "open_ads_ssp_bids_deadline_expired_total": 0.0,
+            "open_ads_ssp_notices_sent_total": 0.0,
+            "open_ads_ssp_notices_failed_total": 0.0,
+            "open_ads_ssp_renders_served_total": 0.0,
+            "open_ads_ssp_renders_failed_total": 0.0,
+            "open_ads_ssp_assets_tampered_total": 0.0,
+            "open_ads_ssp_snapshot_loads_total": 20.0,
+            "open_ads_ssp_snapshot_load_errors_total": 0.0,
+            "open_ads_ssp_config_syncs_total": 20.0,
+            "open_ads_ssp_snapshot_staleness_seconds": 20.004,
+            "open_ads_ssp_snapshot_load_duration_seconds_sum": 0.052623627,
+            "open_ads_ssp_snapshot_load_duration_seconds_count": 20.0,
+            "open_ads_http_request_duration_seconds_sum": 7.844575455,
+            "open_ads_http_request_duration_seconds_count": 5992.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.005\"}": 5896.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.010\"}": 5934.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.025\"}": 5967.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.050\"}": 5984.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.100\"}": 5991.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.250\"}": 5992.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"+Inf\"}": 5992.0
+          },
+          "8081": {
+            "open_ads_http_requests_total": 129.0,
+            "open_ads_http_errors_total": 0.0,
+            "open_ads_http_request_duration_seconds_sum": 1.855797753,
+            "open_ads_http_request_duration_seconds_count": 129.0,
+            "open_ads_dsp_decision_candidates_total": 0.0,
+            "open_ads_dsp_decision_no_bids_total": 0.0,
+            "open_ads_dsp_decision_errors_total": 0.0,
+            "open_ads_dsp_decision_timeouts_total": 0.0,
+            "open_ads_dsp_decision_duration_seconds_sum": 0.0,
+            "open_ads_dsp_decision_duration_seconds_count": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.001\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.005\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.010\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.025\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"+Inf\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_sum{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_count{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_failures_total{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_timeouts_total{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.001\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.005\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.010\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.025\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"+Inf\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_sum{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_count{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_budget_failures_total{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_budget_timeouts_total{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_snapshot_loads_total": 21.0,
+            "open_ads_dsp_snapshot_load_errors_total": 0.0,
+            "open_ads_dsp_snapshot_staleness_seconds": 21.001245287,
+            "open_ads_dsp_snapshot_load_duration_seconds_sum": 0.010344417,
+            "open_ads_dsp_snapshot_load_duration_seconds_count": 21.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.005\"}": 5.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.010\"}": 16.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.025\"}": 127.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.050\"}": 129.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.100\"}": 129.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.250\"}": 129.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"+Inf\"}": 129.0
+          }
+        },
+        "drain": [
+          {
+            "seconds_after_load": 0.295,
+            "spend": [
+              6000,
+              25200000
+            ],
+            "payable": [
+              6000,
+              25200000
+            ],
+            "events": [
+              6000
+            ],
+            "outbox": {
+              "created": 6000,
+              "delivered": 6000,
+              "quarantined_or_rejected": 0,
+              "oldest_pending_seconds": 0,
+              "attempts": 6000,
+              "pending": 0
+            }
+          }
+        ],
+        "finished_at": "2026-11-26T00:32:47.423796+00:00"
+      },
+      "replay-2": {
+        "scenario": "replay",
+        "target_qps": 300,
+        "duration_seconds": 20,
+        "component_p99_limit_ms": null,
+        "drain_timeout_seconds": 60,
+        "max_end_backlog": null,
+        "revision": "e107b55fbef6272230189b45b68a056eac567e8c",
+        "started_at": "2026-11-26T00:32:47.550223+00:00",
+        "status": "failed",
+        "setup": {},
+        "load": {
+          "concurrency_limited": 0,
+          "dispatch_p99_ms": 1.999208,
+          "groups": {
+            "impression": {
+              "mismatched": 0,
+              "p95_ms": 5.074167,
+              "p99_ms": 18.175042,
+              "sent": 5989
+            }
+          },
+          "http_status": {
+            "200": 5989
+          },
+          "missed_batch_schedule": 9,
+          "missed_schedule": 11,
+          "missed_worker_schedule": 2,
+          "not_sent": 11,
+          "outcomes": {
+            "duplicate": 5989
+          },
+          "p50_ms": 1.927125,
+          "p95_ms": 5.074167,
+          "p99_ms": 18.175042,
+          "sent": 5989,
+          "target": 6000,
+          "target_qps": 300,
+          "transport_errors": {},
+          "window_seconds": 20
+        },
+        "checks": {
+          "sent_target": false,
+          "no_transport_errors": true,
+          "no_unexpected_responses": true,
+          "expected_outcomes": true,
+          "ledger_reconciled": true
+        },
+        "metrics_delta": {
+          "8080": {
+            "open_ads_http_requests_total": 5990.0,
+            "open_ads_http_errors_total": 0.0,
+            "open_ads_audience_resolves_total": 0.0,
+            "open_ads_ssp_auctions_total": 0.0,
+            "open_ads_ssp_auctions_filled_total": 0.0,
+            "open_ads_ssp_auctions_no_fill_total": 0.0,
+            "open_ads_ssp_dsp_calls_total": 0.0,
+            "open_ads_ssp_dsp_errors_total": 0.0,
+            "open_ads_ssp_dsp_timeouts_total": 0.0,
+            "open_ads_ssp_bids_invalid_response_total": 0.0,
+            "open_ads_ssp_bids_below_floor_total": 0.0,
+            "open_ads_ssp_bids_currency_mismatch_total": 0.0,
+            "open_ads_ssp_bids_creative_rejected_total": 0.0,
+            "open_ads_ssp_bids_deadline_expired_total": 0.0,
+            "open_ads_ssp_notices_sent_total": 0.0,
+            "open_ads_ssp_notices_failed_total": 0.0,
+            "open_ads_ssp_renders_served_total": 0.0,
+            "open_ads_ssp_renders_failed_total": 0.0,
+            "open_ads_ssp_assets_tampered_total": 0.0,
+            "open_ads_ssp_snapshot_loads_total": 21.0,
+            "open_ads_ssp_snapshot_load_errors_total": 0.0,
+            "open_ads_ssp_config_syncs_total": 21.0,
+            "open_ads_ssp_snapshot_staleness_seconds": 21.015,
+            "open_ads_ssp_snapshot_load_duration_seconds_sum": 0.047107291,
+            "open_ads_ssp_snapshot_load_duration_seconds_count": 21.0,
+            "open_ads_http_request_duration_seconds_sum": 7.469683023,
+            "open_ads_http_request_duration_seconds_count": 5990.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.005\"}": 5884.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.010\"}": 5951.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.025\"}": 5987.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.050\"}": 5990.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.100\"}": 5990.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.250\"}": 5990.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"+Inf\"}": 5990.0
+          },
+          "8081": {
+            "open_ads_http_requests_total": 39.0,
+            "open_ads_http_errors_total": 0.0,
+            "open_ads_http_request_duration_seconds_sum": 0.614682298,
+            "open_ads_http_request_duration_seconds_count": 39.0,
+            "open_ads_dsp_decision_candidates_total": 0.0,
+            "open_ads_dsp_decision_no_bids_total": 0.0,
+            "open_ads_dsp_decision_errors_total": 0.0,
+            "open_ads_dsp_decision_timeouts_total": 0.0,
+            "open_ads_dsp_decision_duration_seconds_sum": 0.0,
+            "open_ads_dsp_decision_duration_seconds_count": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.001\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.005\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.010\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"0.025\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"availability\",le=\"+Inf\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_sum{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_count{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_failures_total{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_timeouts_total{operation=\"availability\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.001\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.005\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.010\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"0.025\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_bucket{operation=\"reserve\",le=\"+Inf\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_sum{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_budget_duration_seconds_count{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_budget_failures_total{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_budget_timeouts_total{operation=\"reserve\"}": 0.0,
+            "open_ads_dsp_snapshot_loads_total": 20.0,
+            "open_ads_dsp_snapshot_load_errors_total": 0.0,
+            "open_ads_dsp_snapshot_staleness_seconds": 20.004617453,
+            "open_ads_dsp_snapshot_load_duration_seconds_sum": 0.010749169,
+            "open_ads_dsp_snapshot_load_duration_seconds_count": 20.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.005\"}": 2.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.010\"}": 5.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.025\"}": 39.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.050\"}": 39.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.100\"}": 39.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"0.250\"}": 39.0,
+            "open_ads_http_request_duration_seconds_bucket{le=\"+Inf\"}": 39.0
+          }
+        },
+        "drain": [
+          {
+            "seconds_after_load": 0.415,
+            "spend": [
+              6000,
+              25200000
+            ],
+            "payable": [
+              6000,
+              25200000
+            ],
+            "events": [
+              6000
+            ],
+            "outbox": {
+              "created": 6000,
+              "delivered": 6000,
+              "quarantined_or_rejected": 0,
+              "oldest_pending_seconds": 0,
+              "attempts": 6000,
+              "pending": 0
+            }
+          }
+        ],
+        "finished_at": "2026-11-26T00:33:27.852533+00:00"
+      }
+    }
+  },
+  "diagnostic_events": [
+    {
+      "run": "baseline",
+      "scenario": "bid-3",
+      "stage": "budget_reserve",
+      "time_utc": "2026-11-26T00:22:49Z",
+      "error": "Valkey TCP dial timed out"
+    },
+    {
+      "run": "verify",
+      "scenario": "replay-1 preflight",
+      "stage": "budget_reserve",
+      "time_utc": "2026-11-26T00:29:41Z",
+      "lookup_ms": 0.773375,
+      "reserve_ms": 29.049,
+      "error": "Valkey response read timed out"
+    }
+  ]
+}

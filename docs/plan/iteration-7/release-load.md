@@ -53,6 +53,8 @@ python3 ssp/scripts/release-load.py fanout \
 
 同时记录测试窗口的容器 CPU、内存、磁盘和连接状态。JSON 已采集应用指标差值、HTTP 状态、业务结果、调度失败和延迟，本机资源数据附入同一发布记录。
 
+`load.missed_batch_schedule` 统计发压器唤醒时整批已过期的请求数，`load.missed_worker_schedule` 统计已提交给工作协程但启动时已过期的请求数，两者相加等于 `load.missed_schedule`。`load.concurrency_limited` 单独记录达到并发上限而未提交的请求。窗口内未发出的请求计入缺量。DSP 报告中的 `open_ads_dsp_budget_duration_seconds_*`、`open_ads_dsp_budget_failures_total` 和 `open_ads_dsp_budget_timeouts_total` 分别以 `operation="availability"` 和 `operation="reserve"` 区分 Valkey 预算查询与原子预留。
+
 ## 批处理及维护场景
 
 快照导入、撤回清除和财务冲正使用各自的业务单位。DMP resolve 准备阶段会输出小样本导入、校验、发布及撤回耗时。较大数据量可在独立沙箱使用 `python3 dmp/scripts/load_poc.py --rows 100000 --requests 600 --concurrency 20`，报告导入行数、耗时和删除结果。该命令的 resolve 用于对照，并不设置 300 QPS。
