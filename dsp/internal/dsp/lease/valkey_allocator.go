@@ -262,7 +262,7 @@ func (a *ValkeyBudgetAllocator) ScopeAvailable(ctx context.Context, scopeID, lea
 	key := a.leaseKey(scopeID, leaseID)
 	result, err := a.client.Do(ctx, "HGET", key, "available_micros")
 	if err != nil {
-		return 0, nil // Treat transport problems as no capacity; callers fail closed.
+		return 0, fmt.Errorf("read Valkey lease available micros: %w", err)
 	}
 	value, ok := result.(string)
 	if !ok || value == "" {

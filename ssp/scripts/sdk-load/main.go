@@ -28,6 +28,11 @@ type sample struct {
 	expect        string
 }
 
+type loadJob struct {
+	index     int
+	scheduled time.Time
+}
+
 func transportReason(err error) string {
 	var networkErr net.Error
 	switch {
@@ -131,44 +136,58 @@ func main() {
 		}
 	}
 	results := make([]sample, target)
+	jobs := make(chan loadJob, *concurrency)
+	// Count queued and running work against the same concurrency limit.
 	inflight := make(chan struct{}, *concurrency)
-	var group sync.WaitGroup
+	var ready, workers sync.WaitGroup
+	ready.Add(*concurrency)
+	var windowEnd time.Time
+	for range *concurrency {
+		workers.Go(func() {
+			ready.Done()
+			for job := range jobs {
+				if *scenario == "" {
+					results[job.index] = probeScheduled(client, body, *origin, job.scheduled, windowEnd)
+				} else {
+					results[job.index] = schedule(job.scheduled, windowEnd, func() sample {
+						return probeCase(client, plan.Kind, plan.Cases[job.index], *origin)
+					})
+				}
+				<-inflight
+			}
+		})
+	}
+	ready.Wait()
 	start := time.Now()
-	windowEnd := start.Add(*duration)
-	launched, concurrencyLimited := 0, 0
-	for batch := range int(*duration / batchInterval) {
+	windowEnd = start.Add(*duration)
+	batchCount := int(*duration / batchInterval)
+	batchSize := *rate / 100
+	batchMissed, launched, concurrencyLimited := 0, 0, 0
+	for batch := range batchCount {
 		scheduled := start.Add(time.Duration(batch) * batchInterval)
 		time.Sleep(time.Until(scheduled))
 		now := time.Now()
 		if !now.Before(windowEnd) {
+			batchMissed += (batchCount - batch) * batchSize
 			break
 		}
 		if !now.Before(scheduled.Add(batchInterval)) {
+			batchMissed += batchSize
 			continue
 		}
-		for offset := range *rate / 100 {
-			caseIndex := batch*(*rate/100) + offset
+		for offset := range batchSize {
 			select {
 			case inflight <- struct{}{}:
-				index := launched
 				launched++
-				group.Go(func() {
-					defer func() { <-inflight }()
-					if *scenario == "" {
-						results[index] = probeScheduled(client, body, *origin, scheduled, windowEnd)
-						return
-					}
-					results[index] = schedule(scheduled, windowEnd, func() sample {
-						return probeCase(client, plan.Kind, plan.Cases[caseIndex], *origin)
-					})
-				})
+				jobs <- loadJob{index: batch*batchSize + offset, scheduled: scheduled}
 			default:
 				concurrencyLimited++
 			}
 		}
 	}
+	close(jobs)
 	time.Sleep(time.Until(windowEnd))
-	group.Wait()
+	workers.Wait()
 
 	statuses := map[int]int{}
 	outcomes := map[string]int{}
@@ -177,7 +196,7 @@ func main() {
 	transport := map[string]int{}
 	dispatchDelays := make([]time.Duration, 0, launched)
 	latencies := make([]time.Duration, 0, launched)
-	for _, result := range results[:launched] {
+	for _, result := range results {
 		if result.outcome == "" {
 			continue
 		}
@@ -215,7 +234,8 @@ func main() {
 	if err := json.NewEncoder(os.Stdout).Encode(map[string]any{
 		"window_seconds": duration.Seconds(), "target_qps": *rate, "target": target,
 		"sent": sent, "not_sent": target - sent, "http_status": statuses, "outcomes": outcomes,
-		"missed_schedule": target - sent - concurrencyLimited, "concurrency_limited": concurrencyLimited,
+		"missed_schedule": batchMissed + launched - sent, "concurrency_limited": concurrencyLimited,
+		"missed_batch_schedule": batchMissed, "missed_worker_schedule": launched - sent,
 		"p50_ms": percentile(latencies, 50), "p95_ms": percentile(latencies, 95), "p99_ms": percentile(latencies, 99),
 		"dispatch_p99_ms": percentile(dispatchDelays, 99), "transport_errors": transport, "groups": groups,
 	}); err != nil {

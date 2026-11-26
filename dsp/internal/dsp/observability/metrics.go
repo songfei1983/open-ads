@@ -5,11 +5,50 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"sync/atomic"
 	"time"
 )
 
 var metricBuckets = [...]float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25}
+
+var budgetBuckets = [...]time.Duration{time.Millisecond, 5 * time.Millisecond, 10 * time.Millisecond, 25 * time.Millisecond}
+
+type budgetOperation struct {
+	nanos, failures, timeouts atomic.Uint64
+	buckets                   [len(budgetBuckets) + 1]atomic.Uint64
+}
+
+func (m *budgetOperation) observe(duration time.Duration, err error) {
+	m.nanos.Add(uint64(duration))
+	if err != nil {
+		m.failures.Add(1)
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
+			m.timeouts.Add(1)
+		}
+	}
+	for i, bound := range budgetBuckets {
+		if duration <= bound {
+			m.buckets[i].Add(1)
+			return
+		}
+	}
+	m.buckets[len(budgetBuckets)].Add(1)
+}
+
+func (m *budgetOperation) write(w http.ResponseWriter, operation string) {
+	var count uint64
+	for i, bound := range budgetBuckets {
+		count += m.buckets[i].Load()
+		fmt.Fprintf(w, "open_ads_dsp_budget_duration_seconds_bucket{operation=%q,le=\"%.3f\"} %d\n", operation, bound.Seconds(), count)
+	}
+	count += m.buckets[len(budgetBuckets)].Load()
+	fmt.Fprintf(w, "open_ads_dsp_budget_duration_seconds_bucket{operation=%q,le=\"+Inf\"} %d\n", operation, count)
+	fmt.Fprintf(w, "open_ads_dsp_budget_duration_seconds_sum{operation=%q} %.9f\n", operation, float64(m.nanos.Load())/float64(time.Second))
+	fmt.Fprintf(w, "open_ads_dsp_budget_duration_seconds_count{operation=%q} %d\n", operation, count)
+	fmt.Fprintf(w, "open_ads_dsp_budget_failures_total{operation=%q} %d\n", operation, m.failures.Load())
+	fmt.Fprintf(w, "open_ads_dsp_budget_timeouts_total{operation=%q} %d\n", operation, m.timeouts.Load())
+}
 
 // Metrics contains low-cardinality HTTP service metrics.
 type Metrics struct {
@@ -23,12 +62,24 @@ type Metrics struct {
 	decisionTimeouts       atomic.Uint64
 	decisionDurationNanos  atomic.Uint64
 	decisionCount          atomic.Uint64
+	budgetAvailable        budgetOperation
+	budgetReserve          budgetOperation
 	snapshotLoadsTotal     atomic.Uint64
 	snapshotLoadErrors     atomic.Uint64
 	snapshotStalenessNanos atomic.Uint64
 	// snapshotLoadDurationNanos records total nanoseconds spent loading snapshots.
 	// Exported as open_ads_dsp_snapshot_load_duration_seconds_sum and count.
 	snapshotLoadDurationNanos atomic.Uint64
+}
+
+// ObserveBudgetAvailability measures a Valkey balance lookup.
+func (m *Metrics) ObserveBudgetAvailability(duration time.Duration, err error) {
+	m.budgetAvailable.observe(duration, err)
+}
+
+// ObserveBudgetReservation measures an atomic Valkey budget reservation.
+func (m *Metrics) ObserveBudgetReservation(duration time.Duration, err error) {
+	m.budgetReserve.observe(duration, err)
 }
 
 // Observe records one completed HTTP request.
@@ -101,6 +152,8 @@ func (m *Metrics) Handler(w http.ResponseWriter, _ *http.Request) {
 	fmt.Fprintf(w, "open_ads_dsp_decision_timeouts_total %d\n", m.decisionTimeouts.Load())
 	fmt.Fprintf(w, "open_ads_dsp_decision_duration_seconds_sum %.9f\n", float64(m.decisionDurationNanos.Load())/float64(time.Second))
 	fmt.Fprintf(w, "open_ads_dsp_decision_duration_seconds_count %d\n", m.decisionCount.Load())
+	m.budgetAvailable.write(w, "availability")
+	m.budgetReserve.write(w, "reserve")
 	fmt.Fprintf(w, "open_ads_dsp_snapshot_loads_total %d\n", m.snapshotLoadsTotal.Load())
 	fmt.Fprintf(w, "open_ads_dsp_snapshot_load_errors_total %d\n", m.snapshotLoadErrors.Load())
 	fmt.Fprintf(w, "open_ads_dsp_snapshot_staleness_seconds %.9f\n", float64(m.snapshotStalenessNanos.Load())/float64(time.Second))

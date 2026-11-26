@@ -97,6 +97,7 @@ func main() {
 			os.Exit(1)
 		}
 		valkeyClient := &valkey.Client{Address: cfg.ValkeyAddr, Username: cfg.ValkeyUser, Password: cfg.ValkeyPassword, TLS: cfg.ValkeyTLS, Timeout: 2 * time.Second}
+		defer valkeyClient.Close()
 		valkeyAllocator, err := lease.NewValkeyBudgetAllocator(valkeyClient, tenantID, instanceID)
 		if err != nil {
 			logger.Error("failed to create DSP Valkey budget allocator", slog.Any("error", err))
@@ -104,7 +105,7 @@ func main() {
 		}
 		// Cross-instance budget coordination: leases live 30s and renew every
 		// 5s; reservations stay settleable for 11 minutes after a bid.
-		reserver, err := lease.NewValkeyReserver(valkeyAllocator, 30*time.Second, 11*time.Minute, 25*time.Millisecond)
+		reserver, err := lease.NewValkeyReserver(valkeyAllocator, 30*time.Second, 11*time.Minute, 25*time.Millisecond, server.Metrics())
 		if err != nil {
 			logger.Error("failed to create DSP budget reserver", slog.Any("error", err))
 			os.Exit(1)

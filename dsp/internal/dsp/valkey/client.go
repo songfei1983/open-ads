@@ -1,4 +1,4 @@
-// Package valkey contains the small RESP client used by the DSP config plane.
+// Package valkey contains the connection-reusing RESP client for the DSP.
 package valkey
 
 import (
@@ -11,18 +11,30 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
+// Client is a minimal, connection-reusing RESP client.
 type Client struct {
 	Address  string
 	Username string
 	Password string
 	TLS      bool
 	Timeout  time.Duration
+
+	mu     sync.Mutex
+	idle   []net.Conn
+	closed bool
 }
 
+const maxIdleConnections = 8
+
+// Do sends one command and returns the decoded reply.
 func (c *Client) Do(ctx context.Context, args ...string) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if len(args) == 0 || c.Address == "" {
 		return nil, errors.New("valkey address and command are required")
 	}
@@ -30,23 +42,18 @@ func (c *Client) Do(ctx context.Context, args ...string) (any, error) {
 	if timeout <= 0 {
 		timeout = 2 * time.Second
 	}
-	dialer := net.Dialer{Timeout: timeout}
-	var conn net.Conn
-	var err error
-	if c.TLS {
-		host, _, splitErr := net.SplitHostPort(c.Address)
-		if splitErr != nil {
-			return nil, fmt.Errorf("split valkey address: %w", splitErr)
-		}
-		tlsDialer := tls.Dialer{NetDialer: &dialer, Config: &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host}}
-		conn, err = tlsDialer.DialContext(ctx, "tcp", c.Address)
-	} else {
-		conn, err = dialer.DialContext(ctx, "tcp", c.Address)
-	}
+	conn, reused, err := c.acquire(ctx, timeout)
 	if err != nil {
-		return nil, fmt.Errorf("connect to valkey: %w", err)
+		return nil, err
 	}
-	defer conn.Close()
+	reusable := false
+	defer func() {
+		if reusable {
+			c.release(conn)
+		} else {
+			_ = conn.Close()
+		}
+	}()
 	deadline := time.Now().Add(timeout)
 	if requestDeadline, ok := ctx.Deadline(); ok && requestDeadline.Before(deadline) {
 		deadline = requestDeadline
@@ -54,8 +61,17 @@ func (c *Client) Do(ctx context.Context, args ...string) (any, error) {
 	if err := conn.SetDeadline(deadline); err != nil {
 		return nil, fmt.Errorf("set valkey deadline: %w", err)
 	}
+	stopCancellation := context.AfterFunc(ctx, func() {
+		_ = conn.SetDeadline(time.Now())
+	})
+	defer func() {
+		// A cancellation callback that already started still owns the connection.
+		if !stopCancellation() {
+			reusable = false
+		}
+	}()
 	reader := bufio.NewReader(conn)
-	if c.Password != "" || c.Username != "" {
+	if !reused && (c.Password != "" || c.Username != "") {
 		auth := []string{"AUTH", c.Username, c.Password}
 		if c.Username == "" {
 			auth = []string{"AUTH", c.Password}
@@ -70,7 +86,68 @@ func (c *Client) Do(ctx context.Context, args ...string) (any, error) {
 	if err := writeCommand(conn, args); err != nil {
 		return nil, err
 	}
-	return readValue(reader)
+	value, err := readValue(reader)
+	if err != nil {
+		return nil, err
+	}
+	reusable = true
+	return value, nil
+}
+
+func (c *Client) acquire(ctx context.Context, timeout time.Duration) (net.Conn, bool, error) {
+	c.mu.Lock()
+	if count := len(c.idle); count > 0 {
+		conn := c.idle[count-1]
+		c.idle = c.idle[:count-1]
+		c.mu.Unlock()
+		return conn, true, nil
+	}
+	closed := c.closed
+	c.mu.Unlock()
+	if closed {
+		return nil, false, errors.New("valkey client is closed")
+	}
+
+	dialer := net.Dialer{Timeout: timeout}
+	var conn net.Conn
+	var err error
+	if c.TLS {
+		host, _, splitErr := net.SplitHostPort(c.Address)
+		if splitErr != nil {
+			return nil, false, fmt.Errorf("split valkey address: %w", splitErr)
+		}
+		tlsDialer := tls.Dialer{NetDialer: &dialer, Config: &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host}}
+		conn, err = tlsDialer.DialContext(ctx, "tcp", c.Address)
+	} else {
+		conn, err = dialer.DialContext(ctx, "tcp", c.Address)
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("connect to valkey: %w", err)
+	}
+	return conn, false, nil
+}
+
+func (c *Client) release(conn net.Conn) {
+	c.mu.Lock()
+	if c.closed || len(c.idle) >= maxIdleConnections {
+		c.mu.Unlock()
+		_ = conn.Close()
+		return
+	}
+	c.idle = append(c.idle, conn)
+	c.mu.Unlock()
+}
+
+// Close drops every idle connection.
+func (c *Client) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed = true
+	for _, conn := range c.idle {
+		_ = conn.Close()
+	}
+	c.idle = nil
+	return nil
 }
 
 func writeCommand(w io.Writer, args []string) error {

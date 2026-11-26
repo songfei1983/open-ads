@@ -13,12 +13,11 @@ import (
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/domain"
 )
 
-// Reserver defines the minimal interface required by a bidder decisioner
-// to atomically hold and settle budget risk.
+// Reserver handles budget checks and holds for bids and settlement for notices.
 type Reserver interface {
-	Reserve(id string, demands []Demand, now time.Time) (Reservation, error)
+	ReserveForBid(ctx context.Context, id string, demands []Demand, now time.Time) (Reservation, error)
 	Settle(id string, outcome Outcome, actual domain.Micros, now time.Time) (Reservation, error)
-	Available(scopeID string, now time.Time) domain.Micros
+	AvailableForBid(ctx context.Context, scopeID string, now time.Time) (domain.Micros, error)
 }
 
 // SettlementParams encapsulates the data needed to finalize a reservation in MariaDB.

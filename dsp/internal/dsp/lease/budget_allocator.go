@@ -1,6 +1,7 @@
 package lease
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -9,6 +10,22 @@ import (
 
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/domain"
 )
+
+// ReserveForBid checks the request context before holding in-memory budget.
+func (a *BudgetAllocator) ReserveForBid(ctx context.Context, id string, demands []Demand, now time.Time) (Reservation, error) {
+	if err := ctx.Err(); err != nil {
+		return Reservation{}, err
+	}
+	return a.Reserve(id, demands, now)
+}
+
+// AvailableForBid checks the request context before reading in-memory budget.
+func (a *BudgetAllocator) AvailableForBid(ctx context.Context, scopeID string, now time.Time) (domain.Micros, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	return a.Available(scopeID, now), nil
+}
 
 var (
 	ErrInvalidLease        = errors.New("invalid budget lease")
