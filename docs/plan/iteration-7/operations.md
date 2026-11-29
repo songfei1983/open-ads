@@ -47,6 +47,8 @@ LIMIT 200;
 
 启用 DSP 结算回执缓存的环境在 MariaDB 时间点恢复或切换到尚未追平的数据库后，须为同一数据库的 DSP 副本统一更换 `DSP_SETTLEMENT_CACHE_EPOCH`，再恢复结算流量。详见 [DSP 结算热状态缓存](dsp-valkey-settlement-cache-2026-11-26.md#启用和恢复)。
 
+DSP `000007_runtime_budget_leases` 升级须先停止旧版新出价，并排空旧模式在途通知及 outbox，再迁移和启动新版。回滚前同样须排空托管租约风险。禁止新旧模式混跑。Valkey 缺键、旧快照恢复或进程重启时保守保留风险，可能等待 15 分钟结算宽限后才能复用额度。完整步骤见 [预算生命周期与操作说明](budget-runtime-lifecycle-2026-11-29.md)。
+
 ## 本地性能回归
 
 本地 SDK 压测默认 300 QPS、20 秒，共计划发送 6,000 个请求。启动隔离沙箱并发布测试 placement 后运行：
@@ -55,10 +57,12 @@ LIMIT 200;
 go run ./ssp/scripts/sdk-load -placement "$PLACEMENT_ID" -origin "$SITE_ORIGIN"
 ```
 
-需要重复指定负载时传入 `-qps 300`。记录实际发出量、未发数、HTTP 与传输错误、填充和 no-fill、P95/P99 及 bidder 超时。未发数拆分为 `missed_schedule` 和 `concurrency_limited`。过期批次不补发，响应体读完并通过 JSON 校验后才计入填充或 no-fill。对照运行应固定素材、预算、DSP fan-out 和缓存状态。
+需要重复指定负载时传入 `-qps 300`。记录实际发出量、未发数、HTTP 与传输错误、填充和 no-fill、P95/P99 及 bidder 超时。未发数拆分为 `missed_schedule` 和 `concurrency_limited`。窗口内允许补发迟到的计划请求，窗口结束后不补发；正式门禁要求窗口内成功的 WroteRequest 回调为 6,000 次，并记录回调延迟及 100 ms 分桶。WroteRequest 是客户端 HTTP writer 回调时点，服务端到达时间另行取证。响应体读完并通过 JSON 校验后才计入填充或 no-fill。对照运行应固定素材、预算、DSP fan-out 和缓存状态。
 
 ## 正式容量验收
 
 容量测试固定请求构成、客户端并发、热身与稳态窗口、DSP fan-out 与缓存状态，记录实际达成吞吐、错误率、P95/P99、服务资源和积压。本轮 I7-01 在本机单机沙箱验收，20 秒内实际发出 6,000 次请求（300 QPS），且 P95/P99 均不超过 100 ms。共享沙箱还需单独验证管理身份、租户边界和内部连接配置。发布清单由技术、运维、测试、产品和财务负责人签核。
 
 发布前组件压测的手动命令、场景定义和报告格式见 [发布前手动压测](release-load.md)。
+
+2026-11-29，本轮十二场景及合并后复核通过，唯一负责人已确认本机 Sandbox 结果并授权合并，见 [最终报告](budget-final-acceptance-2026-11-29.md) 和 [确认记录](security-operations-product.md)。后续发布继续执行本手册。
