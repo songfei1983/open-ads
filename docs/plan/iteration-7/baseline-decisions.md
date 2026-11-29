@@ -9,7 +9,7 @@
 | 1 | SSP 令牌测试稳定性 | 通过 |
 | 2 | SSP 账务 outbox 认领与重试 | 通过 |
 | 3 | DMP 撤回与恢复 | 单机组合故障与重试通过，单机备份恢复通过，共享多副本待验 |
-| 4 | CI、迁移、对账与目标拓扑 | 五模块真库 race/vet、带数据升级、本地回滚及对账通过；GitHub Actions 执行状态单独核对，共享拓扑另验 |
+| 4 | CI、迁移、对账与目标拓扑 | 五模块真库 race/vet、带数据升级、本地回滚及对账通过；主线 GitHub Actions 六作业通过，共享拓扑另验 |
 | 5 | 容量、故障及产品准出 | I7-01/02 十二场景、故障恢复和产品演示通过，唯一负责人已确认本机 Sandbox 合并 |
 
 ## 第 1 步 · SSP 令牌测试
@@ -186,3 +186,5 @@
 ## 第 30 步 · 远端同步与 CI 配置修正
 
 2026-11-29，文档提交 `027ac30` 与合并历史已同步到 origin/main。首次远端 [Go 工作流](https://github.com/songfei1983/open-ads/actions/runs/46214238266) 的五模块 fmt/vet/race 通过，集成中的迁移、DMP 真库、DSP 结算和 SSP 账务测试通过，filled-path 因 DSP 未启动而失败。日志明确为工作流中合成 `DSP_LEASE_TOKEN_KEY` 只有 63 位，未满足已有 64 位十六进制校验。修正测试配置为 64 位，并静态核对三个密钥均能解码为 32 字节。应用源码与正式压测候选保持一致，修正后远端工作流结果另行核对。
+
+修正提交 `4eb30d1` 已推送，[远端 Go 工作流](https://github.com/songfei1983/open-ads/actions/runs/46233460273) 的五模块检查与 integration 六作业全部成功，包含 filled-path。主线同步与远端验证完成。GitHub 推送同时提示默认分支有四项中危依赖告警，后续在 [Dependabot 告警页](https://github.com/songfei1983/open-ads/security/dependabot) 单独核查，本次未审查其可达性或升级依赖。
