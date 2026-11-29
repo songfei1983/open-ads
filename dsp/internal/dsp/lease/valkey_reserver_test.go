@@ -34,7 +34,7 @@ func TestReserveReadsGrantsWhileSupervisorUpdates(t *testing.T) {
 		<-start
 		for range 1_000 {
 			reserver.mu.Lock()
-			reserver.grants["daily"] = LeaseGrant{ScopeID: "daily"}
+			reserver.grants["daily"] = LeaseGrant{ScopeID: "daily", ExpiresAt: time.Now().Add(time.Minute)}
 			reserver.mu.Unlock()
 		}
 	})

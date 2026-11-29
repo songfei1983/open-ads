@@ -71,6 +71,38 @@ func (r *ValkeyReserver) renew(ctx context.Context, scopeID string, expiresAt ti
 	return r.allocator.RenewLease(ctx, scopeID, leaseID, expiresAt)
 }
 
+// InstallRuntimeGrants publishes a complete pair only after both durable grants
+// have been checked in Valkey. Missing keys after an uncertain attempt stay cold.
+func (r *ValkeyReserver) InstallRuntimeGrants(ctx context.Context, grants []LeaseGrant, allowCreate []bool) error {
+	if len(grants) != 2 || len(allowCreate) != 2 {
+		return ErrInvalidLease
+	}
+	for i, grant := range grants {
+		if err := r.allocator.InstallRuntime(ctx, grant, allowCreate[i]); err != nil {
+			return err
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, grant := range grants {
+		r.grants[grant.ScopeID] = grant
+	}
+	return nil
+}
+
+// RefreshRuntimeGrants updates the process view only after remote renewal.
+func (r *ValkeyReserver) RefreshRuntimeGrants(ctx context.Context, grants []LeaseGrant) error {
+	if err := r.allocator.RefreshRuntime(ctx, grants); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, grant := range grants {
+		r.grants[grant.ScopeID] = grant
+	}
+	return nil
+}
+
 // ReserveForBid atomically holds budget within the request and operation deadlines.
 func (r *ValkeyReserver) ReserveForBid(ctx context.Context, id string, demands []Demand, now time.Time) (Reservation, error) {
 	if err := ctx.Err(); err != nil {
@@ -83,6 +115,10 @@ func (r *ValkeyReserver) ReserveForBid(ctx context.Context, id string, demands [
 	grants := make(map[string]LeaseGrant, len(demands))
 	for _, demand := range demands {
 		if grant, ok := r.grants[demand.ScopeID]; ok {
+			if leaseExpired(grant, now) {
+				r.mu.Unlock()
+				return Reservation{}, ErrInsufficientBudget
+			}
 			grants[demand.ScopeID] = grant
 		}
 	}

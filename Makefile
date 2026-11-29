@@ -58,6 +58,8 @@ migration-check:
 	@test -s dsp/migrations/000005_dsp_spend_ledger_constraints.down.sql
 	@test -s dsp/migrations/000006_dsp_spend_audit.up.sql
 	@test -s dsp/migrations/000006_dsp_spend_audit.down.sql
+	@test -s dsp/migrations/000007_runtime_budget_leases.up.sql
+	@test -s dsp/migrations/000007_runtime_budget_leases.down.sql
 	@test -s dmp/migrations/000001_init_dmp_schema.up.sql
 	@test -s dmp/migrations/000001_init_dmp_schema.down.sql
 	@test -s dmp/migrations/000002_dmp_control_plane.up.sql

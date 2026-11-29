@@ -161,6 +161,7 @@ func (s *SQLStore) publishedPayload(ctx context.Context, tx *sql.Tx, kind string
 			return nil, err
 		}
 		value := domain.LineItem{ID: hex.EncodeToString(id), CampaignID: hex.EncodeToString(campaignID), CreativeIDs: creatives, Active: status == "active", BidCPMMicros: bid, Currency: currency, BudgetScopes: []string{"daily", "lifetime"}}
+		value.DailyBudgetMicros, value.LifetimeBudgetMicros = daily, lifetime
 		if startsAt.Valid {
 			value.StartsAt = &startsAt.Time
 		}

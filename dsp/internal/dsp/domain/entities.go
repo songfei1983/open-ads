@@ -35,9 +35,11 @@ type LineItem struct {
 	Currency         string
 	// BudgetScopes lists the required periods. Legacy published configurations
 	// omit it and require both daily and lifetime, as their API validation does.
-	BudgetScopes []string
-	StartsAt     *time.Time
-	EndsAt       *time.Time
+	BudgetScopes         []string
+	DailyBudgetMicros    int64
+	LifetimeBudgetMicros int64
+	StartsAt             *time.Time
+	EndsAt               *time.Time
 }
 
 // BannerSize is a supported contextual placement dimension.

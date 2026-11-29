@@ -156,7 +156,7 @@ def seed_audiences(sandbox):
     }
 
 
-def prepare(sandbox, scenario, fixture, count):
+def prepare(sandbox, scenario, fixture, count, preparation=None):
     if scenario.startswith("resolve"):
         audience, seed_metrics = seed_audiences(sandbox)
         if scenario != "resolve":
@@ -172,10 +172,20 @@ def prepare(sandbox, scenario, fixture, count):
                 for _ in range(count)], [], {}
 
     cases, auction_ids = [], []
+    if preparation is None:
+        preparation = {}
+    preparation.update(ad_requests=0, no_fills=0)
     for index in range(count):
         if scenario in ("impression", "replay", "outbox"):
-            response = sandbox.post(8080, "/sdk/v1/ad-requests", ad_request(fixture), (200,),
-                                    origin=fixture["origin"])
+            for _ in range(3):
+                preparation["ad_requests"] += 1
+                response = sandbox.post(8080, "/sdk/v1/ad-requests", ad_request(fixture), (200,),
+                                        origin=fixture["origin"])
+                if response.get("status") == "filled":
+                    break
+                if response.get("status") != "no_fill":
+                    raise RuntimeError("unexpected SDK response while preparing signed exposure")
+                preparation["no_fills"] += 1
             if response.get("status") != "filled":
                 raise RuntimeError(f"prepared {index}/{count} valid exposures; placement did not fill")
             body = {"event_token": response["ad"]["event_token"], "event_id": uuid.uuid4().hex}
@@ -202,7 +212,7 @@ def prepare(sandbox, scenario, fixture, count):
             }, "settled", "settlement"))
         if index % 500 == 499:
             print(f"prepared {index + 1}/{count} signed fixtures", file=sys.stderr)
-    return cases, auction_ids, {}
+    return cases, auction_ids, preparation
 
 
 def ledger_counts(sandbox, ids, settlement_only):
@@ -236,7 +246,7 @@ def ledger_counts(sandbox, ids, settlement_only):
     return result
 
 
-def run_load(binary, workdir, scenario, fixture, duration, cases, max_p99):
+def run_load(binary, workdir, scenario, fixture, duration, cases, max_p99, container=None):
     command = [str(binary), "-qps", str(QPS), "-duration", f"{duration}s"]
     if scenario in ("sdk", "fanout"):
         command += ["-placement", fixture["placement"], "-origin", fixture["origin"]]
@@ -245,13 +255,35 @@ def run_load(binary, workdir, scenario, fixture, duration, cases, max_p99):
         corpus = workdir / "requests.json"
         corpus.write_text(json.dumps({"kind": kind, "cases": cases}))
         command += ["-scenario", str(corpus)]
-    load = json.loads(subprocess.check_output(command, text=True))
+    if container:
+        remote = subprocess.check_output(
+            ["docker", "exec", container, "mktemp", "-d", "/tmp/openads-load.XXXXXXXX"], text=True,
+        ).strip()
+        if not re.fullmatch(r"/tmp/openads-load\.[A-Za-z0-9]+", remote):
+            raise RuntimeError("unexpected container temporary directory")
+        try:
+            subprocess.run(["docker", "cp", str(binary), f"{container}:{remote}/sdk-load"], check=True)
+            command[0] = f"{remote}/sdk-load"
+            if "-scenario" in command:
+                index = command.index("-scenario") + 1
+                subprocess.run(["docker", "cp", command[index], f"{container}:{remote}/requests.json"], check=True)
+                command[index] = f"{remote}/requests.json"
+            load = json.loads(subprocess.check_output(["docker", "exec", container, *command], text=True))
+        finally:
+            cleanup = subprocess.run(["docker", "exec", container, "rm", "-rf", "--", remote],
+                                     capture_output=True)
+        if cleanup.returncode != 0:
+            load["cleanup_error"] = "sandbox load temporary files could not be removed"
+    else:
+        load = json.loads(subprocess.check_output(command, text=True))
     checks = {
         "sent_target": load["sent"] == QPS * duration,
         "no_transport_errors": not load["transport_errors"],
         "no_unexpected_responses": not any(key in load["outcomes"] for key in ("unexpected_response", "request_error", "transport_error")),
         "expected_outcomes": all(group["mismatched"] == 0 for group in load["groups"].values()),
     }
+    if container:
+        checks["load_cleanup_succeeded"] = "cleanup_error" not in load
     if scenario in ("sdk", "fanout"):
         checks["p95_p99"] = load["p95_ms"] <= 100 and load["p99_ms"] <= 100
         checks["produced_filled_ads"] = load["outcomes"].get("filled", 0) > 0
@@ -286,7 +318,7 @@ def drain(sandbox, ids, scenario, deadline, amount):
             complete = (counts["outbox"]["created"] == len(ids)
                         and counts["payable"] == [len(ids), len(ids) * amount]
                         and counts["events"] == [len(ids)])
-            if scenario == "outbox":
+            if scenario in ("outbox", "replay"):
                 complete = (complete and counts["outbox"]["delivered"] == len(ids)
                             and counts["outbox"]["quarantined_or_rejected"] == 0
                             and counts["spend"] == counts["payable"])
@@ -305,6 +337,7 @@ def main():
     parser.add_argument("--max-p99-ms", type=float, help="approved per-component P99 limit")
     parser.add_argument("--max-end-backlog", type=int, help="approved maximum pending outbox items at the end of load")
     parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument("--load-container", help="run the Linux load generator inside the local sandbox application container")
     args = parser.parse_args()
     if args.duration <= 0 or args.drain_timeout < 0 or (args.max_p99_ms is not None and args.max_p99_ms <= 0):
         parser.error("duration and P99 limit must be positive; drain timeout must be nonnegative")
@@ -321,13 +354,23 @@ def main():
     report = {"scenario": args.scenario, "target_qps": QPS, "duration_seconds": args.duration,
               "component_p99_limit_ms": args.max_p99_ms, "drain_timeout_seconds": args.drain_timeout,
               "max_end_backlog": args.max_end_backlog,
+              "load_container": args.load_container,
+              "setup": {},
               "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
               "started_at": datetime.now(timezone.utc).isoformat(), "status": "failed"}
     try:
         with tempfile.TemporaryDirectory(prefix="openads-release-load-") as path:
             directory = Path(path)
             binary = directory / "sdk-load"
-            subprocess.run(["go", "build", "-o", binary, "./ssp/scripts/sdk-load"], check=True)
+            build_env = os.environ.copy()
+            if args.load_container:
+                architecture = subprocess.check_output(
+                    ["docker", "exec", args.load_container, "uname", "-m"], text=True,
+                ).strip()
+                if architecture not in ("aarch64", "x86_64"):
+                    raise RuntimeError(f"unsupported sandbox architecture {architecture}")
+                build_env.update(GOOS="linux", GOARCH={"aarch64": "arm64", "x86_64": "amd64"}[architecture], CGO_ENABLED="0")
+            subprocess.run(["go", "build", "-o", binary, "./ssp/scripts/sdk-load"], env=build_env, check=True)
             fixture = json.loads(fixture_path.read_text()) if args.fixture else {}
             if args.scenario in ("sdk", "fanout"):
                 expected = 1 if args.scenario == "sdk" else 2
@@ -340,11 +383,16 @@ def main():
                     report["initial_outbox_drain_seconds"] = wait_for_empty_outbox(sandbox, args.drain_timeout)
                 if args.scenario in ("bid", "impression", "replay", "outbox", "settlement"):
                     wait_for_fixture(sandbox, args.scenario, fixture)
-                cases, ids, setup = prepare(sandbox, args.scenario, fixture, QPS * args.duration)
+                cases, ids, setup = prepare(sandbox, args.scenario, fixture, QPS * args.duration, report["setup"])
             report["setup"] = setup
+            if args.scenario == "replay":
+                complete, history = drain(sandbox, ids, "replay", args.drain_timeout, fixture["amount_micros"])
+                report["preparation_reconciliation"] = history
+                if not complete:
+                    raise RuntimeError("original exposures did not reconcile before replay")
             before = {port: sandbox.metrics(port) for port in ports}
             report["load"], report["checks"] = run_load(
-                binary, directory, args.scenario, fixture, args.duration, cases, args.max_p99_ms)
+                binary, directory, args.scenario, fixture, args.duration, cases, args.max_p99_ms, args.load_container)
             after = {port: sandbox.metrics(port) for port in ports}
             report["metrics_delta"] = {
                 port: {key: round(value - before[port].get(key, 0), 9) for key, value in after[port].items()}

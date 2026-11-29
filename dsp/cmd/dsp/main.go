@@ -145,8 +145,8 @@ func main() {
 		workerCtx, cancel := context.WithCancel(context.Background())
 		stopConfigWorker = cancel
 		go refreshPublishedConfig(workerCtx, server, store, valkeyClient, tenantID, instanceID, cfg.ConfigPublisher || cfg.AdminToken != "", logger)
-		if store != nil {
-			go superviseBudgetLeases(workerCtx, store, reserver, logger)
+		if store != nil && budgetStore != nil {
+			go superviseBudgetLeases(workerCtx, store, budgetStore, reserver, instanceID, logger)
 		}
 	} else {
 		logger.Warn("DSP config refresh is disabled; configure DSP_ADMIN_TENANT_ID")
@@ -306,63 +306,6 @@ func refreshPublishedConfig(workerCtx context.Context, server *adapterHTTP.Serve
 		}
 		if readErr != nil {
 			logger.Warn("DSP instance has not synchronized its manifest", slog.Any("error", readErr))
-		}
-	}
-}
-
-// superviseBudgetLeases installs and renews cross-instance Valkey budget
-// leases for published line items so the bidder decisioner can reserve budget
-// risk before bidding. Amounts come straight from the budget_account
-// projection; renewal only extends expiry so in-flight holds are preserved.
-// Stage-two work: mirror Valkey settlements back into budget_account.
-func superviseBudgetLeases(ctx context.Context, store *control.SQLStore, reserver *lease.ValkeyReserver, logger *slog.Logger) {
-	const leaseTTL = 30 * time.Second
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-		queryCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		budgets, err := store.ListBudgets(queryCtx)
-		cancel()
-		if err != nil {
-			logger.Warn("failed to list DSP budgets for leases", slog.Any("error", err))
-			continue
-		}
-		type budgetRow struct {
-			summary control.BudgetSummary
-			period  string
-		}
-		// Daily rows accumulate per UTC day; only the latest period of each
-		// scope is lease-worthy for the current request clock.
-		latest := make(map[string]budgetRow, len(budgets))
-		for _, summary := range budgets {
-			if summary.BudgetScope != "daily" && summary.BudgetScope != "lifetime" {
-				continue
-			}
-			key := summary.LineItemID + ":" + summary.BudgetScope
-			if prev, ok := latest[key]; !ok || summary.PeriodStart > prev.period {
-				latest[key] = budgetRow{summary: summary, period: summary.PeriodStart}
-			}
-		}
-		now := time.Now().UTC()
-		for key, row := range latest {
-			grant := lease.LeaseGrant{
-				ScopeID:   key,
-				LeaseID:   "lease-" + key,
-				Available: domain.Micros(row.summary.AvailableMicros),
-				Held:      0,
-				ExpiresAt: now.Add(leaseTTL),
-			}
-			grantCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			err := reserver.InstallLease(grantCtx, grant)
-			cancel()
-			if err != nil {
-				logger.Warn("failed to install DSP budget lease", slog.String("scope", key), slog.Any("error", err))
-			}
 		}
 	}
 }

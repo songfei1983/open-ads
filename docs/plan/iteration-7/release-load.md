@@ -53,6 +53,12 @@ python3 ssp/scripts/release-load.py fanout \
 
 同时记录测试窗口的容器 CPU、内存、磁盘和连接状态。JSON 已采集应用指标差值、HTTP 状态、业务结果、调度失败和延迟，本机资源数据附入同一发布记录。
 
+当 SSP、DSP、DMP 在同一个本机 Linux 沙箱容器中运行时，可追加 `--load-container "$APP_CONTAINER"`。脚本为该容器的架构编译相同的发压器，在容器内通过回环访问三个应用，结束后删除复制的临时二进制及语料。报告记录容器名。这个选项用于对照宿主调度的影响，300 QPS、20 秒、实发 6,000 次及过期请求跳过的规则继续生效。
+
+发压器使用该容器网络命名空间的 127.0.0.1 和固定的 8080/8081/8082。宿主准备语料、读取指标和核对数据库必须指向同一套服务。普通 Compose 的三个独立应用容器需要另行安排共享网络命名空间，不能直接以其中一个容器跑全套场景。
+
+曝光类语料的每条 SDK 前置请求最多尝试三次以取得合法签名，准备阶段的请求数和 no-fill 数写入 setup。准备阶段不计入正式窗口。曝光重放会先等待该沙箱原始 Outbox 结清，再开始测量。
+
 `load.missed_batch_schedule` 统计发压器唤醒时整批已过期的请求数，`load.missed_worker_schedule` 统计已提交给工作协程但启动时已过期的请求数，两者相加等于 `load.missed_schedule`。`load.concurrency_limited` 单独记录达到并发上限而未提交的请求。窗口内未发出的请求计入缺量。DSP 报告中的 `open_ads_dsp_budget_duration_seconds_*`、`open_ads_dsp_budget_failures_total` 和 `open_ads_dsp_budget_timeouts_total` 分别以 `operation="availability"` 和 `operation="reserve"` 区分 Valkey 预算查询与原子预留。
 
 ## 批处理及维护场景
