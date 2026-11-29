@@ -67,7 +67,7 @@ jobs:
             DSP_CONFIG_PUBLISHER=true \
             DSP_DB_HOST=127.0.0.1 DSP_DB_USER=dsp_user DSP_DB_PASSWORD=dsp_pass DSP_DB_NAME=dsp_db \
             DSP_VALKEY_ADDR=127.0.0.1:6379 \
-            DSP_LEASE_TOKEN_KEY=2f8b1c4d6e8f0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071829 \
+            DSP_LEASE_TOKEN_KEY=2f8b1c4d6e8f0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718290 \
             DSP_CREATIVE_WHITELIST=example.com=image/png \
             DSP_BASE_NOTICE_URL=http://127.0.0.1:8081 \
             OPENADS_ASSET_STORE_ROOT="$RUNNER_TEMP/assets" \
