@@ -21,6 +21,7 @@ import (
 type sample struct {
 	elapsed       time.Duration
 	dispatchDelay time.Duration
+	dispatchAt    time.Time
 	status        int
 	outcome       string
 	transport     string
@@ -59,12 +60,13 @@ func probeScheduled(client *http.Client, body, origin string, scheduled, windowE
 
 func schedule(scheduled, windowEnd time.Time, run func() sample) sample {
 	start := time.Now()
-	if !start.Before(windowEnd) || !start.Before(scheduled.Add(batchInterval)) {
+	if !start.Before(windowEnd) {
 		return sample{}
 	}
 	result := run()
 	result.elapsed = time.Since(start)
 	result.dispatchDelay = start.Sub(scheduled)
+	result.dispatchAt = start
 	return result
 }
 
@@ -171,10 +173,6 @@ func main() {
 			batchMissed += (batchCount - batch) * batchSize
 			break
 		}
-		if !now.Before(scheduled.Add(batchInterval)) {
-			batchMissed += batchSize
-			continue
-		}
 		for offset := range batchSize {
 			select {
 			case inflight <- struct{}{}:
@@ -196,6 +194,8 @@ func main() {
 	transport := map[string]int{}
 	dispatchDelays := make([]time.Duration, 0, launched)
 	latencies := make([]time.Duration, 0, launched)
+	sentPer100ms := make([]int, int(*duration/(100*time.Millisecond)))
+	lateDispatches := 0
 	for _, result := range results {
 		if result.outcome == "" {
 			continue
@@ -212,6 +212,10 @@ func main() {
 			transport[result.transport]++
 		}
 		dispatchDelays = append(dispatchDelays, result.dispatchDelay)
+		if result.dispatchDelay >= batchInterval {
+			lateDispatches++
+		}
+		sentPer100ms[int(result.dispatchAt.Sub(start)/(100*time.Millisecond))]++
 		latencies = append(latencies, result.elapsed)
 	}
 	sent := len(latencies)
@@ -238,6 +242,8 @@ func main() {
 		"missed_batch_schedule": batchMissed, "missed_worker_schedule": launched - sent,
 		"p50_ms": percentile(latencies, 50), "p95_ms": percentile(latencies, 95), "p99_ms": percentile(latencies, 99),
 		"dispatch_p99_ms": percentile(dispatchDelays, 99), "transport_errors": transport, "groups": groups,
+		"dispatch_max_ms": percentile(dispatchDelays, 100), "late_dispatches": lateDispatches,
+		"sent_per_100ms": sentPer100ms,
 	}); err != nil {
 		log.Fatal(err)
 	}

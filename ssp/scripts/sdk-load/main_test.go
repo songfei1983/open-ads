@@ -54,7 +54,6 @@ func TestProbeScheduledSkipsExpiredRequests(t *testing.T) {
 		scheduled time.Time
 		windowEnd time.Time
 	}{
-		{"expired batch", now.Add(-time.Second), now.Add(time.Minute)},
 		{"expired window", now, now},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -62,6 +61,17 @@ func TestProbeScheduledSkipsExpiredRequests(t *testing.T) {
 				t.Fatalf("expired request still produced a sample: %+v", result)
 			}
 		})
+	}
+}
+
+func TestScheduleSendsLateRequestsWithinWindow(t *testing.T) {
+	called := false
+	result := schedule(time.Now().Add(-2*batchInterval), time.Now().Add(time.Second), func() sample {
+		called = true
+		return sample{outcome: "filled"}
+	})
+	if !called || result.outcome != "filled" || result.dispatchDelay < 2*batchInterval || result.dispatchAt.IsZero() {
+		t.Fatalf("late in-window dispatch was lost: called=%v, delay=%v", called, result.dispatchDelay)
 	}
 }
 
