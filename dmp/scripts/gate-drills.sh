@@ -15,8 +15,8 @@ INTERNAL_TOKEN=dmp-internal-token-0123456789abcdef
 TENANT=00000000-0000-0000-0000-000000000001
 NAMESPACE=publisher-account-v1
 PROVIDER=dmp-provider-01
-REVOKED=$(printf '9%.0s' $(seq 1 64))
-ALLOWED=$(printf '8%.0s' $(seq 1 64))
+REVOKED=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+ALLOWED=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
 FAILURES=0
 
 pass() { echo "  PASS: $1"; }
@@ -113,9 +113,31 @@ status=$(resolve_status "$ALLOWED")
 if [ "$status" = "503" ]; then pass "resolve fails closed during ClickHouse outage"; else fail "resolve returned $status during the outage"; fi
 [ "$(valkey EXISTS "dmp:$TENANT:gate:deny:$NAMESPACE:$REVOKED")" = "1" ] \
   && pass "deny marker survives the outage" || fail "deny marker disappeared"
+echo "== Drill 2b: ClickHouse outage and Valkey deny state loss"
+RETRY_TOKEN=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+RETRY_ID=$(python3 -c 'import uuid; print(uuid.uuid4())')
+retry_revocation() {
+  curl -s --max-time 10 -o /dev/null -w '%{http_code}' -X POST "$DMP/internal/v1/identity:revoke" \
+    -H "Authorization: Bearer $INTERNAL_TOKEN" -H 'Content-Type: application/json' \
+    -d "{\"revocation_id\":\"$RETRY_ID\",\"namespace\":\"$NAMESPACE\",\"subject_tokens\":[{\"token\":\"$RETRY_TOKEN\",\"key_version\":1}]}"
+}
+code=$(retry_revocation)
+[ "$code" = "503" ] && pass "new revocation remains retryable during the outage" || fail "unexpected revoke status: $code"
+deleted=$(valkey DEL "dmp:$TENANT:gate:epoch" "dmp:$TENANT:gate:deny:$NAMESPACE:$REVOKED")
+[ "$deleted" = "2" ] && pass "epoch and durable subject deny marker were removed" || fail "expected two removed keys: $deleted"
+wait_ready 503 10 && pass "readiness remains unavailable after key loss" || fail "readyz recovered without ClickHouse"
+expect_resolve "accepted revocation cannot release segments" "$REVOKED" 503 0
+expect_resolve "control subject also fails closed while recovery is unavailable" "$ALLOWED" 503 0
 "${COMPOSE[@]}" up -d --wait clickhouse >/dev/null
 wait_ready 200 60 && pass "readiness returns after ClickHouse recovery" || fail "readiness after recovery: $(ready_code)"
 expect_resolve "revoked subject still blocked after the outage" "$REVOKED" 200 0
+
+expect_resolve "control subject recovers after both dependencies return" "$ALLOWED" 200 1
+code=$(retry_revocation)
+[ "$code" = "202" ] && pass "revocation retry was accepted after recovery" || fail "retry returned $code"
+status_code=$(curl -s --max-time 10 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $INTERNAL_TOKEN" \
+  "$DMP/internal/v1/identity-revocations/$RETRY_ID")
+[ "$status_code" = "200" ] && pass "retried revocation is queryable by its original ID" || fail "retry status returned $status_code"
 
 echo "== Drill 3: node restart"
 "${COMPOSE[@]}" restart dmp >/dev/null
@@ -123,7 +145,7 @@ wait_ready 200 90 && pass "restarted node becomes ready" || fail "restarted node
 expect_resolve "revocation survives the restart" "$REVOKED" 200 0
 
 echo "== Drill 4: in-flight revocation drains before completion"
-SUBJECT=$(printf '7%.0s' $(seq 1 64))
+SUBJECT=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
 now_ms=$(python3 -c 'import time;print(int(time.time()*1000))')
 valkey ZADD "dmp:$TENANT:gate:inflight:$NAMESPACE:$SUBJECT" $((now_ms + 400)) drill-lease >/dev/null
 revoke=$(curl -s -X POST "$DMP/internal/v1/identity:revoke" -H "Authorization: Bearer $INTERNAL_TOKEN" \

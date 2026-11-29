@@ -1,6 +1,8 @@
 package decision
 
 import (
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -180,4 +182,68 @@ func TestFixtureDecisionerWithBudgetReservation(t *testing.T) {
 	if !resp3.Candidate {
 		t.Fatal("expected candidate to still be recognized even when budget unavailable")
 	}
+
+	for _, tc := range []struct {
+		name            string
+		daily, lifetime int64
+	}{
+		{name: "daily exhausted first", daily: 2500, lifetime: 25_000},
+		{name: "lifetime exhausted first", daily: 25_000, lifetime: 2500},
+		{name: "daily lease missing", daily: 0, lifetime: 25_000},
+		{name: "lifetime lease missing", daily: 25_000, lifetime: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			budget := lease.NewBudgetAllocator()
+			for scope, amount := range map[string]int64{"daily": tc.daily, "lifetime": tc.lifetime} {
+				if amount > 0 {
+					if err := budget.InstallLease("line-1:"+scope, "lease-"+scope, domain.Micros(amount), now.Add(time.Hour)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			bidder := decisioner
+			bidder.Reserver = budget
+			first, err := bidder.Decide(t.Context(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if first.NoBid != (tc.daily == 0 || tc.lifetime == 0) {
+				t.Fatalf("first response NoBid = %v", first.NoBid)
+			}
+			beforeDaily, beforeLifetime := budget.Available("line-1:daily", now), budget.Available("line-1:lifetime", now)
+			second, err := bidder.Decide(t.Context(), req)
+			if err != nil || !second.NoBid {
+				t.Fatalf("missing or exhausted scope allowed a bid: NoBid=%v, error=%v", second.NoBid, err)
+			}
+			if budget.Available("line-1:daily", now) != beforeDaily || budget.Available("line-1:lifetime", now) != beforeLifetime {
+				t.Fatal("rejected reservation changed budget")
+			}
+		})
+	}
+	t.Run("concurrent daily exhaustion", func(t *testing.T) {
+		budget := lease.NewBudgetAllocator()
+		for scope, amount := range map[string]domain.Micros{"daily": 2500, "lifetime": 250_000} {
+			if err := budget.InstallLease("line-1:"+scope, "lease-"+scope, amount, now.Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		bidder := decisioner
+		bidder.Reserver = budget
+		var bids atomic.Int32
+		var workers sync.WaitGroup
+		for range 32 {
+			workers.Go(func() {
+				response, err := bidder.Decide(t.Context(), req)
+				if err != nil {
+					t.Error(err)
+				} else if !response.NoBid {
+					bids.Add(1)
+				}
+			})
+		}
+		workers.Wait()
+		if bids.Load() != 1 || budget.Available("line-1:lifetime", now) != 247_500 {
+			t.Fatalf("bids=%d, lifetime=%d", bids.Load(), budget.Available("line-1:lifetime", now))
+		}
+	})
 }

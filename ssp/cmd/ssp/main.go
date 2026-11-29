@@ -80,7 +80,11 @@ func main() {
 				CheckRedirect: func(*http.Request, []*http.Request) error {
 					return http.ErrUseLastResponse
 				},
-				Transport: &http.Transport{DialContext: netguard.DialContext(2*time.Second, cfg.AllowPrivateCallbacks)},
+				Transport: &http.Transport{
+					DialContext:         netguard.DialContext(2*time.Second, cfg.AllowPrivateCallbacks),
+					MaxIdleConnsPerHost: 8,
+					IdleConnTimeout:     30 * time.Second,
+				},
 			},
 		}
 		valkeyClient := &valkey.Client{

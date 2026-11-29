@@ -13,12 +13,11 @@ import (
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/domain"
 )
 
-// Reserver defines the minimal interface required by a bidder decisioner
-// to atomically hold and settle budget risk.
+// Reserver handles budget checks and holds for bids and settlement for notices.
 type Reserver interface {
-	Reserve(id string, demands []Demand, now time.Time) (Reservation, error)
+	ReserveForBid(ctx context.Context, id string, demands []Demand, now time.Time) (Reservation, error)
 	Settle(id string, outcome Outcome, actual domain.Micros, now time.Time) (Reservation, error)
-	Available(scopeID string, now time.Time) domain.Micros
+	AvailableForBid(ctx context.Context, scopeID string, now time.Time) (domain.Micros, error)
 }
 
 // SettlementParams encapsulates the data needed to finalize a reservation in MariaDB.
@@ -75,8 +74,9 @@ type LeaseRecord struct {
 
 // SQLBudgetStore manages persistent budget accounts, leases, and settlements in MariaDB.
 type SQLBudgetStore struct {
-	db       *sql.DB
-	tenantID []byte
+	db              *sql.DB
+	tenantID        []byte
+	settlementCache settlementCache
 }
 
 // NewSQLBudgetStore creates a new MariaDB budget repository scoped to a tenant.
@@ -216,6 +216,13 @@ func (s *SQLBudgetStore) SettleReservation(ctx context.Context, params Settlemen
 	if err != nil {
 		return fmt.Errorf("invalid reservation ID: %w", err)
 	}
+	if s.settlementCache.client == nil || len(params.Demands) == 0 {
+		return s.settleReservation(ctx, params, resBytes)
+	}
+	return s.settlementCache.settle(ctx, params, resBytes, s.settleReservation)
+}
+
+func (s *SQLBudgetStore) settleReservation(ctx context.Context, params SettlementParams, resBytes []byte) error {
 	sourceKeyBytes := normalize32Bytes(params.SourceEventKey)
 
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
@@ -276,14 +283,18 @@ func (s *SQLBudgetStore) SettleReservation(ctx context.Context, params Settlemen
 		var lineItemBytes []byte
 		var scope string
 		var periodStart time.Time
-		var held int64
 		var graceUntil time.Time
-		var materialized bool
-		err = tx.QueryRowContext(ctx, `SELECT line_item_id, budget_scope, period_start, held_micros,
-			settlement_grace_until
+		var runtimeManaged bool
+		var held int64
+		var leaseStatus string
+		err = tx.QueryRowContext(ctx, `SELECT line_item_id, budget_scope, period_start,
+			settlement_grace_until, runtime_managed, held_micros, status
 			FROM budget_lease WHERE tenant_id = ? AND lease_id = ? FOR UPDATE`,
-			s.tenantID, leaseBytes).Scan(&lineItemBytes, &scope, &periodStart, &held, &graceUntil)
+			s.tenantID, leaseBytes).Scan(&lineItemBytes, &scope, &periodStart, &graceUntil, &runtimeManaged, &held, &leaseStatus)
 		if errors.Is(err, sql.ErrNoRows) {
+			if domain.ValidateUUID32(leaseIDStr) == nil {
+				return fmt.Errorf("%w: persistent lease missing", ErrInvalidSettlement)
+			}
 			// Runtime budget holds live in Valkey; the settleable reservation is
 			// bound to a scope id, not to a MariaDB lease row. Materialise the
 			// lease so the settlement keeps its foreign key and audit trail.
@@ -291,30 +302,30 @@ func (s *SQLBudgetStore) SettleReservation(ctx context.Context, params Settlemen
 			if err != nil {
 				return err
 			}
-			materialized = true
-			graceUntil = now
 		} else if err != nil {
 			return fmt.Errorf("query lease: %w", err)
-		}
-		if settledLineItem == nil {
-			settledLineItem = lineItemBytes
-		}
-		if !materialized && now.After(graceUntil) {
+		} else if !time.Now().UTC().Before(graceUntil) || (runtimeManaged && leaseStatus == "expired") {
 			if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
 				return fmt.Errorf("rollback expired settlement: %w", err)
 			}
 			s.quarantineLateNotice(ctx, params, "grace_expired")
 			return fmt.Errorf("%w: scope %q grace ended at %s", ErrSettlementExpired,
 				demand.ScopeID, graceUntil.UTC().Format(time.RFC3339))
+		} else {
+			if runtimeManaged && held < int64(demand.AmountMicros) {
+				return fmt.Errorf("%w: runtime lease remaining amount is insufficient", ErrInvalidSettlement)
+			}
+			// Persisted leases may contain holds for multiple reservations.
+			if _, err := tx.ExecContext(ctx, `UPDATE budget_lease
+				SET held_micros = GREATEST(0, held_micros - ?),
+				    status = IF(runtime_managed AND held_micros > 0, 'active', 'settled')
+				WHERE tenant_id = ? AND lease_id = ?`,
+				demand.AmountMicros, s.tenantID, leaseBytes); err != nil {
+				return fmt.Errorf("update lease held micros: %w", err)
+			}
 		}
-
-		// Deduct held amount from lease
-		_, err = tx.ExecContext(ctx, `UPDATE budget_lease
-			SET held_micros = GREATEST(0, held_micros - ?), status = 'settled'
-			WHERE tenant_id = ? AND lease_id = ?`,
-			demand.AmountMicros, s.tenantID, leaseBytes)
-		if err != nil {
-			return fmt.Errorf("update lease held micros: %w", err)
+		if settledLineItem == nil {
+			settledLineItem = lineItemBytes
 		}
 
 		// The account is the money authority; a hold smaller than the settled
@@ -501,10 +512,10 @@ func (s *SQLBudgetStore) materializeLease(ctx context.Context, tx *sql.Tx, param
 	if _, err := tx.ExecContext(ctx, `INSERT INTO budget_lease
 		(tenant_id, lease_id, line_item_id, budget_scope, period_start, owner_instance, amount_micros,
 		 held_micros, settlement_grace_until, status, expires_at)
-		VALUES (?, ?, ?, ?, ?, 'settlement', ?, ?, ?, 'settled', ?)
-		ON DUPLICATE KEY UPDATE held_micros = VALUES(held_micros), status = 'settled'`,
+		VALUES (?, ?, ?, ?, ?, 'settlement', ?, 0, ?, 'settled', ?)
+		ON DUPLICATE KEY UPDATE held_micros = 0, status = 'settled'`,
 		s.tenantID, leaseBytes, lineItemBytes, scope, periodStart, int64(demand.AmountMicros),
-		int64(demand.AmountMicros), now.UTC(), now.UTC()); err != nil {
+		now.UTC(), now.UTC()); err != nil {
 		return nil, "", time.Time{}, nil, fmt.Errorf("materialize settlement lease: %w", err)
 	}
 	return lineItemBytes, scope, periodStart, leaseBytes, nil
@@ -619,7 +630,7 @@ func (s *SQLBudgetStore) ReclaimExpiredLeases(ctx context.Context, now time.Time
 	}
 	defer tx.Rollback()
 
-	rows, err := tx.QueryContext(ctx, `SELECT lease_id, line_item_id, budget_scope, period_start, amount_micros, held_micros
+	rows, err := tx.QueryContext(ctx, `SELECT lease_id, line_item_id, budget_scope, period_start, amount_micros, held_micros, runtime_managed
 		FROM budget_lease
 		WHERE tenant_id = ? AND status = 'active' AND settlement_grace_until <= ? FOR UPDATE`,
 		s.tenantID, now.UTC())
@@ -629,17 +640,18 @@ func (s *SQLBudgetStore) ReclaimExpiredLeases(ctx context.Context, now time.Time
 	defer rows.Close()
 
 	type expiredItem struct {
-		leaseID     []byte
-		lineItemID  []byte
-		scope       string
-		periodStart time.Time
-		amount      int64
-		held        int64
+		leaseID        []byte
+		lineItemID     []byte
+		scope          string
+		periodStart    time.Time
+		amount         int64
+		held           int64
+		runtimeManaged bool
 	}
 	var items []expiredItem
 	for rows.Next() {
 		var it expiredItem
-		if err := rows.Scan(&it.leaseID, &it.lineItemID, &it.scope, &it.periodStart, &it.amount, &it.held); err != nil {
+		if err := rows.Scan(&it.leaseID, &it.lineItemID, &it.scope, &it.periodStart, &it.amount, &it.held, &it.runtimeManaged); err != nil {
 			return 0, fmt.Errorf("scan expired lease: %w", err)
 		}
 		items = append(items, it)
@@ -647,10 +659,16 @@ func (s *SQLBudgetStore) ReclaimExpiredLeases(ctx context.Context, now time.Time
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
 
 	reclaimed := 0
 	for _, it := range items {
 		unused := it.amount - it.held
+		if it.runtimeManaged {
+			unused = it.held
+		}
 		if unused > 0 {
 			_, err = tx.ExecContext(ctx, `UPDATE budget_account
 				SET leased_micros = GREATEST(0, leased_micros - ?), version = version + 1, updated_at = NOW(6)
@@ -660,7 +678,8 @@ func (s *SQLBudgetStore) ReclaimExpiredLeases(ctx context.Context, now time.Time
 				return 0, fmt.Errorf("reclaim account leased balance: %w", err)
 			}
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE budget_lease SET status = 'expired'
+		_, err = tx.ExecContext(ctx, `UPDATE budget_lease SET status = 'expired',
+			held_micros = IF(runtime_managed, 0, held_micros)
 			WHERE tenant_id = ? AND lease_id = ?`, s.tenantID, it.leaseID)
 		if err != nil {
 			return 0, fmt.Errorf("mark lease expired: %w", err)

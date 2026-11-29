@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,30 +23,42 @@ type recordedCall struct {
 }
 
 type fakeOutbox struct {
+	mu         sync.Mutex
+	deliveries chan struct{}
 	items      []ledger.OutboxItem
 	delivered  []recordedCall
 	retried    []recordedCall
 	quarantine []recordedCall
 }
 
-func (f *fakeOutbox) ClaimDue(context.Context, time.Time, int, time.Duration) ([]ledger.OutboxItem, error) {
-	items := f.items
-	f.items = nil
+func (f *fakeOutbox) ClaimDue(_ context.Context, _ time.Time, limit int, _ time.Duration) ([]ledger.OutboxItem, error) {
+	count := min(limit, len(f.items))
+	items := f.items[:count]
+	f.items = f.items[count:]
 	return items, nil
 }
 
-func (f *fakeOutbox) MarkDelivered(_ context.Context, eventID string, httpStatus int) error {
-	f.delivered = append(f.delivered, recordedCall{eventID: eventID, httpStatus: httpStatus})
+func (f *fakeOutbox) MarkDelivered(_ context.Context, item ledger.OutboxItem, httpStatus int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.delivered = append(f.delivered, recordedCall{eventID: item.EventID, httpStatus: httpStatus})
+	if f.deliveries != nil {
+		f.deliveries <- struct{}{}
+	}
 	return nil
 }
 
-func (f *fakeOutbox) MarkRetry(_ context.Context, eventID string, httpStatus int, errText string, next time.Time) error {
-	f.retried = append(f.retried, recordedCall{eventID: eventID, httpStatus: httpStatus, errText: errText, next: next})
+func (f *fakeOutbox) MarkRetry(_ context.Context, item ledger.OutboxItem, httpStatus int, errText string, next time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.retried = append(f.retried, recordedCall{eventID: item.EventID, httpStatus: httpStatus, errText: errText, next: next})
 	return nil
 }
 
-func (f *fakeOutbox) MarkQuarantined(_ context.Context, eventID string, httpStatus int, errText string) error {
-	f.quarantine = append(f.quarantine, recordedCall{eventID: eventID, httpStatus: httpStatus, errText: errText})
+func (f *fakeOutbox) MarkQuarantined(_ context.Context, item ledger.OutboxItem, httpStatus int, errText string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.quarantine = append(f.quarantine, recordedCall{eventID: item.EventID, httpStatus: httpStatus, errText: errText})
 	return nil
 }
 
@@ -167,5 +181,61 @@ func TestSenderDoesNotFollowRedirects(t *testing.T) {
 	}
 	if len(store.quarantine) != 1 {
 		t.Fatalf("quarantine=%d, want 1 (3xx is not a delivery)", len(store.quarantine))
+	}
+}
+
+func TestSenderDrainsBacklogWithoutWaitingForNextTick(t *testing.T) {
+	const count = 65
+	arrived := make(chan struct{}, count)
+	release := make(chan struct{})
+	var active, peak atomic.Int32
+	sender, store := senderFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		n := active.Add(1)
+		defer active.Add(-1)
+		for previous := peak.Load(); previous < n && !peak.CompareAndSwap(previous, n); previous = peak.Load() {
+		}
+		arrived <- struct{}{}
+		<-release
+		w.WriteHeader(http.StatusNoContent)
+	})
+	first := store.items[0]
+	for len(store.items) < count {
+		store.items = append(store.items, first)
+	}
+	store.deliveries = make(chan struct{}, count)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sender.Run(ctx, time.Hour)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	released := false
+	defer func() {
+		if !released {
+			close(release)
+		}
+	}()
+	for range 2 {
+		select {
+		case <-arrived:
+		case <-ctx.Done():
+			t.Fatal("expected concurrent callbacks before releasing the first request")
+		}
+	}
+	close(release)
+	released = true
+	for range count {
+		select {
+		case <-store.deliveries:
+		case <-ctx.Done():
+			t.Fatal("backlog not drained without a poll tick")
+		}
+	}
+	if got := peak.Load(); got < 2 || got > 8 {
+		t.Fatalf("peak callbacks = %d, want 2..8", got)
 	}
 }

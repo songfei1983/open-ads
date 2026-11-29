@@ -173,6 +173,16 @@ func Validate(m *Manifest) error {
 		if lineItem.ID == "" || lineItem.ID != lineItemID {
 			return fmt.Errorf("line item key %q does not match its ID", lineItemID)
 		}
+		seenScopes := make(map[string]bool, len(lineItem.BudgetScopes))
+		if len(lineItem.BudgetScopes) != 0 && len(lineItem.BudgetScopes) != 2 {
+			return fmt.Errorf("line item %q requires daily and lifetime budget scopes", lineItemID)
+		}
+		for _, scope := range lineItem.BudgetScopes {
+			if (scope != "daily" && scope != "lifetime") || seenScopes[scope] {
+				return fmt.Errorf("line item %q has an invalid or repeated budget scope %q", lineItemID, scope)
+			}
+			seenScopes[scope] = true
+		}
 		campaign, ok := m.Campaigns[lineItem.CampaignID]
 		if !ok || !contains(campaign.LineItemIDs, lineItemID) {
 			return fmt.Errorf("line item %q is not linked from campaign %q", lineItemID, lineItem.CampaignID)
@@ -242,6 +252,7 @@ func clone(m *Manifest) *Manifest {
 	}
 	for id, lineItem := range m.LineItems {
 		lineItem.CreativeIDs = append([]string(nil), lineItem.CreativeIDs...)
+		lineItem.BudgetScopes = append([]string(nil), lineItem.BudgetScopes...)
 		lineItem.SiteDomains = append([]string(nil), lineItem.SiteDomains...)
 		lineItem.PagePathPrefixes = append([]string(nil), lineItem.PagePathPrefixes...)
 		lineItem.BannerSizes = append([]domain.BannerSize(nil), lineItem.BannerSizes...)

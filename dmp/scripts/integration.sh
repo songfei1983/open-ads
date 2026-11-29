@@ -41,6 +41,21 @@ echo "== control plane refuses unauthenticated writes"
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$DMP/internal/v1/snapshots" -H 'Content-Type: application/json' -d '{}')
 [ "$code" = "401" ] && pass "internal API requires the adapter token" || fail "internal API answered $code without a token"
 
+echo "== seed control plane fixtures"
+seed() {
+  local resource=$1 body=$2 code
+  code=$(admin POST "/$resource" "$body")
+  if [ "$code" != "201" ] && [ "$code" != "409" ]; then
+    fail "seed $resource: $code $(cat /tmp/integration.json)"
+    exit 1
+  fi
+}
+seed namespaces "{\"id\":\"$NAMESPACE\",\"display_name\":\"Publisher account\",\"hashing_algorithm\":\"hmac-sha256\",\"subject_key_version\":1,\"retention_months\":3}"
+seed providers "{\"id\":\"$PROVIDER\",\"display_name\":\"Sandbox provider\",\"namespace\":\"$NAMESPACE\",\"license_version\":\"sandbox-v1\"}"
+for segment in seg-tech-enthusiasts seg-sports-fans; do
+  seed segments "{\"id\":\"$segment\",\"provider_id\":\"$PROVIDER\",\"name\":\"$segment\"}"
+done
+
 echo "== import"
 checksum=$(python3 - <<PY
 import hashlib

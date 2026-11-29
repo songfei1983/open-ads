@@ -11,7 +11,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/songfei1983/open-ads/dmp/internal/dmp/control"
+	"github.com/songfei1983/open-ads/dmp/internal/dmp/retention"
 	"github.com/songfei1983/open-ads/dmp/internal/dmp/revocation"
+	"github.com/songfei1983/open-ads/dmp/internal/dmp/snapshot"
 )
 
 func newStore(t *testing.T) *revocation.Store {
@@ -86,6 +88,10 @@ func TestRevocationTombstonesAndStatus(t *testing.T) {
 	if status.StatusVersion != 1 {
 		t.Fatalf("unexpected status version: %+v", status)
 	}
+	due, err := store.ListPendingPurges(ctx, time.Now().Add(time.Second), 10)
+	if err != nil || len(due) != 1 || due[0].RevocationID != id || due[0].StatusVersion != 1 {
+		t.Fatalf("expected the original pending status: %+v, %v", due, err)
+	}
 	second, err := store.AppendStatus(ctx, revocation.Status{
 		RevocationID: id, OnlineStatus: revocation.OnlineDenied,
 		PhysicalDeleteStatus: revocation.DeleteCompleted, CoveredKeyVersions: []uint16{1, 2},
@@ -93,6 +99,11 @@ func TestRevocationTombstonesAndStatus(t *testing.T) {
 	})
 	if err != nil || second.StatusVersion != 2 {
 		t.Fatalf("second status append: %v %+v", err, second)
+	}
+
+	due, err = store.ListPendingPurges(ctx, time.Now().Add(time.Second), 10)
+	if err != nil || len(due) != 0 {
+		t.Fatalf("completed status should hide previous pending status: %+v, %v", due, err)
 	}
 
 	latest, err := store.LatestStatus(ctx, id)
@@ -120,8 +131,10 @@ func TestRevocationRejectsRawIdentity(t *testing.T) {
 	}
 }
 
-func TestPurgeSubjectRemovesMembershipAndEvents(t *testing.T) {
-	store := newStore(t)
+func TestRetentionPurgesTombstoneWithoutStatus(t *testing.T) {
+	if os.Getenv("DMP_CLICKHOUSE_TEST_ADDR") == "" {
+		t.Skip("DMP_CLICKHOUSE_TEST_ADDR is not set")
+	}
 	ctx := context.Background()
 	token := strings.Repeat("9a", 32)
 
@@ -153,11 +166,35 @@ func TestPurgeSubjectRemovesMembershipAndEvents(t *testing.T) {
 		t.Fatalf("expected two subject rows before purge: %v %d", err, remaining)
 	}
 
-	if _, err := purgeStore.PurgeSubject(ctx, "n", token); err != nil {
-		t.Fatalf("purge: %v", err)
+	id := uuid.NewString()
+	// The tombstone committed, but the initial status write did not.
+	if err := purgeStore.Record(ctx, revocation.Request{
+		RevocationID: id, Namespace: "n", Tokens: []revocation.TokenVersion{{Token: token, KeyVersion: 1}},
+	}); err != nil {
+		t.Fatalf("record tombstone: %v", err)
+	}
+	worker := retention.NewWorker(snapshot.NewStore(conn, control.NewClickHouseStore(conn, tenant), tenant),
+		purgeStore, retention.Policy{PhysicalDeleteSLA: time.Hour}, nil)
+	report, err := worker.RunOnce(ctx)
+	if err != nil || report.PurgedSubjects != 1 {
+		t.Fatalf("sweep orphaned tombstone: %+v, %v", report, err)
+	}
+	status, err := purgeStore.LatestStatus(ctx, id)
+	if err != nil || status.PhysicalDeleteStatus != revocation.DeleteCompleted ||
+		len(status.CoveredKeyVersions) != 1 || status.CoveredKeyVersions[0] != 1 {
+		t.Fatalf("recovered status: %+v, %v", status, err)
+	}
+	late, err := purgeStore.AppendStatus(ctx, revocation.Status{
+		RevocationID: id, PhysicalDeleteStatus: revocation.DeletePending,
+	})
+	if err != nil || late.PhysicalDeleteStatus != revocation.DeleteCompleted {
+		t.Fatalf("late initial status regressed deletion: %+v, %v", late, err)
+	}
+	report, err = worker.RunOnce(ctx)
+	if err != nil || report.PurgedSubjects != 0 {
+		t.Fatalf("already completed tombstone selected again: %+v, %v", report, err)
 	}
 	if remaining, err := purgeStore.TokenCounts(ctx, "n", token); err != nil || remaining != 0 {
 		t.Fatalf("subject rows survived the purge: %v %d", err, remaining)
 	}
-	_ = store
 }

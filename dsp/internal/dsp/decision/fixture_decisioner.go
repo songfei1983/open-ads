@@ -2,6 +2,7 @@ package decision
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/domain"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/lease"
+	"github.com/songfei1983/open-ads/dsp/internal/dsp/observability"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/snapshot"
 )
 
@@ -84,33 +86,20 @@ func (f FixtureDecisioner) Decide(ctx context.Context, req Request) (Response, e
 			spendRisk = 1
 		}
 
-		var demands []lease.Demand
-		dailyScope := best.ID + ":daily"
-		if f.Reserver.Available(dailyScope, now) > 0 {
-			demands = append(demands, lease.Demand{ScopeID: dailyScope, AmountMicros: spendRisk})
-		} else if f.Reserver.Available("daily", now) > 0 {
-			demands = append(demands, lease.Demand{ScopeID: "daily", AmountMicros: spendRisk})
-		}
-		lifetimeScope := best.ID + ":lifetime"
-		if f.Reserver.Available(lifetimeScope, now) > 0 {
-			demands = append(demands, lease.Demand{ScopeID: lifetimeScope, AmountMicros: spendRisk})
-		} else if f.Reserver.Available("lifetime", now) > 0 {
-			demands = append(demands, lease.Demand{ScopeID: "lifetime", AmountMicros: spendRisk})
-		}
-		if len(demands) == 0 {
-			if f.Reserver.Available(best.ID, now) > 0 {
-				demands = append(demands, lease.Demand{ScopeID: best.ID, AmountMicros: spendRisk})
-			} else {
-				demands = append(demands, lease.Demand{ScopeID: "daily", AmountMicros: spendRisk})
-			}
-		}
+		demands := budgetDemands(best, spendRisk)
 
 		resUUID, _ := domain.NewUUIDv7()
 		resID := "res-" + resUUID
-		res, err := f.Reserver.Reserve(resID, demands, now)
+		reserveStarted := time.Now()
+		res, err := f.Reserver.ReserveForBid(ctx, resID, demands, now)
 		if err != nil {
 			// Safe fail-closed no-bid when budget is insufficient or unavailable.
-			slog.Warn("DSP budget reservation failed", slog.String("line_item", best.ID), slog.Any("error", err))
+			slog.WarnContext(ctx, "DSP budget reservation failed", slog.String("request_id", observability.RequestIDFromContext(ctx)),
+				slog.String("line_item", best.ID),
+				slog.Duration("budget_reserve_duration", time.Since(reserveStarted)), slog.Any("error", err))
+			if errors.Is(err, lease.ErrInsufficientBudget) {
+				err = nil
+			}
 			return Response{
 				RequestID:             req.ID,
 				NoBid:                 true,
@@ -118,7 +107,7 @@ func (f FixtureDecisioner) Decide(ctx context.Context, req Request) (Response, e
 				Candidate:             true,
 				CandidateLineItemID:   best.ID,
 				CandidateBidCPMMicros: best.BidCPMMicros,
-			}, nil
+			}, err
 		}
 
 		bidUUID, _ := domain.NewUUIDv7()
@@ -212,6 +201,18 @@ func (f FixtureDecisioner) Decide(ctx context.Context, req Request) (Response, e
 		}, nil
 	}
 	return noBid(req.ID), nil
+}
+
+func budgetDemands(lineItem domain.LineItem, amount domain.Micros) []lease.Demand {
+	scopes := lineItem.BudgetScopes
+	if len(scopes) == 0 {
+		scopes = []string{"daily", "lifetime"}
+	}
+	demands := make([]lease.Demand, 0, len(scopes))
+	for _, scope := range scopes {
+		demands = append(demands, lease.Demand{ScopeID: lineItem.ID + ":" + scope, AmountMicros: amount})
+	}
+	return demands
 }
 
 func currencyMatches(lineItemCurrency string, requestCurrencies []string) bool {

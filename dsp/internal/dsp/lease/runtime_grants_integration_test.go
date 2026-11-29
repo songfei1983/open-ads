@@ -1,0 +1,273 @@
+package lease_test
+
+import (
+	"encoding/hex"
+	"errors"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/songfei1983/open-ads/dsp/internal/dsp/lease"
+	"github.com/songfei1983/open-ads/dsp/internal/dsp/valkey"
+)
+
+func TestRuntimeGrantsAccountForAllRisk(t *testing.T) {
+	db := newIntegrationDB(t)
+	ctx := t.Context()
+	tenant, lineItem := randomHex(t, 16), randomHex(t, 16)
+	seedLineItem(t, ctx, db, tenant, randomHex(t, 16), randomHex(t, 16), lineItem, "USD")
+	tenantID, lineID := hex.EncodeToString(tenant), hex.EncodeToString(lineItem)
+	store, err := lease.NewSQLBudgetStore(db, tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	for _, scope := range []string{"daily", "lifetime"} {
+		if err := store.EnsureAccount(ctx, lineID, scope, now, "USD", 100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var grants [2][]lease.LeaseGrant
+	var workers sync.WaitGroup
+	for i := range grants {
+		workers.Go(func() {
+			owner := []string{"one", "two"}[i]
+			var err error
+			grants[i], err = store.AllocateRuntimeGrants(ctx, lineID, owner, owner, 80, now)
+			if err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	workers.Wait()
+	if t.Failed() {
+		return
+	}
+	if len(grants[0]) != 2 || len(grants[1]) != 2 ||
+		grants[0][0].Available+grants[1][0].Available != 100 {
+		t.Fatalf("grants exceed or omit risk: %+v", grants)
+	}
+	repeated, err := store.AllocateRuntimeGrants(ctx, lineID, "one", "one", 80, now)
+	if err != nil || repeated[0].LeaseID != grants[0][0].LeaseID {
+		t.Fatalf("uncertain commit repeat changed grant: %v", err)
+	}
+	if _, err := store.AllocateRuntimeGrants(ctx, lineID, "restart", "new", 80, now); !errors.Is(err, lease.ErrInsufficientBudget) {
+		t.Fatalf("new incarnation copied existing leased risk: %v", err)
+	}
+	if err := store.EnsureAccount(ctx, lineID, "daily", now, "USD", 50); err == nil {
+		t.Fatal("budget reduction below already granted risk was accepted")
+	}
+	// One reservation settles while both grants still have other risk.
+	demands := []lease.Demand{}
+	ids := map[string]string{}
+	for _, grant := range grants[0] {
+		demands = append(demands, lease.Demand{ScopeID: grant.ScopeID, AmountMicros: 10})
+		ids[grant.ScopeID] = grant.LeaseID
+	}
+	params := lease.SettlementParams{TenantID: tenantID, ReservationID: randomUUIDString(t),
+		Outcome: lease.OutcomeBillable, ActualAmount: 7, Currency: "USD",
+		SourceEventKey: randomUUIDString(t), EventID: randomUUIDString(t), AuctionID: "runtime-grant",
+		BidID: "runtime-grant-bid", ImpID: "1", Demands: demands, LeaseIDs: ids}
+	for range 2 {
+		if err := store.SettleReservation(ctx, params); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var active, quarantine int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM budget_lease
+		WHERE tenant_id = ? AND runtime_managed AND status = 'active'`, tenant).Scan(&active); err != nil {
+		t.Fatal(err)
+	}
+	if active != 4 {
+		t.Fatalf("partial settlement closed shared grants: active=%d", active)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM dsp_notice_quarantine WHERE tenant_id = ?", tenant).Scan(&quarantine); err != nil {
+		t.Fatal(err)
+	}
+	if quarantine != 0 {
+		t.Fatalf("normal grants caused %d quarantine entries", quarantine)
+	}
+	reclaimed, err := store.ReclaimExpiredLeases(ctx, now.Add(16*time.Minute))
+	if err != nil || reclaimed != 4 {
+		t.Fatalf("reclaim=%d, %v", reclaimed, err)
+	}
+	reclaimed, err = store.ReclaimExpiredLeases(ctx, now.Add(17*time.Minute))
+	if err != nil || reclaimed != 0 {
+		t.Fatalf("duplicate reclaim=%d, %v", reclaimed, err)
+	}
+	var leased, spent int64
+	if err := db.QueryRowContext(ctx, "SELECT SUM(leased_micros), SUM(spent_micros) FROM budget_account WHERE tenant_id = ?", tenant).Scan(&leased, &spent); err != nil {
+		t.Fatal(err)
+	}
+	if leased != 0 || spent != 14 {
+		t.Fatalf("after reclaim leased=%d spent across two scopes=%d", leased, spent)
+	}
+}
+
+func TestRuntimeInstallNeverRefillsLostOrConsumedGrant(t *testing.T) {
+	db := newIntegrationDB(t)
+	address := os.Getenv("DSP_VALKEY_TEST_ADDR")
+	if address == "" {
+		t.Skip("DSP_VALKEY_TEST_ADDR is not set")
+	}
+	ctx := t.Context()
+	tenant, lineItem := randomHex(t, 16), randomHex(t, 16)
+	seedLineItem(t, ctx, db, tenant, randomHex(t, 16), randomHex(t, 16), lineItem, "USD")
+	tenantID, lineID := hex.EncodeToString(tenant), hex.EncodeToString(lineItem)
+	store, err := lease.NewSQLBudgetStore(db, tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	for _, scope := range []string{"daily", "lifetime"} {
+		if err := store.EnsureAccount(ctx, lineID, scope, now, "USD", 100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grants, err := store.AllocateRuntimeGrants(ctx, lineID, "owner", "request", 80, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &valkey.Client{Address: address, Username: os.Getenv("DSP_VALKEY_TEST_USER"), Password: os.Getenv("DSP_VALKEY_TEST_PASSWORD")}
+	defer client.Close()
+	allocator, err := lease.NewValkeyBudgetAllocator(client, tenantID, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reserver, err := lease.NewValkeyReserver(allocator, time.Minute, 11*time.Minute, time.Second, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allow := make([]bool, 2)
+	for i, grant := range grants {
+		allow[i], err = store.ClaimRuntimeInstall(ctx, grant.LeaseID)
+		if err != nil || !allow[i] {
+			t.Fatalf("first installation permission=%v, %v", allow[i], err)
+		}
+	}
+	if err := reserver.InstallRuntimeGrants(ctx, grants, allow); err != nil {
+		t.Fatal(err)
+	}
+	demands := []lease.Demand{}
+	for _, grant := range grants {
+		demands = append(demands, lease.Demand{ScopeID: grant.ScopeID, AmountMicros: 60})
+	}
+	if _, err := reserver.ReserveForBid(ctx, "first", demands, now); err != nil {
+		t.Fatal(err)
+	}
+	for i, grant := range grants {
+		allow[i], err = store.ClaimRuntimeInstall(ctx, grant.LeaseID)
+		if err != nil || allow[i] {
+			t.Fatalf("repeat installation permission=%v, %v", allow[i], err)
+		}
+	}
+	if err := reserver.InstallRuntimeGrants(ctx, grants, allow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reserver.ReserveForBid(ctx, "second", demands, now); !errors.Is(err, lease.ErrInsufficientBudget) {
+		t.Fatalf("reinstallation refilled consumed risk: %v", err)
+	}
+	other, err := lease.NewValkeyBudgetAllocator(client, tenantID, "receiving-replica")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reservation, err := other.LoadReservation(ctx, "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := lease.SettlementParams{TenantID: tenantID, ReservationID: "first",
+		Outcome: lease.OutcomeLoss, Currency: "USD", SourceEventKey: "cross-instance-loss",
+		Demands: reservation.Demands, LeaseIDs: reservation.LeaseIDs}
+	if err := store.SettleReservation(ctx, params); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.Settle(ctx, reservation, lease.OutcomeLoss, 0, now); err != nil {
+		t.Fatalf("another replica could not settle the original grant: %v", err)
+	}
+	renewed, err := store.RenewRuntimeGrants(ctx, grants, "owner", now.Add(5*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reserver.RefreshRuntimeGrants(ctx, renewed); err != nil {
+		t.Fatal(err)
+	}
+	for _, grant := range renewed {
+		available, err := reserver.AvailableForBid(ctx, grant.ScopeID, time.Now())
+		if err != nil || available != 20 {
+			t.Fatalf("renewal changed available balance: %d, %v", available, err)
+		}
+	}
+	// A restored snapshot contains the prior server generation even when the
+	// key and its balance are present. The reserve script must reject it.
+	key := "dsp:budget:runtime:{" + tenantID + "}:" + grants[0].LeaseID
+	if _, err := client.Do(ctx, "HSET", key, "server_run_id", "previous-generation"); err != nil {
+		t.Fatal(err)
+	}
+	small := []lease.Demand{{ScopeID: grants[0].ScopeID, AmountMicros: 1}, {ScopeID: grants[1].ScopeID, AmountMicros: 1}}
+	if _, err := reserver.ReserveForBid(ctx, "after-restore", small, time.Now()); err == nil {
+		t.Fatal("old-generation runtime balance allowed new risk")
+	}
+	if err := reserver.RefreshRuntimeGrants(ctx, renewed); err == nil {
+		t.Fatal("old-generation state was renewed")
+	}
+	for _, grant := range grants {
+		key := "dsp:budget:runtime:{" + tenantID + "}:" + grant.LeaseID
+		if _, err := client.Do(ctx, "DEL", key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := reserver.InstallRuntimeGrants(ctx, grants, allow); err == nil {
+		t.Fatal("lost Valkey state was refilled")
+	}
+	if _, err := reserver.ReserveForBid(ctx, "after-loss", demands, now); err == nil {
+		t.Fatal("missing Valkey state allowed a reservation")
+	}
+}
+
+func TestRuntimeGrantRetryRetainsOriginalBudgetPeriod(t *testing.T) {
+	db := newIntegrationDB(t)
+	ctx := t.Context()
+	tenant, lineItem := randomHex(t, 16), randomHex(t, 16)
+	seedLineItem(t, ctx, db, tenant, randomHex(t, 16), randomHex(t, 16), lineItem, "USD")
+	store, err := lease.NewSQLBudgetStore(db, hex.EncodeToString(tenant))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lineID := hex.EncodeToString(lineItem)
+	day := time.Now().UTC().Truncate(24 * time.Hour)
+	now := day.Add(24*time.Hour - time.Second)
+	for _, scope := range []string{"daily", "lifetime"} {
+		if err := store.EnsureAccount(ctx, lineID, scope, now, "USD", 100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grants, err := store.AllocateRuntimeGrants(ctx, lineID, "owner", "midnight", 80, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !grants[0].ExpiresAt.Equal(day.Add(24 * time.Hour)) {
+		t.Fatal("grant issues bids into the next day")
+	}
+	repeated, err := store.AllocateRuntimeGrants(ctx, lineID, "owner", "midnight", 80, now.Add(2*time.Second))
+	if err != nil || !repeated[0].PeriodStart.Equal(day) {
+		t.Fatalf("commit retry lost old period: %v", err)
+	}
+	if _, err := store.RenewRuntimeGrants(ctx, grants, "owner", now.Add(2*time.Second)); err == nil {
+		t.Fatal("yesterday's grant renewed into a new budget day")
+	}
+	// Legacy projections contain no budget limit fields. Roll the new day
+	// from the last durable daily policy without overwriting that policy.
+	if _, err := db.ExecContext(ctx, `INSERT INTO dsp_published_config
+		(tenant_id, aggregate_type, aggregate_id, aggregate_version, config_version, payload, updated_at)
+		VALUES (?, 'line_item', ?, 1, 1, '{"Active":true,"Currency":"USD"}', NOW(6))`, tenant, lineItem); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Exec("DELETE FROM dsp_published_config WHERE tenant_id = ?", tenant)
+	})
+	next, err := store.AllocateRuntimeGrants(ctx, lineID, "owner", "next-day", 80, now.Add(2*time.Second))
+	if err != nil || !next[0].PeriodStart.Equal(day.Add(24*time.Hour)) || next[0].Available != 20 {
+		t.Fatalf("new day lost original lifetime risk or legacy policy: grants=%v error=%v", next, err)
+	}
+}

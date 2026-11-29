@@ -15,7 +15,7 @@ func TestRegisterKeepsManifestVersionImmutable(t *testing.T) {
 			"campaign-1": {ID: "campaign-1", LineItemIDs: []string{"line-1"}},
 		},
 		LineItems: map[string]domain.LineItem{
-			"line-1": {ID: "line-1", CampaignID: "campaign-1", CreativeIDs: []string{"creative-1"}},
+			"line-1": {ID: "line-1", CampaignID: "campaign-1", CreativeIDs: []string{"creative-1"}, BudgetScopes: []string{"daily", "lifetime"}},
 		},
 		Creatives: map[string]domain.Creative{
 			"creative-1": {ID: "creative-1"},
@@ -27,6 +27,7 @@ func TestRegisterKeepsManifestVersionImmutable(t *testing.T) {
 
 	source.Campaigns["campaign-1"].LineItemIDs[0] = "changed"
 	source.LineItems["line-1"].CreativeIDs[0] = "changed"
+	source.LineItems["line-1"].BudgetScopes[0] = "changed"
 	delete(source.Campaigns, "campaign-1")
 
 	loaded, err := Load(version)
@@ -38,6 +39,9 @@ func TestRegisterKeepsManifestVersionImmutable(t *testing.T) {
 	}
 	if got := loaded.LineItems["line-1"].CreativeIDs[0]; got != "creative-1" {
 		t.Fatalf("stored line item was mutated through source: got %q", got)
+	}
+	if got := loaded.LineItems["line-1"].BudgetScopes[0]; got != "daily" {
+		t.Fatalf("stored budget scopes were mutated through source: %q", got)
 	}
 
 	loaded.Campaigns["campaign-1"].LineItemIDs[0] = "mutated-reader"
@@ -59,6 +63,31 @@ func TestRegisterKeepsManifestVersionImmutable(t *testing.T) {
 	}
 	if got := CurrentVersion(); got != version {
 		t.Fatalf("CurrentVersion() = %q, want %q", got, version)
+	}
+}
+
+func TestValidateBudgetScopes(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		scopes []string
+		valid  bool
+	}{
+		{name: "legacy uses both", valid: true},
+		{name: "daily alone is incomplete", scopes: []string{"daily"}},
+		{name: "lifetime alone is incomplete", scopes: []string{"lifetime"}},
+		{name: "both", scopes: []string{"daily", "lifetime"}, valid: true},
+		{name: "duplicate", scopes: []string{"daily", "daily"}},
+		{name: "unknown", scopes: []string{"weekly"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manifest := &Manifest{Version: "budget-validation",
+				Campaigns: map[string]domain.Campaign{"c": {ID: "c", LineItemIDs: []string{"l"}}},
+				LineItems: map[string]domain.LineItem{"l": {ID: "l", CampaignID: "c", BudgetScopes: tc.scopes}},
+			}
+			if err := Validate(manifest); (err == nil) != tc.valid {
+				t.Fatalf("Validate() = %v, valid=%v", err, tc.valid)
+			}
+		})
 	}
 }
 

@@ -173,14 +173,32 @@ func TestOutboxLifecycleAndResolution(t *testing.T) {
 		t.Fatalf("target host = %q, want dsp.example.com", got.TargetHost)
 	}
 
-	if err := store.MarkRetry(ctx, item.EventID, 503, "transport_error", time.Now().UTC()); err != nil {
+	reclaimed, err := store.ClaimDue(ctx, time.Now().UTC().Add(2*time.Minute), 10, time.Minute)
+	if err != nil || len(reclaimed) != 1 {
+		t.Fatalf("reclaim expired item: %v, items = %d", err, len(reclaimed))
+	}
+	if err := store.MarkDelivered(ctx, item, 200); err != nil {
+		t.Fatalf("finish stale claim: %v", err)
+	}
+	if got := view(); got.Status != ledger.OutboxSending || got.AttemptCount != 2 {
+		t.Fatalf("stale result changed current claim: %+v", got)
+	}
+	item = reclaimed[0]
+
+	if err := store.MarkRetry(ctx, item, 503, "transport_error", time.Now().UTC()); err != nil {
 		t.Fatalf("mark retry: %v", err)
 	}
 	if got := view(); got.Status != ledger.OutboxPending || got.LastHTTPStatus != 503 {
 		t.Fatalf("after retry status = %s/%d, want pending/503", got.Status, got.LastHTTPStatus)
 	}
 
-	if err := store.MarkQuarantined(ctx, item.EventID, 400, "http_400"); err != nil {
+	retried, err := store.ClaimDue(ctx, time.Now().UTC().Add(time.Second), 10, time.Minute)
+	if err != nil || len(retried) != 1 {
+		t.Fatalf("claim retry: %v, items = %d", err, len(retried))
+	}
+	item = retried[0]
+
+	if err := store.MarkQuarantined(ctx, item, 400, "http_400"); err != nil {
 		t.Fatalf("mark quarantined: %v", err)
 	}
 	if got := view(); got.Status != ledger.OutboxQuarantined {

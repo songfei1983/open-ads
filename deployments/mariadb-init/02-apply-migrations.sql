@@ -11,3 +11,4 @@ SOURCE /migrations/dsp/000003_add_dsp_published_config.up.sql;
 SOURCE /migrations/dsp/000004_dsp_quarantine_resolution.up.sql;
 SOURCE /migrations/dsp/000005_dsp_spend_ledger_constraints.up.sql;
 SOURCE /migrations/dsp/000006_dsp_spend_audit.up.sql;
+SOURCE /migrations/dsp/000007_runtime_budget_leases.up.sql;

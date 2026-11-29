@@ -42,7 +42,7 @@ type fakeRevocations struct {
 	appended []revocation.Status
 }
 
-func (f *fakeRevocations) ListStatuses(context.Context, int) ([]revocation.Status, error) {
+func (f *fakeRevocations) ListPendingPurges(context.Context, time.Time, int) ([]revocation.Status, error) {
 	return f.statuses, nil
 }
 

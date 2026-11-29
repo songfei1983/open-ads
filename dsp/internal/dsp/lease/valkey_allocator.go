@@ -24,10 +24,18 @@ if existing then
   if decoded.fingerprint ~= ARGV[1] then return redis.error_reply('RESERVATION_CONFLICT') end
   return existing
 end
-local now_ms = tonumber(ARGV[2])
+local clock = redis.call('TIME')
+local now_ms = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
 local count = tonumber(ARGV[3])
+local server_run_id = nil
 for i = 1, count do
   local key = KEYS[i + 1]
+  if string.find(key, 'dsp:budget:runtime:', 1, true) == 1 then
+    server_run_id = server_run_id or string.match(redis.call('INFO', 'server'), 'run_id:(%x+)')
+    if not server_run_id or redis.call('HGET', key, 'server_run_id') ~= server_run_id then
+      return redis.error_reply('RUNTIME_GENERATION_CHANGED')
+    end
+  end
   local expires = tonumber(redis.call('HGET', key, 'expires_ms') or '0')
   local available = tonumber(redis.call('HGET', key, 'available_micros') or '0')
   local requested = tonumber(ARGV[3 + i])
@@ -75,11 +83,13 @@ return updated
 
 // LeaseGrant is an instance-owned Valkey lease installed by the background allocator.
 type LeaseGrant struct {
-	ScopeID   string
-	LeaseID   string
-	Available domain.Micros
-	Held      domain.Micros
-	ExpiresAt time.Time
+	ScopeID     string
+	LeaseID     string
+	Available   domain.Micros
+	Held        domain.Micros
+	ExpiresAt   time.Time
+	RetainUntil time.Time
+	PeriodStart time.Time
 }
 
 // ValkeyBudgetAllocator performs cross-scope reservations in one Lua operation.
@@ -114,6 +124,70 @@ func (a *ValkeyBudgetAllocator) Install(ctx context.Context, grant LeaseGrant) e
 		return fmt.Errorf("set Valkey budget lease expiry: %w", err)
 	}
 	return nil
+}
+
+// InstallRuntime creates at most once and never resets a consumed grant.
+func (a *ValkeyBudgetAllocator) InstallRuntime(ctx context.Context, grant LeaseGrant, allowCreate bool) error {
+	if domain.ValidateUUID32(grant.LeaseID) != nil || grant.ScopeID == "" ||
+		grant.Available <= 0 || grant.Available > maxLuaSafeMicros || grant.Held != 0 ||
+		!grant.ExpiresAt.After(time.Now()) || !grant.RetainUntil.After(grant.ExpiresAt) {
+		return ErrInvalidLease
+	}
+	create := "0"
+	if allowCreate {
+		create = "1"
+	}
+	_, err := a.client.Do(ctx, "EVAL", `
+		local server_run_id = string.match(redis.call('INFO', 'server'), 'run_id:(%x+)')
+		if not server_run_id then return redis.error_reply('RUNTIME_GENERATION_UNAVAILABLE') end
+		if redis.call('EXISTS', KEYS[1]) == 1 then
+			if redis.call('HGET', KEYS[1], 'lease_id') ~= ARGV[1] or
+			   redis.call('HGET', KEYS[1], 'owner_instance') ~= ARGV[2] or
+			   redis.call('HGET', KEYS[1], 'scope_id') ~= ARGV[3] or
+			   redis.call('HGET', KEYS[1], 'server_run_id') ~= server_run_id or
+			   not redis.call('HGET', KEYS[1], 'available_micros') or
+			   not redis.call('HGET', KEYS[1], 'held_micros') or
+			   redis.call('HGET', KEYS[1], 'expires_ms') ~= ARGV[5]
+			then return redis.error_reply('INVALID_RUNTIME_LEASE') end
+			return 1
+		end
+		if ARGV[7] ~= '1' then return redis.error_reply('RUNTIME_STATE_LOST') end
+		redis.call('HSET', KEYS[1], 'lease_id', ARGV[1], 'owner_instance', ARGV[2],
+			'scope_id', ARGV[3], 'available_micros', ARGV[4], 'held_micros', 0, 'expires_ms', ARGV[5],
+			'server_run_id', server_run_id)
+		redis.call('PEXPIREAT', KEYS[1], ARGV[6])
+		return 1
+	`, "1", a.leaseKey(grant.ScopeID, grant.LeaseID), grant.LeaseID, a.owner, grant.ScopeID,
+		strconv.FormatInt(int64(grant.Available), 10), strconv.FormatInt(grant.ExpiresAt.UnixMilli(), 10),
+		strconv.FormatInt(grant.RetainUntil.UnixMilli(), 10), create)
+	if err != nil {
+		return fmt.Errorf("install runtime grant: %w", err)
+	}
+	return nil
+}
+
+// RefreshRuntime extends only intact grants on the same Valkey generation.
+func (a *ValkeyBudgetAllocator) RefreshRuntime(ctx context.Context, grants []LeaseGrant) error {
+	if len(grants) != 2 {
+		return ErrInvalidLease
+	}
+	keys := []string{a.leaseKey(grants[0].ScopeID, grants[0].LeaseID), a.leaseKey(grants[1].ScopeID, grants[1].LeaseID)}
+	_, err := a.client.Do(ctx, "EVAL", `
+		local generation = string.match(redis.call('INFO', 'server'), 'run_id:(%x+)')
+		for i, key in ipairs(KEYS) do
+			if not generation or redis.call('HGET', key, 'server_run_id') ~= generation or
+			   redis.call('HGET', key, 'owner_instance') ~= ARGV[1] or
+			   not redis.call('HGET', key, 'available_micros') or not redis.call('HGET', key, 'held_micros')
+			then return redis.error_reply('RUNTIME_STATE_LOST') end
+		end
+		for i, key in ipairs(KEYS) do
+			redis.call('HSET', key, 'expires_ms', ARGV[2])
+			redis.call('PEXPIREAT', key, ARGV[3])
+		end
+		return 1
+	`, "2", keys[0], keys[1], a.owner,
+		strconv.FormatInt(grants[0].ExpiresAt.UnixMilli(), 10), strconv.FormatInt(grants[0].RetainUntil.UnixMilli(), 10))
+	return err
 }
 
 func (a *ValkeyBudgetAllocator) Reserve(ctx context.Context, id string, demands []Demand, grants map[string]LeaseGrant, expiresAt time.Time) (Reservation, error) {
@@ -226,6 +300,9 @@ func (a *ValkeyBudgetAllocator) Settle(ctx context.Context, reservation Reservat
 
 func (a *ValkeyBudgetAllocator) leaseKey(scope, leaseID string) string {
 	digest := sha256.Sum256([]byte(scope))
+	if domain.ValidateUUID32(leaseID) == nil {
+		return "dsp:budget:runtime:{" + a.tenant + "}:" + leaseID
+	}
 	return "dsp:budget:lease:{" + a.tenant + "}:" + a.owner + ":" + hex.EncodeToString(digest[:]) + ":" + leaseID
 }
 
@@ -262,7 +339,7 @@ func (a *ValkeyBudgetAllocator) ScopeAvailable(ctx context.Context, scopeID, lea
 	key := a.leaseKey(scopeID, leaseID)
 	result, err := a.client.Do(ctx, "HGET", key, "available_micros")
 	if err != nil {
-		return 0, nil // Treat transport problems as no capacity; callers fail closed.
+		return 0, fmt.Errorf("read Valkey lease available micros: %w", err)
 	}
 	value, ok := result.(string)
 	if !ok || value == "" {

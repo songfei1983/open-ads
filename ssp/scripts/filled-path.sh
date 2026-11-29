@@ -17,6 +17,8 @@ SUPPLY_KEY="${SSP_SUPPLY_KEY:-supply-secret-$(date +%s)-$$}"
 DSP_BID_URL="${SSP_DSP_BID_URL:-$DSP_BASE/openrtb2/bid}"
 CALLBACK_HOST="${SSP_DSP_CALLBACK_HOST:-127.0.0.1}"
 BID_CPM_MICROS="${FILLED_PATH_BID_CPM_MICROS:-4200000}"
+DAILY_BUDGET_MICROS="${FILLED_PATH_DAILY_BUDGET_MICROS:-100000000}"
+LIFETIME_BUDGET_MICROS="${FILLED_PATH_LIFETIME_BUDGET_MICROS:-1000000000}"
 # Each run uses its own site domain so the script can be replayed against a
 # long-lived sandbox without colliding with earlier resources.
 SITE_DOMAIN="${FILLED_PATH_SITE_DOMAIN:-filled-$(date +%s)-$$.test}"
@@ -51,7 +53,14 @@ wait_for() {
 
 dsp_create() {
   local resource="$1" body="$2"
-  curl --fail --silent -X POST "$DSP_BASE/admin/v1/$resource" "${dsp_auth[@]}" -d "$body" | json_field id
+  local code
+  code="$(curl -sS -o "$workdir/dsp-create.json" -w '%{http_code}' -X POST \
+    "$DSP_BASE/admin/v1/$resource" "${dsp_auth[@]}" -d "$body")"
+  if [ "$code" != "201" ]; then
+    echo "DSP create $resource failed: $code $(cat "$workdir/dsp-create.json")" >&2
+    return 1
+  fi
+  json_field id < "$workdir/dsp-create.json"
 }
 
 dsp_publish() {
@@ -108,7 +117,7 @@ if [ -z "$asset_ref" ]; then
 fi
 creative="$(dsp_create creatives "{\"status\":\"active\",\"asset_ref\":\"$asset_ref\",\"landing_url\":\"https://example.com/landing\"}")"
 dsp_publish creatives "$creative"
-line_item="$(dsp_create line-items "{\"campaign_id\":\"$campaign\",\"status\":\"active\",\"bid_cpm_micros\":$BID_CPM_MICROS,\"currency\":\"USD\",\"daily_budget_micros\":100000000,\"lifetime_budget_micros\":1000000000,\"targeting\":{\"site_domains\":[\"$SITE_DOMAIN\"],\"banner_sizes\":[{\"w\":728,\"h\":90}]},\"creative_ids\":[\"$creative\"]}")"
+line_item="$(dsp_create line-items "{\"campaign_id\":\"$campaign\",\"status\":\"active\",\"bid_cpm_micros\":$BID_CPM_MICROS,\"currency\":\"USD\",\"daily_budget_micros\":$DAILY_BUDGET_MICROS,\"lifetime_budget_micros\":$LIFETIME_BUDGET_MICROS,\"targeting\":{\"site_domains\":[\"$SITE_DOMAIN\"],\"banner_sizes\":[{\"w\":728,\"h\":90}]},\"creative_ids\":[\"$creative\"]}")"
 dsp_publish line-items "$line_item"
 
 echo "==> publishing the SSP supply chain"
@@ -150,7 +159,6 @@ for _ in $(seq 1 30); do
   fi
   sleep 1
 done
-echo "$sdk"
 test "$sdk_code" = "200"
 echo "$sdk" | grep -q '"status":"filled"'
 render_url="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["ad"]["render_url"])' <<<"$sdk")"
@@ -239,7 +247,6 @@ supply_body="{\"id\":\"filled-path-supply-1\",\"imp\":[{\"id\":\"1\",\"tagid\":\
 supply_response="$(curl -s -w '\n%{http_code}' -X POST "$SSP_BASE/openrtb2/auction" -H 'Content-Type: application/json' -H "X-Supply-Key: $SUPPLY_KEY" -d "$supply_body")"
 supply_code="${supply_response##*$'\n'}"
 response="${supply_response%$'\n'*}"
-echo "$response"
 echo "$response" | grep -q '"seatbid"'
 
 echo "==> Supply reports the impression through the shared ledger"
@@ -258,5 +265,12 @@ echo "$second_supply"
 echo "$second_supply" | grep -q '"status":"duplicate"'
 test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$SSP_BASE/internal/v1/supply/impressions" \
   -H 'Content-Type: application/json' -H 'X-Supply-Key: wrong-credential' -d "$supply_impression")" = "401"
+
+if [ -n "${FILLED_PATH_FIXTURE_FILE:-}" ]; then
+  python3 - "$placement" "$SITE_ORIGIN" "$line_item" "$expected_amount" > "$FILLED_PATH_FIXTURE_FILE" <<'PYTHON'
+import json, sys
+print(json.dumps(dict(zip(("placement", "origin", "line_item"), sys.argv[1:4]), amount_micros=int(sys.argv[4]))))
+PYTHON
+fi
 
 echo "==> filled-path integration smoke passed"

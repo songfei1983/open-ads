@@ -189,6 +189,9 @@ func TestOpenRTBBidReturnsValidBidWithReservation(t *testing.T) {
 	if err := allocator.InstallLease("li-1:daily", "lease-1", 10_000, now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
+	if err := allocator.InstallLease("li-1:lifetime", "lease-2", 10_000, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 
 	key := make([]byte, 32)
 	codec, err := lease.NewTokenCodec("v1", key)

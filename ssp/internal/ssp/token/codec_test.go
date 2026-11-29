@@ -1,6 +1,7 @@
 package token_test
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 	"time"
@@ -47,13 +48,13 @@ func TestOpenRejectsWrongAudienceAndTampering(t *testing.T) {
 	if err := codec.Open(token.AudienceClick, sealed, &claims); err == nil {
 		t.Fatal("expected audience mismatch to fail")
 	}
-	tampered := []byte(sealed)
-	if tampered[len(tampered)-1] == 'A' {
-		tampered[len(tampered)-1] = 'B'
-	} else {
-		tampered[len(tampered)-1] = 'A'
+	wire, err := base64.RawURLEncoding.DecodeString(sealed)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := codec.Open(token.AudienceRender, string(tampered), &claims); err == nil {
+	wire[len(wire)-1] ^= 1
+	tampered := base64.RawURLEncoding.EncodeToString(wire)
+	if err := codec.Open(token.AudienceRender, tampered, &claims); err == nil {
 		t.Fatal("expected tampered token to fail")
 	}
 }
