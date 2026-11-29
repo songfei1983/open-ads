@@ -35,3 +35,5 @@
 - `git diff --check main...HEAD` 通过。本轮只归档审查证据，未改业务逻辑。结算回执默认关闭和数据库历史代号轮换要求继续适用。
 
 另有继承自 main 的恢复风险。ValkeyReserver 在远端安装成功前更新本地 grants；安装失败或 Valkey 存储丢失后，后续可能只更新 expires_ms，无法恢复余额。源码定位为 valkey_reserver.go:55 和 valkey_allocator.go:248。本轮仅作代码核对，仍需以有效出价验证恢复。
+
+2026-11-29 后续处理完成。双范围检查、持久额度授予及恢复已修正，两项预算缺陷和当前版本曝光重放的阻塞均关闭。详见 [最终复验与合并审查](budget-final-acceptance-2026-11-29.md)。
