@@ -59,6 +59,8 @@ python3 ssp/scripts/release-load.py fanout \
 
 曝光类语料的每条 SDK 前置请求最多尝试三次以取得合法签名，准备阶段的请求数和 no-fill 数写入 setup。准备阶段不计入正式窗口。曝光重放会先等待该沙箱原始 Outbox 结清，再开始测量。
 
+当前报告以 `written_in_window` 核对 6,000 次实发，采用 HTTP 成功写入时间；`written_after_window` 与 `not_written` 单列。`sent`/`attempted` 保留工作协程执行次数。`sent_per_100ms` 按窗口内实际写入时间分桶，窗口起止及写入延迟分位数一起输出。
+
 `load.missed_batch_schedule` 统计发压器醒来时已超过整个测量窗口而未提交的请求，`load.missed_worker_schedule` 统计已提交给工作协程但启动时超过窗口的请求，两者相加等于 `load.missed_schedule`。`load.concurrency_limited` 单独记录达到并发上限而未提交的请求。2026-11-29 起，窗口内的迟到请求继续发送，并记录 `late_dispatches`（晚至少 10 ms）、`dispatch_max_ms` 和 `sent_per_100ms`。这次更正取消了工具额外设置的 10 ms 丢弃条件，正式标准继续为 300 QPS、20 秒内实发 6,000 次。审核时结合分桶分布与发送延迟判断负载集中情况。DSP 的预算 availability 指标供直接查询路径诊断，出价已直接调用多范围原子 reserve。
 
 ## 批处理及维护场景

@@ -30,7 +30,7 @@ class ReleaseLoadTests(unittest.TestCase):
                 self.assertEqual(result, complete)
 
     def test_container_cleanup_preserves_measurement_and_fails_check(self):
-        load = {"sent": 6000, "transport_errors": {}, "outcomes": {"duplicate": 6000},
+        load = {"sent": 6000, "written_in_window": 6000, "transport_errors": {}, "outcomes": {"duplicate": 6000},
                 "groups": {"impression": {"mismatched": 0}}}
         with tempfile.TemporaryDirectory() as name:
             directory = Path(name)
@@ -57,6 +57,17 @@ class ReleaseLoadTests(unittest.TestCase):
                                  {"placement": "synthetic", "origin": "https://synthetic.test"},
                                  1, setup)
         self.assertEqual(setup, {"ad_requests": 3, "no_fills": 3})
+
+    def test_attempts_do_not_replace_in_window_network_writes(self):
+        load = {"sent": 6000, "written_in_window": 5999, "transport_errors": {},
+                "outcomes": {"duplicate": 6000}, "groups": {"impression": {"mismatched": 0}}}
+        with tempfile.TemporaryDirectory() as name:
+            directory = Path(name)
+            with patch.object(release_load.subprocess, "check_output", return_value=json.dumps(load)):
+                _, checks = release_load.run_load(
+                    directory / "sdk-load", directory, "replay", {}, 20, [], None)
+        self.assertTrue(checks["sent_target"])
+        self.assertFalse(checks["written_target"])
 
 
 if __name__ == "__main__":

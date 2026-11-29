@@ -278,6 +278,7 @@ def run_load(binary, workdir, scenario, fixture, duration, cases, max_p99, conta
         load = json.loads(subprocess.check_output(command, text=True))
     checks = {
         "sent_target": load["sent"] == QPS * duration,
+        "written_target": load["written_in_window"] == QPS * duration,
         "no_transport_errors": not load["transport_errors"],
         "no_unexpected_responses": not any(key in load["outcomes"] for key in ("unexpected_response", "request_error", "transport_error")),
         "expected_outcomes": all(group["mismatched"] == 0 for group in load["groups"].values()),

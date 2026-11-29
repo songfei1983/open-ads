@@ -7,3 +7,5 @@
 迟到的计划请求可在窗口内补发。新增 late_dispatches、dispatch_max_ms、sent_per_100ms，披露计划偏差和实际启动分布。长时间停顿后的集中发送不能仅凭总数解读为均匀负载，审核时须结合这些字段。旧报告按其原始调度方式保留，新旧延迟对比需要注明该差异。
 
 定向 race 用例验证晚于计划 20 ms、仍在测量窗口内的请求会执行，以及窗口结束后的请求不会进入 HTTP transport。发压器测试和 vet 通过。
+
+随后补齐网络层计数。sent/attempted 保留工作协程执行次数，written_in_window 以 httptrace.WroteRequest 的成功写入时间判定，并独立记录 written_after_window 和 not_written。正式门禁同时要求尝试数和窗口内成功写入数等于 6,000。100 ms 分桶以实际写入时间计算，输出窗口起止时间及实际写入相对计划的分位数和最大延迟。等待完整响应可以延续至发压窗口结束之后。

@@ -10,10 +10,12 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -22,6 +24,7 @@ type sample struct {
 	elapsed       time.Duration
 	dispatchDelay time.Duration
 	dispatchAt    time.Time
+	writtenAt     time.Time
 	status        int
 	outcome       string
 	transport     string
@@ -75,9 +78,13 @@ func probe(client *http.Client, body, origin string) sample {
 }
 
 func probeCase(client *http.Client, kind string, item loadCase, origin string) (result sample) {
+	var writtenAt atomic.Pointer[time.Time]
 	defer func() {
 		result.group = item.Group
 		result.expect = item.Expect
+		if written := writtenAt.Load(); written != nil {
+			result.writtenAt = *written
+		}
 	}()
 	url, err := caseURL(kind, item.Body)
 	if err != nil {
@@ -91,6 +98,14 @@ func probeCase(client *http.Client, kind string, item loadCase, origin string) (
 	if origin != "" {
 		request.Header.Set("Origin", origin)
 	}
+	request = request.WithContext(httptrace.WithClientTrace(request.Context(), &httptrace.ClientTrace{
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				now := time.Now()
+				writtenAt.CompareAndSwap(nil, &now)
+			}
+		},
+	}))
 	response, err := client.Do(request)
 	if err != nil {
 		return sample{outcome: "transport_error", transport: transportReason(err)}
@@ -196,6 +211,8 @@ func main() {
 	latencies := make([]time.Duration, 0, launched)
 	sentPer100ms := make([]int, int(*duration/(100*time.Millisecond)))
 	lateDispatches := 0
+	writtenInWindow, writtenAfterWindow, notWritten := 0, 0, 0
+	writeDispatchDelays := make([]time.Duration, 0, launched)
 	for _, result := range results {
 		if result.outcome == "" {
 			continue
@@ -215,12 +232,24 @@ func main() {
 		if result.dispatchDelay >= batchInterval {
 			lateDispatches++
 		}
-		sentPer100ms[int(result.dispatchAt.Sub(start)/(100*time.Millisecond))]++
+		switch {
+		case result.writtenAt.IsZero():
+			notWritten++
+		case !result.writtenAt.Before(windowEnd):
+			writtenAfterWindow++
+		default:
+			writtenInWindow++
+			sentPer100ms[int(result.writtenAt.Sub(start)/(100*time.Millisecond))]++
+		}
+		if !result.writtenAt.IsZero() {
+			writeDispatchDelays = append(writeDispatchDelays, result.writtenAt.Sub(result.dispatchAt)+result.dispatchDelay)
+		}
 		latencies = append(latencies, result.elapsed)
 	}
 	sent := len(latencies)
 	slices.Sort(latencies)
 	slices.Sort(dispatchDelays)
+	slices.Sort(writeDispatchDelays)
 	percentile := func(values []time.Duration, p int) float64 {
 		if len(values) == 0 {
 			return 0
@@ -237,13 +266,19 @@ func main() {
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(map[string]any{
 		"window_seconds": duration.Seconds(), "target_qps": *rate, "target": target,
-		"sent": sent, "not_sent": target - sent, "http_status": statuses, "outcomes": outcomes,
+		"window_started_at": start.UTC().Format(time.RFC3339Nano),
+		"window_ended_at":   windowEnd.UTC().Format(time.RFC3339Nano),
+		"sent":              sent, "not_sent": target - sent, "http_status": statuses, "outcomes": outcomes,
 		"missed_schedule": batchMissed + launched - sent, "concurrency_limited": concurrencyLimited,
 		"missed_batch_schedule": batchMissed, "missed_worker_schedule": launched - sent,
 		"p50_ms": percentile(latencies, 50), "p95_ms": percentile(latencies, 95), "p99_ms": percentile(latencies, 99),
 		"dispatch_p99_ms": percentile(dispatchDelays, 99), "transport_errors": transport, "groups": groups,
 		"dispatch_max_ms": percentile(dispatchDelays, 100), "late_dispatches": lateDispatches,
 		"sent_per_100ms": sentPer100ms,
+		"attempted":      sent, "written_in_window": writtenInWindow,
+		"written_after_window": writtenAfterWindow, "not_written": notWritten,
+		"write_dispatch_p99_ms": percentile(writeDispatchDelays, 99),
+		"write_dispatch_max_ms": percentile(writeDispatchDelays, 100),
 	}); err != nil {
 		log.Fatal(err)
 	}

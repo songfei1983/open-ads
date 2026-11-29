@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +15,26 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
 	return f(request)
+}
+
+func TestProbeRecordsSuccessfulNetworkWrite(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = io.WriteString(w, `{"status":"filled"}`)
+	}))
+	defer server.Close()
+	client := &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+		},
+	}}
+	defer client.CloseIdleConnections()
+	before := time.Now()
+	result := probe(client, "{}", "https://synthetic.test")
+	after := time.Now()
+	if result.outcome != "filled" || result.writtenAt.Before(before) || result.writtenAt.After(after) {
+		t.Fatalf("successful request write was not recorded, outcome=%s", result.outcome)
+	}
 }
 
 type truncatedTail struct{}
