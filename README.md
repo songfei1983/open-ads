@@ -41,10 +41,12 @@ make -C console run        # 单独起控制台(默认 :8083)
 
 SSP 控制面冒烟(需要 `SSP_ADMIN_TOKEN`):`./ssp/scripts/integration.sh`。配信全链路冒烟(需要 `SSP_ADMIN_TOKEN` + `DSP_ADMIN_TOKEN`,覆盖 filled → render → impression → click):`./ssp/scripts/filled-path.sh`(compose 内运行需加 `SSP_DSP_BID_URL=http://dsp:8081/openrtb2/bid SSP_DSP_CALLBACK_HOST=dsp`)。Iteration 5 验收记录见 [docs/plan/iteration-5/baseline-decisions.md](docs/plan/iteration-5/baseline-decisions.md)，Iteration 6（唯一账务闭环、outbox 投递与冲正）见 [docs/plan/iteration-6/baseline-decisions.md](docs/plan/iteration-6/baseline-decisions.md)。账务运营接口：SSP `GET /admin/v1/billable-outbox`、`POST /admin/v1/billable-outbox/{event_id}:resolve`、`GET /admin/v1/publisher-payable`、`POST /admin/v1/publisher-payable/{entry_id}:reversal`；DSP `GET /admin/v1/spend-ledger`、`POST /admin/v1/spend-ledger/{entry_id}/reversal`；审计与导出：`GET /admin/v1/publisher-payable/audit`、`GET /admin/v1/publisher-payable/export`、`GET /admin/v1/spend-ledger/audit`。账务接口可用独立 `SSP_FINANCE_TOKEN`／`DSP_FINANCE_TOKEN` 授权（未配置时回落到 admin token）。
 
-Go 版本:模块统一要求 1.27.3+(标准库安全修复 GO-2026-6809)。
+Go 版本:模块统一要求 1.27.4+（包含标准库安全修复 GO-2026-6809、GO-2026-6859），容器构建使用 `golang:1.27.4-alpine`。发布前执行 `make vulnerability-check`，需安装与当前 Go 兼容的官方 govulncheck，扫描包含测试代码。
 
 ## 当前迭代状态
 
 2026-11-29，Iteration 7 已完成本机 Sandbox 验收并合并到 `main`。十二项在线场景均通过 300 QPS、20 秒、窗口内客户端写入 6,000 次的验收，五模块真库 race、vet、迁移及合并后复核通过。用户作为唯一负责人确认测试结果、产品演示及本轮合并。
 
 验收详情见 [最终报告](docs/plan/iteration-7/budget-final-acceptance-2026-11-29.md)，过程见 [开发与验收记录](docs/plan/iteration-7/baseline-decisions.md)，每次发布前手动执行 [压测手册](docs/plan/iteration-7/release-load.md)。升级须先停止旧版出价并排空旧模式在途通知，操作要求见 [预算生命周期](docs/plan/iteration-7/budget-runtime-lifecycle-2026-11-29.md)。验收范围限定本机测试租户与合成账务，共享部署及生产环境另行验收。
+
+2026-11-30，Iteration 8 已在 `codex/iteration-8` 开始，依次进行依赖安全核查、持续运行验证和发布恢复流程固化，进度见 [本轮计划与记录](docs/plan/iteration-8/baseline-decisions.md)。

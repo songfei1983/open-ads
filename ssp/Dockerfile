@@ -1,5 +1,5 @@
 # Build stage for SSP
-FROM golang:1.27-alpine AS builder
+FROM golang:1.27.4-alpine AS builder
 
 WORKDIR /src
 
@@ -24,7 +24,7 @@ ENTRYPOINT ["/ssp"]
 
 # Dev stage: live source mounts with air hot reload (compose target: dev).
 # The baked production binary is NOT used; air watches ./cmd and rebuilds.
-FROM golang:1.27-alpine AS dev
+FROM golang:1.27.4-alpine AS dev
 RUN go install github.com/air-verse/air@v1.52.3
 WORKDIR /src
 EXPOSE 8080

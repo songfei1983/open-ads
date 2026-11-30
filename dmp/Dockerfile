@@ -1,5 +1,5 @@
 # Build stage for DMP
-FROM golang:1.27-alpine AS builder
+FROM golang:1.27.4-alpine AS builder
 
 WORKDIR /src
 
@@ -21,7 +21,7 @@ EXPOSE 8082
 ENTRYPOINT ["/dmp"]
 
 # Dev stage: live source mounts with air hot reload (compose target: dev).
-FROM golang:1.27-alpine AS dev
+FROM golang:1.27.4-alpine AS dev
 RUN go install github.com/air-verse/air@v1.52.3
 WORKDIR /src
 EXPOSE 8082

@@ -1,5 +1,5 @@
 # Build stage for the console UI server (dependency-free static server)
-FROM golang:1.27-alpine AS builder
+FROM golang:1.27.4-alpine AS builder
 
 WORKDIR /src
 

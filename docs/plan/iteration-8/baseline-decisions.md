@@ -16,3 +16,9 @@
 ## 第 1 步 · 建立基线及依赖告警核查
 
 主线工作区干净，fetch 后本地与 origin/main 同为 `ff1b62a`，从该版本建立迭代分支。读取 GitHub 当前四项开放 Dependabot 告警，其 manifest 均指向仓库根目录 `go.mod`。当前仓库仅有 `identity`、`ssp`、`dsp`、`dmp`、`console` 五个模块，根目录 manifest 已在 `5e39cef` 删除。DMP 当前使用 OpenTelemetry `v1.47.0`；需通过实际模块图与最新漏洞扫描进一步验证，完成前不关闭告警。
+
+## 第 2 步 · 修正实际可达的依赖漏洞
+
+旧 govulncheck 工具不兼容当前 Go，替换为临时目录中构建的官方 v1.10.0 后，在基线发现 GO-2026-6859、GO-2026-6865、GO-2026-6888。五模块/go.work 提至 Go 1.27.4，容器基础镜像同步固定；DMP 的 brotli 与 compress 分别升至 v1.2.7、v1.20.2。新增 `make vulnerability-check`，使用默认文本模式保留失败退出码。
+
+本地五模块校验和及含测试符号扫描通过，四个 Linux 二进制扫描通过，旧 SSP 对照扫描以 3 拒绝。五模块真库非缓存 race/vet、带余额旧库升降级及迁移检查通过，无失败或跳过。完整审查、未覆盖范围和结构化证据见 [依赖核查报告](dependency-audit-2026-11-30.md)。远端告警处置与 CI 仍待补录，I8-01 暂不标记完成。

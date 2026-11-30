@@ -1,5 +1,5 @@
 # Build stage
-FROM golang:1.27-alpine AS builder
+FROM golang:1.27.4-alpine AS builder
 
 WORKDIR /src
 
@@ -41,7 +41,7 @@ ENV AIR_DISABLED=1
 ENTRYPOINT ["/dsp"]
 
 # Dev stage: live source mounts with air hot reload (compose target: dev).
-FROM golang:1.27-alpine AS dev
+FROM golang:1.27.4-alpine AS dev
 RUN go install github.com/air-verse/air@v1.52.3
 RUN apk add --no-cache ca-certificates
 WORKDIR /src
