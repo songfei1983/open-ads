@@ -17,6 +17,29 @@ release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 
 
+def stop_remote_load(container, remote):
+    # PID reuse must never terminate a service or another test's process.
+    script = r'''
+if [ ! -s "$1/load.pid" ]; then exit 0; fi
+read -r pid < "$1/load.pid"
+case "$pid" in ''|*[!0-9]*) exit 2;; esac
+owned() {
+  [ -r "/proc/$pid/cmdline" ] && [ "$(tr '\000' '\n' < "/proc/$pid/cmdline" | head -n 1)" = "$1/sdk-load" ]
+}
+if ! owned "$1"; then exit 0; fi
+kill -TERM "$pid" || exit 2
+for attempt in 1 2 3 4 5; do
+  if ! owned "$1"; then exit 0; fi
+  sleep 1
+done
+kill -KILL "$pid" || exit 2
+sleep 1
+if owned "$1"; then exit 2; fi
+'''
+    result=subprocess.run(["docker","exec",container,"sh","-c",script,"sh",remote],capture_output=True,timeout=10)
+    if result.returncode: raise RuntimeError("owned load process did not stop")
+
+
 def database_snapshot(sandbox, fixture, tenant, *, full=False):
     tenant = release.id_literal(uuid.UUID(tenant).hex)
     line = release.id_literal(uuid.UUID(fixture["line_item"]).hex)
@@ -96,6 +119,8 @@ def main():
     parser.add_argument("--drain-timeout",type=int,default=60)
     args=parser.parse_args()
     if args.duration<1 or args.warmup<0 or args.sample_interval<1 or args.drain_timeout<0: parser.error("invalid time window")
+    if args.report.exists(): parser.error("choose a new report path to preserve previous evidence")
+    args.report.parent.mkdir(parents=True,exist_ok=True)
     fixture=json.loads(args.fixture.read_text())
     sandbox=release.Sandbox(args.mariadb_container)
     report={"status":"failed","source_commit":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),
@@ -112,8 +137,9 @@ def main():
         with tempfile.TemporaryDirectory(prefix="openads-soak-") as scratch:
             binary=Path(scratch)/"sdk-load"
             subprocess.run(["go","build","-o",str(binary),"./ssp/scripts/sdk-load"],env=os.environ|{"GOOS":"linux","GOARCH":arch,"CGO_ENABLED":"0"},check=True)
-            remote=subprocess.check_output(["docker","exec",args.app_container,"mktemp","-d","/tmp/openads-soak.XXXXXXXX"],text=True).strip()
-            if not release.re.fullmatch(r"/tmp/openads-soak\.[A-Za-z0-9]+",remote): raise RuntimeError("invalid remote scratch directory")
+            candidate=subprocess.check_output(["docker","exec",args.app_container,"mktemp","-d","/tmp/openads-soak.XXXXXXXX"],text=True).strip()
+            if not release.re.fullmatch(r"/tmp/openads-soak\.[A-Za-z0-9]+",candidate): raise RuntimeError("invalid remote scratch directory")
+            remote=candidate
             subprocess.run(["docker","cp",str(binary),f"{args.app_container}:{remote}/sdk-load"],check=True,stdout=subprocess.DEVNULL)
             def load(seconds):
                 command=["docker","exec",args.app_container,"sh","-c",'echo $$ > "$1"; shift; exec "$@"',"sh",remote+"/load.pid",remote+"/sdk-load","-placement",fixture["placement"],"-origin",fixture["origin"],"-billable","-duration",f"{seconds}s"]
@@ -163,14 +189,27 @@ def main():
         report["error"]=str(error) if isinstance(error,(RuntimeError,ValueError)) else "test operation failed; inspect local logs"
     finally:
         stop.set()
+        if remote:
+            try:
+                stop_remote_load(args.app_container,remote)
+                report["load_stopped"]=True
+            except Exception as error:
+                report["load_stopped"]=False
+                report["stop_error_type"]=type(error).__name__
+                report["status"]="failed"
         if monitor: monitor.join(timeout=35)
-        if "baseline" in report and "final" not in report:
+        if "baseline" in report and "final" not in report and report.get("load_stopped",False):
             try: report["partial_final"]=database_snapshot(sandbox,fixture,args.tenant,full=True)
             except Exception as error: report["final_snapshot_error_type"]=type(error).__name__
         if remote:
-            cleanup=subprocess.run(["docker","exec",args.app_container,"rm","-rf","--",remote],capture_output=True,timeout=10)
-            report["cleanup_succeeded"]=cleanup.returncode==0
-            if cleanup.returncode: report["status"]="failed"
+            try:
+                if not report.get("load_stopped",False): raise RuntimeError("preserve scratch for an unconfirmed process")
+                cleanup=subprocess.run(["docker","exec",args.app_container,"rm","-rf","--",remote],capture_output=True,timeout=10)
+                report["cleanup_succeeded"]=cleanup.returncode==0
+            except Exception as error:
+                report["cleanup_succeeded"]=False
+                report["cleanup_error_type"]=type(error).__name__
+            if not report["cleanup_succeeded"]: report["status"]="failed"
         for connection in sandbox.connections.values(): connection.close()
         report["finished_at"]=datetime.now(timezone.utc).isoformat()
         args.report.write_text(json.dumps(report,indent=2)+"\n")

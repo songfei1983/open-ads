@@ -22,6 +22,8 @@ def main():
     app=base+'-applications'
     services=('mariadb','valkey','clickhouse')
     owned=[]
+    log_reader=None
+    log_collector=None
     config=json.loads(subprocess.check_output(compose+['config','--format','json']))
     tokens={f'{s.upper()}_ADMIN_TOKEN':config['services'][s]['environment'][f'{s.upper()}_ADMIN_TOKEN'] for s in ('ssp','dsp','dmp')}
     tokens['DMP_INTERNAL_TOKEN']=config['services']['dmp']['environment']['DMP_INTERNAL_TOKEN']
@@ -81,6 +83,10 @@ def main():
                 'docker_cpus':int(docker('info','--format','{{.NCPU}}')),'architecture':arch,
                 'containers':owned,'placement':__import__('json').loads(fixture.read_text())['placement']}
             (result_dir/'environment.json').write_text(json.dumps(environment,indent=2)+'\n')
+            journal=result_dir/'settlement-timings.jsonl.gz'
+            log_reader=subprocess.Popen(['docker','exec',app,'tail','-n','+1','-f','/tmp/dsp.log'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+            log_collector=subprocess.Popen([sys.executable,'ssp/scripts/settlement-latency.py','collect','--journal',str(journal)],stdin=log_reader.stdout)
+            log_reader.stdout.close()
             for name,duration,warmup,interval in [('smoke',20,2,2),('formal',1800,120,10)]:
                 print('Starting',name,'duration',duration,flush=True)
                 command=['python3','ssp/scripts/soak-load.py','--fixture',str(fixture),
@@ -94,8 +100,19 @@ def main():
         finally:
             (result_dir/'environment-run.json').write_text(json.dumps({'started_at':started,
                 'finished_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'outcomes':results},indent=2)+'\n')
+            if log_reader is not None:
+                time.sleep(2)  # Let the one-second log follower consume the final acknowledgements.
             for container in reversed(owned):
                 subprocess.run(['docker','stop',container],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            if log_reader is not None:
+                log_reader.wait(timeout=15)
+                log_collector.wait(timeout=15)
+                if log_collector.returncode:
+                    raise RuntimeError('settlement timing collection failed')
+                for name in ('smoke','formal'):
+                    if (result_dir/(name+'.json')).exists():
+                        subprocess.run([sys.executable,'ssp/scripts/settlement-latency.py','summarize','--journal',str(journal),
+                            '--report',str(result_dir/(name+'.json')),'--output',str(result_dir/(name+'-settlement-latency.json'))],check=True)
 
 if __name__ == "__main__":
     try:
