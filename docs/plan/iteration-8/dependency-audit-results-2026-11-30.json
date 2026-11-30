@@ -690,7 +690,8 @@
     "go.work": "5d8aec33fb0d5ccb0c0f9cf2c64eace31fb527af0057ede146e1816a9ea897f2",
     "identity/go.mod": "69e6f9998efb8ae2b435609b6afa0dc70d22b929ddea7bb7a655f0c0e30e0581",
     "ssp/Dockerfile": "87cd3867756b708722c75c046c4a8b29dae7788c26a5230ed02fc2d688a0f72a",
-    "ssp/go.mod": "6e3a50b24cd988da58c5e1892dd587500dd556d5feb3255360e30696390be9c3"
+    "ssp/go.mod": "6e3a50b24cd988da58c5e1892dd587500dd556d5feb3255360e30696390be9c3",
+    "ssp/internal/ssp/token/codec_test.go": "e8684da1f5f64ecf3ad8d6f5b67918c31ae543dd4d8658e1e7d4b66d4927dae3"
   },
   "github_sbom_evidence": {
     "created": "2026-11-30T12:26:33Z",
@@ -905,5 +906,124 @@
         "versionInfo": "main"
       }
     ]
+  },
+  "dependency_candidate_commit": "561c45a5e52789ed15c3c28e1ccaef780f329ced",
+  "alert_dispositions": [
+    {
+      "number": 45,
+      "state": "dismissed",
+      "dismissed_at": "2026-11-30T12:34:52Z",
+      "dismissed_reason": "not_used",
+      "dismissed_comment": "Root go.mod removed in 5e39cef; absent on main ff1b62a. Echo absent from current module/package graphs. Audit: https://github.com/songfei1983/open-ads/blob/561c45a/docs/plan/iteration-8/dependency-audit-2026-11-30.md",
+      "html_url": "https://github.com/songfei1983/open-ads/security/dependabot/45",
+      "original_dependency": {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/labstack/echo/v4"
+        },
+        "manifest_path": "go.mod",
+        "version_requirement": "= v4.16.0",
+        "scope": "runtime",
+        "relationship": "direct"
+      }
+    },
+    {
+      "number": 46,
+      "state": "dismissed",
+      "dismissed_at": "2026-11-30T12:34:54Z",
+      "dismissed_reason": "not_used",
+      "dismissed_comment": "Root go.mod removed in 5e39cef; absent on main ff1b62a. Echo absent from current module/package graphs. Audit: https://github.com/songfei1983/open-ads/blob/561c45a/docs/plan/iteration-8/dependency-audit-2026-11-30.md",
+      "html_url": "https://github.com/songfei1983/open-ads/security/dependabot/46",
+      "original_dependency": {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/labstack/echo/v4"
+        },
+        "manifest_path": "go.mod",
+        "version_requirement": "= v4.16.0",
+        "scope": "runtime",
+        "relationship": "direct"
+      }
+    },
+    {
+      "number": 47,
+      "state": "dismissed",
+      "dismissed_at": "2026-11-30T12:34:55Z",
+      "dismissed_reason": "not_used",
+      "dismissed_comment": "Root go.mod removed in 5e39cef; absent on main ff1b62a. SDK not imported; graph-only metadata recorded. Audit: https://github.com/songfei1983/open-ads/blob/561c45a/docs/plan/iteration-8/dependency-audit-2026-11-30.md",
+      "html_url": "https://github.com/songfei1983/open-ads/security/dependabot/47",
+      "original_dependency": {
+        "package": {
+          "ecosystem": "go",
+          "name": "go.opentelemetry.io/otel/sdk"
+        },
+        "manifest_path": "go.mod",
+        "version_requirement": "= v1.46.0",
+        "scope": "runtime",
+        "relationship": "direct"
+      }
+    },
+    {
+      "number": 48,
+      "state": "dismissed",
+      "dismissed_at": "2026-11-30T12:34:56Z",
+      "dismissed_reason": "not_used",
+      "dismissed_comment": "Root go.mod removed in 5e39cef; absent on main ff1b62a. Current trace v1.47.0 meets fixed version. Audit: https://github.com/songfei1983/open-ads/blob/561c45a/docs/plan/iteration-8/dependency-audit-2026-11-30.md",
+      "html_url": "https://github.com/songfei1983/open-ads/security/dependabot/48",
+      "original_dependency": {
+        "package": {
+          "ecosystem": "go",
+          "name": "go.opentelemetry.io/otel/trace"
+        },
+        "manifest_path": "go.mod",
+        "version_requirement": "= v1.46.0",
+        "scope": "runtime",
+        "relationship": "direct"
+      }
+    }
+  ],
+  "remaining_open_alerts": [],
+  "alert_update_preparation": {
+    "initial_attempt": "HTTP 422: dismissed_comment exceeded 280 characters; no change",
+    "retry": "shortened audit reference and retained exact dependency checks"
+  },
+  "first_ci": {
+    "run_id": 46419828052,
+    "url": "https://github.com/songfei1983/open-ads/actions/runs/46419828052",
+    "conclusion": "failure",
+    "jobs": [
+      {
+        "name": "integration",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify (ssp)",
+        "conclusion": "failure"
+      },
+      {
+        "name": "verify (dsp)",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify (identity)",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify (console)",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify (dmp)",
+        "conclusion": "cancelled"
+      }
+    ]
+  },
+  "token_test_stability": {
+    "before_roundtrip_runs": 10000,
+    "false_failures": 16,
+    "after_all_token_tests_runs": 10000,
+    "after_exit_code": 0,
+    "ssp_unit_regression_exit_code": 0,
+    "production_codec_changed": false
   }
 }
