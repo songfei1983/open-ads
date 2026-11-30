@@ -243,15 +243,26 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 			return tx.Commit()
 		}
 		// Conflicting terminal outcome or amount
-		qID, _ := domain.NewUUIDv7()
-		qBytes, _ := hex.DecodeString(qID)
+		qID, err := domain.NewUUIDv7()
+		if err != nil {
+			return fmt.Errorf("create conflict quarantine id: %w", err)
+		}
+		qBytes, err := hex.DecodeString(qID)
+		if err != nil {
+			return fmt.Errorf("decode conflict quarantine id: %w", err)
+		}
 		payloadHash := sha256.Sum256([]byte(fmt.Sprintf("%s:%d", params.Outcome, params.ActualAmount)))
-		_, _ = tx.ExecContext(ctx, `INSERT INTO dsp_notice_quarantine
+		_, err = tx.ExecContext(ctx, `INSERT INTO dsp_notice_quarantine
 			(tenant_id, quarantine_id, reservation_id, source_event_key, outcome, reason_code, payload_hash, status, received_at)
 			VALUES (?, ?, ?, ?, ?, 'settlement_conflict', ?, 'pending', NOW(6))
 			ON DUPLICATE KEY UPDATE reason_code = VALUES(reason_code)`,
 			s.tenantID, qBytes, resBytes, sourceKeyBytes, string(params.Outcome), payloadHash[:])
-		_ = tx.Commit()
+		if err != nil {
+			return fmt.Errorf("persist conflict quarantine: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit conflict quarantine: %w", err)
+		}
 		return fmt.Errorf("%w: conflicting outcome %q for reservation %q", ErrReservationConflict, params.Outcome, params.ReservationID)
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("check existing reservation settlement: %w", err)
@@ -308,7 +319,9 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 			if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
 				return fmt.Errorf("rollback expired settlement: %w", err)
 			}
-			s.quarantineLateNotice(ctx, params, "grace_expired")
+			if err := s.quarantineLateNotice(ctx, params, "grace_expired"); err != nil {
+				return err
+			}
 			return fmt.Errorf("%w: scope %q grace ended at %s", ErrSettlementExpired,
 				demand.ScopeID, graceUntil.UTC().Format(time.RFC3339))
 		} else {
@@ -602,23 +615,30 @@ func (s *SQLBudgetStore) tenantHex() string {
 
 // quarantineLateNotice parks a notice that arrived after the settlement grace so
 // a finance operator can decide on it instead of silently dropping the money.
-func (s *SQLBudgetStore) quarantineLateNotice(ctx context.Context, params SettlementParams, reason string) {
+func (s *SQLBudgetStore) quarantineLateNotice(ctx context.Context, params SettlementParams, reason string) error {
 	resBytes, err := normalizeUUIDBytes(params.ReservationID)
 	if err != nil {
-		return
+		return fmt.Errorf("decode late reservation id: %w", err)
 	}
 	quarantineID, err := domain.NewUUIDv7()
 	if err != nil {
-		return
+		return fmt.Errorf("create late quarantine id: %w", err)
 	}
-	quarantineBytes, _ := hex.DecodeString(quarantineID)
+	quarantineBytes, err := hex.DecodeString(quarantineID)
+	if err != nil {
+		return fmt.Errorf("decode late quarantine id: %w", err)
+	}
 	payloadHash := sha256.Sum256([]byte(string(params.Outcome) + ":" + params.ReservationID + ":" + params.SourceEventKey))
-	_, _ = s.db.ExecContext(ctx, `INSERT INTO dsp_notice_quarantine
+	_, err = s.db.ExecContext(ctx, `INSERT INTO dsp_notice_quarantine
 		(tenant_id, quarantine_id, reservation_id, source_event_key, outcome, reason_code, payload_hash, status, received_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NOW(6))
 		ON DUPLICATE KEY UPDATE reason_code = VALUES(reason_code)`,
 		s.tenantID, quarantineBytes, resBytes, normalize32Bytes(params.SourceEventKey),
 		string(params.Outcome), reason, payloadHash[:])
+	if err != nil {
+		return fmt.Errorf("persist late quarantine: %w", err)
+	}
+	return nil
 }
 
 // ReclaimExpiredLeases scans active leases past settlement_grace_until,
