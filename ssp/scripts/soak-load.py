@@ -44,6 +44,9 @@ def database_snapshot(sandbox, fixture, tenant, *, full=False):
     tenant = release.id_literal(uuid.UUID(tenant).hex)
     line = release.id_literal(uuid.UUID(fixture["line_item"]).hex)
     placement = release.id_literal(uuid.UUID(fixture["placement"]).hex)
+    # Terminal non-deliveries keep published_at NULL; use its index during load.
+    # Full baseline/final checks still scan every status to detect inconsistent rows.
+    unpublished = "" if full else " AND published_at IS NULL"
     queries = ["SET TRANSACTION ISOLATION LEVEL REPEATABLE READ", "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY"]
     queries += [f"""SELECT JSON_OBJECT('budget_errors',COUNT(*)) FROM dsp_db.budget_account a
         LEFT JOIN (SELECT tenant_id,line_item_id,budget_scope,period_start,SUM(held_micros) held
@@ -60,7 +63,7 @@ def database_snapshot(sandbox, fixture, tenant, *, full=False):
         f"""SELECT JSON_OBJECT('pending',COUNT(*),'oldest_pending_seconds',COALESCE(MAX(TIMESTAMPDIFF(SECOND,o.occurred_at,UTC_TIMESTAMP())),0))
           FROM ssp_db.ssp_billable_outbox o WHERE o.tenant_id={tenant} AND o.published_at IS NULL AND o.status IN ('pending','sending')""",
         f"""SELECT JSON_OBJECT('quarantined',COUNT(*)) FROM ssp_db.ssp_billable_outbox
-          WHERE tenant_id={tenant} AND status IN ('quarantined','rejected')""",
+          WHERE tenant_id={tenant}{unpublished} AND status IN ('quarantined','rejected')""",
         "SELECT JSON_OBJECT('db_status',JSON_OBJECTAGG(VARIABLE_NAME,VARIABLE_VALUE)) FROM information_schema.GLOBAL_STATUS WHERE VARIABLE_NAME IN ('THREADS_CONNECTED','THREADS_RUNNING','INNODB_ROW_LOCK_WAITS','INNODB_ROW_LOCK_TIME','INNODB_ROW_LOCK_TIME_MAX')"]
     if full:
         queries += [f"""SELECT JSON_OBJECT('payable_count',COUNT(*),'payable_micros',COALESCE(SUM(p.amount_micros),0))
@@ -157,13 +160,21 @@ def main():
                 try:
                     while not stop.is_set():
                         started=time.monotonic()
+                        intervals={}
+                        def observed(name,operation):
+                            beginning=datetime.now(timezone.utc).isoformat()
+                            tick=time.monotonic()
+                            value=operation()
+                            intervals[name]={"started_at":beginning,"ended_at":datetime.now(timezone.utc).isoformat(),"seconds":round(time.monotonic()-tick,6)}
+                            return value
                         try:
-                            metrics={str(p):observer.metrics(p) for p in (8080,8081,8082)}
+                            metrics=observed("service_metrics",lambda:{str(p):observer.metrics(p) for p in (8080,8081,8082)})
                             for values in metrics.values():
                                 if not all(key in values for key in ("open_ads_go_heap_alloc_bytes","open_ads_go_gc_cycles_total","open_ads_go_goroutines")): raise RuntimeError("runtime metrics missing")
-                            stats=subprocess.check_output(["docker","stats","--no-stream","--format","{{json .}}",*args.containers],text=True,timeout=8)
+                            stats=observed("container_stats",lambda:subprocess.check_output(["docker","stats","--no-stream","--format","{{json .}}",*args.containers],text=True,timeout=8))
+                            state=observed("database_snapshot",lambda:database_snapshot(observer,fixture,args.tenant))
                             report["samples"].append({"at":datetime.now(timezone.utc).isoformat(),"metrics":metrics,
-                                "database":database_snapshot(observer,fixture,args.tenant),"containers":[json.loads(line) for line in stats.splitlines()],"sampling_seconds":round(time.monotonic()-started,3)})
+                                "database":state,"containers":[json.loads(line) for line in stats.splitlines()],"sampling_seconds":round(time.monotonic()-started,3),"observation_intervals":intervals})
                             current=report["samples"][-1]
                             if current["database"]["budget_errors"] or current["database"]["underflow"] or any(float(c["MemPerc"].rstrip("%"))>=95 for c in current["containers"]):
                                 report["safety_stop"]="budget invariant or container memory boundary"
@@ -171,7 +182,7 @@ def main():
                                 break
                             if len(report["samples"])%6==0: print(f'soak samples={len(report["samples"])} pending={report["samples"][-1]["database"]["pending"]}',flush=True)
                         except Exception as error:
-                            report["sample_errors"].append({"at":datetime.now(timezone.utc).isoformat(),"error_type":type(error).__name__})
+                            report["sample_errors"].append({"at":datetime.now(timezone.utc).isoformat(),"error_type":type(error).__name__,"observation_intervals":intervals})
                         stop.wait(max(0,args.sample_interval-(time.monotonic()-started)))
                 finally:
                     for connection in observer.connections.values(): connection.close()

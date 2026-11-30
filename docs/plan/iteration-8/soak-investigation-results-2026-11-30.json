@@ -1,0 +1,256 @@
+{
+  "first_settlement_latency": {
+    "measurement": "server handler duration truncated to whole milliseconds; not exact client/network latency",
+    "count": 539848,
+    "p95_floor_ms": 25,
+    "p99_floor_ms": 44,
+    "max_floor_ms": 388,
+    "status_counts": {
+      "204": 539848
+    },
+    "completed_after_load_window": 277,
+    "minutes": [
+      {
+        "minute": 0,
+        "count": 17823,
+        "p95_floor_ms": 15,
+        "p99_floor_ms": 22,
+        "max_floor_ms": 57
+      },
+      {
+        "minute": 1,
+        "count": 17982,
+        "p95_floor_ms": 15,
+        "p99_floor_ms": 26,
+        "max_floor_ms": 49
+      },
+      {
+        "minute": 2,
+        "count": 18036,
+        "p95_floor_ms": 15,
+        "p99_floor_ms": 28,
+        "max_floor_ms": 57
+      },
+      {
+        "minute": 3,
+        "count": 17994,
+        "p95_floor_ms": 20,
+        "p99_floor_ms": 35,
+        "max_floor_ms": 306
+      },
+      {
+        "minute": 4,
+        "count": 17967,
+        "p95_floor_ms": 15,
+        "p99_floor_ms": 26,
+        "max_floor_ms": 52
+      },
+      {
+        "minute": 5,
+        "count": 17919,
+        "p95_floor_ms": 17,
+        "p99_floor_ms": 28,
+        "max_floor_ms": 83
+      },
+      {
+        "minute": 6,
+        "count": 18270,
+        "p95_floor_ms": 19,
+        "p99_floor_ms": 30,
+        "max_floor_ms": 79
+      },
+      {
+        "minute": 7,
+        "count": 17766,
+        "p95_floor_ms": 17,
+        "p99_floor_ms": 30,
+        "max_floor_ms": 69
+      },
+      {
+        "minute": 8,
+        "count": 18114,
+        "p95_floor_ms": 19,
+        "p99_floor_ms": 32,
+        "max_floor_ms": 80
+      },
+      {
+        "minute": 9,
+        "count": 17850,
+        "p95_floor_ms": 19,
+        "p99_floor_ms": 33,
+        "max_floor_ms": 81
+      },
+      {
+        "minute": 10,
+        "count": 18252,
+        "p95_floor_ms": 18,
+        "p99_floor_ms": 29,
+        "max_floor_ms": 54
+      },
+      {
+        "minute": 11,
+        "count": 18003,
+        "p95_floor_ms": 18,
+        "p99_floor_ms": 33,
+        "max_floor_ms": 76
+      },
+      {
+        "minute": 12,
+        "count": 17958,
+        "p95_floor_ms": 19,
+        "p99_floor_ms": 32,
+        "max_floor_ms": 127
+      },
+      {
+        "minute": 13,
+        "count": 18030,
+        "p95_floor_ms": 31,
+        "p99_floor_ms": 53,
+        "max_floor_ms": 237
+      },
+      {
+        "minute": 14,
+        "count": 17979,
+        "p95_floor_ms": 28,
+        "p99_floor_ms": 49,
+        "max_floor_ms": 155
+      },
+      {
+        "minute": 15,
+        "count": 18017,
+        "p95_floor_ms": 29,
+        "p99_floor_ms": 49,
+        "max_floor_ms": 209
+      },
+      {
+        "minute": 16,
+        "count": 17771,
+        "p95_floor_ms": 38,
+        "p99_floor_ms": 67,
+        "max_floor_ms": 388
+      },
+      {
+        "minute": 17,
+        "count": 18173,
+        "p95_floor_ms": 30,
+        "p99_floor_ms": 50,
+        "max_floor_ms": 246
+      },
+      {
+        "minute": 18,
+        "count": 17756,
+        "p95_floor_ms": 36,
+        "p99_floor_ms": 58,
+        "max_floor_ms": 186
+      },
+      {
+        "minute": 19,
+        "count": 18181,
+        "p95_floor_ms": 33,
+        "p99_floor_ms": 60,
+        "max_floor_ms": 143
+      },
+      {
+        "minute": 20,
+        "count": 17788,
+        "p95_floor_ms": 29,
+        "p99_floor_ms": 49,
+        "max_floor_ms": 212
+      },
+      {
+        "minute": 21,
+        "count": 18217,
+        "p95_floor_ms": 36,
+        "p99_floor_ms": 68,
+        "max_floor_ms": 289
+      },
+      {
+        "minute": 22,
+        "count": 17999,
+        "p95_floor_ms": 35,
+        "p99_floor_ms": 67,
+        "max_floor_ms": 230
+      },
+      {
+        "minute": 23,
+        "count": 17838,
+        "p95_floor_ms": 25,
+        "p99_floor_ms": 41,
+        "max_floor_ms": 92
+      },
+      {
+        "minute": 24,
+        "count": 17931,
+        "p95_floor_ms": 23,
+        "p99_floor_ms": 44,
+        "max_floor_ms": 104
+      },
+      {
+        "minute": 25,
+        "count": 18147,
+        "p95_floor_ms": 22,
+        "p99_floor_ms": 41,
+        "max_floor_ms": 100
+      },
+      {
+        "minute": 26,
+        "count": 18003,
+        "p95_floor_ms": 22,
+        "p99_floor_ms": 42,
+        "max_floor_ms": 100
+      },
+      {
+        "minute": 27,
+        "count": 18087,
+        "p95_floor_ms": 23,
+        "p99_floor_ms": 39,
+        "max_floor_ms": 85
+      },
+      {
+        "minute": 28,
+        "count": 17963,
+        "p95_floor_ms": 25,
+        "p99_floor_ms": 41,
+        "max_floor_ms": 111
+      },
+      {
+        "minute": 29,
+        "count": 17757,
+        "p95_floor_ms": 25,
+        "p99_floor_ms": 41,
+        "max_floor_ms": 134
+      },
+      {
+        "minute": 30,
+        "count": 277,
+        "p95_floor_ms": 35,
+        "p99_floor_ms": 54,
+        "max_floor_ms": 58
+      }
+    ]
+  },
+  "observer_query_comparison": {
+    "original": {
+      "seconds_including_cli": [
+        3.413965,
+        1.672061,
+        1.644431
+      ],
+      "plan": "{\\n  \"query_block\": {\\n    \"select_id\": 1,\\n    \"table\": {\\n      \"table_name\": \"ssp_billable_outbox\",\\n      \"access_type\": \"ref\",\\n      \"possible_keys\": [\"PRIMARY\", \"uq_ssp_billable_outbox_source\"],\\n      \"key\": \"PRIMARY\",\\n      \"key_length\": \"16\",\\n      \"used_key_parts\": [\"tenant_id\"],\\n      \"ref\": [\"const\"],\\n      \"rows\": 246581,\\n      \"filtered\": 100,\\n      \"attached_condition\": \"ssp_db.ssp_billable_outbox.tenant_id = <cache>(unhex('00000000000000000000000000000001')) and ssp_db.ssp_billable_outbox.`status` in ('quarantined','rejected')\"\\n    }\\n  }\\n}\n"
+    },
+    "indexed": {
+      "seconds_including_cli": [
+        0.03295,
+        0.03522,
+        0.032652
+      ],
+      "plan": "{\\n  \"query_block\": {\\n    \"select_id\": 1,\\n    \"table\": {\\n      \"table_name\": \"ssp_billable_outbox\",\\n      \"access_type\": \"ref\",\\n      \"possible_keys\": [\\n        \"PRIMARY\",\\n        \"uq_ssp_billable_outbox_source\",\\n        \"idx_ssp_billable_outbox_pending\"\\n      ],\\n      \"key\": \"idx_ssp_billable_outbox_pending\",\\n      \"key_length\": \"9\",\\n      \"used_key_parts\": [\"published_at\"],\\n      \"ref\": [\"const\"],\\n      \"rows\": 1,\\n      \"filtered\": 50,\\n      \"index_condition\": \"ssp_db.ssp_billable_outbox.tenant_id = <cache>(unhex('00000000000000000000000000000001')) and ssp_db.ssp_billable_outbox.published_at is null\",\\n      \"attached_condition\": \"ssp_db.ssp_billable_outbox.`status` in ('quarantined','rejected')\"\\n    }\\n  }\\n}\n"
+    }
+  },
+  "cleanup_negative": {
+    "owned_process_stopped": true,
+    "unrelated_pid_preserved": true,
+    "report_on_load_and_cleanup_timeout": "unit regression passed"
+  },
+  "timing_journal_sha256": "89109b8d82562b7c391291d7614fe7d8730f3715cd289b83726f12ebb18d2b0c"
+}

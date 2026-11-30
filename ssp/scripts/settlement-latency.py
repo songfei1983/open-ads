@@ -11,6 +11,10 @@ import sys
 
 def billable_measurement(line):
     record=json.loads(line)
+    if record.get("msg")=="DSP budget reservation failed":
+        message=str(record.get("error","")).lower()
+        kind=next((name for name in ("deadline exceeded","i/o timeout","context canceled","connection refused","insufficient") if name in message),"other")
+        return [record["time"],int(record["budget_reserve_duration"]),kind,"reserve_error"]
     if record.get("msg")!="http request" or not record.get("path",record.get("route","")).startswith("/rtb/v1/billable/"):
         return None
     return [record["time"],int(record["duration_ms"]),int(record["status"])]
@@ -31,18 +35,23 @@ def summarize(journal,report):
     start=datetime.fromisoformat(report["load"]["window_started_at"])
     end=datetime.fromisoformat(report["finished_at"])
     window_end=datetime.fromisoformat(report["load"]["window_ended_at"])
-    hist=Counter();statuses=Counter();minutes={};after=0
+    hist=Counter();statuses=Counter();minutes={};after=0;failures=[]
     with gzip.open(journal,"rt") as stream:
         for line in stream:
-            stamp,duration,status=json.loads(line)
+            row=json.loads(line)
+            stamp,duration,status=row[:3]
             at=datetime.fromisoformat(stamp)
             if not start<=at<=end:continue
+            if len(row)==4:
+                failures.append({"at":stamp,"duration_ms":duration/1000000,"kind":status})
+                continue
             index=int((at-start).total_seconds()//60)
             minutes.setdefault(index,Counter())[duration]+=1
             hist[duration]+=1;statuses[status]+=1
             after+=int(at>=window_end)
     return {"measurement":"server handler duration truncated to whole milliseconds; not exact client/network latency",
             **quantiles(hist),"status_counts":dict(statuses),"completed_after_load_window":after,
+            "reserve_failures":failures,
             "minutes":[{"minute":index,**quantiles(values)} for index,values in sorted(minutes.items())]}
 
 
