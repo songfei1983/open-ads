@@ -1025,5 +1025,20 @@
     "after_exit_code": 0,
     "ssp_unit_regression_exit_code": 0,
     "production_codec_changed": false
-  }
+  },
+  "final_ci": {
+    "run_id": 46420474786,
+    "candidate_commit": "dc9257c5274ab4fa7d0fab67c1035b5e692ddffa",
+    "url": "https://github.com/songfei1983/open-ads/actions/runs/46420474786",
+    "conclusion": "success",
+    "jobs": {
+      "integration": "success",
+      "verify (dsp)": "success",
+      "verify (ssp)": "success",
+      "verify (dmp)": "success",
+      "verify (console)": "success",
+      "verify (identity)": "success"
+    }
+  },
+  "i8_01_result": "passed"
 }

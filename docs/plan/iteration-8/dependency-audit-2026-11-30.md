@@ -53,3 +53,5 @@ GOTOOLCHAIN=go1.27.4 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
 依赖修正提交 `561c45a` 的 [首轮 CI](https://github.com/songfei1983/open-ads/actions/runs/46419828052) 暴露历史测试误报：TestSealOpenRoundTrip 判断随机 Base64 密文中不得包含三字符 USD。重复 10,000 次出现 16 次失败，与明文泄漏无对应关系。改为解码 wire 并检查完整 JSON 明文载荷，保留往返、用途、篡改及密钥版本断言，生产 Codec 未改。修正后 token 全包 race 重复 10,000 次和 SSP 非缓存回归通过。该次 SSP 回归未注入真库变量；前述独立五模块真库回归已完成，测试断言变化由本地重复及远端 CI 另验。
 
 首轮 CI 的 DMP 矩阵作业被取消，不能算通过；修正测试后的六项远端 CI 仍待复验，I8-01 暂不标记完成。安全补丁目前在迭代分支，main 仍为 ff1b62a；关闭历史告警不代表 main 已部署本轮安全升级。
+
+最终候选 `dc9257c` 的 [远端 Go CI](https://github.com/songfei1983/open-ads/actions/runs/46420474786) 六作业全部成功，包含首轮取消的 DMP 与完整集成。I8-01 验证、测试、审查通过，可进入 I8-02。上段保留首轮状态，最终结论以本段为准。
