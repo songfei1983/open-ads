@@ -4,9 +4,15 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   verify:
+    env:
+      GOWORK: "off"
     strategy:
+      fail-fast: false
       matrix:
         service: [identity, ssp, dsp, dmp, console]
     runs-on: ubuntu-latest
@@ -14,25 +20,34 @@ jobs:
       run:
         working-directory: ${{ matrix.service }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: ${{ matrix.service }}/go.mod
-          cache: ${{ matrix.service != 'console' }}
+          cache: true
+          cache-dependency-path: |
+            ${{ matrix.service }}/go.mod
+            ${{ matrix.service }}/go.sum
+            identity/go.mod
+            go.work
       - name: Check formatting
         run: test -z "$(gofmt -l .)"
       - name: Vet
         run: go vet ./...
       - name: Test
-        run: go test -race ./...
+        run: go test -race -count=1 ./...
 
   integration:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: ssp/go.mod
+          cache-dependency-path: |
+            **/go.mod
+            **/go.sum
+            go.work
       - name: Verify release tooling guards
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s deployments/scripts -p 'test_*.py'
       - name: Start infrastructure
@@ -122,3 +137,19 @@ jobs:
           if [ -f "$RUNNER_TEMP/ssp.pid" ]; then kill "$(cat "$RUNNER_TEMP/ssp.pid")" || true; fi
           if [ -f "$RUNNER_TEMP/dsp.pid" ]; then kill "$(cat "$RUNNER_TEMP/dsp.pid")" || true; fi
           docker compose -f deployments/docker-compose.yml down -v
+
+  vulnerability:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ssp/go.mod
+          cache-dependency-path: |
+            **/go.mod
+            **/go.sum
+            go.work
+      - name: Install pinned vulnerability checker
+        run: GOBIN="$RUNNER_TEMP/openads-tools" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+      - name: Verify all module checksums and reachable vulnerabilities
+        run: make vulnerability-check GOVULNCHECK="$RUNNER_TEMP/openads-tools/govulncheck"
