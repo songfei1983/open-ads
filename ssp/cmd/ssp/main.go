@@ -125,8 +125,9 @@ func main() {
 				BaseURL: cfg.DMPURL, TenantID: cfg.DMPTenantID, Namespace: cfg.DMPNamespace,
 				ProviderID: cfg.DMPProviderID, HMACKey: key, Timeout: cfg.DMPTimeout,
 				Client: &http.Client{
-					Timeout:   2 * time.Second,
-					Transport: &http.Transport{TLSClientConfig: cfg.TLS.Client(), DialContext: netguard.DialContext(2*time.Second, cfg.AllowPrivateCallbacks)},
+					Timeout:       2 * time.Second,
+					CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+					Transport:     &http.Transport{TLSClientConfig: cfg.TLS.Client(), DialContext: netguard.DialContext(2*time.Second, cfg.AllowPrivateCallbacks)},
 				},
 			})
 		} else if cfg.DMPURL != "" {

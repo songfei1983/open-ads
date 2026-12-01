@@ -54,13 +54,13 @@ func readWorkload(path string, target int) (workload, error) {
 func caseURL(kind string, body json.RawMessage) (string, error) {
 	switch kind {
 	case "sdk":
-		return "http://127.0.0.1:8080/sdk/v1/ad-requests", nil
+		return loadBaseURL("8080") + "/sdk/v1/ad-requests", nil
 	case "bid":
-		return "http://127.0.0.1:8081/openrtb2/bid", nil
+		return loadBaseURL("8081") + "/openrtb2/bid", nil
 	case "resolve":
-		return "http://127.0.0.1:8082/internal/v1/audiences:resolve", nil
+		return loadBaseURL("8082") + "/internal/v1/audiences:resolve", nil
 	case "impression":
-		return "http://127.0.0.1:8080/sdk/v1/impressions", nil
+		return loadBaseURL("8080") + "/sdk/v1/impressions", nil
 	case "settlement":
 		var notice struct {
 			BidID string `json:"bid_id"`
@@ -71,7 +71,7 @@ func caseURL(kind string, body json.RawMessage) (string, error) {
 			}) {
 			return "", errors.New("invalid settlement bid ID")
 		}
-		return "http://127.0.0.1:8081/rtb/v1/billable/" + notice.BidID, nil
+		return loadBaseURL("8081") + "/rtb/v1/billable/" + notice.BidID, nil
 	default:
 		return "", errors.New("unknown workload kind")
 	}
@@ -130,4 +130,13 @@ func classifyResponse(kind string, status int, data []byte) string {
 		}
 	}
 	return "unexpected_response"
+}
+
+// loadBaseURL keeps load targets on loopback; workload TLS files select HTTPS.
+func loadBaseURL(port string) string {
+	scheme := "http"
+	if os.Getenv("OPENADS_TLS_CA_FILE") != "" {
+		scheme = "https"
+	}
+	return scheme + "://127.0.0.1:" + port
 }

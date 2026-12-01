@@ -3,11 +3,13 @@
 import argparse
 import datetime
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import shlex
 import shutil
 import ssl
 import subprocess
@@ -43,8 +45,16 @@ def main():
     parser.add_argument('--label',required=True)
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--image-tag',required=True)
+    parser.add_argument('--release',type=Path,required=True)
     args=parser.parse_args()
     if not re.fullmatch('[a-z0-9-]{1,25}',args.label):parser.error('invalid label')
+    spec=importlib.util.spec_from_file_location('release_guard',REPO/'deployments/scripts/check-release.py')
+    guard=importlib.util.module_from_spec(spec);spec.loader.exec_module(guard)
+    manifest=guard.verify_release(args.release,'shared')
+    for service in ('ssp','dsp','dmp','console'):
+        image=json.loads(run(['docker','image','inspect',f'openads-i8-{service}:{args.image_tag}']))[0]
+        if image['Config']['Labels']['org.opencontainers.image.revision']!=manifest['revision']:
+            raise RuntimeError('image revision differs from immutable release')
     os.umask(0o077)
     args.output.mkdir(mode=0o700,parents=True,exist_ok=False)
     root=args.output.resolve()
@@ -57,12 +67,14 @@ def main():
         with (root/'certificate-generation.log').open('ab') as log:
             subprocess.run(['openssl',*arguments],stdout=subprocess.DEVNULL,stderr=log,check=True)
     ca=root/'ca';ca.mkdir()
-    openssl('req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes','-days','1','-subj','/CN=I8 Sandbox CA','-keyout',str(ca/'key.pem'),'-out',str(ca/'ca.pem'))
+    ca_config=ca/'openssl.cnf'
+    ca_config.write_text('[req]\ndistinguished_name=dn\nx509_extensions=v3_ca\n[dn]\n[v3_ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n')
+    openssl('req','-config',str(ca_config),'-extensions','v3_ca','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes','-days','1','-subj','/CN=I8 Sandbox CA','-keyout',str(ca/'key.pem'),'-out',str(ca/'ca.pem'))
     for name in ('ssp','dspa','dspb','dmp','operator','other','rogue'):
         directory=root/'certs'/name;directory.mkdir(parents=True)
         openssl('req','-new','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes','-subj','/CN='+name,'-keyout',str(directory/'key.pem'),'-out',str(directory/'request.csr'))
         ext=directory/'extensions'
-        ext.write_text('basicConstraints=CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=serverAuth,clientAuth\nsubjectAltName=DNS:'+name+',DNS:localhost,IP:127.0.0.1,URI:spiffe://sandbox/'+name+'\n')
+        ext.write_text('subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=serverAuth,clientAuth\nsubjectAltName=DNS:'+name+',DNS:localhost,IP:127.0.0.1,URI:spiffe://sandbox/'+name+'\n')
         openssl('x509','-req','-in',str(directory/'request.csr'),'-CA',str(ca/'ca.pem'),'-CAkey',str(ca/'key.pem'),'-CAcreateserial','-days','1','-extfile',str(ext),'-out',str(directory/'cert.pem'))
         shutil.copy(ca/'ca.pem',directory/'ca.pem')
     init=root/'mariadb-init';shutil.copytree(REPO/'deployments/mariadb-init',init)
@@ -70,7 +82,7 @@ def main():
         file.write_text(file.read_text().replace('ssp_pass',credentials['ssp_db']).replace('dsp_pass',credentials['dsp_db']))
     acl=root/'users.acl'
     acl.write_text('user default off\n'+''.join(f'user {s} on >{credentials[s+"_cache"]} ~{s}:* +@all\n' for s in ('ssp','dsp','dmp')))
-    compose={'services':{},'networks':{'mesh':{'internal':True},'data':{'internal':True}},'volumes':{}}
+    compose={'services':{},'networks':{'mesh':{},'data':{'internal':True}},'volumes':{}}
     for name in ('mariadb','clickhouse','valkey'):
         service={key:services[name][key] for key in ('image','command','environment') if key in services[name]}
         service['networks']=['data']
@@ -146,9 +158,9 @@ def main():
         if status not in expected:raise RuntimeError(f'{service} {path}: status {status}, expected {expected}')
         try:return json.loads(raw) if raw else {}
         except json.JSONDecodeError:return {}
-    def ready(service):
+    def ready(service,path="/readyz"):
         for _ in range(100):
-            try:api(service,'/readyz');return
+            try:api(service,path);return
             except (OSError,RuntimeError):time.sleep(.3)
         raise RuntimeError(service+' readiness deadline exceeded')
     def wait_data():
@@ -163,10 +175,11 @@ def main():
         run(dc+['run','--rm','--no-deps','dmp','--initialize-revocation-journal'])
         run(dc+['up','-d','--no-deps','ssp','dspa','dspb','dmp','console'])
         # SSP needs its first manifest before readyz; fixture waits healthz first.
-        for service in ('dspa','dspb','dmp'):ready(service)
+        for service in ('dspa','dspb'):ready(service,'/healthz')
+        ready('dmp')
         wrapper=root/'bin';wrapper.mkdir()
         curl=wrapper/'curl'
-        curl.write_text('#!/bin/sh\nexec /usr/bin/curl --cacert '+str(ca/'ca.pem')+' --cert '+str(root/'certs/operator/cert.pem')+' --key '+str(root/'certs/operator/key.pem')+' "$@"\n');curl.chmod(0o700)
+        curl.write_text('#!/bin/sh\nexec '+shlex.join(['/usr/bin/curl','--cacert',str(ca/'ca.pem'),'--cert',str(root/'certs/operator/cert.pem'),'--key',str(root/'certs/operator/key.pem')])+' "$@"\n');curl.chmod(0o700)
         fixture=root/'fixture.json'
         with (root/'filled-path.log').open('w') as log:
             subprocess.run(['bash',str(REPO/'ssp/scripts/filled-path.sh')],env=os.environ|{
@@ -175,7 +188,11 @@ def main():
                 'SSP_DSP_BID_URL':'https://dspa:8081/openrtb2/bid','SSP_DSP_CALLBACK_HOST':'dspb',
                 'FILLED_PATH_FIXTURE_FILE':str(fixture),'FILLED_PATH_SITE_DOMAIN':base+'.test',
             },stdout=log,stderr=subprocess.STDOUT,check=True,timeout=150,cwd=REPO)
-        ready('ssp')
+        for service in ('ssp','dspa','dspb'):ready(service)
+        for service,source in [('ssp','ssp'),('dspa','dsp'),('dspb','dsp'),('dmp','dmp'),('console','console')]:
+            digest=dexec(service,'sha256sum','/'+source).decode().split()[0]
+            assert digest==manifest['files']['bin/'+source]
+        record('verified-immutable-runtime-identities',revision=manifest['revision'])
         record('mutual-TLS-filled-path',sdk_billable=1,supply_billable=1,callback_instance='DSP B')
         for identity in ('none','rogue'):
             try:api('dmp','/healthz',identity=identity)
@@ -234,6 +251,45 @@ def main():
         assert int(sql("SELECT COUNT(*) FROM dsp_db.advertiser_spend_ledger WHERE entry_type='billable';"))==after
         grants=sql('SELECT budget_scope,SUM(held_micros),SUM(amount_micros),COUNT(DISTINCT owner_instance) FROM dsp_db.budget_lease WHERE runtime_managed GROUP BY budget_scope;')
         record('real-replica-cross-owner-and-replacement',spent_delta=after-before,owners_before=len(old_owners),owners_after=len(new_owners),budget_upper_bound_violations=0,grant_scopes=grants)
+        # A separate funded fixture keeps the capacity gate independent of the
+        # deliberately small budget used for replica risk allocation above.
+        performance_fixture=root/'performance-fixture.json'
+        with (root/'performance-fixture.log').open('w') as log:
+            subprocess.run(['bash',str(REPO/'ssp/scripts/filled-path.sh')],env=os.environ|{
+                'PATH':str(wrapper)+os.pathsep+os.environ['PATH'],'SSP_BASE_URL':'https://127.0.0.1:8080','DSP_BASE_URL':'https://127.0.0.1:18081',
+                'SSP_ADMIN_TOKEN':credentials['ssp_admin'],'DSP_ADMIN_TOKEN':credentials['dsp_admin'],
+                'SSP_DSP_BID_URL':'https://dspb:8081/openrtb2/bid','SSP_DSP_CALLBACK_HOST':'dspb',
+                'FILLED_PATH_FIXTURE_FILE':str(performance_fixture),'FILLED_PATH_SITE_DOMAIN':base+'-perf.test',
+                'FILLED_PATH_DAILY_BUDGET_MICROS':'1000000000','FILLED_PATH_LIFETIME_BUDGET_MICROS':'10000000000',
+            },stdout=log,stderr=subprocess.STDOUT,check=True,timeout=150,cwd=REPO)
+        fixture=json.loads(performance_fixture.read_text())
+        for endpoint in api('ssp','/admin/v1/dsp-endpoints'):
+            api('dspa','/admin/v1/ssp/creative-registry/sync',{'dsp_endpoint_id':endpoint['id']},expected=(200,))
+        # Keep the same 300 QPS release gate with native workload TLS.
+        sender=root/'sdk-load'
+        subprocess.run(['go','build','-o',str(sender),'./ssp/scripts/sdk-load'],cwd=REPO,check=True)
+        tls_env=os.environ|{'OPENADS_TLS_CA_FILE':str(ca/'ca.pem'),
+            'OPENADS_TLS_CERT_FILE':str(root/'certs/operator/cert.pem'),'OPENADS_TLS_KEY_FILE':str(root/'certs/operator/key.pem')}
+        warmup=run([str(sender),'-placement',fixture['placement'],'-origin',fixture['origin'],'-billable','-qps','300','-duration','5s'],env=tls_env)
+        (root/'TLS-warmup.json').write_bytes(warmup)
+        for _ in range(240):
+            if int(sql('SELECT COUNT(*) FROM ssp_db.ssp_billable_outbox WHERE published_at IS NULL;'))==0:break
+            time.sleep(.25)
+        before_payable=int(sql("SELECT COUNT(*) FROM ssp_db.publisher_payable_ledger WHERE entry_type='billable';"))
+        before_spend=int(sql("SELECT COUNT(*) FROM dsp_db.advertiser_spend_ledger WHERE entry_type='billable';"))
+        raw=run([str(sender),'-placement',fixture['placement'],'-origin',fixture['origin'],'-billable','-qps','300','-duration','20s'],env=tls_env)
+        (root/'TLS-load.json').write_bytes(raw)
+        load=json.loads(raw)
+        assert load['target']==6000 and load['written_in_window']==6000 and load['not_sent']==0
+        assert load['outcomes']=={'accepted':6000} and not load['transport_errors'] and load['p99_ms']<=100
+        for _ in range(240):
+            if int(sql('SELECT COUNT(*) FROM ssp_db.ssp_billable_outbox WHERE published_at IS NULL;'))==0:break
+            time.sleep(.25)
+        assert int(sql('SELECT COUNT(*) FROM ssp_db.ssp_billable_outbox WHERE published_at IS NULL;'))==0
+        assert int(sql("SELECT COUNT(*) FROM ssp_db.publisher_payable_ledger WHERE entry_type='billable';"))-before_payable==6000
+        assert int(sql("SELECT COUNT(*) FROM dsp_db.advertiser_spend_ledger WHERE entry_type='billable';"))-before_spend==6000
+        assert int(sql('SELECT COUNT(*) FROM dsp_db.budget_account WHERE spent_micros+leased_micros>budget_limit_micros;'))==0
+        record('TLS-300-QPS-release-gate',actual_primary_writes=6000,accepted_impressions=6000,p95_ms=load['p95_ms'],p99_ms=load['p99_ms'],both_ledger_deltas=6000)
         # Seed two known members, then back up BEFORE accepting the revocation.
         for resource,body in [('namespaces',{'id':NAMESPACE,'display_name':'I8','hashing_algorithm':'hmac-sha256','subject_key_version':1,'retention_months':3}),
                 ('providers',{'id':PROVIDER,'display_name':'I8','namespace':NAMESPACE,'license_version':'sandbox-v1'}),

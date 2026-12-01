@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/securehttp"
 	"io"
 	"log"
 	"net"
@@ -146,9 +147,14 @@ func main() {
 	}
 
 	body := fmt.Sprintf(`{"placement_id":%q,"slot":{"id":"leaderboard","width":728,"height":90},"page":{"origin":%q,"path":"/demo"}}`, *placement, *origin)
+	workloadTLS, err := securehttp.Load(false)
+	if err != nil {
+		log.Fatal(err)
+	}
 	client := &http.Client{
 		Timeout: 2 * time.Second,
 		Transport: &http.Transport{
+			TLSClientConfig:     workloadTLS.Client(),
 			MaxConnsPerHost:     *concurrency,
 			MaxIdleConnsPerHost: *concurrency,
 		},

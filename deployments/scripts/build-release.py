@@ -72,7 +72,10 @@ def main():
             runbook = source/'docs/plan/iteration-7/operations.md'
         shutil.copy(runbook, stage/'RUNBOOK.md')
         files = {p.relative_to(stage).as_posix(): sha(p) for p in sorted(stage.rglob('*')) if p.is_file()}
-        manifest = {'revision':revision, 'tree':tree, 'toolchain':TOOLCHAIN,
+        capabilities=[]
+        if (source/'identity/securehttp/tls.go').exists() and (source/'dmp/internal/dmp/revocation/journal.go').exists():
+            capabilities=['workload-mtls-v1','revocation-journal-v1']
+        manifest = {'capabilities':capabilities,'revision':revision, 'tree':tree, 'toolchain':TOOLCHAIN,
             'target':'linux/'+args.arch, 'source_epoch':epoch, 'files':files}
         (stage/'manifest.json').write_text(json.dumps(manifest, sort_keys=True, indent=2)+'\n')
         pack(stage, args.output/'release.tar.gz', epoch)

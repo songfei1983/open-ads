@@ -78,6 +78,27 @@ func TestJournalImportsHistoryPreservesDeadlineAndRefusesLostWrites(t *testing.T
 	if !store.journal.entries[request.RevocationID].CompletedAt.Equal(firstCompleted) {
 		t.Fatal("completion renewed")
 	}
+	if err := store.CloseJournal(); err != nil {
+		t.Fatal(err)
+	}
+	store.journal = nil
+	importedDir := filepath.Join(t.TempDir(), "imported")
+	if err := store.InitializeJournal(ctx, importedDir); err != nil {
+		t.Fatal(err)
+	}
+	imported, err := openJournal(importedDir, store.tenant.String(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if imported.entries[request.RevocationID].CompletedAt == nil || !imported.entries[request.RevocationID].CompletedAt.Equal(firstCompleted) {
+		t.Fatal("bootstrap changed first completion")
+	}
+	if err := imported.close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnableJournal(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Rename(dir, dir+"-offline"); err != nil {
 		t.Fatal(err)
 	}
