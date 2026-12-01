@@ -27,10 +27,10 @@ def main():
     config=json.loads(subprocess.check_output(compose+['config','--format','json']))
     tokens={f'{s.upper()}_ADMIN_TOKEN':config['services'][s]['environment'][f'{s.upper()}_ADMIN_TOKEN'] for s in ('ssp','dsp','dmp')}
     tokens['DMP_INTERNAL_TOKEN']=config['services']['dmp']['environment']['DMP_INTERNAL_TOKEN']
-    
+
     def docker(*args):
         return subprocess.check_output(['docker',*args],text=True).strip()
-    
+
     def wait_command(args, limit=70):
         deadline=time.monotonic()+limit
         while time.monotonic()<deadline:
@@ -38,7 +38,7 @@ def main():
                 return
             time.sleep(.5)
         raise RuntimeError("dependent service did not become ready")
-    
+
     started=datetime.datetime.now(datetime.timezone.utc).isoformat()
     results={}
     with tempfile.TemporaryDirectory(prefix='open-ads-i702-bridge-') as scratch:
@@ -61,7 +61,7 @@ def main():
                    '-p','127.0.0.1:8080:8080','-p','127.0.0.1:8081:8081','-p','127.0.0.1:8082:8082',
                    '--entrypoint','/bin/sh','valkey/valkey:7.2-alpine','-c','sleep 7200')
             owned.append(app)
-    
+
             for service in ('dmp','dsp','ssp'):
                 env=config['services'][service]['environment'] | {
                     'SSP_DB_HOST':base+'-mariadb','DSP_DB_HOST':base+'-mariadb',
