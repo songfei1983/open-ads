@@ -67,7 +67,7 @@ services:
     build:
       context: ..
       dockerfile: dsp/Dockerfile
-      # dev target runs air for hot reload; drop it for production-style builds.
+      # dev target runs Air; set target: runtime for a production image.
       target: dev
     image: open-ads-dsp:dev
     container_name: open-ads-dsp
@@ -139,7 +139,7 @@ services:
     build:
       context: ..
       dockerfile: ssp/Dockerfile
-      # dev target runs air for hot reload; drop it for production-style builds.
+      # dev target runs Air; set target: runtime for a production image.
       target: dev
     image: open-ads-ssp:dev
     container_name: open-ads-ssp
@@ -191,7 +191,7 @@ services:
       # available to the go.mod replace directive.
       context: ..
       dockerfile: dmp/Dockerfile
-      # dev target runs air for hot reload; drop it for production-style builds.
+      # dev target runs Air; set target: runtime for a production image.
       target: dev
     image: open-ads-dmp:dev
     container_name: open-ads-dmp

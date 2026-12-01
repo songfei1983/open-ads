@@ -12,7 +12,7 @@
 
 ## 升级与恢复
 
-真实旧程序创建 SDK/Supply 各一条原始分录，双方各追加 100 micros 冲正，DMP 生命周期脚本创建并撤回主体。停入口、排空 Outbox、停止应用，在停写边界保存 MariaDB dump、14 张 ClickHouse Native 表和素材。
+真实旧程序创建 SDK/Supply 各一条原始分录，双方各追加 100 micros 冲正，DMP 生命周期脚本创建并撤回主体。停入口、排空 Outbox、停止应用，在停写边界保存 MariaDB dump、13 张 ClickHouse Native 表和素材。
 
 新版本读取原数据摘要不变，完整 filled-path 再创建两条双边分录。旧程序兼容回滚后双方各 5 条账本记录及冲正审计摘要不变。原 MariaDB/Valkey/ClickHouse 全部停止；另一个 Compose 项目建立独立卷和网络，恢复备份。全部账本/审计与 ClickHouse 全表排序摘要匹配备份点，冷缓存统一更换 settlement epoch，新程序启动后再跑 filled-path，通过投放、素材校验、曝光去重、结算和预算上界。
 
@@ -29,3 +29,10 @@ python3 deployments/scripts/release-recovery.py --old /tmp/release-old --new /tm
 ```
 
 脚本占用回环 8080–8082，使用专属容器和新卷，结束只停止自己的容器。输出目录 0700、文件 0600，含合成伪匿名数据及凭据的原始备份不得提交。复跑会拒绝已有输出目录。失败 r1–r4 原日志保留在 `/tmp/openads-i8-release-recovery-r*.log`，正式通过为 r5；没有掩盖首次失败。长期保留前应将原始数据备份归档为受 `dmp/scripts/backup-expiry.sh` 管理的 `.backup`/`.tar.gz` 并按原创建时间执行 90 天清理；临时 Sandbox 数据不进入正式备份库。
+
+
+## 最终业务候选复核
+
+全部 I8-04 修正完成后，再用 `d054434` 重跑完整升级/兼容回滚/源库离线新卷恢复，通过。[最终恢复证据](release-recovery-final-results-2026-12-01.json)。本次确认应用退出后再备份，包含原始分录、冲正、审计及 13 张 ClickHouse 表；恢复后再次完整投放成功，预算上界无违反。
+
+最终 ARM64 两份独立归档 SHA-256 均为 `ac67355e2f212c1fa0a32341a7134c9f2d5c585c5a7fce10283dd969d8aebef6`，AMD64 归档为 `1664d39c4f3bbc8f30c19e22105576355edbdfd9accde284e46f17842c95f5e2`。四个最终运行镜像与二进制 manifest 对应，Go 五模块含测试的源码扫描、四个 Linux/AMD64 二进制扫描均无已知漏洞。AMD64 仅构建与扫描，实际运行验收为 ARM64。

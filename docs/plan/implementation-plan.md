@@ -162,7 +162,7 @@ Iteration 0 的退出条件是以下事项均有记录、有负责人和批准�
 
 ### Iteration 8 — 发布稳定性与安全收尾
 
-2026-11-30 开始，基线 `ff1b62a`，分支 `codex/iteration-8`。沿用本机 Sandbox 及 300 QPS 范围，逐步开发、验证和审查，过程见 [本轮记录](iteration-8/baseline-decisions.md)。
+2026-11-30 开始，2026-12-01 完成本轮 I8-01 至 I8-04 本机 Sandbox 验收。基线 `ff1b62a`，分支 `codex/iteration-8`，最终业务候选 `d054434`。沿用 300 QPS，过程见 [本轮记录](iteration-8/baseline-decisions.md)，结论见 [最终验收](iteration-8/final-acceptance.md)。
 
 | 任务 | 工作项 | 完成条件 |
 | --- | --- | --- |

@@ -25,3 +25,10 @@
 
 
 后续完整复测仍失败，因此继续取证，没有把连接单测成功等同容量通过。临时诊断程序仅在各容器回环启用 pprof，未进入仓库或发布包。20 秒观察到 SSP 新增 1821 个 TCP ActiveOpens、结算 DSP 新增 1523 个 PassiveOpens，存在大量连接重建；分配剖面还指向每次 Valkey 命令重新创建 4 KiB reader 的热点。采取两个有证据的改动：原生 mTLS transport 显式允许标准 HTTP/2 复用（自定义 TLS transport 默认不保证尝试），Valkey 池连接保留自己的 RESP reader。真实 HTTP/2 协商测试及连接取消/重用回归通过；容量效果继续以正式复验判定。不保留 GOMAXPROCS 调整或诊断 listener。
+
+
+## 正式复验结论
+
+`d054434` 的 s12 使用全新数据、原线程数与截止时间，20 秒 6000 SDK 实发、6000 完整曝光受理，双方账本各 +6000，两个 DSP 各 +6000 出价。SSP bidder、两 DSP 决策/预算/HTTP 错误及超时均为 0，完整操作 P95/P99 为 5.467/21.693 ms。源库离线撤回恢复和安全拒绝场景也全部通过，见 [共享验收](shared-acceptance.md)。不单独把组合优化的全部收益归因于某一开关；连接计数、协议协商和 RESP 取消/复用测试分别证明其行为，正式结果证明组合部署达标。
+
+测试驱动还经历网络地址池、readiness 前置条件、严格证书字段和凭据白名单漏传等失败，均留在 `/tmp/openads-i8-shared-s*.log`，JSON 列出对应 attempt。公开报告不包含测试私钥、token、原始主体或完整数据库备份；编译变量重名的首次回归失败保留在 `/tmp/openads-i8-response-body-realdb.log`，修正后完整回归为 `...-final.log`，最终全模块复核为 `/tmp/openads-i8-final-realdb.log`。
