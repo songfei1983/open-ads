@@ -155,6 +155,7 @@ func main() {
 		Timeout: 2 * time.Second,
 		Transport: &http.Transport{
 			TLSClientConfig:     workloadTLS.Client(),
+			ForceAttemptHTTP2:   workloadTLS != nil,
 			MaxConnsPerHost:     *concurrency,
 			MaxIdleConnsPerHost: *concurrency,
 		},

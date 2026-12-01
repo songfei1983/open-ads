@@ -97,6 +97,9 @@ func HTTPSOnly(transport http.RoundTripper, enabled bool) http.RoundTripper {
 	if !enabled {
 		return transport
 	}
+	if clientTransport, ok := transport.(*http.Transport); ok {
+		clientTransport.ForceAttemptHTTP2 = true
+	}
 	return httpsTransport{transport}
 }
 

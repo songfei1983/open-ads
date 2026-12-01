@@ -22,3 +22,6 @@
 对照 GOMAXPROCS 从 6 降为 2 未通过：同一修复后数据上分别 5899、5797 accepted，P99 210.901/527.104 ms。拒绝把这次线程调整写成优化结果。GC 日志显示默认 SSP 20 秒内 585 次 GC、结算 DSP 1097 次，提示频繁分配；并非只看堆大小。
 
 顺着出站读响应代码定位到 `json.Decoder.Decode` 完成一个文档后直接 Close，没有读到 chunked 消息结束和 trailer。确定性 TLS 测试在旧实现的 10 次顺序出价里打开 6 条连接；尾随第二个 JSON 文档、超过限制的尾部空白也被旧实现接受。现改为最多 1 MiB+1 的有界完整读取、校验上限并拒绝尾随文档，保证正常响应读到 EOF；DMP 客户端同类路径同步修正。修正后 10 次顺序出价只用 1 条 TLS 连接，原 auction/DMP 回归重复 10 次通过。正式容量效果仍待复验；未更改 GOMAXPROCS、TLS 安全参数或业务截止时间。
+
+
+后续完整复测仍失败，因此继续取证，没有把连接单测成功等同容量通过。临时诊断程序仅在各容器回环启用 pprof，未进入仓库或发布包。20 秒观察到 SSP 新增 1821 个 TCP ActiveOpens、结算 DSP 新增 1523 个 PassiveOpens，存在大量连接重建；分配剖面还指向每次 Valkey 命令重新创建 4 KiB reader 的热点。采取两个有证据的改动：原生 mTLS transport 显式允许标准 HTTP/2 复用（自定义 TLS transport 默认不保证尝试），Valkey 池连接保留自己的 RESP reader。真实 HTTP/2 协商测试及连接取消/重用回归通过；容量效果继续以正式复验判定。不保留 GOMAXPROCS 调整或诊断 listener。

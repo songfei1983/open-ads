@@ -24,8 +24,13 @@ type Client struct {
 	Timeout  time.Duration
 
 	mu     sync.Mutex
-	idle   []net.Conn
+	idle   []*pooledConnection
 	closed bool
+}
+
+type pooledConnection struct {
+	net.Conn
+	reader *bufio.Reader
 }
 
 const maxIdleConnections = 8
@@ -70,7 +75,7 @@ func (c *Client) Do(ctx context.Context, args ...string) (any, error) {
 			reusable = false
 		}
 	}()
-	reader := bufio.NewReader(conn)
+	reader := conn.reader
 	if !reused && (c.Password != "" || c.Username != "") {
 		auth := []string{"AUTH", c.Username, c.Password}
 		if c.Username == "" {
@@ -94,7 +99,7 @@ func (c *Client) Do(ctx context.Context, args ...string) (any, error) {
 	return value, nil
 }
 
-func (c *Client) acquire(ctx context.Context, timeout time.Duration) (net.Conn, bool, error) {
+func (c *Client) acquire(ctx context.Context, timeout time.Duration) (*pooledConnection, bool, error) {
 	c.mu.Lock()
 	if count := len(c.idle); count > 0 {
 		conn := c.idle[count-1]
@@ -124,10 +129,10 @@ func (c *Client) acquire(ctx context.Context, timeout time.Duration) (net.Conn, 
 	if err != nil {
 		return nil, false, fmt.Errorf("connect to valkey: %w", err)
 	}
-	return conn, false, nil
+	return &pooledConnection{Conn: conn, reader: bufio.NewReader(conn)}, false, nil
 }
 
-func (c *Client) release(conn net.Conn) {
+func (c *Client) release(conn *pooledConnection) {
 	c.mu.Lock()
 	if c.closed || len(c.idle) >= maxIdleConnections {
 		c.mu.Unlock()

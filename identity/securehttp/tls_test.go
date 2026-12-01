@@ -161,3 +161,22 @@ func TestHTTPSGuardRejectsPublishedAndPersistedPlaintextTargets(t *testing.T) {
 		t.Fatal("HTTPS guard blocked TLS")
 	}
 }
+
+func TestWorkloadTransportNegotiatesHTTP2(t *testing.T) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+	transport := server.Client().Transport.(*http.Transport).Clone()
+	transport.ForceAttemptHTTP2 = false
+	client := &http.Client{Transport: HTTPSOnly(transport, true), Timeout: time.Second}
+	defer client.CloseIdleConnections()
+	response, err := client.Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.ProtoMajor != 2 {
+		t.Fatalf("negotiated %s, want HTTP/2", response.Proto)
+	}
+}
