@@ -129,9 +129,12 @@ def main():
             env['OPENADS_TLS_ALLOWED_PEERS']=','.join('spiffe://sandbox/'+p for p in peers)
         if name=='dmp':env|={'DMP_MTLS_IDENTITIES':json.dumps(identities),'DMP_REVOCATION_JOURNAL_DIR':'/journal/records'}
         allowed=set(services[source]['environment'])|{'OPENADS_DEPLOYMENT_PROFILE','OPENADS_TLS_CERT_FILE','OPENADS_TLS_KEY_FILE','OPENADS_TLS_CA_FILE','OPENADS_TLS_ALLOWED_PEERS'}
+        if source=='dsp':allowed|={'DSP_VALKEY_USER','DSP_VALKEY_PASSWORD'}
         if source=='dmp':allowed|={'DMP_MTLS_IDENTITIES','DMP_REVOCATION_JOURNAL_DIR'}
         if source in ('ssp','dsp'):allowed.add('OPENADS_ASSET_STORE_ROOT')
         env={key:value for key,value in env.items() if key in allowed}
+        if source=='ssp':assert 'DSP_DB_PASSWORD' not in env and 'DMP_ADMIN_TOKEN' not in env and 'DSP_LEASE_TOKEN_KEY' not in env
+        if source=='dsp':assert env['DSP_VALKEY_PASSWORD']==credentials['dsp_cache'] and 'CLICKHOUSE_PASSWORD' not in env and 'SSP_TOKEN_KEY' not in env
         mounts=[{'type':'bind','source':str(root/'certs'/identity),'target':'/tls','read_only':True},
                 {'type':'bind','source':str(root/'assets'),'target':'/assets','read_only':source!='dsp'}]
         if source not in ('ssp','dsp'):mounts=[v for v in mounts if v['target']!='/assets']
