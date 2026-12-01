@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -123,15 +124,25 @@ func controlPlaneOptions(cfg *config.Config, logger *slog.Logger) ([]adapterHTTP
 			_ = conn.Close()
 			return nil, func() {}, replayErr
 		}
-		go func() {
+	}
+
+	workerCtx, stopWorkers := context.WithCancel(context.Background())
+	var workers sync.WaitGroup
+	if cfg.RevocationJournalDir != "" {
+		workers.Go(func() {
 			ticker := time.NewTicker(time.Hour)
 			defer ticker.Stop()
-			for range ticker.C {
-				if err := revocationStore.ExpireJournal(); err != nil {
-					logger.Error("revocation journal expiry failed", slog.Any("error", err))
+			for {
+				select {
+				case <-workerCtx.Done():
+					return
+				case <-ticker.C:
+					if err := revocationStore.ExpireJournal(); err != nil {
+						logger.Error("revocation journal expiry failed", slog.Any("error", err))
+					}
 				}
 			}
-		}()
+		})
 	}
 
 	loadTombstones := func(loadCtx context.Context) ([]gate.DenyEntry, error) {
@@ -180,7 +191,7 @@ func controlPlaneOptions(cfg *config.Config, logger *slog.Logger) ([]adapterHTTP
 	retentionLocker := &valkey.Client{Address: cfg.ValkeyAddr, Username: cfg.ValkeyUser, Password: cfg.ValkeyPassword, Timeout: 2 * time.Second}
 	retentionWorker.WithLocker(retention.LockerValkey(retentionLocker), "dmp:"+tenantID.String()+":retention:lease")
 	options = append(options, adapterHTTP.WithRetentionService(retentionWorker))
-	go retentionWorker.Run(context.Background(), cfg.RetentionInterval)
+	workers.Go(func() { retentionWorker.Run(workerCtx, cfg.RetentionInterval) })
 
 	// Readiness fails while the store is unreachable and while the deny gate is
 	// rebuilding, so traffic is never routed to an instance that could answer
@@ -199,5 +210,5 @@ func controlPlaneOptions(cfg *config.Config, logger *slog.Logger) ([]adapterHTTP
 		return nil
 	}))
 
-	return options, func() { _ = revocationStore.CloseJournal(); _ = controlStore.Close() }, nil
+	return options, func() { stopWorkers(); workers.Wait(); _ = revocationStore.CloseJournal(); _ = controlStore.Close() }, nil
 }

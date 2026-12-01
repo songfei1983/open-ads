@@ -129,7 +129,16 @@ func (s *Store) Record(ctx context.Context, request Request) error {
 	request.RevocationID = parsed.String()
 	receivedAt := s.now()
 	if s.journal != nil {
-		entry, err := s.journal.record(request, receivedAt)
+		entry, err := s.journal.record(request, receivedAt, func() error {
+			tokens, err := s.TokensOf(ctx, request.RevocationID)
+			if err != nil {
+				return err
+			}
+			if len(tokens) > 0 {
+				return fmt.Errorf("%w: historical revocation ID cannot be reused after journal retention", ErrInvalidRequest)
+			}
+			return nil
+		})
 		if err != nil {
 			return fmt.Errorf("%w: journal: %w", ErrStoreUnavailable, err)
 		}

@@ -99,6 +99,25 @@ func TestJournalImportsHistoryPreservesDeadlineAndRefusesLostWrites(t *testing.T
 	if err := store.EnableJournal(ctx, dir); err != nil {
 		t.Fatal(err)
 	}
+	now = firstCompleted.Add(90 * 24 * time.Hour)
+	if err := store.ExpireJournal(); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.journal.entries) != 0 {
+		t.Fatal("completed journal did not expire")
+	}
+	if err := store.Record(ctx, request); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("historical ID renewed after expiry: %v", err)
+	}
+	changed := request
+	changed.Tokens = []TokenVersion{{Token: strings.Repeat("d", 64), KeyVersion: 1}}
+	if err := store.Record(ctx, changed); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("historical ID accepted new tokens: %v", err)
+	}
+	historicalTokens, err := store.TokensOf(ctx, request.RevocationID)
+	if err != nil || len(historicalTokens) != 1 {
+		t.Fatal("historical ID mutated")
+	}
 	if err := os.Rename(dir, dir+"-offline"); err != nil {
 		t.Fatal(err)
 	}

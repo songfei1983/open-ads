@@ -642,39 +642,24 @@ func (s *SQLBudgetStore) quarantineLateNotice(ctx context.Context, params Settle
 }
 
 // ReclaimExpiredLeases scans active leases past settlement_grace_until,
-// returning any unheld leased budget back to budget_account, and marks leases expired.
+// returning the remaining leased risk to budget_account and marking each lease expired.
 func (s *SQLBudgetStore) ReclaimExpiredLeases(ctx context.Context, now time.Time) (int, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-	if err != nil {
-		return 0, fmt.Errorf("begin reclaim tx: %w", err)
-	}
-	defer tx.Rollback()
-
-	rows, err := tx.QueryContext(ctx, `SELECT lease_id, line_item_id, budget_scope, period_start, amount_micros, held_micros, runtime_managed
-		FROM budget_lease
-		WHERE tenant_id = ? AND status = 'active' AND settlement_grace_until <= ? FOR UPDATE`,
-		s.tenantID, now.UTC())
+	// A locking range scan touches live rows in primary-key order and can
+	// deadlock with daily/lifetime settlement. Discover candidates without locks.
+	rows, err := s.db.QueryContext(ctx, `SELECT lease_id FROM budget_lease
+  WHERE tenant_id=? AND status='active' AND settlement_grace_until<=?
+  ORDER BY lease_id`, s.tenantID, now.UTC())
 	if err != nil {
 		return 0, fmt.Errorf("query expired leases: %w", err)
 	}
 	defer rows.Close()
-
-	type expiredItem struct {
-		leaseID        []byte
-		lineItemID     []byte
-		scope          string
-		periodStart    time.Time
-		amount         int64
-		held           int64
-		runtimeManaged bool
-	}
-	var items []expiredItem
+	var candidates [][]byte
 	for rows.Next() {
-		var it expiredItem
-		if err := rows.Scan(&it.leaseID, &it.lineItemID, &it.scope, &it.periodStart, &it.amount, &it.held, &it.runtimeManaged); err != nil {
+		var id []byte
+		if err := rows.Scan(&id); err != nil {
 			return 0, fmt.Errorf("scan expired lease: %w", err)
 		}
-		items = append(items, it)
+		candidates = append(candidates, id)
 	}
 	if err := rows.Err(); err != nil {
 		return 0, err
@@ -682,35 +667,60 @@ func (s *SQLBudgetStore) ReclaimExpiredLeases(ctx context.Context, now time.Time
 	if err := rows.Close(); err != nil {
 		return 0, err
 	}
-
 	reclaimed := 0
-	for _, it := range items {
-		unused := it.amount - it.held
-		if it.runtimeManaged {
-			unused = it.held
-		}
-		if unused > 0 {
-			_, err = tx.ExecContext(ctx, `UPDATE budget_account
-				SET leased_micros = GREATEST(0, leased_micros - ?), version = version + 1, updated_at = NOW(6)
-				WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = ? AND period_start = ?`,
-				unused, s.tenantID, it.lineItemID, it.scope, it.periodStart)
-			if err != nil {
-				return 0, fmt.Errorf("reclaim account leased balance: %w", err)
-			}
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE budget_lease SET status = 'expired',
-			held_micros = IF(runtime_managed, 0, held_micros)
-			WHERE tenant_id = ? AND lease_id = ?`, s.tenantID, it.leaseID)
+	for _, id := range candidates {
+		changed, err := s.reclaimExpiredLease(ctx, id, now)
 		if err != nil {
-			return 0, fmt.Errorf("mark lease expired: %w", err)
+			return reclaimed, err
 		}
-		reclaimed++
-	}
-
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit reclaim tx: %w", err)
+		if changed {
+			reclaimed++
+		}
 	}
 	return reclaimed, nil
+}
+
+// reclaimExpiredLease holds one lease and its account only. Recheck under the
+// exact primary-key lock: renewal or another collector may have won the race.
+func (s *SQLBudgetStore) reclaimExpiredLease(ctx context.Context, id []byte, now time.Time) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return false, fmt.Errorf("begin reclaim tx: %w", err)
+	}
+	defer tx.Rollback()
+	var lineItem []byte
+	var scope string
+	var period time.Time
+	var amount, held int64
+	var managed bool
+	err = tx.QueryRowContext(ctx, `SELECT line_item_id,budget_scope,period_start,amount_micros,held_micros,runtime_managed
+  FROM budget_lease WHERE tenant_id=? AND lease_id=? AND status='active'
+  AND settlement_grace_until<=? FOR UPDATE`, s.tenantID, id, now.UTC()).Scan(&lineItem, &scope, &period, &amount, &held, &managed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lock expired lease: %w", err)
+	}
+	unused := amount - held
+	if managed {
+		unused = held
+	}
+	if unused > 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE budget_account
+   SET leased_micros=GREATEST(0,leased_micros-?),version=version+1,updated_at=NOW(6)
+   WHERE tenant_id=? AND line_item_id=? AND budget_scope=? AND period_start=?`, unused, s.tenantID, lineItem, scope, period); err != nil {
+			return false, fmt.Errorf("reclaim account leased balance: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE budget_lease SET status='expired',held_micros=IF(runtime_managed,0,held_micros)
+  WHERE tenant_id=? AND lease_id=?`, s.tenantID, id); err != nil {
+		return false, fmt.Errorf("mark lease expired: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit reclaim tx: %w", err)
+	}
+	return true, nil
 }
 
 func normalizePeriodStart(scope string, t time.Time) time.Time {

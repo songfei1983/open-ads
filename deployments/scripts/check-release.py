@@ -39,7 +39,7 @@ def main():
     parser.add_argument('--profile',choices=('local','shared'),required=True)
     args=parser.parse_args()
     manifest=verify_release(args.release,args.profile)
-    print(json.dumps({key:manifest[key] for key in ('revision','tree','target','capabilities')}))
+    print(json.dumps({key:manifest.get(key,[]) for key in ('revision','tree','target','capabilities')}))
 
 
 if __name__=='__main__':main()

@@ -81,7 +81,8 @@ def main():
     for file in init.glob('*.sql'):
         file.write_text(file.read_text().replace('ssp_pass',credentials['ssp_db']).replace('dsp_pass',credentials['dsp_db']))
     acl=root/'users.acl'
-    acl.write_text('user default off\n'+''.join(f'user {s} on >{credentials[s+"_cache"]} ~{s}:* +@all\n' for s in ('ssp','dsp','dmp')))
+    commands=' +ping +get +set +del +mget +eval +hget +hset +hincrby +pexpire +pexpireat +exists +zadd +zrem +zcard +zremrangebyscore +time'
+    acl.write_text('user default off\n'+''.join(f'user {s} on >{credentials[s+"_cache"]} ~{s}:*'+commands+(' +info' if s=='dsp' else '')+'\n' for s in ('ssp','dsp','dmp')))
     compose={'services':{},'networks':{'mesh':{},'data':{'internal':True}},'volumes':{}}
     for name in ('mariadb','clickhouse','valkey'):
         service={key:services[name][key] for key in ('image','command','environment') if key in services[name]}
@@ -122,14 +123,20 @@ def main():
             'OPENADS_ASSET_STORE_ROOT':'/assets',
             'SSP_ADMIN_URL':'https://ssp:8080','DSP_ADMIN_URL':'https://dspa:8081','DMP_ADMIN_URL':'https://dmp:8082',
         }
+        if source=='console':env['OPENADS_TLS_ALLOWED_PEERS']='spiffe://sandbox/operator'
         if source!='console':
             peers={'dmp':['ssp','operator','other'],'ssp':['operator','dspa','dspb'],'dsp':['operator','ssp','dspa','dspb']}[source]
             env['OPENADS_TLS_ALLOWED_PEERS']=','.join('spiffe://sandbox/'+p for p in peers)
         if name=='dmp':env|={'DMP_MTLS_IDENTITIES':json.dumps(identities),'DMP_REVOCATION_JOURNAL_DIR':'/journal/records'}
+        allowed=set(services[source]['environment'])|{'OPENADS_DEPLOYMENT_PROFILE','OPENADS_TLS_CERT_FILE','OPENADS_TLS_KEY_FILE','OPENADS_TLS_CA_FILE','OPENADS_TLS_ALLOWED_PEERS'}
+        if source=='dmp':allowed|={'DMP_MTLS_IDENTITIES','DMP_REVOCATION_JOURNAL_DIR'}
+        if source in ('ssp','dsp'):allowed.add('OPENADS_ASSET_STORE_ROOT')
+        env={key:value for key,value in env.items() if key in allowed}
         mounts=[{'type':'bind','source':str(root/'certs'/identity),'target':'/tls','read_only':True},
                 {'type':'bind','source':str(root/'assets'),'target':'/assets','read_only':source!='dsp'}]
+        if source not in ('ssp','dsp'):mounts=[v for v in mounts if v['target']!='/assets']
         if name=='dmp':mounts.append({'type':'bind','source':str(root/'journal-volume'),'target':'/journal'})
-        compose['services'][name]={'image':f'openads-i8-{source}:{args.image_tag}','networks':['mesh','data'],
+        compose['services'][name]={'image':f'openads-i8-{source}:{args.image_tag}','networks':['mesh'] if source=='console' else ['mesh','data'],
             'environment':env,'ports':[f'127.0.0.1:{ports[name]}:{8083 if source=="console" else 8080 if source=="ssp" else 8082 if source=="dmp" else 8081}'],'volumes':mounts}
     composefile=root/'compose.json';composefile.write_text(json.dumps(compose,indent=2))
     dc=['docker','compose','-p',base,'-f',str(composefile)]
@@ -158,7 +165,12 @@ def main():
         if status not in expected:raise RuntimeError(f'{service} {path}: status {status}, expected {expected}')
         try:return json.loads(raw) if raw else {}
         except json.JSONDecodeError:return {}
+    def metrics(service):
+        request=urllib.request.Request(f'https://127.0.0.1:{ports[service]}/metrics')
+        with urllib.request.urlopen(request,context=contexts['operator'],timeout=3) as response:lines=response.read().decode().splitlines()
+        return {line.split()[0]:float(line.split()[1]) for line in lines if line and not line.startswith('#') and len(line.split())==2 and '_bucket{' not in line}
     def ready(service,path="/readyz"):
+
         for _ in range(100):
             try:api(service,path);return
             except (OSError,RuntimeError):time.sleep(.3)
@@ -208,19 +220,26 @@ def main():
         api('dmp','/internal/v1/publications',identity='other',expected=(403,))
         record('TLS-and-role-refusals',missing_certificate=True,same_CA_wrong_role=True,plaintext=True,borrowed_operator_token=True,cross_tenant=True)
         # Console has only its operator leaf mounted; exercise its real TLS backend.
-        with urllib.request.urlopen('http://127.0.0.1:8083/api/dsp/admin/v1/advertisers',timeout=10) as response:assert response.status==200
+        api('console','/api/dsp/admin/v1/advertisers')
+        try:api('console','/api/dmp/internal/v1/snapshots',{},identity='ssp')
+        except (ssl.SSLError,urllib.error.URLError,ConnectionError):pass
+        else:raise RuntimeError('SSP borrowed Console operator identity')
         record('console-TLS-backend')
         # Probe knows storage IPs but has only the mesh attachment.
         probe=base+'-probe'
         run(['docker','run','-d','--name',probe,'--network',base+'_mesh','--entrypoint','/bin/sh','alpine:3.24.4','-c','sleep 1200'])
         try:
+            assert subprocess.run(['docker','exec',probe,'wget','-q','-T','3','-O','/dev/null','http://console:8083/api/dmp/admin/v1/namespaces'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode!=0
             for service,port in [('mariadb',3306),('clickhouse',9000),('valkey',6379)]:
                 inspect=json.loads(run(['docker','inspect',container(service)]))[0]
                 assert not inspect['HostConfig']['PortBindings']
                 ip=inspect['NetworkSettings']['Networks'][base+'_data']['IPAddress']
                 assert subprocess.run(['docker','exec',probe,'nc','-z','-w','2',ip,str(port)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode!=0
         finally:run(['docker','rm','-f',probe])
-        record('storage-network-isolation')
+        for operation in [('GET','dsp:foreign'),('ACL','GETUSER','dsp'),('CONFIG','GET','*'),('FLUSHALL',)]:
+            result=dexec('valkey','valkey-cli','--no-auth-warning','--user','ssp','--pass',credentials['ssp_cache'],*operation).decode()
+            assert 'NOPERM' in result
+        record('storage-network-isolation',cross_domain_key_denied=True,ACL_admin_denied=True,config_admin_denied=True,flush_denied=True,credentials_scoped_per_service=True)
         fixture=json.loads(fixture.read_text())
         def bid(service):
             host=fixture['origin'].removeprefix('https://')
@@ -277,6 +296,7 @@ def main():
             time.sleep(.25)
         before_payable=int(sql("SELECT COUNT(*) FROM ssp_db.publisher_payable_ledger WHERE entry_type='billable';"))
         before_spend=int(sql("SELECT COUNT(*) FROM dsp_db.advertiser_spend_ledger WHERE entry_type='billable';"))
+        before_metrics={svc:metrics(svc) for svc in ('ssp','dspa','dspb')}
         raw=run([str(sender),'-placement',fixture['placement'],'-origin',fixture['origin'],'-billable','-qps','300','-duration','20s'],env=tls_env)
         (root/'TLS-load.json').write_bytes(raw)
         load=json.loads(raw)
@@ -289,7 +309,17 @@ def main():
         assert int(sql("SELECT COUNT(*) FROM ssp_db.publisher_payable_ledger WHERE entry_type='billable';"))-before_payable==6000
         assert int(sql("SELECT COUNT(*) FROM dsp_db.advertiser_spend_ledger WHERE entry_type='billable';"))-before_spend==6000
         assert int(sql('SELECT COUNT(*) FROM dsp_db.budget_account WHERE spent_micros+leased_micros>budget_limit_micros;'))==0
-        record('TLS-300-QPS-release-gate',actual_primary_writes=6000,accepted_impressions=6000,p95_ms=load['p95_ms'],p99_ms=load['p99_ms'],both_ledger_deltas=6000)
+        after_metrics={svc:metrics(svc) for svc in ('ssp','dspa','dspb')}
+        metric_deltas={svc:{key:value-before_metrics[svc].get(key,0) for key,value in values.items()} for svc,values in after_metrics.items()}
+        (root/'TLS-component-metrics.json').write_text(json.dumps(metric_deltas,indent=2)+'\n')
+        for service in ('dspa','dspb'):
+            assert metric_deltas[service]['open_ads_dsp_decision_duration_seconds_count']==6000
+            assert metric_deltas[service]['open_ads_dsp_decision_errors_total']==0
+            assert metric_deltas[service]['open_ads_http_errors_total']==0
+        assert metric_deltas['ssp']['open_ads_ssp_dsp_calls_total']==12000
+        assert metric_deltas['ssp']['open_ads_ssp_dsp_errors_total']==0
+        assert metric_deltas['ssp']['open_ads_ssp_dsp_timeouts_total']==0
+        record('TLS-300-QPS-release-gate' ,actual_primary_writes=6000,accepted_impressions=6000,p95_ms=load['p95_ms'],p99_ms=load['p99_ms'],both_ledger_deltas=6000)
         # Seed two known members, then back up BEFORE accepting the revocation.
         for resource,body in [('namespaces',{'id':NAMESPACE,'display_name':'I8','hashing_algorithm':'hmac-sha256','subject_key_version':1,'retention_months':3}),
                 ('providers',{'id':PROVIDER,'display_name':'I8','namespace':NAMESPACE,'license_version':'sandbox-v1'}),

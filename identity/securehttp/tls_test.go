@@ -137,3 +137,27 @@ func TestTLSConfigurationFailsClosed(t *testing.T) {
 		t.Fatal("shared HTTP fallback accepted")
 	}
 }
+
+type countingTransport struct{ calls int }
+
+func (t *countingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	t.calls++
+	return &http.Response{StatusCode: 204, Body: http.NoBody}, nil
+}
+func TestHTTPSGuardRejectsPublishedAndPersistedPlaintextTargets(t *testing.T) {
+	transport := &countingTransport{}
+	guarded := HTTPSOnly(transport, true)
+	for _, path := range []string{"/openrtb2/bid", "/rtb/v1/billable/123", "/notice/win"} {
+		request, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1"+path, nil)
+		if _, err := guarded.RoundTrip(request); err == nil {
+			t.Fatal("plaintext sent")
+		}
+	}
+	if transport.calls != 0 {
+		t.Fatal("plaintext reached network transport")
+	}
+	request, _ := http.NewRequest(http.MethodPost, "https://localhost/openrtb2/bid", nil)
+	if _, err := guarded.RoundTrip(request); err != nil || transport.calls != 1 {
+		t.Fatal("HTTPS guard blocked TLS")
+	}
+}

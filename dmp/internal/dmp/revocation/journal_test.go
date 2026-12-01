@@ -139,3 +139,36 @@ func TestJournalRequiresExplicitInitializationAndSingleWriter(t *testing.T) {
 		t.Fatal("second writer accepted")
 	}
 }
+
+func TestClosedJournalCannotOverwriteNewWriter(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "journal")
+	tenant := uuid.NewString()
+	old, err := openJournal(dir, tenant, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.finishInitialization(); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.close(); err != nil {
+		t.Fatal(err)
+	}
+	current, err := openJournal(dir, tenant, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer current.close()
+	request := Request{RevocationID: uuid.NewString(), Namespace: "test", Tokens: []TokenVersion{{Token: strings.Repeat("b", 64), KeyVersion: 1}}}
+	if _, err := current.record(request, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.record(request, time.Now()); err == nil {
+		t.Fatal("closed writer saved inventory")
+	}
+	if err := old.complete(request.RevocationID, time.Now()); err == nil {
+		t.Fatal("closed writer completed")
+	}
+	if err := old.expire(time.Now().Add(365 * 24 * time.Hour)); err == nil {
+		t.Fatal("closed writer expired inventory")
+	}
+}

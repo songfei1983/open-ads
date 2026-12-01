@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/go-sql-driver/mysql"
+	"github.com/songfei1983/open-ads/identity/securehttp"
 	adapterHTTP "github.com/songfei1983/open-ads/ssp/internal/ssp/adapter/http"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/config"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/control"
@@ -80,11 +81,11 @@ func main() {
 				CheckRedirect: func(*http.Request, []*http.Request) error {
 					return http.ErrUseLastResponse
 				},
-				Transport: &http.Transport{TLSClientConfig: cfg.TLS.Client(),
+				Transport: securehttp.HTTPSOnly(&http.Transport{TLSClientConfig: cfg.TLS.Client(),
 					DialContext:         netguard.DialContext(2*time.Second, cfg.AllowPrivateCallbacks),
 					MaxIdleConnsPerHost: 8,
 					IdleConnTimeout:     30 * time.Second,
-				},
+				}, cfg.TLS != nil),
 			},
 		}
 		valkeyClient := &valkey.Client{

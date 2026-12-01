@@ -69,7 +69,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	workloadTLS, err := securehttp.Load(false)
+	workloadTLS, err := securehttp.Load(true)
 	if err != nil {
 		logger.Error("invalid workload TLS", slog.Any("error", err))
 		os.Exit(1)
@@ -84,11 +84,12 @@ func main() {
 	}
 	logger.Info("starting console server", slog.String("addr", ":"+port), slog.String("web_dir", webDir))
 	server := &http.Server{
+		TLSConfig:         workloadTLS.Server(),
 		Addr:              ":" + port,
 		Handler:           newServer(webDir, workloadTLS.Client()),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err := securehttp.Serve(server); err != nil && err != http.ErrServerClosed {
 		logger.Error("console server fatal error", slog.Any("error", err))
 		os.Exit(1)
 	}

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/securehttp"
 	"io"
 	"log/slog"
 	"net/http"
@@ -142,9 +143,10 @@ func NewEngine(metrics *observability.Metrics, logger *slog.Logger, options ...O
 	noRedirect := func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
-	engine.Client = &http.Client{Transport: transport, CheckRedirect: noRedirect}
+	guardedTransport := securehttp.HTTPSOnly(transport, engine.ClientTLS != nil)
+	engine.Client = &http.Client{Transport: guardedTransport, CheckRedirect: noRedirect}
 	engine.NoticeClient = &http.Client{
-		Transport:     transport,
+		Transport:     guardedTransport,
 		Timeout:       500 * time.Millisecond,
 		CheckRedirect: noRedirect,
 	}

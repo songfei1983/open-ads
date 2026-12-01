@@ -43,3 +43,5 @@ DMP 已有 authn.MTLS、Principal 与 route scopes，应复用并增加 URI 身�
 构建 manifest 声明 shared 能力，`check-release.py --profile shared` 校验发布包与逐文件摘要并拒绝不具备 mTLS/独立日志的旧版本回滚。共享测试以实际镜像标签及运行二进制 SHA 与不可变发布包一致为前置条件。
 
 真实双副本使用小预算验证占用与替换；容量使用独立高预算 fixture、5 秒 300 QPS 热身、20 秒 300 QPS 正式窗口，两真实 DSP 各承担一次 fan-out，仍保留 50/25 ms 等原截止时间。首次共享冷启动结果保留：6000 实发、5971 accepted、29 no-fill；不据此宣称机器上限或通过。正式要求原位复测全受理及双方账务增量一致。
+
+安全复审后，Console 入口同样启用 mTLS，仅接受 operator URI；容器只接 mesh，不接数据网络。各工作负载只获得自身 DB/Valkey/签名密钥与必要管理凭据，Valkey 使用命令白名单并拒绝 ACL/CONFIG/FLUSH 管理操作。SSP 的实际 bid/notice/outbox transport 拒绝 HTTP，而不仅检查环境 URL。日志关闭在 mutex 内禁止继续写入，后台 GC/retention 先取消等待再释放 flock；GC 后旧 ID 由 ClickHouse 历史校验拒绝重新使用，防止把首次完成时间续期或给新增 token 错套 completed。

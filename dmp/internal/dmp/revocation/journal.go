@@ -22,6 +22,7 @@ import (
 type journal struct {
 	mu      sync.Mutex
 	lock    *os.File
+	closed  bool
 	dir     string
 	tenant  string
 	entries map[string]journalEntry
@@ -189,9 +190,12 @@ func canonicalRequest(request Request) Request {
 	}
 	return request
 }
-func (j *journal) record(request Request, now time.Time) (journalEntry, error) {
+func (j *journal) record(request Request, now time.Time, historyCheck ...func() error) (journalEntry, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if j.closed {
+		return journalEntry{}, fmt.Errorf("journal writer closed")
+	}
 	request = canonicalRequest(request)
 	if old, ok := j.entries[request.RevocationID]; ok {
 		a, _ := json.Marshal(old.Request)
@@ -205,6 +209,11 @@ func (j *journal) record(request Request, now time.Time) (journalEntry, error) {
 		}
 		return old, nil
 	}
+	for _, check := range historyCheck {
+		if err := check(); err != nil {
+			return journalEntry{}, err
+		}
+	}
 	entry := journalEntry{Request: request, ReceivedAt: now.UTC()}
 	j.entries[request.RevocationID] = entry
 	if err := j.save(); err != nil {
@@ -216,6 +225,9 @@ func (j *journal) record(request Request, now time.Time) (journalEntry, error) {
 func (j *journal) complete(id string, now time.Time) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if j.closed {
+		return fmt.Errorf("journal writer closed")
+	}
 	entry, ok := j.entries[id]
 	if !ok {
 		return nil
@@ -230,6 +242,9 @@ func (j *journal) complete(id string, now time.Time) error {
 func (j *journal) expire(now time.Time) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if j.closed {
+		return fmt.Errorf("journal writer closed")
+	}
 	original := j.entries
 	next := make(map[string]journalEntry, len(original))
 	for id, entry := range original {
@@ -292,6 +307,9 @@ func (s *Store) ExpireJournal() error {
 }
 
 func (j *journal) close() error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.closed = true
 	if j.lock == nil {
 		return nil
 	}

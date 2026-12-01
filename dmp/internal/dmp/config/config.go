@@ -174,8 +174,8 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("DMP_RETENTION_INTERVAL_MINUTES must be at least 1")
 	}
 
-	if os.Getenv("OPENADS_DEPLOYMENT_PROFILE") == "shared" && cfg.RevocationJournalDir == "" {
-		return nil, fmt.Errorf("shared profile requires independent revocation journal")
+	if os.Getenv("OPENADS_DEPLOYMENT_PROFILE") == "shared" && (cfg.RevocationJournalDir == "" || cfg.AdminToken == "" || cfg.InternalToken == "") {
+		return nil, fmt.Errorf("shared profile requires independent revocation journal and configured tenant services")
 	}
 	return cfg, nil
 }

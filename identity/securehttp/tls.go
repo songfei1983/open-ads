@@ -90,3 +90,27 @@ func Serve(server *http.Server) error {
 	}
 	return server.ListenAndServe()
 }
+
+// HTTPSOnly rejects plaintext targets from published configuration or stored
+// callbacks too; TLSClientConfig alone does not prevent an HTTP request.
+func HTTPSOnly(transport http.RoundTripper, enabled bool) http.RoundTripper {
+	if !enabled {
+		return transport
+	}
+	return httpsTransport{transport}
+}
+
+type httpsTransport struct{ http.RoundTripper }
+
+func (t httpsTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.URL == nil || request.URL.Scheme != "https" {
+		return nil, fmt.Errorf("workload transport requires HTTPS")
+	}
+	return t.RoundTripper.RoundTrip(request)
+}
+
+func (t httpsTransport) CloseIdleConnections() {
+	if transport, ok := t.RoundTripper.(interface{ CloseIdleConnections() }); ok {
+		transport.CloseIdleConnections()
+	}
+}
