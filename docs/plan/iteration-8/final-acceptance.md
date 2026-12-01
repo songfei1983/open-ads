@@ -1,6 +1,6 @@
 # Iteration 8 最终验收
 
-2026-12-01，I8-01 至 I8-04 已完成本轮定义的本机 Sandbox 交付与技术验收。最终业务候选为 `d054434`，工作分支 `codex/iteration-8`。不将结果扩大为生产流量批准或跨物理机容灾结论。
+2026-12-01，I8-01 至 I8-04 已完成本轮定义的本机 Sandbox 交付与技术验收。最终业务候选为 `d054434`；开发分支 `codex/iteration-8` 已于 2026-12-01 合并至 `main`，合并提交 `4823db4`。不将结果扩大为生产流量批准或跨物理机容灾结论。
 
 | 任务 | 结论 | 可复核证据 |
 | --- | --- | --- |
@@ -16,3 +16,6 @@
 最终回归包括五模块真库 `go test -race -count=1`、`go vet`、迁移检查，无失败或跳过；Python 发布/恢复/负载工具 12 个测试通过。独立只读复审未发现阻塞项。[最终业务提交 CI](https://github.com/songfei1983/open-ads/actions/runs/46598523345) 成功，复审方未代替执行方声明自己运行了测试。
 
 后续手动发布从固定 Git revision 构建，先用 `check-release.py` 选择 local/shared 能力门禁，再按 I8-03/I8-04 文档执行升级与恢复及共享沙箱脚本；既有组件容量入口仍为 [I7 发布前手动压测](../iteration-7/release-load.md)。保留 300 QPS 标准、实际实发统计、账务对账及失败退出码。原始备份/日志/私钥留在私有目录，公开仓库仅保存脱敏统计与校验和。
+
+
+2026-12-01 合并复核：`4823db4` 已推送 origin/main，保留全部迭代提交；[合并后六项 Go CI](https://github.com/songfei1983/open-ads/actions/runs/46657043790) 与 [依赖图更新](https://github.com/songfei1983/open-ads/actions/runs/46657061239) 均成功。合并前仅清理四处脚本空行尾随空格，12 个 Python 工具测试及范围 whitespace 检查通过，无新增业务行为。

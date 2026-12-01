@@ -70,3 +70,9 @@ I8-01 至 I8-04 均已完成本轮定义的本机 Sandbox 交付与技术验收�
 ## 第 13 步 · 合并准入
 
 2026-12-01，负责人明确授权合并。再次 fetch 核对 origin/main 为 `ff1b62a`、候选为 `cdd4ae0`，工作区干净，主线没有新增分叉。候选的 [六项 Go CI](https://github.com/songfei1983/open-ads/actions/runs/46599354170) 全部成功。合并前仅清理压测启动脚本四处空行尾随空格，Python 工具测试与分支范围 whitespace 检查复核；采用保留迭代逐步提交的非快进合并，主线 CI 结果随后补录。
+
+## 第 14 步 · 主线合并与验证完成
+
+2026-12-01，`c60c0aa` 已以非快进合并纳入 `main`，合并提交 `4823db41a258665ac2c84586766916a163f69b38`；已推送 origin/main，逐步开发与验收提交全部保留。合并树与迭代分支相同，无冲突或额外业务代码变更，分支范围 whitespace 检查及 12 个 Python 工具测试通过。
+
+合并提交的 [主线 Go CI](https://github.com/songfei1983/open-ads/actions/runs/46657043790) 六项作业全部成功，[依赖图更新](https://github.com/songfei1983/open-ads/actions/runs/46657061239) 成功。验收版本、30 分钟与 20 秒窗口范围保持各自记录；本次合并沿用既有性能证据，不将其写成重新压测。README 与最终验收状态同步为已合并 main。
