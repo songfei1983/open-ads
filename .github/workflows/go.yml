@@ -118,7 +118,7 @@ jobs:
         run: |
           cd ssp
           SSP_MARIADB_TEST_DSN="ssp_user:ssp_pass@tcp(127.0.0.1:3306)/ssp_db?parseTime=true" \
-            go test ./internal/ssp/ledger/ -v
+            go test -race -count=1 ./internal/ssp/ledger/ -v
       - name: Verify the filled request -> render -> impression -> click path
         run: |
           SSP_ADMIN_TOKEN=ssp-admin-token-0123456789abcdef \
