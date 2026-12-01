@@ -1,0 +1,423 @@
+{
+  "schema_version": 1,
+  "checked_on": "2026-12-01",
+  "revision": "8ea3d510b600459a41d36d06f5de984c28271ca4",
+  "workflow_run_id": 46660174177,
+  "url": "https://github.com/songfei1983/open-ads/actions/runs/46660174177",
+  "conclusion": "success",
+  "jobs": [
+    {
+      "id": 142687283891,
+      "name": "integration",
+      "conclusion": "success",
+      "annotation_count": 0,
+      "annotations": [],
+      "cache_log": [
+        "2026-12-01T13:48:08.2190483Z Cache hit for: setup-go-Linux-x64-ubuntu26-go-1.27.4-aa82c223dc5a6182b5a544def5749a1e2acbfdd274af33aa7429fb33faab3be1",
+        "2026-12-01T13:48:12.1574277Z Cache restored from key: setup-go-Linux-x64-ubuntu26-go-1.27.4-aa82c223dc5a6182b5a544def5749a1e2acbfdd274af33aa7429fb33faab3be1",
+        "2026-12-01T13:49:24.9876771Z Cache hit occurred on the primary key setup-go-Linux-x64-ubuntu26-go-1.27.4-aa82c223dc5a6182b5a544def5749a1e2acbfdd274af33aa7429fb33faab3be1, not saving cache."
+      ],
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Verify release tooling guards",
+          "conclusion": "success"
+        },
+        {
+          "name": "Start infrastructure",
+          "conclusion": "success"
+        },
+        {
+          "name": "Validate migrations and isolation",
+          "conclusion": "success"
+        },
+        {
+          "name": "Verify MariaDB schemas",
+          "conclusion": "success"
+        },
+        {
+          "name": "Verify ClickHouse schema",
+          "conclusion": "success"
+        },
+        {
+          "name": "Verify DMP with ClickHouse and Valkey",
+          "conclusion": "success"
+        },
+        {
+          "name": "Start SSP and DSP for the control-plane and filled-path smoke tests",
+          "conclusion": "success"
+        },
+        {
+          "name": "Verify the SSP control plane and ingress paths",
+          "conclusion": "success"
+        },
+        {
+          "name": "Verify the DSP settlement writes real ledger rows",
+          "conclusion": "success"
+        },
+        {
+          "name": "Verify the SSP ledger, outbox and reversal rules",
+          "conclusion": "success"
+        },
+        {
+          "name": "Verify the filled request -> render -> impression -> click path",
+          "conclusion": "success"
+        },
+        {
+          "name": "Upload service logs on failure",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Stop infrastructure",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ],
+      "cache_result": "primary_key_hit"
+    },
+    {
+      "id": 142687284035,
+      "name": "vulnerability",
+      "conclusion": "success",
+      "annotation_count": 0,
+      "annotations": [],
+      "cache_log": [
+        "2026-12-01T13:48:01.1803573Z Cache hit for: setup-go-Linux-x64-ubuntu26-go-1.27.4-aa82c223dc5a6182b5a544def5749a1e2acbfdd274af33aa7429fb33faab3be1",
+        "2026-12-01T13:48:04.8494683Z Cache restored from key: setup-go-Linux-x64-ubuntu26-go-1.27.4-aa82c223dc5a6182b5a544def5749a1e2acbfdd274af33aa7429fb33faab3be1",
+        "2026-12-01T13:48:19.8813145Z Cache hit occurred on the primary key setup-go-Linux-x64-ubuntu26-go-1.27.4-aa82c223dc5a6182b5a544def5749a1e2acbfdd274af33aa7429fb33faab3be1, not saving cache."
+      ],
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Install pinned vulnerability checker",
+          "conclusion": "success"
+        },
+        {
+          "name": "Verify all module checksums and reachable vulnerabilities",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ],
+      "cache_result": "primary_key_hit"
+    },
+    {
+      "id": 142687284076,
+      "name": "verify (ssp)",
+      "conclusion": "success",
+      "annotation_count": 0,
+      "annotations": [],
+      "cache_log": [
+        "2026-12-01T13:47:59.3853339Z Cache hit for: setup-go-Linux-x64-ubuntu26-go-1.27.4-8b605eb4cb8209b19eca9aaa764216fff6d3a4c352eac609b6e0651cecdab5fe",
+        "2026-12-01T13:48:00.6003930Z Cache restored from key: setup-go-Linux-x64-ubuntu26-go-1.27.4-8b605eb4cb8209b19eca9aaa764216fff6d3a4c352eac609b6e0651cecdab5fe",
+        "2026-12-01T13:48:06.2476888Z Cache hit occurred on the primary key setup-go-Linux-x64-ubuntu26-go-1.27.4-8b605eb4cb8209b19eca9aaa764216fff6d3a4c352eac609b6e0651cecdab5fe, not saving cache."
+      ],
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check formatting",
+          "conclusion": "success"
+        },
+        {
+          "name": "Vet",
+          "conclusion": "success"
+        },
+        {
+          "name": "Test",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ],
+      "cache_result": "primary_key_hit"
+    },
+    {
+      "id": 142687284118,
+      "name": "verify (identity)",
+      "conclusion": "success",
+      "annotation_count": 0,
+      "annotations": [],
+      "cache_log": [
+        "2026-12-01T13:48:02.2168581Z Cache hit for: setup-go-Linux-x64-ubuntu26-go-1.27.4-e259447213f0851fb4260d59ee90c6befdfb54cfea5d1f07020d1f037a440144",
+        "2026-12-01T13:48:04.4072226Z Cache restored from key: setup-go-Linux-x64-ubuntu26-go-1.27.4-e259447213f0851fb4260d59ee90c6befdfb54cfea5d1f07020d1f037a440144",
+        "2026-12-01T13:48:11.8437826Z Cache hit occurred on the primary key setup-go-Linux-x64-ubuntu26-go-1.27.4-e259447213f0851fb4260d59ee90c6befdfb54cfea5d1f07020d1f037a440144, not saving cache."
+      ],
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check formatting",
+          "conclusion": "success"
+        },
+        {
+          "name": "Vet",
+          "conclusion": "success"
+        },
+        {
+          "name": "Test",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ],
+      "cache_result": "primary_key_hit"
+    },
+    {
+      "id": 142687284225,
+      "name": "verify (dmp)",
+      "conclusion": "success",
+      "annotation_count": 0,
+      "annotations": [],
+      "cache_log": [
+        "2026-12-01T13:48:00.8956212Z Cache is not found",
+        "2026-12-01T13:48:59.1405286Z Failed to save: Unable to reserve cache with key setup-go-Linux-x64-ubuntu26-go-1.27.4-9af8f61fe82e641c986c2e57d679531b650ca2d0d98c6b6924e2cee61d5c56af, another job may be creating this cache."
+      ],
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check formatting",
+          "conclusion": "success"
+        },
+        {
+          "name": "Vet",
+          "conclusion": "success"
+        },
+        {
+          "name": "Test",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ],
+      "cache_result": "miss_with_save_reservation_conflict"
+    },
+    {
+      "id": 142687284276,
+      "name": "verify (dsp)",
+      "conclusion": "success",
+      "annotation_count": 0,
+      "annotations": [],
+      "cache_log": [
+        "2026-12-01T13:47:59.8465756Z Cache hit for: setup-go-Linux-x64-ubuntu26-go-1.27.4-a7ab2bff29a057f1e795095d51f2d56461f9cbc8eee3813743e87692a0b8a466",
+        "2026-12-01T13:48:01.2827165Z Cache restored from key: setup-go-Linux-x64-ubuntu26-go-1.27.4-a7ab2bff29a057f1e795095d51f2d56461f9cbc8eee3813743e87692a0b8a466",
+        "2026-12-01T13:48:05.5644666Z Cache hit occurred on the primary key setup-go-Linux-x64-ubuntu26-go-1.27.4-a7ab2bff29a057f1e795095d51f2d56461f9cbc8eee3813743e87692a0b8a466, not saving cache."
+      ],
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check formatting",
+          "conclusion": "success"
+        },
+        {
+          "name": "Vet",
+          "conclusion": "success"
+        },
+        {
+          "name": "Test",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ],
+      "cache_result": "primary_key_hit"
+    },
+    {
+      "id": 142687284459,
+      "name": "verify (console)",
+      "conclusion": "success",
+      "annotation_count": 0,
+      "annotations": [],
+      "cache_log": [
+        "2026-12-01T13:47:59.9415094Z Cache hit for: setup-go-Linux-x64-ubuntu26-go-1.27.4-acaf5830f3dbf2b5ca50b0fee0aebdf51bb891a90f8152cf438a4a630d712479",
+        "2026-12-01T13:48:01.1279982Z Cache restored from key: setup-go-Linux-x64-ubuntu26-go-1.27.4-acaf5830f3dbf2b5ca50b0fee0aebdf51bb891a90f8152cf438a4a630d712479",
+        "2026-12-01T13:48:03.9508270Z Cache hit occurred on the primary key setup-go-Linux-x64-ubuntu26-go-1.27.4-acaf5830f3dbf2b5ca50b0fee0aebdf51bb891a90f8152cf438a4a630d712479, not saving cache."
+      ],
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check formatting",
+          "conclusion": "success"
+        },
+        {
+          "name": "Vet",
+          "conclusion": "success"
+        },
+        {
+          "name": "Test",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ],
+      "cache_result": "primary_key_hit"
+    }
+  ],
+  "legacy_warning_matches": [],
+  "integration_skip_lines": [],
+  "local_checks": {
+    "actionlint": "v1.7.12 passed",
+    "modules": [
+      "identity",
+      "ssp",
+      "dsp",
+      "dmp",
+      "console"
+    ],
+    "module_commands": [
+      "GOWORK=off go mod verify",
+      "GOWORK=off go vet ./...",
+      "GOWORK=off go test -race -count=1 ./..."
+    ],
+    "database_environment": "not configured for local preflight; remote integration used real data stores",
+    "python_release_tests_passed": 3,
+    "reachable_vulnerability_module_scans_passed": 5,
+    "injected_scanner_failure_make_exit": 2
+  }
+}
