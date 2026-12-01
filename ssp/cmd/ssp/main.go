@@ -80,7 +80,7 @@ func main() {
 				CheckRedirect: func(*http.Request, []*http.Request) error {
 					return http.ErrUseLastResponse
 				},
-				Transport: &http.Transport{
+				Transport: &http.Transport{TLSClientConfig: cfg.TLS.Client(),
 					DialContext:         netguard.DialContext(2*time.Second, cfg.AllowPrivateCallbacks),
 					MaxIdleConnsPerHost: 8,
 					IdleConnTimeout:     30 * time.Second,
@@ -126,7 +126,7 @@ func main() {
 				ProviderID: cfg.DMPProviderID, HMACKey: key, Timeout: cfg.DMPTimeout,
 				Client: &http.Client{
 					Timeout:   2 * time.Second,
-					Transport: &http.Transport{DialContext: netguard.DialContext(2*time.Second, cfg.AllowPrivateCallbacks)},
+					Transport: &http.Transport{TLSClientConfig: cfg.TLS.Client(), DialContext: netguard.DialContext(2*time.Second, cfg.AllowPrivateCallbacks)},
 				},
 			})
 		} else if cfg.DMPURL != "" {

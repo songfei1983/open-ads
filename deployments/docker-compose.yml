@@ -100,6 +100,7 @@ services:
       - "127.0.0.1:8081:8081"
     volumes:
       - ../dsp:/src
+      - ../identity:/identity:ro
       - ../dsp/.air.toml:/src/.air.toml
       # Uploaded creatives must survive container recreation.
       - dsp_assets:/var/openads
@@ -178,6 +179,7 @@ services:
       - "127.0.0.1:8080:8080"
     volumes:
       - ../ssp:/src
+      - ../identity:/identity:ro
       - ../ssp/.air.toml:/src/.air.toml
       - dsp_assets:/var/openads:ro
     command: ["-c", ".air.toml"]

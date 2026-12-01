@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -91,6 +92,7 @@ type Outcome struct {
 
 // Engine runs auctions against a manifest.
 type Engine struct {
+	ClientTLS     *tls.Config
 	Client        *http.Client
 	NoticeClient  *http.Client
 	NoticeTimeout time.Duration
@@ -112,6 +114,9 @@ func AllowPrivateTargets() Option {
 	return func(e *Engine) { e.AllowPrivateTargets = true }
 }
 
+// WithClientTLS installs the workload credentials on bid and notice clients.
+func WithClientTLS(cfg *tls.Config) Option { return func(e *Engine) { e.ClientTLS = cfg } }
+
 // NewEngine builds an engine with bounded, non-redirecting HTTP clients.
 func NewEngine(metrics *observability.Metrics, logger *slog.Logger, options ...Option) *Engine {
 	if logger == nil {
@@ -128,6 +133,7 @@ func NewEngine(metrics *observability.Metrics, logger *slog.Logger, options ...O
 	}
 	dial := netguard.DialContext(5*time.Second, engine.AllowPrivateTargets)
 	transport := &http.Transport{
+		TLSClientConfig:     engine.ClientTLS,
 		MaxIdleConns:        64,
 		MaxIdleConnsPerHost: 16,
 		IdleConnTimeout:     30 * time.Second,

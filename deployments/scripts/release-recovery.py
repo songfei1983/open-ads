@@ -76,7 +76,8 @@ def main():
     def stop_apps():
         # SIGTERM releases owned reservations; wait until processes exit before backup.
         docker('exec',app,'sh','-c','for p in /tmp/ssp.pid /tmp/dsp.pid /tmp/dmp.pid; do [ ! -f "$p" ] || kill -TERM "$(cat "$p")"; done')
-        time.sleep(3)
+        wait(['docker','exec',app,'sh','-c',
+            'for p in /tmp/ssp.pid /tmp/dsp.pid /tmp/dmp.pid; do [ ! -f "$p" ] || ! kill -0 "$(cat "$p")" 2>/dev/null || exit 1; done'])
         docker('rm','-f',app)
         owned.remove(app)
     def start_apps(version, suffix=''):

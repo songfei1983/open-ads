@@ -1,0 +1,139 @@
+package securehttp
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func certificate(t *testing.T, ca *x509.Certificate, key ed25519.PrivateKey, uri string) (tls.Certificate, []byte, []byte) {
+	t.Helper()
+	pub, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 120))
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, _ := url.Parse(uri)
+	leaf := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "workload"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), DNSNames: []string{"localhost"}, URIs: []*url.URL{identity}, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth}}
+	if ca == nil {
+		leaf.IsCA = true
+		leaf.BasicConstraintsValid = true
+		leaf.KeyUsage |= x509.KeyUsageCertSign
+		ca = leaf
+		key = private
+	}
+	raw, err := x509.CreateCertificate(rand.Reader, leaf, ca, pub, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: raw})
+	secret, err := x509.MarshalPKCS8PrivateKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privatePEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: secret})
+	pair, err := tls.X509KeyPair(encoded, privatePEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair.Leaf, err = x509.ParseCertificate(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pair, encoded, privatePEM
+}
+
+func TestWorkloadMTLS(t *testing.T) {
+	ca, caPEM, _ := certificate(t, nil, nil, "spiffe://sandbox/ca")
+	serverPair, serverPEM, serverKey := certificate(t, ca.Leaf, ca.PrivateKey.(ed25519.PrivateKey), "spiffe://sandbox/dmp")
+	client, _, _ := certificate(t, ca.Leaf, ca.PrivateKey.(ed25519.PrivateKey), "spiffe://sandbox/ssp")
+	wrongRole, _, _ := certificate(t, ca.Leaf, ca.PrivateKey.(ed25519.PrivateKey), "spiffe://sandbox/unknown")
+	foreignCA, _, _ := certificate(t, nil, nil, "spiffe://other/ca")
+	wrongCA, _, _ := certificate(t, foreignCA.Leaf, foreignCA.PrivateKey.(ed25519.PrivateKey), "spiffe://sandbox/ssp")
+	dir := t.TempDir()
+	for name, data := range map[string][]byte{"ca": caPEM, "cert": serverPEM, "key": serverKey} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("OPENADS_TLS_CA_FILE", filepath.Join(dir, "ca"))
+	t.Setenv("OPENADS_TLS_CERT_FILE", filepath.Join(dir, "cert"))
+	t.Setenv("OPENADS_TLS_KEY_FILE", filepath.Join(dir, "key"))
+	t.Setenv("OPENADS_TLS_ALLOWED_PEERS", "spiffe://sandbox/ssp")
+	config, err := Load(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	server.TLS = config.Server()
+	server.StartTLS()
+	defer server.Close()
+	_ = serverPair
+	for _, tc := range []struct {
+		name       string
+		cert       *tls.Certificate
+		serverName string
+		maximum    uint16
+		ok         bool
+	}{
+		{name: "trusted", cert: &client, serverName: "localhost", ok: true},
+		{name: "missing client", serverName: "localhost"},
+		{name: "wrong role", cert: &wrongRole, serverName: "localhost"},
+		{name: "wrong CA", cert: &wrongCA, serverName: "localhost"},
+		{name: "wrong server SAN", cert: &client, serverName: "wrong.invalid"},
+		{name: "TLS12", cert: &client, serverName: "localhost", maximum: tls.VersionTLS12},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Client()
+			cfg.ServerName = tc.serverName
+			cfg.Certificates = nil
+			cfg.MaxVersion = tc.maximum
+			if tc.cert != nil {
+				cfg.Certificates = []tls.Certificate{*tc.cert}
+			}
+			transport := &http.Transport{TLSClientConfig: cfg}
+			defer transport.CloseIdleConnections()
+			response, err := (&http.Client{Transport: transport, Timeout: time.Second}).Get(server.URL)
+			if err == nil {
+				response.Body.Close()
+			}
+			if tc.ok && (err != nil || response.StatusCode != 204) {
+				t.Fatalf("trusted request: %v", err)
+			}
+			if !tc.ok && err == nil {
+				t.Fatal("unauthorized TLS connection succeeded")
+			}
+		})
+	}
+}
+func TestTLSConfigurationFailsClosed(t *testing.T) {
+	for _, name := range []string{"OPENADS_TLS_CERT_FILE", "OPENADS_TLS_KEY_FILE", "OPENADS_TLS_CA_FILE", "OPENADS_TLS_ALLOWED_PEERS", "OPENADS_DEPLOYMENT_PROFILE"} {
+		t.Setenv(name, "")
+	}
+	if cfg, err := Load(true); err != nil || cfg != nil {
+		t.Fatal("local default changed")
+	}
+	t.Setenv("OPENADS_TLS_CERT_FILE", "missing")
+	if _, err := Load(true); err == nil {
+		t.Fatal("partial TLS accepted")
+	}
+	t.Setenv("OPENADS_TLS_CERT_FILE", "")
+	t.Setenv("OPENADS_DEPLOYMENT_PROFILE", "shared")
+	if _, err := Load(true); err == nil {
+		t.Fatal("shared HTTP fallback accepted")
+	}
+}

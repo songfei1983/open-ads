@@ -32,6 +32,13 @@ func main() {
 		os.Exit(1)
 	}
 
+	if len(os.Args) > 1 {
+		if len(os.Args) != 2 || os.Args[1] != "--initialize-revocation-journal" || cfg.RevocationJournalDir == "" {
+			slog.Error("invalid DMP command")
+			os.Exit(1)
+		}
+		cfg.InitializeRevocationJournal = true
+	}
 	logger := observability.NewLogger(cfg.ServiceName, cfg.LogLevel)
 	logger.Info("initializing DMP application",
 		slog.String("environment", cfg.Environment),
@@ -44,6 +51,10 @@ func main() {
 		os.Exit(1)
 	}
 	defer closeControl()
+	if cfg.InitializeRevocationJournal {
+		logger.Info("independent revocation journal initialized")
+		return
+	}
 
 	server := adapterHTTP.NewServer(cfg, logger, options...)
 
@@ -89,6 +100,9 @@ func controlPlaneOptions(cfg *config.Config, logger *slog.Logger) ([]adapterHTTP
 	defer cancel()
 	conn, err := control.OpenClickHouse(ctx, cfg.ClickHouseAddr, cfg.ClickHouseUser, cfg.ClickHousePassword, cfg.ClickHouseDatabase)
 	if err != nil {
+		if cfg.RevocationJournalDir != "" {
+			return nil, func() {}, fmt.Errorf("journal recovery requires ClickHouse: %w", err)
+		}
 		logger.Warn("DMP definition stores unavailable; management and internal APIs answer 503",
 			slog.String("clickhouse_addr", cfg.ClickHouseAddr), slog.Any("error", err))
 		return nil, func() {}, nil
@@ -96,6 +110,29 @@ func controlPlaneOptions(cfg *config.Config, logger *slog.Logger) ([]adapterHTTP
 	controlStore := control.NewClickHouseStore(conn, tenantID)
 	snapshotStore := snapshot.NewStore(conn, controlStore, tenantID)
 	revocationStore := revocation.NewStore(conn, tenantID)
+	if cfg.InitializeRevocationJournal {
+		err := revocationStore.InitializeJournal(ctx, cfg.RevocationJournalDir)
+		_ = conn.Close()
+		return nil, func() {}, err
+	}
+	if cfg.RevocationJournalDir != "" {
+		replayCtx, replayCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		replayErr := revocationStore.EnableJournal(replayCtx, cfg.RevocationJournalDir)
+		replayCancel()
+		if replayErr != nil {
+			_ = conn.Close()
+			return nil, func() {}, replayErr
+		}
+		go func() {
+			ticker := time.NewTicker(time.Hour)
+			defer ticker.Stop()
+			for range ticker.C {
+				if err := revocationStore.ExpireJournal(); err != nil {
+					logger.Error("revocation journal expiry failed", slog.Any("error", err))
+				}
+			}
+		}()
+	}
 
 	loadTombstones := func(loadCtx context.Context) ([]gate.DenyEntry, error) {
 		tombstones, err := revocationStore.Tombstones(loadCtx)
@@ -162,5 +199,5 @@ func controlPlaneOptions(cfg *config.Config, logger *slog.Logger) ([]adapterHTTP
 		return nil
 	}))
 
-	return options, func() { _ = controlStore.Close() }, nil
+	return options, func() { _ = revocationStore.CloseJournal(); _ = controlStore.Close() }, nil
 }

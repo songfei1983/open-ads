@@ -82,6 +82,7 @@ func main() {
 			adminMux.Handle("/admin/v1/spend-ledger", spendLedgerAdmin)
 			adminMux.Handle("/admin/v1/spend-ledger/", spendLedgerAdmin)
 			adminMux.Handle("/", control.NewHandler(store, cfg.AdminToken, control.SSPSyncConfig{
+				Client:  &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: cfg.TLS.Client()}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 				BaseURL: cfg.SSPInternalURL, Token: cfg.SSPInternalToken, EndpointID: cfg.SSPEndpointID,
 			}))
 			server.SetAdminHandler(adminMux)

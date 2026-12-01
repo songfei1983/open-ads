@@ -1,7 +1,11 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
+	"github.com/songfei1983/open-ads/dmp/internal/dmp/authn"
+	"github.com/songfei1983/open-ads/identity/securehttp"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -12,10 +16,14 @@ import (
 
 // Config holds runtime configuration for the DMP service.
 type Config struct {
-	ServiceName   string
-	Environment   string
-	ConfigVersion string
-	Port          int
+	MTLSIdentities              map[string]authn.Identity
+	RevocationJournalDir        string
+	InitializeRevocationJournal bool
+	TLS                         *securehttp.Config
+	ServiceName                 string
+	Environment                 string
+	ConfigVersion               string
+	Port                        int
 
 	// ClickHouse configuration
 	ClickHouseAddr     string
@@ -50,6 +58,10 @@ type Config struct {
 
 // Load loads configuration from environment variables with sensible defaults.
 func Load() (*Config, error) {
+	workloadTLS, err := securehttp.Load(true)
+	if err != nil {
+		return nil, err
+	}
 	port, err := getEnvInt("DMP_PORT", 8082)
 	if err != nil {
 		return nil, err
@@ -78,7 +90,22 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	var identities map[string]authn.Identity
+	if workloadTLS != nil {
+		if err := json.Unmarshal([]byte(os.Getenv("DMP_MTLS_IDENTITIES")), &identities); err != nil || len(identities) == 0 {
+			return nil, fmt.Errorf("DMP_MTLS_IDENTITIES must bind workload URIs to tenants and scopes")
+		}
+		for value, principal := range identities {
+			uri, err := url.Parse(value)
+			if err != nil || uri.Scheme != "spiffe" || uri.Host == "" || principal.Caller == "" || principal.Tenant == "" || len(principal.Scopes) == 0 {
+				return nil, fmt.Errorf("invalid DMP workload identity binding")
+			}
+		}
+	}
 	cfg := &Config{
+		MTLSIdentities:          identities,
+		RevocationJournalDir:    os.Getenv("DMP_REVOCATION_JOURNAL_DIR"),
+		TLS:                     workloadTLS,
 		ServiceName:             getEnv("SERVICE_NAME", "open-ads-dmp"),
 		Environment:             getEnv("ENVIRONMENT", "development"),
 		ConfigVersion:           getEnv("CONFIG_VERSION", "dev"),
@@ -147,6 +174,9 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("DMP_RETENTION_INTERVAL_MINUTES must be at least 1")
 	}
 
+	if os.Getenv("OPENADS_DEPLOYMENT_PROFILE") == "shared" && cfg.RevocationJournalDir == "" {
+		return nil, fmt.Errorf("shared profile requires independent revocation journal")
+	}
 	return cfg, nil
 }
 

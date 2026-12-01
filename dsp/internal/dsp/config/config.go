@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/hex"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/securehttp"
 	"os"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 // Config holds runtime configuration for the DSP service.
 type Config struct {
+	TLS           *securehttp.Config
 	ServiceName   string
 	Environment   string
 	ConfigVersion string
@@ -61,6 +63,10 @@ type Config struct {
 
 // Load loads configuration from environment variables with sensible defaults.
 func Load() (*Config, error) {
+	workloadTLS, err := securehttp.Load(true)
+	if err != nil {
+		return nil, err
+	}
 	port, err := getEnvInt("DSP_PORT", 8081)
 	if err != nil {
 		return nil, err
@@ -98,6 +104,7 @@ func Load() (*Config, error) {
 		}
 	}
 	cfg := &Config{
+		TLS:                  workloadTLS,
 		ServiceName:          getEnv("SERVICE_NAME", "open-ads-dsp"),
 		Environment:          getEnv("ENVIRONMENT", "development"),
 		ConfigVersion:        getEnv("CONFIG_VERSION", "dev"),
@@ -163,6 +170,9 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("DSP_ADMIN_TENANT_ID is required when enabling admin API or config publisher")
 	}
 
+	if cfg.TLS != nil && ((cfg.SSPInternalURL != "" && !strings.HasPrefix(cfg.SSPInternalURL, "https://")) || (cfg.BaseNoticeURL != "" && !strings.HasPrefix(cfg.BaseNoticeURL, "https://"))) {
+		return nil, fmt.Errorf("workload TLS requires HTTPS peer URLs")
+	}
 	return cfg, nil
 }
 

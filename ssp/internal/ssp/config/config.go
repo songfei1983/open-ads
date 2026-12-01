@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/hex"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/securehttp"
 	"os"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 // Config holds runtime configuration for the SSP service.
 type Config struct {
+	TLS           *securehttp.Config
 	ServiceName   string
 	Environment   string
 	ConfigVersion string
@@ -77,6 +79,10 @@ type Config struct {
 
 // Load loads configuration from environment variables with sensible defaults.
 func Load() (*Config, error) {
+	workloadTLS, err := securehttp.Load(true)
+	if err != nil {
+		return nil, err
+	}
 	port, err := getEnvInt("SSP_PORT", 8080)
 	if err != nil {
 		return nil, err
@@ -130,6 +136,7 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 	cfg := &Config{
+		TLS:             workloadTLS,
 		ServiceName:     getEnv("SERVICE_NAME", "open-ads-ssp"),
 		Environment:     getEnv("ENVIRONMENT", "development"),
 		ConfigVersion:   getEnv("CONFIG_VERSION", "dev"),
@@ -220,6 +227,9 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("SSP_CONFIG_PUBLISHER requires SSP_ADMIN_TENANT_ID")
 	}
 
+	if cfg.TLS != nil && ((cfg.DSPURL != "" && !strings.HasPrefix(cfg.DSPURL, "https://")) || (cfg.DMPURL != "" && !strings.HasPrefix(cfg.DMPURL, "https://"))) {
+		return nil, fmt.Errorf("workload TLS requires HTTPS peer URLs")
+	}
 	return cfg, nil
 }
 
