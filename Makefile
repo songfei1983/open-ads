@@ -1,10 +1,13 @@
-.PHONY: help build test migration-check clean run-ssp run-dsp run-dmp infra-up infra-down retention-drills backup-expiry
+.PHONY: help build test vulnerability-check migration-check clean run-ssp run-dsp run-dmp infra-up infra-down retention-drills backup-expiry
+
+GOVULNCHECK ?= govulncheck
 
 help:
 	@printf '%s\n' \
 		'Open Ads Build & Run targets:' \
 		'  make build       Build all three Go applications (ssp, dsp, dmp) into bin/' \
 		'  make test        Run tests across all five Go modules' \
+		'  make vulnerability-check Verify module checksums and scan all five modules (including tests)' \
 		'  make migration-check Validate migration files and compose wiring' \
 		'  make run-ssp     Run SSP application locally (port 8080)' \
 		'  make run-dsp     Run DSP application locally (port 8081)' \
@@ -35,6 +38,12 @@ test:
 	@echo "==> Testing Console..."
 	cd console && go test -v -race ./...
 	@echo "==> All tests passed!"
+
+vulnerability-check:
+	@set -e; for service in identity ssp dsp dmp console; do \
+		echo "==> Auditing $$service..."; \
+		(cd "$$service" && GOWORK=off go mod verify && GOWORK=off "$(GOVULNCHECK)" -test ./...); \
+	done
 
 migration-check:
 	@docker compose -f deployments/docker-compose.yml config >/dev/null

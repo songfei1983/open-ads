@@ -1,0 +1,255 @@
+{
+  "artifacts": {
+    "old": {
+      "revision": "dc9257c5274ab4fa7d0fab67c1035b5e692ddffa",
+      "tree": "d7ff20207055933adc7277fb821e0b423b406b71",
+      "target": "linux/arm64",
+      "toolchain": "go1.27.4"
+    },
+    "new": {
+      "revision": "3d648399a9f80a6fc3329584c65f3bb332093f0f",
+      "tree": "b2e9a6454acfb56e723d1cead84f47baf9668cf5",
+      "target": "linux/arm64",
+      "toolchain": "go1.27.4"
+    }
+  },
+  "steps": [
+    {
+      "step": "start-old",
+      "at": "2026-12-01T00:23:48.451201+00:00"
+    },
+    {
+      "step": "quiescent-backup",
+      "at": "2026-12-01T00:23:57.187172+00:00",
+      "facts": {
+        "ssp_db.publisher_payable_ledger": {
+          "rows": 3,
+          "sha256": "75c3f78a5355cd27744d13d6c047531f26be12d04a0883ef3ad85d5ce2c3c8fd"
+        },
+        "ssp_db.publisher_payable_audit": {
+          "rows": 1,
+          "sha256": "c3c8b038c9251e886926f3da983ea5e8b5ece6ad2c924d01c9b8fcd74ba6b831"
+        },
+        "dsp_db.advertiser_spend_ledger": {
+          "rows": 3,
+          "sha256": "53723ca9f8e153e84bff50eff2e420e08a9c6b2d095bb33c570bd008cad4a8bf"
+        },
+        "dsp_db.advertiser_spend_audit": {
+          "rows": 1,
+          "sha256": "b72fa19959a28303b716d1fd4f2cf96488e297cb72a36ff788f1e0ef14209343"
+        }
+      },
+      "sql_sha256": "c56da00c8b276c3702d0c0c5dc35cad5369f3115ec1d25dd20b3d205d5eadd98",
+      "clickhouse": {
+        "dmp_control_audit": {
+          "rows": 8,
+          "sha256": "388e019a1c688c23bf90568dc332259bdf934ae32b57c2d0892af520e2867c5b"
+        },
+        "dmp_event": {
+          "rows": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "dmp_idempotency": {
+          "rows": 1,
+          "sha256": "068a2bbce3c758eaf8e85e5fd8b3b1b3ec8f33e64232f95f1fdd6681626cc986"
+        },
+        "dmp_identity_revocation": {
+          "rows": 1,
+          "sha256": "a49ed69eb42bc74ea3ede162f5d4c6da60b708b4924c0136ce15c0cbe2379e2f"
+        },
+        "dmp_identity_revocation_status": {
+          "rows": 2,
+          "sha256": "7470c65bda8f9fa1c7cbc54226c684611536243bec59aae454d9920c387da960"
+        },
+        "dmp_membership_snapshot": {
+          "rows": 1,
+          "sha256": "69fe7364265390683ab631692f36012fde86bc5e60721bc913a7592753543ae4"
+        },
+        "dmp_namespace_version": {
+          "rows": 1,
+          "sha256": "a27c2682d9457314f9bfd6148b928265ac9c02b458e48b2b7e7930ddd96bb772"
+        },
+        "dmp_provider_version": {
+          "rows": 1,
+          "sha256": "e28a9a9619c9e853bd7a0a0cf14f00fe32851ac196db956de63eefca567fef44"
+        },
+        "dmp_segment_definition_version": {
+          "rows": 2,
+          "sha256": "e0d084e976e6a8f9085a320da231223dbc2f6c61c76f6afcd85715faadd76829"
+        },
+        "dmp_snapshot_import": {
+          "rows": 4,
+          "sha256": "8d486fbbbd4e419b051478b2502ac2aa84b81d4c42c4e6fe5598447ba9972892"
+        },
+        "dmp_snapshot_import_batch": {
+          "rows": 1,
+          "sha256": "04e6fbd0156296197d481a67dd6ed4320db59229a906f9ce4a54662a61415e93"
+        },
+        "dmp_snapshot_publication": {
+          "rows": 1,
+          "sha256": "b3e0f43df6b689abba6098569c19337d81e35a8b0eeb1d0f8fced6d7f8671f9f"
+        },
+        "dmp_snapshot_purge": {
+          "rows": 1,
+          "sha256": "9b6b9b43aefeeda89c0e6d514f89c21b7b5a5aa4ca252de0025d969bf7da3d92"
+        }
+      }
+    },
+    {
+      "step": "start-new",
+      "at": "2026-12-01T00:23:58.758360+00:00"
+    },
+    {
+      "step": "start-old",
+      "at": "2026-12-01T00:24:06.610697+00:00"
+    },
+    {
+      "step": "compatible-application-rollback",
+      "at": "2026-12-01T00:24:06.844900+00:00",
+      "facts": {
+        "ssp_db.publisher_payable_ledger": {
+          "rows": 5,
+          "sha256": "1d945b5ad7758b6ab8de2f40e293d5fa869cd284d1a5af3160414a4bc6d0ed7f"
+        },
+        "ssp_db.publisher_payable_audit": {
+          "rows": 1,
+          "sha256": "c3c8b038c9251e886926f3da983ea5e8b5ece6ad2c924d01c9b8fcd74ba6b831"
+        },
+        "dsp_db.advertiser_spend_ledger": {
+          "rows": 5,
+          "sha256": "4c607c263da08a7e964bb87e17641a9541be2f3d67bc42f10c90ed94c7868f97"
+        },
+        "dsp_db.advertiser_spend_audit": {
+          "rows": 1,
+          "sha256": "b72fa19959a28303b716d1fd4f2cf96488e297cb72a36ff788f1e0ef14209343"
+        }
+      }
+    },
+    {
+      "step": "clickhouse-restored-facts-match",
+      "at": "2026-12-01T00:24:17.257843+00:00",
+      "clickhouse": {
+        "dmp_control_audit": {
+          "rows": 8,
+          "sha256": "388e019a1c688c23bf90568dc332259bdf934ae32b57c2d0892af520e2867c5b"
+        },
+        "dmp_event": {
+          "rows": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "dmp_idempotency": {
+          "rows": 1,
+          "sha256": "068a2bbce3c758eaf8e85e5fd8b3b1b3ec8f33e64232f95f1fdd6681626cc986"
+        },
+        "dmp_identity_revocation": {
+          "rows": 1,
+          "sha256": "a49ed69eb42bc74ea3ede162f5d4c6da60b708b4924c0136ce15c0cbe2379e2f"
+        },
+        "dmp_identity_revocation_status": {
+          "rows": 2,
+          "sha256": "7470c65bda8f9fa1c7cbc54226c684611536243bec59aae454d9920c387da960"
+        },
+        "dmp_membership_snapshot": {
+          "rows": 1,
+          "sha256": "69fe7364265390683ab631692f36012fde86bc5e60721bc913a7592753543ae4"
+        },
+        "dmp_namespace_version": {
+          "rows": 1,
+          "sha256": "a27c2682d9457314f9bfd6148b928265ac9c02b458e48b2b7e7930ddd96bb772"
+        },
+        "dmp_provider_version": {
+          "rows": 1,
+          "sha256": "e28a9a9619c9e853bd7a0a0cf14f00fe32851ac196db956de63eefca567fef44"
+        },
+        "dmp_segment_definition_version": {
+          "rows": 2,
+          "sha256": "e0d084e976e6a8f9085a320da231223dbc2f6c61c76f6afcd85715faadd76829"
+        },
+        "dmp_snapshot_import": {
+          "rows": 4,
+          "sha256": "8d486fbbbd4e419b051478b2502ac2aa84b81d4c42c4e6fe5598447ba9972892"
+        },
+        "dmp_snapshot_import_batch": {
+          "rows": 1,
+          "sha256": "04e6fbd0156296197d481a67dd6ed4320db59229a906f9ce4a54662a61415e93"
+        },
+        "dmp_snapshot_publication": {
+          "rows": 1,
+          "sha256": "b3e0f43df6b689abba6098569c19337d81e35a8b0eeb1d0f8fced6d7f8671f9f"
+        },
+        "dmp_snapshot_purge": {
+          "rows": 1,
+          "sha256": "9b6b9b43aefeeda89c0e6d514f89c21b7b5a5aa4ca252de0025d969bf7da3d92"
+        }
+      }
+    },
+    {
+      "step": "start-new-restore",
+      "at": "2026-12-01T00:24:18.089324+00:00"
+    },
+    {
+      "step": "fresh-volume-restore-with-source-offline",
+      "at": "2026-12-01T00:24:21.843321+00:00",
+      "facts": {
+        "ssp_db.publisher_payable_ledger": {
+          "rows": 5,
+          "sha256": "9332f2f29f2ff1958910900ba0f7232ed225642ad43be5f5b206563c6c7a0943"
+        },
+        "ssp_db.publisher_payable_audit": {
+          "rows": 1,
+          "sha256": "c3c8b038c9251e886926f3da983ea5e8b5ece6ad2c924d01c9b8fcd74ba6b831"
+        },
+        "dsp_db.advertiser_spend_ledger": {
+          "rows": 5,
+          "sha256": "b3b2b9ed3915d264ad91f9ed2bdc0fa45a7521755c6a3f827915e46484b95a31"
+        },
+        "dsp_db.advertiser_spend_audit": {
+          "rows": 1,
+          "sha256": "b72fa19959a28303b716d1fd4f2cf96488e297cb72a36ff788f1e0ef14209343"
+        }
+      }
+    }
+  ],
+  "passed": true,
+  "images": [
+    {
+      "service": "ssp",
+      "id": "sha256:5d47bd45c7e5f2b69788d68bf3677389704c3c0dcf254fb314d2ea4b4083518d",
+      "architecture": "arm64",
+      "revision": "3d64839",
+      "binary_matches_archive": true,
+      "health_status": 200
+    },
+    {
+      "service": "dsp",
+      "id": "sha256:0634e57cdd17fb6de09fdc3e224e86af27c56e429db316a59a27f9e00d31e098",
+      "architecture": "arm64",
+      "revision": "3d64839",
+      "binary_matches_archive": true,
+      "health_status": 200
+    },
+    {
+      "service": "dmp",
+      "id": "sha256:b2b8f7b0588b4da3ffd9660c5131f0cee707bc6281765a0c9f6967e7a62708f2",
+      "architecture": "arm64",
+      "revision": "3d64839",
+      "binary_matches_archive": true,
+      "health_status": 200
+    },
+    {
+      "service": "console",
+      "id": "sha256:bd07f98ce73b0eb1c59fb5a53ce802015e3b4d35fabe9102a5554855ca299998",
+      "architecture": "arm64",
+      "revision": "3d64839",
+      "binary_matches_archive": true,
+      "health_status": 200
+    }
+  ],
+  "reproducible_archive_sha256": "1689f1ea59053df1f36b9c62c4c5a7138b91fd3d27f2f42bd6d9d4455c94cc4e",
+  "failed_attempts": {
+    "r1": "SQL stdin missing",
+    "r2": "incorrect outbox table name",
+    "r3": "restore volume isolation and empty Native export handling",
+    "r4": "Docker address pool exhaustion; only four owned empty networks removed"
+  }
+}

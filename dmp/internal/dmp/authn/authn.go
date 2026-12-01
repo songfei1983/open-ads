@@ -26,6 +26,7 @@ var (
 type Scope string
 
 const (
+	ScopeAudiencesResolve Scope = "audiences:resolve"
 	// ScopeSnapshotsRead reads snapshots, publications, revocations and policy.
 	ScopeSnapshotsRead Scope = "snapshots:read"
 	// ScopeSnapshotsWrite imports, verifies, publishes and deletes snapshots.
@@ -153,7 +154,8 @@ type Identity struct {
 // switch authenticators without touching route authorization.
 type MTLS struct {
 	// Identities maps a certificate common name to its identity.
-	Identities map[string]Identity
+	Identities    map[string]Identity
+	URIIdentities map[string]Identity
 }
 
 // Authenticate reads the verified peer chain from the request TLS state.
@@ -162,6 +164,16 @@ func (m MTLS) Authenticate(r *http.Request) (Principal, error) {
 		return Principal{}, fmt.Errorf("%w: client certificate required", ErrUnauthenticated)
 	}
 	cert := r.TLS.VerifiedChains[0][0]
+	if m.URIIdentities != nil {
+		if len(cert.URIs) != 1 {
+			return Principal{}, ErrUnauthenticated
+		}
+		identity, ok := m.URIIdentities[cert.URIs[0].String()]
+		if !ok {
+			return Principal{}, ErrUnauthenticated
+		}
+		return Principal{Caller: identity.Caller, Tenant: identity.Tenant, Scopes: identity.Scopes}, nil
+	}
 	commonName, err := commonNameOf(cert)
 	if err != nil {
 		return Principal{}, err

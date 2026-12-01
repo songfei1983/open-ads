@@ -1,20 +1,19 @@
-# Build stage for the console UI server (dependency-free static server)
-FROM golang:1.27-alpine AS builder
+# Build from the repository root; sibling identity replacements remain available.
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
+ARG TARGETARCH
+WORKDIR /src/console
+COPY console/go.mod ./
+COPY identity/ /src/identity/
+RUN GOWORK=off go mod download
+COPY console/ ./
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH GOWORK=off go build -trimpath -buildvcs=false -ldflags=-buildid= -o /console .
 
-WORKDIR /src
-
-COPY go.mod ./
-COPY main.go ./
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /console .
-
-# Runtime stage: binaries are static and the console UI files are baked in;
-# development mounts override the baked copy for live editing.
-FROM alpine:3.18
-
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
+ARG VCS_REF
+LABEL org.opencontainers.image.revision=$VCS_REF
 COPY --from=builder /console /console
-COPY web /app/web
-
+COPY console/web /app/web
 ENV CONSOLE_WEB_DIR=/app/web
-EXPOSE 8083
 WORKDIR /app
+EXPOSE 8083
 ENTRYPOINT ["/console"]

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/securehttp"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -146,6 +147,7 @@ func NewServer(cfg *config.Config, logger *slog.Logger, opts ...Option) *Server 
 	handler := s.requestIDMiddleware(s.requestDeadlineMiddleware(s.loggingMiddleware(s.recoveryMiddleware(mux))))
 
 	s.server = &http.Server{
+		TLSConfig:         cfg.TLS.Server(),
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -188,6 +190,9 @@ func (s *Server) RefreshReadiness(ctx context.Context) error {
 // sandboxAuthenticator binds each shared token to this data plane's tenant with
 // explicit scopes. D-01 swaps it for mTLS workload identities.
 func sandboxAuthenticator(cfg *config.Config) authn.Authenticator {
+	if cfg.TLS != nil {
+		return authn.MTLS{URIIdentities: cfg.MTLSIdentities}
+	}
 	all := []authn.Scope{authn.ScopeSnapshotsRead, authn.ScopeSnapshotsWrite, authn.ScopeIdentityRevoke, authn.ScopeRetentionRun}
 	return authn.NewBearerAuth(
 		authn.Credential{Token: cfg.InternalToken, Caller: "trusted-adapter", Tenant: cfg.AdminTenantID, Scopes: all},
@@ -206,17 +211,18 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /metrics", s.metrics.Handler)
 
 	internalHandler := internalapi.NewHandler(internalapi.HandlerOptions{
-		Authenticator: sandboxAuthenticator(s.cfg),
-		Token:         s.cfg.InternalToken,
-		AdminToken:    s.cfg.AdminToken,
-		TenantID:      s.cfg.AdminTenantID,
-		Snapshots:     s.snapshots,
-		Gate:          s.gate,
-		Revocations:   s.revocations,
-		Retention:     s.retention,
-		Idempotency:   s.idempotency,
-		Metrics:       s.businessMetricsSet(),
-		Logger:        s.logger,
+		Authenticator:           sandboxAuthenticator(s.cfg),
+		RequireResolvePrincipal: s.cfg.TLS != nil,
+		Token:                   s.cfg.InternalToken,
+		AdminToken:              s.cfg.AdminToken,
+		TenantID:                s.cfg.AdminTenantID,
+		Snapshots:               s.snapshots,
+		Gate:                    s.gate,
+		Revocations:             s.revocations,
+		Retention:               s.retention,
+		Idempotency:             s.idempotency,
+		Metrics:                 s.businessMetricsSet(),
+		Logger:                  s.logger,
 	})
 	mux.Handle("/internal/v1/", internalHandler)
 	mux.Handle("/internal/v1", internalHandler)
@@ -227,8 +233,8 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 		Actor:  s.cfg.AdminActor,
 		Logger: s.logger,
 	})
-	mux.Handle("/admin/v1/", controlHandler)
-	mux.Handle("/admin/v1", controlHandler)
+	mux.Handle("/admin/v1/", s.authorizeControl(controlHandler))
+	mux.Handle("/admin/v1", s.authorizeControl(controlHandler))
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
@@ -265,7 +271,7 @@ func (s *Server) Start() error {
 		s.isReady.Store(true)
 	}
 	s.logger.Info("starting DMP HTTP server", slog.String("addr", s.server.Addr))
-	if err := s.server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err := securehttp.Serve(s.server); err != nil && err != http.ErrServerClosed {
 		return fmt.Errorf("listen and serve: %w", err)
 	}
 	return nil
@@ -395,4 +401,23 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(data)
+}
+
+// authorizeControl prevents workload credentials from borrowing an operator token.
+func (s *Server) authorizeControl(next http.Handler) http.Handler {
+	if s.cfg.TLS == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		principal, err := sandboxAuthenticator(s.cfg).Authenticate(r)
+		if err != nil {
+			http.Error(w, "workload identity required", http.StatusUnauthorized)
+			return
+		}
+		if principal.Tenant != s.cfg.AdminTenantID || !principal.Allows(authn.ScopeSnapshotsWrite) {
+			http.Error(w, "workload scope forbidden", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

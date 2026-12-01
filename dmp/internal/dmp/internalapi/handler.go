@@ -63,6 +63,7 @@ type RetentionService interface {
 
 // HandlerOptions carries the trusted-adapter dependency set.
 type HandlerOptions struct {
+	RequireResolvePrincipal bool
 	// Authenticator identifies trusted callers. Token/AdminToken build the
 	// default sandbox credential set when it is nil.
 	Authenticator authn.Authenticator
@@ -95,7 +96,7 @@ func NewHandler(opts HandlerOptions) http.Handler {
 	if authenticator == nil {
 		authenticator = sandboxAuthenticator(opts.Token, opts.AdminToken)
 	}
-	h := &handler{idempotency: opts.Idempotency, authenticator: authenticator, tenantID: opts.TenantID, snapshots: opts.Snapshots, gate: opts.Gate,
+	h := &handler{requireResolvePrincipal: opts.RequireResolvePrincipal, idempotency: opts.Idempotency, authenticator: authenticator, tenantID: opts.TenantID, snapshots: opts.Snapshots, gate: opts.Gate,
 		revocations: opts.Revocations, retention: opts.Retention, logger: logger, metrics: opts.Metrics,
 		configured: opts.Authenticator != nil || opts.Token != "" || opts.AdminToken != ""}
 	return h.authenticate(h)
@@ -118,16 +119,17 @@ type IdempotencyStoreAPI interface {
 }
 
 type handler struct {
-	idempotency   IdempotencyStoreAPI
-	authenticator authn.Authenticator
-	tenantID      string
-	configured    bool
-	snapshots     SnapshotService
-	gate          DenyGate
-	revocations   Revocations
-	retention     RetentionService
-	metrics       *observability.DMPMetrics
-	logger        *slog.Logger
+	requireResolvePrincipal bool
+	idempotency             IdempotencyStoreAPI
+	authenticator           authn.Authenticator
+	tenantID                string
+	configured              bool
+	snapshots               SnapshotService
+	gate                    DenyGate
+	revocations             Revocations
+	retention               RetentionService
+	metrics                 *observability.DMPMetrics
+	logger                  *slog.Logger
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -201,7 +203,9 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			methodNotAllowed(w, r, http.MethodPost)
 			return
 		}
-		h.resolveAudience(w, r)
+		if h.requireScope(w, r, authn.ScopeAudiencesResolve) {
+			h.resolveAudience(w, r)
+		}
 	case path == "identity:revoke":
 		if r.Method != http.MethodPost {
 			methodNotAllowed(w, r, http.MethodPost)
@@ -254,7 +258,7 @@ func (h *handler) authenticate(next http.Handler) http.Handler {
 			writeError(w, requestID, http.StatusServiceUnavailable, "internal_api_unconfigured", "DMP internal API is not configured")
 			return
 		}
-		if isResolvePath(r.URL.Path) {
+		if isResolvePath(r.URL.Path) && !h.requireResolvePrincipal {
 			// Sandbox profile: SSP calls resolve without a workload identity, so
 			// the request is bound to this data plane's tenant instead. D-01
 			// replaces this with mTLS caller authorization.

@@ -65,9 +65,9 @@ services:
   # DSP service – built from the local Dockerfile.
   dsp:
     build:
-      context: ../dsp
-      dockerfile: Dockerfile
-      # dev target runs air for hot reload; drop it for production-style builds.
+      context: ..
+      dockerfile: dsp/Dockerfile
+      # dev target runs Air; set target: runtime for a production image.
       target: dev
     image: open-ads-dsp:dev
     container_name: open-ads-dsp
@@ -100,6 +100,7 @@ services:
       - "127.0.0.1:8081:8081"
     volumes:
       - ../dsp:/src
+      - ../identity:/identity:ro
       - ../dsp/.air.toml:/src/.air.toml
       # Uploaded creatives must survive container recreation.
       - dsp_assets:/var/openads
@@ -108,8 +109,8 @@ services:
   # Console service – the standalone sandbox operations UI.
   console:
     build:
-      context: ../console
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: console/Dockerfile
     image: open-ads-console:dev
     container_name: open-ads-console
     depends_on:
@@ -136,9 +137,9 @@ services:
   # SSP service – built from the local Dockerfile.
   ssp:
     build:
-      context: ../ssp
-      dockerfile: Dockerfile
-      # dev target runs air for hot reload; drop it for production-style builds.
+      context: ..
+      dockerfile: ssp/Dockerfile
+      # dev target runs Air; set target: runtime for a production image.
       target: dev
     image: open-ads-ssp:dev
     container_name: open-ads-ssp
@@ -178,6 +179,7 @@ services:
       - "127.0.0.1:8080:8080"
     volumes:
       - ../ssp:/src
+      - ../identity:/identity:ro
       - ../ssp/.air.toml:/src/.air.toml
       - dsp_assets:/var/openads:ro
     command: ["-c", ".air.toml"]
@@ -189,7 +191,7 @@ services:
       # available to the go.mod replace directive.
       context: ..
       dockerfile: dmp/Dockerfile
-      # dev target runs air for hot reload; drop it for production-style builds.
+      # dev target runs Air; set target: runtime for a production image.
       target: dev
     image: open-ads-dmp:dev
     container_name: open-ads-dmp

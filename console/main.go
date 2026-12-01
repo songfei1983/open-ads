@@ -7,9 +7,11 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/securehttp"
 	"io"
 	"log/slog"
 	"net/http"
@@ -67,13 +69,27 @@ func main() {
 		os.Exit(1)
 	}
 
+	workloadTLS, err := securehttp.Load(true)
+	if err != nil {
+		logger.Error("invalid workload TLS", slog.Any("error", err))
+		os.Exit(1)
+	}
+	if workloadTLS != nil {
+		for _, key := range []string{"SSP_ADMIN_URL", "DSP_ADMIN_URL", "DMP_ADMIN_URL"} {
+			if !strings.HasPrefix(os.Getenv(key), "https://") {
+				logger.Error("workload TLS requires HTTPS backend URLs", slog.String("key", key))
+				os.Exit(1)
+			}
+		}
+	}
 	logger.Info("starting console server", slog.String("addr", ":"+port), slog.String("web_dir", webDir))
 	server := &http.Server{
+		TLSConfig:         workloadTLS.Server(),
 		Addr:              ":" + port,
-		Handler:           NewServer(webDir),
+		Handler:           newServer(webDir, workloadTLS.Client()),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err := securehttp.Serve(server); err != nil && err != http.ErrServerClosed {
 		logger.Error("console server fatal error", slog.Any("error", err))
 		os.Exit(1)
 	}
@@ -82,7 +98,9 @@ func main() {
 // NewServer returns the console HTTP handler rooted at the given web
 // directory: static files, the /revision fingerprint endpoint and the
 // live-reload watcher injected into index.html.
-func NewServer(webDir string) http.Handler {
+func NewServer(webDir string) http.Handler { return newServer(webDir, nil) }
+
+func newServer(webDir string, workloadTLS *tls.Config) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]string{"status": "ok", "service": "console"})
@@ -103,9 +121,9 @@ func NewServer(webDir string) http.Handler {
 		}
 		writeJSON(w, map[string]any{"revision": revision, "files": files})
 	})
-	mux.Handle("/api/dsp/", newDSPAdminProxy())
-	mux.Handle("/api/dmp/", newDMPAdminProxy())
-	mux.Handle("/api/ssp/", newSSPAdminProxy())
+	mux.Handle("/api/dsp/", newDSPAdminProxy(workloadTLS))
+	mux.Handle("/api/dmp/", newDMPAdminProxy(workloadTLS))
+	mux.Handle("/api/ssp/", newSSPAdminProxy(workloadTLS))
 	mux.Handle("/", &staticHandler{webDir: webDir})
 	return mux
 }
@@ -119,7 +137,11 @@ const dspAdminProxyTimeout = 15 * time.Second
 // Valkey, no side channels — and the bearer token stays server side so the
 // UI cannot leak it. Without a configured token the endpoint answers 503
 // instead of silently proxying unauthenticated requests.
-func newDSPAdminProxy() http.Handler {
+func newDSPAdminProxy(tlsOptions ...*tls.Config) http.Handler {
+	var workloadTLS *tls.Config
+	if len(tlsOptions) > 0 {
+		workloadTLS = tlsOptions[0]
+	}
 	logger := slog.Default()
 	target := strings.TrimRight(os.Getenv("DSP_ADMIN_URL"), "/")
 	if target == "" {
@@ -142,7 +164,7 @@ func newDSPAdminProxy() http.Handler {
 	if value := os.Getenv("DSP_ADMIN_TOKEN"); strings.TrimSpace(value) != "" {
 		token = strings.TrimSpace(value)
 	}
-	transport := &http.Transport{
+	transport := &http.Transport{TLSClientConfig: workloadTLS,
 		// Bounded proxying: a sandbox console must not queue unbounded work.
 		MaxIdleConns:        4,
 		MaxIdleConnsPerHost: 4,
@@ -189,7 +211,11 @@ var dmpAdminProxyPrefixes = []string{
 
 // newDMPAdminProxy bridges the browser to the DMP API. The token stays server
 // side and the browser can only reach the allowlisted operator paths.
-func newDMPAdminProxy() http.Handler {
+func newDMPAdminProxy(tlsOptions ...*tls.Config) http.Handler {
+	var workloadTLS *tls.Config
+	if len(tlsOptions) > 0 {
+		workloadTLS = tlsOptions[0]
+	}
 	logger := slog.Default()
 	target := strings.TrimRight(os.Getenv("DMP_ADMIN_URL"), "/")
 	if target == "" {
@@ -212,7 +238,7 @@ func newDMPAdminProxy() http.Handler {
 	if value := os.Getenv("DMP_ADMIN_TOKEN"); strings.TrimSpace(value) != "" {
 		token = strings.TrimSpace(value)
 	}
-	proxy.Transport = &http.Transport{
+	proxy.Transport = &http.Transport{TLSClientConfig: workloadTLS,
 		MaxIdleConns:        4,
 		MaxIdleConnsPerHost: 4,
 		IdleConnTimeout:     30 * time.Second,
@@ -253,7 +279,11 @@ func newDMPAdminProxy() http.Handler {
 // newSSPAdminProxy bridges the browser to the SSP management API. Only the
 // tenant-scoped /admin/v1 surface is reachable and the bearer token never
 // leaves the console process.
-func newSSPAdminProxy() http.Handler {
+func newSSPAdminProxy(tlsOptions ...*tls.Config) http.Handler {
+	var workloadTLS *tls.Config
+	if len(tlsOptions) > 0 {
+		workloadTLS = tlsOptions[0]
+	}
 	logger := slog.Default()
 	target := strings.TrimRight(os.Getenv("SSP_ADMIN_URL"), "/")
 	if target == "" {
@@ -273,7 +303,7 @@ func newSSPAdminProxy() http.Handler {
 		return nil
 	}
 	token := strings.TrimSpace(os.Getenv("SSP_ADMIN_TOKEN"))
-	proxy.Transport = &http.Transport{
+	proxy.Transport = &http.Transport{TLSClientConfig: workloadTLS,
 		MaxIdleConns:        4,
 		MaxIdleConnsPerHost: 4,
 		IdleConnTimeout:     30 * time.Second,

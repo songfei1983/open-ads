@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/securehttp"
 	"io"
 	"log/slog"
 	"net/http"
@@ -51,7 +52,7 @@ func NewServer(cfg *config.Config, logger *slog.Logger) *Server {
 		metrics: &observability.Metrics{},
 		limiter: limiter.New(),
 	}
-	var engineOptions []auction.Option
+	engineOptions := []auction.Option{auction.WithClientTLS(cfg.TLS.Client())}
 	if cfg.AllowPrivateCallbacks {
 		engineOptions = append(engineOptions, auction.AllowPrivateTargets())
 	}
@@ -62,6 +63,7 @@ func NewServer(cfg *config.Config, logger *slog.Logger) *Server {
 	handler := s.requestIDMiddleware(s.ingressDeadlineMiddleware(s.loggingMiddleware(s.recoveryMiddleware(mux))))
 
 	s.server = &http.Server{
+		TLSConfig:         cfg.TLS.Server(),
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -598,7 +600,7 @@ func (s *Server) logAuction(reqID, auctionID, placementID, outcome string, start
 // Start runs the HTTP server.
 func (s *Server) Start() error {
 	s.logger.Info("starting HTTP server", slog.String("addr", s.server.Addr))
-	if err := s.server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err := securehttp.Serve(s.server); err != nil && err != http.ErrServerClosed {
 		return fmt.Errorf("listen and serve: %w", err)
 	}
 	return nil
@@ -690,7 +692,9 @@ func requestOrigin(r *http.Request) string {
 		return ""
 	}
 	scheme := "http"
-	if proto := r.Header.Get("X-Forwarded-Proto"); proto == "https" || proto == "http" {
+	if r.TLS != nil {
+		scheme = "https"
+	} else if proto := r.Header.Get("X-Forwarded-Proto"); proto == "https" || proto == "http" {
 		scheme = proto
 	}
 	return scheme + "://" + r.Host

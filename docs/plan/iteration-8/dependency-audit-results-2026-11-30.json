@@ -1,0 +1,1044 @@
+{
+  "recorded_at": "2026-11-30T12:32:53.952959+00:00",
+  "baseline_commit": "ff1b62a",
+  "plan_commit": "32dad3d",
+  "target": "linux/amd64",
+  "scanner_version": "v1.10.0",
+  "modules": {
+    "identity": {
+      "baseline_config": [
+        {
+          "protocol_version": "v1.0.0",
+          "scanner_name": "govulncheck",
+          "scanner_version": "v1.10.0",
+          "db": "https://vuln.go.dev",
+          "db_last_modified": "2026-11-24T15:56:00Z",
+          "go_version": "go1.27.3",
+          "scan_level": "symbol",
+          "scan_mode": "source"
+        }
+      ],
+      "baseline_findings": [
+        {
+          "osv": "GO-2026-6859",
+          "level": "module",
+          "count": 1
+        }
+      ],
+      "example_traces": []
+    },
+    "ssp": {
+      "baseline_config": [
+        {
+          "protocol_version": "v1.0.0",
+          "scanner_name": "govulncheck",
+          "scanner_version": "v1.10.0",
+          "db": "https://vuln.go.dev",
+          "db_last_modified": "2026-11-24T15:56:00Z",
+          "go_version": "go1.27.3",
+          "scan_level": "symbol",
+          "scan_mode": "source"
+        }
+      ],
+      "baseline_findings": [
+        {
+          "osv": "GO-2026-6859",
+          "level": "module",
+          "count": 1
+        },
+        {
+          "osv": "GO-2026-6859",
+          "level": "package",
+          "count": 1
+        },
+        {
+          "osv": "GO-2026-6859",
+          "level": "symbol",
+          "count": 50
+        }
+      ],
+      "example_traces": [
+        {
+          "osv": "GO-2026-6859",
+          "fixed_version": "v1.27.4",
+          "trace": [
+            {
+              "module": "stdlib",
+              "version": "v1.27.3",
+              "package": "net/http",
+              "function": "Redirect",
+              "position": {
+                "filename": "src/net/http/server.go",
+                "offset": 77541,
+                "line": 2439,
+                "column": 6
+              }
+            },
+            {
+              "module": "github.com/songfei1983/open-ads/ssp",
+              "package": "github.com/songfei1983/open-ads/ssp/internal/ssp/render",
+              "function": "Click",
+              "receiver": "*Renderer",
+              "position": {
+                "filename": "internal/ssp/render/renderer.go",
+                "offset": 3553,
+                "line": 110,
+                "column": 15
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "dsp": {
+      "baseline_config": [
+        {
+          "protocol_version": "v1.0.0",
+          "scanner_name": "govulncheck",
+          "scanner_version": "v1.10.0",
+          "db": "https://vuln.go.dev",
+          "db_last_modified": "2026-11-24T15:56:00Z",
+          "go_version": "go1.27.3",
+          "scan_level": "symbol",
+          "scan_mode": "source"
+        }
+      ],
+      "baseline_findings": [
+        {
+          "osv": "GO-2026-6859",
+          "level": "module",
+          "count": 1
+        },
+        {
+          "osv": "GO-2026-6859",
+          "level": "package",
+          "count": 1
+        },
+        {
+          "osv": "GO-2026-6859",
+          "level": "symbol",
+          "count": 47
+        }
+      ],
+      "example_traces": [
+        {
+          "osv": "GO-2026-6859",
+          "fixed_version": "v1.27.4",
+          "trace": [
+            {
+              "module": "stdlib",
+              "version": "v1.27.3",
+              "package": "net/http",
+              "function": "Write",
+              "receiver": "bufioFlushWriter",
+              "position": {
+                "filename": "src/net/http/transfer.go",
+                "offset": 33109,
+                "line": 1174,
+                "column": 28
+              }
+            },
+            {
+              "module": "stdlib",
+              "version": "v1.27.3",
+              "package": "io",
+              "function": "copyBuffer",
+              "position": {
+                "filename": "src/io/io.go",
+                "offset": 15342,
+                "line": 431,
+                "column": 23
+              }
+            },
+            {
+              "module": "stdlib",
+              "version": "v1.27.3",
+              "package": "io",
+              "function": "Copy",
+              "position": {
+                "filename": "src/io/io.go",
+                "offset": 14015,
+                "line": 388,
+                "column": 19
+              }
+            },
+            {
+              "module": "github.com/songfei1983/open-ads/dsp",
+              "package": "github.com/songfei1983/open-ads/dsp/internal/dsp/assets",
+              "function": "Put",
+              "receiver": "*FileStore",
+              "position": {
+                "filename": "internal/dsp/assets/filesystem.go",
+                "offset": 3989,
+                "line": 133,
+                "column": 31
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "dmp": {
+      "baseline_config": [
+        {
+          "protocol_version": "v1.0.0",
+          "scanner_name": "govulncheck",
+          "scanner_version": "v1.10.0",
+          "db": "https://vuln.go.dev",
+          "db_last_modified": "2026-11-24T15:56:00Z",
+          "go_version": "go1.27.3",
+          "scan_level": "symbol",
+          "scan_mode": "source"
+        }
+      ],
+      "baseline_findings": [
+        {
+          "osv": "GO-2026-6888",
+          "level": "module",
+          "count": 1
+        },
+        {
+          "osv": "GO-2026-6865",
+          "level": "module",
+          "count": 1
+        },
+        {
+          "osv": "GO-2026-6859",
+          "level": "module",
+          "count": 1
+        },
+        {
+          "osv": "GO-2026-6859",
+          "level": "package",
+          "count": 1
+        },
+        {
+          "osv": "GO-2026-6865",
+          "level": "package",
+          "count": 2
+        },
+        {
+          "osv": "GO-2026-6888",
+          "level": "package",
+          "count": 1
+        },
+        {
+          "osv": "GO-2026-6859",
+          "level": "symbol",
+          "count": 49
+        },
+        {
+          "osv": "GO-2026-6865",
+          "level": "symbol",
+          "count": 5
+        },
+        {
+          "osv": "GO-2026-6888",
+          "level": "symbol",
+          "count": 2
+        }
+      ],
+      "example_traces": [
+        {
+          "osv": "GO-2026-6859",
+          "fixed_version": "v1.27.4",
+          "trace": [
+            {
+              "module": "stdlib",
+              "version": "v1.27.3",
+              "package": "net/http",
+              "function": "Add",
+              "receiver": "Header",
+              "position": {
+                "filename": "src/net/http/header.go",
+                "offset": 710,
+                "line": 30,
+                "column": 17
+              }
+            },
+            {
+              "module": "github.com/ClickHouse/clickhouse-go/v2",
+              "version": "v2.50.0",
+              "package": "github.com/ClickHouse/clickhouse-go/v2",
+              "function": "createRequest",
+              "receiver": "*httpConnect",
+              "position": {
+                "filename": "conn_http.go",
+                "offset": 19695,
+                "line": 691,
+                "column": 17
+              }
+            },
+            {
+              "module": "github.com/ClickHouse/clickhouse-go/v2",
+              "version": "v2.50.0",
+              "package": "github.com/ClickHouse/clickhouse-go/v2",
+              "function": "sendStreamQuery",
+              "receiver": "*httpConnect",
+              "position": {
+                "filename": "conn_http.go",
+                "offset": 17614,
+                "line": 622,
+                "column": 29
+              }
+            },
+            {
+              "module": "github.com/ClickHouse/clickhouse-go/v2",
+              "version": "v2.50.0",
+              "package": "github.com/ClickHouse/clickhouse-go/v2",
+              "function": "Send",
+              "receiver": "*httpBatch",
+              "position": {
+                "filename": "conn_http_batch.go",
+                "offset": 6813,
+                "line": 275,
+                "column": 36
+              }
+            },
+            {
+              "module": "github.com/songfei1983/open-ads/dmp",
+              "package": "github.com/songfei1983/open-ads/dmp/internal/dmp/revocation",
+              "function": "AppendStatus",
+              "receiver": "*Store",
+              "position": {
+                "filename": "internal/dmp/revocation/store.go",
+                "offset": 6359,
+                "line": 182,
+                "column": 22
+              }
+            }
+          ]
+        },
+        {
+          "osv": "GO-2026-6865",
+          "fixed_version": "v1.20.2",
+          "trace": [
+            {
+              "module": "github.com/klauspost/compress",
+              "version": "v1.19.1",
+              "package": "github.com/klauspost/compress/huff0",
+              "function": "Compress4X",
+              "position": {
+                "filename": "huff0/compress.go",
+                "offset": 830,
+                "line": 27,
+                "column": 6
+              }
+            },
+            {
+              "module": "github.com/klauspost/compress",
+              "version": "v1.19.1",
+              "package": "github.com/klauspost/compress/zstd",
+              "function": "encode",
+              "receiver": "*blockEnc",
+              "position": {
+                "filename": "zstd/blockenc.go",
+                "offset": 14040,
+                "line": 525,
+                "column": 38
+              }
+            },
+            {
+              "module": "github.com/klauspost/compress",
+              "version": "v1.19.1",
+              "package": "github.com/klauspost/compress/zstd",
+              "function": "encodeAll",
+              "receiver": "*Encoder",
+              "position": {
+                "filename": "zstd/encoder.go",
+                "offset": 18579,
+                "line": 795,
+                "column": 20
+              }
+            },
+            {
+              "module": "github.com/klauspost/compress",
+              "version": "v1.19.1",
+              "package": "github.com/klauspost/compress/zstd",
+              "function": "EncodeAll",
+              "receiver": "*Encoder",
+              "position": {
+                "filename": "zstd/encoder.go",
+                "offset": 16893,
+                "line": 728,
+                "column": 20
+              }
+            },
+            {
+              "module": "github.com/ClickHouse/ch-go",
+              "version": "v0.74.0",
+              "package": "github.com/ClickHouse/ch-go/compress",
+              "function": "Compress",
+              "receiver": "*Writer",
+              "position": {
+                "filename": "compress/writer.go",
+                "offset": 1097,
+                "line": 53,
+                "column": 28
+              }
+            },
+            {
+              "module": "github.com/ClickHouse/clickhouse-go/v2",
+              "version": "v2.50.0",
+              "package": "github.com/ClickHouse/clickhouse-go/v2",
+              "function": "writeData",
+              "receiver": "*httpConnect",
+              "position": {
+                "filename": "conn_http.go",
+                "offset": 11303,
+                "line": 438,
+                "column": 39
+              }
+            },
+            {
+              "module": "github.com/ClickHouse/clickhouse-go/v2",
+              "version": "v2.50.0",
+              "package": "github.com/ClickHouse/clickhouse-go/v2",
+              "function": "Send$2",
+              "position": {
+                "filename": "conn_http_batch.go",
+                "offset": 6435,
+                "line": 261,
+                "column": 28
+              }
+            },
+            {
+              "module": "github.com/ClickHouse/clickhouse-go/v2",
+              "version": "v2.50.0",
+              "package": "github.com/ClickHouse/clickhouse-go/v2",
+              "function": "Send",
+              "receiver": "*httpBatch",
+              "position": {
+                "filename": "conn_http_batch.go",
+                "offset": 6290,
+                "line": 256,
+                "column": 2
+              }
+            },
+            {
+              "module": "github.com/songfei1983/open-ads/dmp",
+              "package": "github.com/songfei1983/open-ads/dmp/internal/dmp/revocation",
+              "function": "AppendStatus",
+              "receiver": "*Store",
+              "position": {
+                "filename": "internal/dmp/revocation/store.go",
+                "offset": 6359,
+                "line": 182,
+                "column": 22
+              }
+            }
+          ]
+        },
+        {
+          "osv": "GO-2026-6888",
+          "fixed_version": "v1.2.7",
+          "trace": [
+            {
+              "module": "github.com/andybalholm/brotli",
+              "version": "v1.2.6",
+              "package": "github.com/andybalholm/brotli",
+              "function": "Error",
+              "receiver": "decodeError",
+              "position": {
+                "filename": "reader.go",
+                "offset": 89,
+                "line": 10,
+                "column": 24
+              }
+            },
+            {
+              "module": "stdlib",
+              "version": "v1.27.3",
+              "package": "encoding/json",
+              "function": "Decode",
+              "receiver": "*Decoder",
+              "position": {
+                "filename": "src/encoding/json/v2_stream.go",
+                "offset": 2464,
+                "line": 81,
+                "column": 19
+              }
+            },
+            {
+              "module": "github.com/songfei1983/open-ads/dmp",
+              "package": "github.com/songfei1983/open-ads/dmp/internal/dmp/adapter/http_test",
+              "function": "TestInternalAPIIsDelegatedToTheInternalHandler",
+              "position": {
+                "filename": "internal/dmp/adapter/http/server_test.go",
+                "offset": 2610,
+                "line": 101,
+                "column": 45
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "console": {
+      "baseline_config": [
+        {
+          "protocol_version": "v1.0.0",
+          "scanner_name": "govulncheck",
+          "scanner_version": "v1.10.0",
+          "db": "https://vuln.go.dev",
+          "db_last_modified": "2026-11-24T15:56:00Z",
+          "go_version": "go1.27.3",
+          "scan_level": "symbol",
+          "scan_mode": "source"
+        }
+      ],
+      "baseline_findings": [
+        {
+          "osv": "GO-2026-6859",
+          "level": "module",
+          "count": 1
+        },
+        {
+          "osv": "GO-2026-6859",
+          "level": "package",
+          "count": 1
+        },
+        {
+          "osv": "GO-2026-6859",
+          "level": "symbol",
+          "count": 42
+        }
+      ],
+      "example_traces": [
+        {
+          "osv": "GO-2026-6859",
+          "fixed_version": "v1.27.4",
+          "trace": [
+            {
+              "module": "stdlib",
+              "version": "v1.27.3",
+              "package": "net/http",
+              "function": "CloseIdleConnections",
+              "receiver": "*Transport",
+              "position": {
+                "filename": "src/net/http/transport.go",
+                "offset": 33012,
+                "line": 949,
+                "column": 21
+              }
+            },
+            {
+              "module": "stdlib",
+              "version": "v1.27.3",
+              "package": "net/http/httptest",
+              "function": "Close",
+              "receiver": "*Server",
+              "position": {
+                "filename": "src/net/http/httptest/server.go",
+                "offset": 16076,
+                "line": 515,
+                "column": 25
+              }
+            },
+            {
+              "module": "stdlib",
+              "version": "v1.27.3",
+              "package": "testing",
+              "function": "Cleanup$1",
+              "position": {
+                "filename": "src/testing/testing.go",
+                "offset": 46693,
+                "line": 1462,
+                "column": 4
+              }
+            },
+            {
+              "module": "stdlib",
+              "version": "v1.27.3",
+              "package": "testing",
+              "function": "runCleanup",
+              "receiver": "*common",
+              "position": {
+                "filename": "src/testing/testing.go",
+                "offset": 56791,
+                "line": 1822,
+                "column": 10
+              }
+            },
+            {
+              "module": "stdlib",
+              "version": "v1.27.3",
+              "package": "testing",
+              "function": "runN$1",
+              "position": {
+                "filename": "src/testing/benchmark.go",
+                "offset": 6204,
+                "line": 202,
+                "column": 15
+              }
+            },
+            {
+              "module": "stdlib",
+              "version": "v1.27.3",
+              "package": "testing",
+              "function": "runN",
+              "receiver": "*B",
+              "position": {
+                "filename": "src/testing/benchmark.go",
+                "offset": 6175,
+                "line": 201,
+                "column": 2
+              }
+            },
+            {
+              "module": "stdlib",
+              "version": "v1.27.3",
+              "package": "testing",
+              "function": "runBenchmarks",
+              "position": {
+                "filename": "src/testing/benchmark.go",
+                "offset": 21910,
+                "line": 735,
+                "column": 11
+              }
+            },
+            {
+              "module": "stdlib",
+              "version": "v1.27.3",
+              "package": "testing",
+              "function": "Run",
+              "receiver": "*M",
+              "position": {
+                "filename": "src/testing/testing.go",
+                "offset": 83760,
+                "line": 2618,
+                "column": 73
+              }
+            },
+            {
+              "module": "github.com/songfei1983/open-ads/console",
+              "package": "github.com/songfei1983/open-ads/console.test",
+              "function": "main",
+              "position": {
+                "filename": "../../../../../../../../Users/songfei/Library/Caches/go-build/1d/1dd8e8e0d5f167e538d8a887cb6b5004a26ca708bc3a0b3cc8fbb5fa8b958e21-d",
+                "offset": 1508,
+                "line": 66,
+                "column": 15
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "after_source_scan": {
+    "go": "go1.27.4",
+    "exit_code": 0,
+    "verified_modules": 5,
+    "clean_modules": 5,
+    "log": "==> Auditing identity...\nall modules verified\nNo vulnerabilities found.\n==> Auditing ssp...\nall modules verified\nNo vulnerabilities found.\n==> Auditing dsp...\nall modules verified\nNo vulnerabilities found.\n==> Auditing dmp...\nall modules verified\nNo vulnerabilities found.\n==> Auditing console...\nall modules verified\nNo vulnerabilities found.\n"
+  },
+  "negative_gate": {
+    "source": "ff1b62a/ssp",
+    "text_mode_exit_code": 3
+  },
+  "binary_checks": [
+    {
+      "module": "ssp",
+      "build": 0,
+      "binary_scan": 0,
+      "go_version": "go1.27.4"
+    },
+    {
+      "module": "dsp",
+      "build": 0,
+      "binary_scan": 0,
+      "go_version": "go1.27.4"
+    },
+    {
+      "module": "dmp",
+      "build": 0,
+      "binary_scan": 0,
+      "go_version": "go1.27.4"
+    },
+    {
+      "module": "console",
+      "build": 0,
+      "binary_scan": 0,
+      "go_version": "go1.27.4"
+    }
+  ],
+  "real_database_regression": {
+    "go": "go1.27.4",
+    "race": "passed_non_cached",
+    "vet": "passed",
+    "upgrade_rollback_reapply": "passed",
+    "migration_check": "passed",
+    "skips": 0,
+    "failures": 0,
+    "log_sha256": "23ff222f9ec72bb23965f81eb24c54cad0dbdf17cac5f3447d8dd792f4875b03"
+  },
+  "tool_preparation_failure": {
+    "scanner": "v1.8.0",
+    "built_with": "go1.26.6",
+    "outcome": "cannot analyze Go 1.27; not counted as pass"
+  },
+  "changed_code_sha256": {
+    "Makefile": "796455c676b43363d40c3e597c247df38beb0c3df23778811c821b523d7aa2c2",
+    "console/Dockerfile": "d833281223da8fb639f59e4e2a1b1845dd51b26e0da5dd4d5f8b4f6255cf822a",
+    "console/go.mod": "6c6181350a0443643c61f02c1e7d4fcef48816823cd501d43fdf584302db3db8",
+    "dmp/Dockerfile": "adb3476142e9d5e3996a956e0e95f3cd5de86f0a36e6f0f7c8710de604f79171",
+    "dmp/go.mod": "7aaecfbb258ee843769d0a5c1b6ddf9fa284eaf19f08d5fabaef34f222e281a5",
+    "dmp/go.sum": "93f87de61170b6b3ecb49aad9ee430161a8dec0a5f41ab7c8dd343fc4f44be81",
+    "dsp/Dockerfile": "ef0bf6733123be9d533efa9f4ea1652d9106839ce3457291f955f2919f13118a",
+    "dsp/go.mod": "f54da1891e22ca90d47e6cb8a81828078ce3c98218615f5bd8b74ff8d2f6c664",
+    "go.work": "5d8aec33fb0d5ccb0c0f9cf2c64eace31fb527af0057ede146e1816a9ea897f2",
+    "identity/go.mod": "69e6f9998efb8ae2b435609b6afa0dc70d22b929ddea7bb7a655f0c0e30e0581",
+    "ssp/Dockerfile": "87cd3867756b708722c75c046c4a8b29dae7788c26a5230ed02fc2d688a0f72a",
+    "ssp/go.mod": "6e3a50b24cd988da58c5e1892dd587500dd556d5feb3255360e30696390be9c3",
+    "ssp/internal/ssp/token/codec_test.go": "e8684da1f5f64ecf3ad8d6f5b67918c31ae543dd4d8658e1e7d4b66d4927dae3"
+  },
+  "github_sbom_evidence": {
+    "created": "2026-11-30T12:26:33Z",
+    "packages": [
+      {
+        "externalRefs": [
+          {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceLocator": "pkg:golang/go.opentelemetry.io/otel/trace@v1.47.0",
+            "referenceType": "purl"
+          }
+        ],
+        "name": "go.opentelemetry.io/otel/trace",
+        "versionInfo": "v1.47.0"
+      },
+      {
+        "externalRefs": [
+          {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceLocator": "pkg:golang/go.opentelemetry.io/otel@v1.47.0",
+            "referenceType": "purl"
+          }
+        ],
+        "name": "go.opentelemetry.io/otel",
+        "versionInfo": "v1.47.0"
+      },
+      {
+        "externalRefs": [
+          {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceLocator": "pkg:golang/go.opentelemetry.io/auto/sdk@v1.2.1",
+            "referenceType": "purl"
+          }
+        ],
+        "name": "go.opentelemetry.io/auto/sdk",
+        "versionInfo": "v1.2.1"
+      },
+      {
+        "externalRefs": [
+          {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceLocator": "pkg:golang/go.opentelemetry.io/otel@v1.46.0",
+            "referenceType": "purl"
+          }
+        ],
+        "name": "go.opentelemetry.io/otel",
+        "versionInfo": "v1.46.0"
+      },
+      {
+        "externalRefs": [
+          {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceLocator": "pkg:golang/github.com/labstack/echo/v4@v4.16.0",
+            "referenceType": "purl"
+          }
+        ],
+        "name": "github.com/labstack/echo/v4",
+        "versionInfo": "v4.16.0"
+      },
+      {
+        "externalRefs": [
+          {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceLocator": "pkg:golang/go.opentelemetry.io/otel/log@v0.9.0",
+            "referenceType": "purl"
+          }
+        ],
+        "name": "go.opentelemetry.io/otel/log",
+        "versionInfo": "v0.9.0"
+      },
+      {
+        "externalRefs": [
+          {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceLocator": "pkg:golang/go.opentelemetry.io/otel/sdk/metric@v1.46.0",
+            "referenceType": "purl"
+          }
+        ],
+        "name": "go.opentelemetry.io/otel/sdk/metric",
+        "versionInfo": "v1.46.0"
+      },
+      {
+        "externalRefs": [
+          {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceLocator": "pkg:golang/go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp@v0.71.0",
+            "referenceType": "purl"
+          }
+        ],
+        "name": "go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp",
+        "versionInfo": "v0.71.0"
+      },
+      {
+        "externalRefs": [
+          {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceLocator": "pkg:golang/github.com/songfei1983/open-ads",
+            "referenceType": "purl"
+          }
+        ],
+        "name": "github.com/songfei1983/open-ads",
+        "versionInfo": null
+      },
+      {
+        "externalRefs": [
+          {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceLocator": "pkg:golang/go.opentelemetry.io/otel/metric@v1.46.0",
+            "referenceType": "purl"
+          }
+        ],
+        "name": "go.opentelemetry.io/otel/metric",
+        "versionInfo": "v1.46.0"
+      },
+      {
+        "externalRefs": [
+          {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceLocator": "pkg:golang/go.opentelemetry.io/otel/trace@v1.46.0",
+            "referenceType": "purl"
+          }
+        ],
+        "name": "go.opentelemetry.io/otel/trace",
+        "versionInfo": "v1.46.0"
+      },
+      {
+        "externalRefs": [
+          {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceLocator": "pkg:golang/go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.46.0",
+            "referenceType": "purl"
+          }
+        ],
+        "name": "go.opentelemetry.io/otel/exporters/otlp/otlptrace",
+        "versionInfo": "v1.46.0"
+      },
+      {
+        "externalRefs": [
+          {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceLocator": "pkg:golang/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.46.0",
+            "referenceType": "purl"
+          }
+        ],
+        "name": "go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp",
+        "versionInfo": "v1.46.0"
+      },
+      {
+        "externalRefs": [
+          {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceLocator": "pkg:golang/go.opentelemetry.io/otel/sdk@v1.46.0",
+            "referenceType": "purl"
+          }
+        ],
+        "name": "go.opentelemetry.io/otel/sdk",
+        "versionInfo": "v1.46.0"
+      },
+      {
+        "externalRefs": [
+          {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceLocator": "pkg:golang/github.com/uptrace/opentelemetry-go-extra/otelzap@v0.3.2",
+            "referenceType": "purl"
+          }
+        ],
+        "name": "github.com/uptrace/opentelemetry-go-extra/otelzap",
+        "versionInfo": "v0.3.2"
+      },
+      {
+        "externalRefs": [
+          {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceLocator": "pkg:golang/github.com/labstack/echo-contrib@v0.50.1",
+            "referenceType": "purl"
+          }
+        ],
+        "name": "github.com/labstack/echo-contrib",
+        "versionInfo": "v0.50.1"
+      },
+      {
+        "externalRefs": [
+          {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceLocator": "pkg:golang/go.opentelemetry.io/proto/otlp@v1.11.0",
+            "referenceType": "purl"
+          }
+        ],
+        "name": "go.opentelemetry.io/proto/otlp",
+        "versionInfo": "v1.11.0"
+      },
+      {
+        "externalRefs": [
+          {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceLocator": "pkg:golang/github.com/uptrace/opentelemetry-go-extra/otelutil@v0.3.2",
+            "referenceType": "purl"
+          }
+        ],
+        "name": "github.com/uptrace/opentelemetry-go-extra/otelutil",
+        "versionInfo": "v0.3.2"
+      },
+      {
+        "externalRefs": [
+          {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceLocator": "pkg:github/songfei1983/open-ads@main",
+            "referenceType": "purl"
+          }
+        ],
+        "name": "com.github.songfei1983/open-ads",
+        "versionInfo": "main"
+      }
+    ]
+  },
+  "dependency_candidate_commit": "561c45a5e52789ed15c3c28e1ccaef780f329ced",
+  "alert_dispositions": [
+    {
+      "number": 45,
+      "state": "dismissed",
+      "dismissed_at": "2026-11-30T12:34:52Z",
+      "dismissed_reason": "not_used",
+      "dismissed_comment": "Root go.mod removed in 5e39cef; absent on main ff1b62a. Echo absent from current module/package graphs. Audit: https://github.com/songfei1983/open-ads/blob/561c45a/docs/plan/iteration-8/dependency-audit-2026-11-30.md",
+      "html_url": "https://github.com/songfei1983/open-ads/security/dependabot/45",
+      "original_dependency": {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/labstack/echo/v4"
+        },
+        "manifest_path": "go.mod",
+        "version_requirement": "= v4.16.0",
+        "scope": "runtime",
+        "relationship": "direct"
+      }
+    },
+    {
+      "number": 46,
+      "state": "dismissed",
+      "dismissed_at": "2026-11-30T12:34:54Z",
+      "dismissed_reason": "not_used",
+      "dismissed_comment": "Root go.mod removed in 5e39cef; absent on main ff1b62a. Echo absent from current module/package graphs. Audit: https://github.com/songfei1983/open-ads/blob/561c45a/docs/plan/iteration-8/dependency-audit-2026-11-30.md",
+      "html_url": "https://github.com/songfei1983/open-ads/security/dependabot/46",
+      "original_dependency": {
+        "package": {
+          "ecosystem": "go",
+          "name": "github.com/labstack/echo/v4"
+        },
+        "manifest_path": "go.mod",
+        "version_requirement": "= v4.16.0",
+        "scope": "runtime",
+        "relationship": "direct"
+      }
+    },
+    {
+      "number": 47,
+      "state": "dismissed",
+      "dismissed_at": "2026-11-30T12:34:55Z",
+      "dismissed_reason": "not_used",
+      "dismissed_comment": "Root go.mod removed in 5e39cef; absent on main ff1b62a. SDK not imported; graph-only metadata recorded. Audit: https://github.com/songfei1983/open-ads/blob/561c45a/docs/plan/iteration-8/dependency-audit-2026-11-30.md",
+      "html_url": "https://github.com/songfei1983/open-ads/security/dependabot/47",
+      "original_dependency": {
+        "package": {
+          "ecosystem": "go",
+          "name": "go.opentelemetry.io/otel/sdk"
+        },
+        "manifest_path": "go.mod",
+        "version_requirement": "= v1.46.0",
+        "scope": "runtime",
+        "relationship": "direct"
+      }
+    },
+    {
+      "number": 48,
+      "state": "dismissed",
+      "dismissed_at": "2026-11-30T12:34:56Z",
+      "dismissed_reason": "not_used",
+      "dismissed_comment": "Root go.mod removed in 5e39cef; absent on main ff1b62a. Current trace v1.47.0 meets fixed version. Audit: https://github.com/songfei1983/open-ads/blob/561c45a/docs/plan/iteration-8/dependency-audit-2026-11-30.md",
+      "html_url": "https://github.com/songfei1983/open-ads/security/dependabot/48",
+      "original_dependency": {
+        "package": {
+          "ecosystem": "go",
+          "name": "go.opentelemetry.io/otel/trace"
+        },
+        "manifest_path": "go.mod",
+        "version_requirement": "= v1.46.0",
+        "scope": "runtime",
+        "relationship": "direct"
+      }
+    }
+  ],
+  "remaining_open_alerts": [],
+  "alert_update_preparation": {
+    "initial_attempt": "HTTP 422: dismissed_comment exceeded 280 characters; no change",
+    "retry": "shortened audit reference and retained exact dependency checks"
+  },
+  "first_ci": {
+    "run_id": 46419828052,
+    "url": "https://github.com/songfei1983/open-ads/actions/runs/46419828052",
+    "conclusion": "failure",
+    "jobs": [
+      {
+        "name": "integration",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify (ssp)",
+        "conclusion": "failure"
+      },
+      {
+        "name": "verify (dsp)",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify (identity)",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify (console)",
+        "conclusion": "success"
+      },
+      {
+        "name": "verify (dmp)",
+        "conclusion": "cancelled"
+      }
+    ]
+  },
+  "token_test_stability": {
+    "before_roundtrip_runs": 10000,
+    "false_failures": 16,
+    "after_all_token_tests_runs": 10000,
+    "after_exit_code": 0,
+    "ssp_unit_regression_exit_code": 0,
+    "production_codec_changed": false
+  },
+  "final_ci": {
+    "run_id": 46420474786,
+    "candidate_commit": "dc9257c5274ab4fa7d0fab67c1035b5e692ddffa",
+    "url": "https://github.com/songfei1983/open-ads/actions/runs/46420474786",
+    "conclusion": "success",
+    "jobs": {
+      "integration": "success",
+      "verify (dsp)": "success",
+      "verify (ssp)": "success",
+      "verify (dmp)": "success",
+      "verify (console)": "success",
+      "verify (identity)": "success"
+    }
+  },
+  "i8_01_result": "passed"
+}

@@ -2,9 +2,12 @@ package dmp_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -91,5 +94,52 @@ func TestResolveSkipsWithoutIdentityOrConfiguration(t *testing.T) {
 	disabled := &dmp.Adapter{}
 	if segments, err := disabled.Resolve(t.Context(), "req", "pseudonym", 10); err != nil || len(segments) != 0 {
 		t.Fatalf("expected no lookup when disabled")
+	}
+}
+
+func TestResolveConsumesChunkedTLSResponse(t *testing.T) {
+	var connections atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+		w.(http.Flusher).Flush()
+		fmt.Fprint(w, `{"segments":[{"id":"seg-1"}]}`)
+		w.(http.Flusher).Flush()
+		time.Sleep(time.Millisecond)
+		fmt.Fprint(w, "\n")
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+		}
+	}
+	server.StartTLS()
+	defer server.Close()
+	adapter := newAdapter(server.URL, []byte(strings.Repeat("k", 32)))
+	adapter.Client = server.Client()
+	defer adapter.Client.CloseIdleConnections()
+	for range 10 {
+		segments, err := adapter.Resolve(t.Context(), "request", "pseudonym", 10)
+		if err != nil || len(segments) != 1 {
+			t.Fatalf("resolve %v", err)
+		}
+	}
+	if connections.Load() != 1 {
+		t.Fatalf("opened %d TLS connections for 10 resolves", connections.Load())
+	}
+}
+
+func TestResolveRejectsTrailingAndOversizedResponse(t *testing.T) {
+	for _, tc := range []struct{ name, body string }{
+		{name: "trailing JSON", body: `{"segments":[]} {}`},
+		{name: "oversized whitespace", body: `{"segments":[]}` + strings.Repeat(" ", 1<<20)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, tc.body) }))
+			defer server.Close()
+			adapter := newAdapter(server.URL, []byte(strings.Repeat("k", 32)))
+			if _, err := adapter.Resolve(t.Context(), "request", "pseudonym", 10); err == nil {
+				t.Fatal("invalid DMP response accepted")
+			}
+		})
 	}
 }

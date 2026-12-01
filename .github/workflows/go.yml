@@ -33,6 +33,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: ssp/go.mod
+      - name: Verify release tooling guards
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s deployments/scripts -p 'test_*.py'
       - name: Start infrastructure
         # Only the data-plane services: the app containers would occupy
         # 8080/8081 and race the go-run services started below for the
@@ -95,7 +97,8 @@ jobs:
         run: |
           cd dsp
           DSP_MARIADB_TEST_DSN="dsp_user:dsp_pass@tcp(127.0.0.1:3306)/dsp_db?parseTime=true" \
-            go test ./internal/dsp/lease/ -run 'TestSettleReservation|TestAppendSpendReversal' -v
+          DSP_VALKEY_TEST_ADDR=127.0.0.1:6379 DSP_VALKEY_TEST_USER=dsp DSP_VALKEY_TEST_PASSWORD=dsp_valkey_password \
+            go test -race -count=1 ./internal/dsp/lease/ -v
       - name: Verify the SSP ledger, outbox and reversal rules
         run: |
           cd ssp

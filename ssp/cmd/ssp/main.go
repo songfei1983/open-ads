@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/go-sql-driver/mysql"
+	"github.com/songfei1983/open-ads/identity/securehttp"
 	adapterHTTP "github.com/songfei1983/open-ads/ssp/internal/ssp/adapter/http"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/config"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/control"
@@ -80,11 +81,11 @@ func main() {
 				CheckRedirect: func(*http.Request, []*http.Request) error {
 					return http.ErrUseLastResponse
 				},
-				Transport: &http.Transport{
+				Transport: securehttp.HTTPSOnly(&http.Transport{TLSClientConfig: cfg.TLS.Client(),
 					DialContext:         netguard.DialContext(2*time.Second, cfg.AllowPrivateCallbacks),
 					MaxIdleConnsPerHost: 8,
 					IdleConnTimeout:     30 * time.Second,
-				},
+				}, cfg.TLS != nil),
 			},
 		}
 		valkeyClient := &valkey.Client{
@@ -125,8 +126,9 @@ func main() {
 				BaseURL: cfg.DMPURL, TenantID: cfg.DMPTenantID, Namespace: cfg.DMPNamespace,
 				ProviderID: cfg.DMPProviderID, HMACKey: key, Timeout: cfg.DMPTimeout,
 				Client: &http.Client{
-					Timeout:   2 * time.Second,
-					Transport: &http.Transport{DialContext: netguard.DialContext(2*time.Second, cfg.AllowPrivateCallbacks)},
+					Timeout:       2 * time.Second,
+					CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+					Transport:     &http.Transport{TLSClientConfig: cfg.TLS.Client(), DialContext: netguard.DialContext(2*time.Second, cfg.AllowPrivateCallbacks)},
 				},
 			})
 		} else if cfg.DMPURL != "" {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"runtime"
 	"sync/atomic"
 	"time"
 )
@@ -141,6 +142,20 @@ func (m *Metrics) SetSnapshotStaleness(staleness time.Duration) {
 // Handler exposes metrics in Prometheus text format.
 func (m *Metrics) Handler(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+	var memory runtime.MemStats
+	runtime.ReadMemStats(&memory)
+	fmt.Fprintf(w, "open_ads_go_heap_alloc_bytes %d\n", memory.HeapAlloc)
+	fmt.Fprintf(w, "open_ads_go_heap_inuse_bytes %d\n", memory.HeapInuse)
+	fmt.Fprintf(w, "open_ads_go_gc_cycles_total %d\n", memory.NumGC)
+	fmt.Fprintf(w, "open_ads_go_gc_pause_seconds_total %.9f\n", float64(memory.PauseTotalNs)/float64(time.Second))
+	var recentPauseMax uint64
+	for _, pause := range memory.PauseNs {
+		if pause > recentPauseMax {
+			recentPauseMax = pause
+		}
+	}
+	fmt.Fprintf(w, "open_ads_go_gc_last_256_pause_max_seconds %.9f\n", float64(recentPauseMax)/float64(time.Second))
+	fmt.Fprintf(w, "open_ads_go_goroutines %d\n", runtime.NumGoroutine())
 	requests := m.requests.Load()
 	fmt.Fprintf(w, "open_ads_http_requests_total %d\n", requests)
 	fmt.Fprintf(w, "open_ads_http_errors_total %d\n", m.errors.Load())

@@ -1,7 +1,9 @@
 package token_test
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -26,7 +28,16 @@ func TestSealOpenRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(sealed, "USD") {
+	wire, err := base64.RawURLEncoding.DecodeString(sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Random ciphertext can contain short strings such as a currency code.
+	if bytes.Contains(wire, payload) {
 		t.Fatal("token must not expose claims in plaintext")
 	}
 	var opened token.EventClaims

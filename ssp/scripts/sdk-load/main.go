@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/securehttp"
 	"io"
 	"log"
 	"net"
@@ -21,15 +22,19 @@ import (
 )
 
 type sample struct {
-	elapsed       time.Duration
-	dispatchDelay time.Duration
-	dispatchAt    time.Time
-	writtenAt     time.Time
-	status        int
-	outcome       string
-	transport     string
-	group         string
-	expect        string
+	elapsed             time.Duration
+	dispatchDelay       time.Duration
+	dispatchAt          time.Time
+	writtenAt           time.Time
+	status              int
+	outcome             string
+	transport           string
+	group               string
+	expect              string
+	sdkElapsed          time.Duration
+	impressionElapsed   time.Duration
+	impressionWrittenAt time.Time
+	impressionStatus    int
 }
 
 type loadJob struct {
@@ -78,6 +83,11 @@ func probe(client *http.Client, body, origin string) sample {
 }
 
 func probeCase(client *http.Client, kind string, item loadCase, origin string) (result sample) {
+	result, _ = probeHTTP(client, kind, item, origin)
+	return result
+}
+
+func probeHTTP(client *http.Client, kind string, item loadCase, origin string) (result sample, data []byte) {
 	var writtenAt atomic.Pointer[time.Time]
 	defer func() {
 		result.group = item.Group
@@ -88,11 +98,11 @@ func probeCase(client *http.Client, kind string, item loadCase, origin string) (
 	}()
 	url, err := caseURL(kind, item.Body)
 	if err != nil {
-		return sample{outcome: "request_error"}
+		return sample{outcome: "request_error"}, nil
 	}
 	request, err := http.NewRequest(http.MethodPost, url, strings.NewReader(string(item.Body)))
 	if err != nil {
-		return sample{outcome: "request_error"}
+		return sample{outcome: "request_error"}, nil
 	}
 	request.Header.Set("Content-Type", "application/json")
 	if origin != "" {
@@ -108,14 +118,14 @@ func probeCase(client *http.Client, kind string, item loadCase, origin string) (
 	}))
 	response, err := client.Do(request)
 	if err != nil {
-		return sample{outcome: "transport_error", transport: transportReason(err)}
+		return sample{outcome: "transport_error", transport: transportReason(err)}, nil
 	}
 	defer response.Body.Close()
-	data, err := io.ReadAll(response.Body)
+	data, err = io.ReadAll(response.Body)
 	if err != nil {
-		return sample{status: response.StatusCode, outcome: "transport_error", transport: transportReason(err)}
+		return sample{status: response.StatusCode, outcome: "transport_error", transport: transportReason(err)}, nil
 	}
-	return sample{status: response.StatusCode, outcome: classifyResponse(kind, response.StatusCode, data)}
+	return sample{status: response.StatusCode, outcome: classifyResponse(kind, response.StatusCode, data)}, data
 }
 
 const batchInterval = 10 * time.Millisecond
@@ -127,15 +137,25 @@ func main() {
 	duration := flag.Duration("duration", 20*time.Second, "measurement window, in multiples of one second")
 	concurrency := flag.Int("concurrency", 512, "maximum simultaneous requests")
 	scenario := flag.String("scenario", "", "local workload JSON prepared by release-load")
+	billable := flag.Bool("billable", false, "report one fresh impression after each filled SDK response")
 	flag.Parse()
 	if (*scenario == "" && (*placement == "" || *origin == "")) || *rate <= 0 || *rate%100 != 0 || *duration < time.Second || *duration%time.Second != 0 || *concurrency <= 0 {
 		log.Fatal("provide a scenario or placement and origin, positive qps (multiple of 100), whole-second duration and positive concurrency")
 	}
+	if *billable && *scenario != "" {
+		log.Fatal("billable mode requires placement and origin without a scenario corpus")
+	}
 
 	body := fmt.Sprintf(`{"placement_id":%q,"slot":{"id":"leaderboard","width":728,"height":90},"page":{"origin":%q,"path":"/demo"}}`, *placement, *origin)
+	workloadTLS, err := securehttp.Load(false)
+	if err != nil {
+		log.Fatal(err)
+	}
 	client := &http.Client{
 		Timeout: 2 * time.Second,
 		Transport: &http.Transport{
+			TLSClientConfig:     workloadTLS.Client(),
+			ForceAttemptHTTP2:   workloadTLS != nil,
 			MaxConnsPerHost:     *concurrency,
 			MaxIdleConnsPerHost: *concurrency,
 		},
@@ -163,7 +183,11 @@ func main() {
 		workers.Go(func() {
 			ready.Done()
 			for job := range jobs {
-				if *scenario == "" {
+				if *billable {
+					results[job.index] = schedule(job.scheduled, windowEnd, func() sample {
+						return probeBillable(client, body, *origin)
+					})
+				} else if *scenario == "" {
 					results[job.index] = probeScheduled(client, body, *origin, job.scheduled, windowEnd)
 				} else {
 					results[job.index] = schedule(job.scheduled, windowEnd, func() sample {
@@ -264,7 +288,7 @@ func main() {
 			"p95_ms": percentile(values, 95), "p99_ms": percentile(values, 99),
 		}
 	}
-	if err := json.NewEncoder(os.Stdout).Encode(map[string]any{
+	report := map[string]any{
 		"window_seconds": duration.Seconds(), "target_qps": *rate, "target": target,
 		"window_started_at": start.UTC().Format(time.RFC3339Nano),
 		"window_ended_at":   windowEnd.UTC().Format(time.RFC3339Nano),
@@ -279,7 +303,11 @@ func main() {
 		"written_after_window": writtenAfterWindow, "not_written": notWritten,
 		"write_dispatch_p99_ms": percentile(writeDispatchDelays, 99),
 		"write_dispatch_max_ms": percentile(writeDispatchDelays, 100),
-	}); err != nil {
+	}
+	if *billable {
+		report["billable"] = summarizeBillable(results, start, *duration)
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(report); err != nil {
 		log.Fatal(err)
 	}
 }

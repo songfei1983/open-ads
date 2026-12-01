@@ -2,6 +2,7 @@ package render_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -177,8 +178,10 @@ func sdkTokenWithTamper(t *testing.T, codec *token.Codec) string {
 	if err != nil {
 		t.Fatalf("seal: %v", err)
 	}
-	if value[len(value)-1] == 'A' {
-		return value[:len(value)-1] + "B"
+	wire, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return value[:len(value)-1] + "A"
+	wire[len(wire)-1] ^= 1
+	return base64.RawURLEncoding.EncodeToString(wire)
 }

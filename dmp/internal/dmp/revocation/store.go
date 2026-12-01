@@ -105,9 +105,10 @@ type Tombstone struct {
 
 // Store persists revocation facts for exactly one tenant.
 type Store struct {
-	conn   clickhouse.Conn
-	tenant uuid.UUID
-	now    func() time.Time
+	journal *journal
+	conn    clickhouse.Conn
+	tenant  uuid.UUID
+	now     func() time.Time
 }
 
 // NewStore binds a ClickHouse connection to one tenant.
@@ -118,6 +119,36 @@ func NewStore(conn clickhouse.Conn, tenantID uuid.UUID) *Store {
 // Record writes one tombstone per token/key-version pair. Repeating the same
 // revocation is harmless: rows are append-only facts, not counters.
 func (s *Store) Record(ctx context.Context, request Request) error {
+	if err := request.Validate(); err != nil {
+		return err
+	}
+	parsed, err := uuid.Parse(request.RevocationID)
+	if err != nil {
+		return fmt.Errorf("%w: revocation_id is required", ErrInvalidRequest)
+	}
+	request.RevocationID = parsed.String()
+	receivedAt := s.now()
+	if s.journal != nil {
+		entry, err := s.journal.record(request, receivedAt, func() error {
+			tokens, err := s.TokensOf(ctx, request.RevocationID)
+			if err != nil {
+				return err
+			}
+			if len(tokens) > 0 {
+				return fmt.Errorf("%w: historical revocation ID cannot be reused after journal retention", ErrInvalidRequest)
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("%w: journal: %w", ErrStoreUnavailable, err)
+		}
+		request = entry.Request
+		receivedAt = entry.ReceivedAt
+	}
+	return s.recordAt(ctx, request, receivedAt)
+}
+
+func (s *Store) recordAt(ctx context.Context, request Request, receivedAt time.Time) error {
 	batch, err := s.conn.PrepareBatch(ctx, `INSERT INTO dmp_identity_revocation
 		(tenant_id, namespace, subject_token, subject_token_key_version, revocation_id, effective_at, received_at, reason_code)`)
 	if err != nil {
@@ -127,11 +158,10 @@ func (s *Store) Record(ctx context.Context, request Request) error {
 	if err != nil {
 		return fmt.Errorf("%w: revocation_id is invalid", ErrInvalidRequest)
 	}
-	effectiveAt := s.now()
+	effectiveAt := receivedAt
 	if request.EffectiveAt != nil {
 		effectiveAt = request.EffectiveAt.UTC()
 	}
-	receivedAt := s.now()
 	for _, token := range request.Tokens {
 		if err := batch.Append(s.tenant, request.Namespace, token.Token, token.KeyVersion, revocationID,
 			effectiveAt, receivedAt, request.ReasonCode); err != nil {
@@ -164,6 +194,11 @@ func (s *Store) AppendStatus(ctx context.Context, status Status) (Status, error)
 		return Status{}, err
 	}
 	status.UpdatedAt = s.now()
+	if status.PhysicalDeleteStatus == DeleteCompleted && s.journal != nil {
+		if err := s.journal.complete(status.RevocationID, status.UpdatedAt); err != nil {
+			return Status{}, fmt.Errorf("%w: completion journal: %w", ErrStoreUnavailable, err)
+		}
+	}
 	if status.CoveredKeyVersions == nil {
 		status.CoveredKeyVersions = []uint16{}
 	}
@@ -240,26 +275,29 @@ func (s *Store) ListPendingPurges(ctx context.Context, cutoff time.Time, limit i
 	if limit <= 0 || limit > 200 {
 		limit = 200
 	}
+	// UpdatedAt in this scheduling result is the first receipt time. Status
+	// retry timestamps must never postpone the physical-delete grace or SLA.
 	return s.listStatuses(ctx, `WITH latest AS (
-			SELECT revocation_id, status_version, online_status, physical_delete_status,
-				covered_key_versions, gate_epoch, drained_lookup_count, updated_at
-			FROM dmp_identity_revocation_status WHERE tenant_id = ?
-			ORDER BY status_version DESC, (physical_delete_status = 'completed') DESC, updated_at DESC
-			LIMIT 1 BY revocation_id
-		)
-		SELECT * FROM (
-			SELECT * FROM latest WHERE physical_delete_status = 'pending'
-			UNION ALL
-			SELECT revocation_id, toUInt64(0), 'pending', 'pending',
-				arraySort(groupUniqArray(subject_token_key_version)), toUInt64(0), toUInt64(0),
-				min(received_at)
-			FROM dmp_identity_revocation
-			WHERE tenant_id = ? AND revocation_id NOT IN (SELECT revocation_id FROM latest)
-			GROUP BY revocation_id
-		)
-		WHERE updated_at <= fromUnixTimestamp64Milli(?)
-		ORDER BY updated_at, revocation_id
-		LIMIT ?`, s.tenant, s.tenant, cutoff.UnixMilli(), uint64(limit))
+  SELECT revocation_id,status_version,online_status,physical_delete_status,
+   covered_key_versions,gate_epoch,drained_lookup_count,updated_at
+  FROM dmp_identity_revocation_status WHERE tenant_id=?
+  ORDER BY status_version DESC,(physical_delete_status='completed') DESC,updated_at DESC
+  LIMIT 1 BY revocation_id
+ ), tombstones AS (
+  SELECT revocation_id,min(received_at) AS received_at,
+   arraySort(groupUniqArray(subject_token_key_version)) AS key_versions
+  FROM dmp_identity_revocation WHERE tenant_id=? GROUP BY revocation_id
+ )
+ SELECT * FROM (
+  SELECT l.revocation_id,l.status_version,l.online_status,l.physical_delete_status,
+   l.covered_key_versions,l.gate_epoch,l.drained_lookup_count,t.received_at AS updated_at
+  FROM latest AS l INNER JOIN tombstones AS t ON l.revocation_id=t.revocation_id
+  WHERE l.physical_delete_status='pending'
+  UNION ALL
+  SELECT revocation_id,toUInt64(0),'pending','pending',key_versions,toUInt64(0),toUInt64(0),received_at
+  FROM tombstones WHERE revocation_id NOT IN (SELECT revocation_id FROM latest)
+ ) WHERE updated_at <= fromUnixTimestamp64Milli(?) ORDER BY updated_at,revocation_id LIMIT ?`,
+		s.tenant, s.tenant, cutoff.UnixMilli(), uint64(limit))
 }
 
 func (s *Store) listStatuses(ctx context.Context, query string, args ...any) ([]Status, error) {

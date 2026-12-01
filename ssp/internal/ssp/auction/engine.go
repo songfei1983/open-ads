@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/securehttp"
 	"io"
 	"log/slog"
 	"net/http"
@@ -91,6 +93,7 @@ type Outcome struct {
 
 // Engine runs auctions against a manifest.
 type Engine struct {
+	ClientTLS     *tls.Config
 	Client        *http.Client
 	NoticeClient  *http.Client
 	NoticeTimeout time.Duration
@@ -112,6 +115,9 @@ func AllowPrivateTargets() Option {
 	return func(e *Engine) { e.AllowPrivateTargets = true }
 }
 
+// WithClientTLS installs the workload credentials on bid and notice clients.
+func WithClientTLS(cfg *tls.Config) Option { return func(e *Engine) { e.ClientTLS = cfg } }
+
 // NewEngine builds an engine with bounded, non-redirecting HTTP clients.
 func NewEngine(metrics *observability.Metrics, logger *slog.Logger, options ...Option) *Engine {
 	if logger == nil {
@@ -128,6 +134,7 @@ func NewEngine(metrics *observability.Metrics, logger *slog.Logger, options ...O
 	}
 	dial := netguard.DialContext(5*time.Second, engine.AllowPrivateTargets)
 	transport := &http.Transport{
+		TLSClientConfig:     engine.ClientTLS,
 		MaxIdleConns:        64,
 		MaxIdleConnsPerHost: 16,
 		IdleConnTimeout:     30 * time.Second,
@@ -136,9 +143,10 @@ func NewEngine(metrics *observability.Metrics, logger *slog.Logger, options ...O
 	noRedirect := func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
-	engine.Client = &http.Client{Transport: transport, CheckRedirect: noRedirect}
+	guardedTransport := securehttp.HTTPSOnly(transport, engine.ClientTLS != nil)
+	engine.Client = &http.Client{Transport: guardedTransport, CheckRedirect: noRedirect}
 	engine.NoticeClient = &http.Client{
-		Transport:     transport,
+		Transport:     guardedTransport,
 		Timeout:       500 * time.Millisecond,
 		CheckRedirect: noRedirect,
 	}
@@ -344,11 +352,23 @@ func (e *Engine) callBidder(ctx context.Context, endpoint snapshot.DSPEndpoint, 
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return bidderResult{endpoint: endpoint, err: fmt.Errorf("dsp status %d", response.StatusCode), outcome: "error"}
 	}
+	// Reading the bounded body to EOF preserves HTTP/1.1 keep-alive for
+	// chunked JSON; Decode alone may stop before the final chunk and trailer.
+	payload, err := io.ReadAll(io.LimitReader(response.Body, maxBidResponseBytes+1))
+	if err != nil {
+		return bidderResult{endpoint: endpoint, err: err, outcome: "error"}
+	}
+	if len(payload) > maxBidResponseBytes {
+		return bidderResult{endpoint: endpoint, err: fmt.Errorf("bid response exceeds size limit"), outcome: "error"}
+	}
 	var decoded wireResponse
-	decoder := json.NewDecoder(io.LimitReader(response.Body, maxBidResponseBytes))
+	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.UseNumber()
 	if err := decoder.Decode(&decoded); err != nil {
 		return bidderResult{endpoint: endpoint, err: err, outcome: "error"}
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return bidderResult{endpoint: endpoint, err: fmt.Errorf("bid response contains trailing data"), outcome: "error"}
 	}
 	return bidderResult{endpoint: endpoint, response: decoded, outcome: "ok"}
 }
