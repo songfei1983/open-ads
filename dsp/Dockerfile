@@ -1,49 +1,23 @@
-# Build stage
-FROM golang:1.27.4-alpine AS builder
+# Build from the repository root; sibling identity replacements remain available.
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
+ARG TARGETARCH
+WORKDIR /src/dsp
+COPY dsp/go.mod dsp/go.sum ./
+COPY identity/ /src/identity/
+RUN GOWORK=off go mod download
+COPY dsp/ ./
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH GOWORK=off go build -trimpath -buildvcs=false -ldflags=-buildid= -o /dsp ./cmd/dsp
 
-WORKDIR /src
-
-# Cache dependencies
-COPY go.mod go.sum ./
-RUN go mod download
-
-# Copy source code
-COPY . .
-
-# Install Air for live reload (correct module path)
-RUN go install github.com/air-verse/air@latest && \
-	chmod +x $(go env GOPATH)/bin/air
-
-# Build the DSP binary (statically linked) – used for fallback if Air not used
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /dsp ./cmd/dsp/main.go
-
-# Runtime stage
-FROM alpine:3.18
-
-# Install ca-certificates (mysql driver requires a CA pool)
-RUN apk add --no-cache ca-certificates && update-ca-certificates
-
-# Copy the built binary
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
+ARG VCS_REF
+LABEL org.opencontainers.image.revision=$VCS_REF
 COPY --from=builder /dsp /dsp
-
-# Copy Air binary
-# The Air binary is installed to /go/bin/air in the builder stage.
-COPY --from=builder /go/bin/air /usr/local/bin/air
-# copy Air config so `air -c .air.toml` can find it
-COPY --from=builder /src/.air.toml /src/.air.toml
-
-# Expose the default DSP port (8081)
 EXPOSE 8081
-
-# Default command uses the baked binary (air available via `target: dev`)
-WORKDIR /src
-ENV AIR_DISABLED=1
 ENTRYPOINT ["/dsp"]
 
-# Dev stage: live source mounts with air hot reload (compose target: dev).
-FROM golang:1.27.4-alpine AS dev
+# Air is a development dependency only.
+FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS dev
 RUN go install github.com/air-verse/air@v1.52.3
-RUN apk add --no-cache ca-certificates
 WORKDIR /src
 EXPOSE 8081
 ENTRYPOINT ["air"]

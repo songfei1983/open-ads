@@ -1,27 +1,22 @@
-# Build stage for DMP
-FROM golang:1.27.4-alpine AS builder
-
-WORKDIR /src
-
-# The shared identity policy is a sibling module (go.mod replace ../identity), so
-# the build context is the repository root.
+# Build from the repository root; sibling identity replacements remain available.
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
+ARG TARGETARCH
+WORKDIR /src/dmp
 COPY dmp/go.mod dmp/go.sum ./
-RUN go mod download
-
+COPY identity/ /src/identity/
+RUN GOWORK=off go mod download
 COPY dmp/ ./
-COPY identity/ /identity/
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH GOWORK=off go build -trimpath -buildvcs=false -ldflags=-buildid= -o /dmp ./cmd/dmp
 
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /dmp ./cmd/dmp/main.go
-
-FROM alpine:3.18
-
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
+ARG VCS_REF
+LABEL org.opencontainers.image.revision=$VCS_REF
 COPY --from=builder /dmp /dmp
-
 EXPOSE 8082
 ENTRYPOINT ["/dmp"]
 
-# Dev stage: live source mounts with air hot reload (compose target: dev).
-FROM golang:1.27.4-alpine AS dev
+# Air is a development dependency only.
+FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS dev
 RUN go install github.com/air-verse/air@v1.52.3
 WORKDIR /src
 EXPOSE 8082

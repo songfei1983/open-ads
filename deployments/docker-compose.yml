@@ -65,8 +65,8 @@ services:
   # DSP service – built from the local Dockerfile.
   dsp:
     build:
-      context: ../dsp
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: dsp/Dockerfile
       # dev target runs air for hot reload; drop it for production-style builds.
       target: dev
     image: open-ads-dsp:dev
@@ -108,8 +108,8 @@ services:
   # Console service – the standalone sandbox operations UI.
   console:
     build:
-      context: ../console
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: console/Dockerfile
     image: open-ads-console:dev
     container_name: open-ads-console
     depends_on:
@@ -136,8 +136,8 @@ services:
   # SSP service – built from the local Dockerfile.
   ssp:
     build:
-      context: ../ssp
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: ssp/Dockerfile
       # dev target runs air for hot reload; drop it for production-style builds.
       target: dev
     image: open-ads-ssp:dev

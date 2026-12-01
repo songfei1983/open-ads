@@ -1,30 +1,22 @@
-# Build stage for SSP
-FROM golang:1.27.4-alpine AS builder
+# Build from the repository root; sibling identity replacements remain available.
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
+ARG TARGETARCH
+WORKDIR /src/ssp
+COPY ssp/go.mod ssp/go.sum ./
+COPY identity/ /src/identity/
+RUN GOWORK=off go mod download
+COPY ssp/ ./
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH GOWORK=off go build -trimpath -buildvcs=false -ldflags=-buildid= -o /ssp ./cmd/ssp
 
-WORKDIR /src
-
-# Cache module files
-COPY go.mod ./
-COPY go.sum ./
-RUN go mod download
-
-# Copy source
-COPY . .
-
-# Build SSP binary (static)
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /ssp ./cmd/ssp/main.go
-
-# Runtime stage
-FROM alpine:3.18
-
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
+ARG VCS_REF
+LABEL org.opencontainers.image.revision=$VCS_REF
 COPY --from=builder /ssp /ssp
-
 EXPOSE 8080
 ENTRYPOINT ["/ssp"]
 
-# Dev stage: live source mounts with air hot reload (compose target: dev).
-# The baked production binary is NOT used; air watches ./cmd and rebuilds.
-FROM golang:1.27.4-alpine AS dev
+# Air is a development dependency only.
+FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS dev
 RUN go install github.com/air-verse/air@v1.52.3
 WORKDIR /src
 EXPOSE 8080
