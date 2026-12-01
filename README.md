@@ -50,3 +50,5 @@ Go 版本:模块统一要求 1.27.4+（包含标准库安全修复 GO-2026-6809�
 验收详情见 [最终报告](docs/plan/iteration-7/budget-final-acceptance-2026-11-29.md)，过程见 [开发与验收记录](docs/plan/iteration-7/baseline-decisions.md)，每次发布前手动执行 [压测手册](docs/plan/iteration-7/release-load.md)。升级须先停止旧版出价并排空旧模式在途通知，操作要求见 [预算生命周期](docs/plan/iteration-7/budget-runtime-lifecycle-2026-11-29.md)。验收范围限定本机测试租户与合成账务，共享部署及生产环境另行验收。
 
 2026-12-01，Iteration 8 的 I8-01 至 I8-04 已完成本机 Sandbox 验收，包含依赖安全、持续 300 QPS、可复现构建与恢复、双 DSP/mTLS/撤回增量恢复。已合并至 `main`（合并提交 `4823db4`），结果与手动复跑入口见 [本轮最终验收](docs/plan/iteration-8/final-acceptance.md)。
+
+2026-12-01，Iteration 9 已从 `2b1f742` 启动，工作分支 `codex/iteration-9`，聚焦发布与运维完善，逐步记录见 [I9 开发与验收](docs/plan/iteration-9/baseline-decisions.md)。
