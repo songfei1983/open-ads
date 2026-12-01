@@ -67,7 +67,10 @@ def main():
         shutil.copytree(source/'console/web', stage/'console-web')
         for service in ('ssp','dsp','dmp'):
             shutil.copytree(source/service/'migrations', stage/'migrations'/service)
-        shutil.copy(source/'docs/plan/iteration-8/release-recovery-plan.md', stage/'RUNBOOK.md')
+        runbook = source/'docs/plan/iteration-8/release-recovery-plan.md'
+        if not runbook.exists():
+            runbook = source/'docs/plan/iteration-7/operations.md'
+        shutil.copy(runbook, stage/'RUNBOOK.md')
         files = {p.relative_to(stage).as_posix(): sha(p) for p in sorted(stage.rglob('*')) if p.is_file()}
         manifest = {'revision':revision, 'tree':tree, 'toolchain':TOOLCHAIN,
             'target':'linux/'+args.arch, 'source_epoch':epoch, 'files':files}
