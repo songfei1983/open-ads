@@ -81,7 +81,7 @@ def main():
     for file in init.glob('*.sql'):
         file.write_text(file.read_text().replace('ssp_pass',credentials['ssp_db']).replace('dsp_pass',credentials['dsp_db']))
     acl=root/'users.acl'
-    commands=' +ping +get +set +del +mget +eval +hget +hset +hincrby +pexpire +pexpireat +exists +zadd +zrem +zcard +zremrangebyscore +time'
+    commands=' +ping +get +set +del +mget +eval +hget +hset +hincrby +pexpire +pexpireat +exists +zadd +zrem +zcard +zremrangebyscore +zrangebyscore +time'
     acl.write_text('user default off\n'+''.join(f'user {s} on >{credentials[s+"_cache"]} ~{s}:*'+commands+(' +info' if s=='dsp' else '')+'\n' for s in ('ssp','dsp','dmp')))
     compose={'services':{},'networks':{'mesh':{},'data':{'internal':True}},'volumes':{}}
     for name in ('mariadb','clickhouse','valkey'):
@@ -297,24 +297,27 @@ def main():
         for _ in range(240):
             if int(sql('SELECT COUNT(*) FROM ssp_db.ssp_billable_outbox WHERE published_at IS NULL;'))==0:break
             time.sleep(.25)
+        time.sleep(1)
         before_payable=int(sql("SELECT COUNT(*) FROM ssp_db.publisher_payable_ledger WHERE entry_type='billable';"))
         before_spend=int(sql("SELECT COUNT(*) FROM dsp_db.advertiser_spend_ledger WHERE entry_type='billable';"))
         before_metrics={svc:metrics(svc) for svc in ('ssp','dspa','dspb')}
         raw=run([str(sender),'-placement',fixture['placement'],'-origin',fixture['origin'],'-billable','-qps','300','-duration','20s'],env=tls_env)
         (root/'TLS-load.json').write_bytes(raw)
         load=json.loads(raw)
-        assert load['target']==6000 and load['written_in_window']==6000 and load['not_sent']==0
-        assert load['outcomes']=={'accepted':6000} and not load['transport_errors'] and load['p99_ms']<=100
         for _ in range(240):
             if int(sql('SELECT COUNT(*) FROM ssp_db.ssp_billable_outbox WHERE published_at IS NULL;'))==0:break
             time.sleep(.25)
+        time.sleep(1)
+        after_metrics={svc:metrics(svc) for svc in ('ssp','dspa','dspb')}
+        metric_deltas={svc:{key:value-before_metrics[svc].get(key,0) for key,value in values.items()} for svc,values in after_metrics.items()}
+        (root/'TLS-component-metrics.json').write_text(json.dumps(metric_deltas,indent=2)+'\n')
+        record('TLS-capacity-observation',outcomes=load['outcomes'],p99_ms=load['p99_ms'],components=metric_deltas)
+        assert load['target']==6000 and load['written_in_window']==6000 and load['not_sent']==0
+        assert load['outcomes']=={'accepted':6000} and not load['transport_errors'] and load['p99_ms']<=100
         assert int(sql('SELECT COUNT(*) FROM ssp_db.ssp_billable_outbox WHERE published_at IS NULL;'))==0
         assert int(sql("SELECT COUNT(*) FROM ssp_db.publisher_payable_ledger WHERE entry_type='billable';"))-before_payable==6000
         assert int(sql("SELECT COUNT(*) FROM dsp_db.advertiser_spend_ledger WHERE entry_type='billable';"))-before_spend==6000
         assert int(sql('SELECT COUNT(*) FROM dsp_db.budget_account WHERE spent_micros+leased_micros>budget_limit_micros;'))==0
-        after_metrics={svc:metrics(svc) for svc in ('ssp','dspa','dspb')}
-        metric_deltas={svc:{key:value-before_metrics[svc].get(key,0) for key,value in values.items()} for svc,values in after_metrics.items()}
-        (root/'TLS-component-metrics.json').write_text(json.dumps(metric_deltas,indent=2)+'\n')
         for service in ('dspa','dspb'):
             assert metric_deltas[service]['open_ads_dsp_decision_duration_seconds_count']==6000
             assert metric_deltas[service]['open_ads_dsp_decision_errors_total']==0

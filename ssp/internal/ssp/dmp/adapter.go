@@ -121,8 +121,12 @@ func (a *Adapter) Resolve(ctx context.Context, requestID, pseudonym string, maxS
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%w: dmp status %d", ErrUnavailable, response.StatusCode)
 	}
+	responsePayload, err := io.ReadAll(io.LimitReader(response.Body, (1<<20)+1))
+	if err != nil || len(responsePayload) > 1<<20 {
+		return nil, fmt.Errorf("%w: invalid dmp response size or body", ErrUnavailable)
+	}
 	var decoded resolveResponse
-	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&decoded); err != nil {
+	if err := json.Unmarshal(responsePayload, &decoded); err != nil {
 		return nil, fmt.Errorf("%w: invalid dmp response", ErrUnavailable)
 	}
 	segments := make([]Segment, 0, len(decoded.Segments))

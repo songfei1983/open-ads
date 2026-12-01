@@ -352,11 +352,23 @@ func (e *Engine) callBidder(ctx context.Context, endpoint snapshot.DSPEndpoint, 
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return bidderResult{endpoint: endpoint, err: fmt.Errorf("dsp status %d", response.StatusCode), outcome: "error"}
 	}
+	// Reading the bounded body to EOF preserves HTTP/1.1 keep-alive for
+	// chunked JSON; Decode alone may stop before the final chunk and trailer.
+	payload, err := io.ReadAll(io.LimitReader(response.Body, maxBidResponseBytes+1))
+	if err != nil {
+		return bidderResult{endpoint: endpoint, err: err, outcome: "error"}
+	}
+	if len(payload) > maxBidResponseBytes {
+		return bidderResult{endpoint: endpoint, err: fmt.Errorf("bid response exceeds size limit"), outcome: "error"}
+	}
 	var decoded wireResponse
-	decoder := json.NewDecoder(io.LimitReader(response.Body, maxBidResponseBytes))
+	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.UseNumber()
 	if err := decoder.Decode(&decoded); err != nil {
 		return bidderResult{endpoint: endpoint, err: err, outcome: "error"}
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return bidderResult{endpoint: endpoint, err: fmt.Errorf("bid response contains trailing data"), outcome: "error"}
 	}
 	return bidderResult{endpoint: endpoint, response: decoded, outcome: "ok"}
 }
