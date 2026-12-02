@@ -58,6 +58,7 @@ func main() {
 			os.Exit(1)
 		}
 		defer db.Close()
+		server.Metrics().SetDatabaseStats(db.Stats)
 		store, err = control.NewSQLStore(db, tenantID)
 		if err != nil {
 			logger.Error("failed to initialize DSP management store", slog.Any("error", err))

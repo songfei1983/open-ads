@@ -2,12 +2,37 @@ package observability
 
 import (
 	"context"
+	"database/sql"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestDatabaseMetricsExposeOnlyPoolCounts(t *testing.T) {
+	metrics := &Metrics{}
+	metrics.SetDatabaseStats(func() sql.DBStats {
+		return sql.DBStats{MaxOpenConnections: 16, OpenConnections: 16, InUse: 15, Idle: 1,
+			WaitCount: 7, WaitDuration: 250 * time.Millisecond, MaxLifetimeClosed: 3}
+	})
+	response := httptest.NewRecorder()
+	metrics.Handler(response, httptest.NewRequest("GET", "/metrics", nil))
+	for _, want := range []string{
+		"open_ads_dsp_db_in_use_connections 15", "open_ads_dsp_db_waits_total 7",
+		"open_ads_dsp_db_wait_seconds_total 0.250000000", "open_ads_dsp_db_lifetime_closed_total 3",
+	} {
+		if !strings.Contains(response.Body.String(), want) {
+			t.Errorf("missing database pool metric %q", want)
+		}
+	}
+	metrics.SetDatabaseStats(nil)
+	response = httptest.NewRecorder()
+	metrics.Handler(response, httptest.NewRequest("GET", "/metrics", nil))
+	if strings.Contains(response.Body.String(), "open_ads_dsp_db_") {
+		t.Fatal("disabled reader still emitted database pool metrics")
+	}
+}
 
 func TestDecisionMetricsUseFixedOutcomeNames(t *testing.T) {
 	metrics := &Metrics{}

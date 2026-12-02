@@ -17,9 +17,10 @@ class SharedCapacityTests(unittest.TestCase):
                  'spend_count': 0, 'spend_micros': 0, 'db_status': {k: '0' for k in (
                      'THREADS_CONNECTED', 'THREADS_RUNNING', 'INNODB_ROW_LOCK_WAITS', 'INNODB_ROW_LOCK_TIME')}}
         metrics = {role: {**{key: 1 for key in capacity.RUNTIME_KEYS}, 'open_ads_http_errors_total': 0,
-                         'open_ads_dsp_decision_duration_seconds_count': 0, 'open_ads_dsp_decision_errors_total': 0,
+                         'open_ads_dsp_decision_duration_seconds_count': 0, 'open_ads_dsp_decision_errors_total': 0,'open_ads_dsp_decision_timeouts_total':0,
                          'open_ads_ssp_dsp_calls_total': 0, 'open_ads_ssp_dsp_errors_total': 0,
-                         'open_ads_ssp_dsp_timeouts_total': 0} for role in capacity.APPLICATIONS}
+                         'open_ads_ssp_dsp_timeouts_total': 0,'open_ads_ssp_notices_failed_total':0,
+                         **{'open_ads_dsp_db_'+key:0 for key in capacity.POOL_KEYS}} for role in capacity.APPLICATIONS}
         resources = {role: {'cpu_percent': 1, 'memory_usage_bytes': 100, 'memory_percent': 1, 'pids': 1,
                            'network_rx_bytes': 0, 'network_tx_bytes': 0, 'disk_read_bytes': 0, 'disk_write_bytes': 0}
                      for role in capacity.ROLES}
@@ -31,7 +32,7 @@ class SharedCapacityTests(unittest.TestCase):
         minutes = [{'minute': i, 'sdk': {'count': min(60, duration-i*60)*300, 'p99_ms': 3},
                     'operation': {'p99_ms': 4}, 'outcomes': {'accepted': min(60, duration-i*60)*300}}
                    for i in range((duration+59)//60)]
-        return {'passed': True, 'revision': 'a'*40, 'duration_seconds': duration, 'warmup_seconds': 120 if duration == 1800 else 5,
+        return {'passed': True, 'revision': 'a'*40, 'notice_routing':'per-instance', 'duration_seconds': duration, 'warmup_seconds': 120 if duration == 1800 else 5,
                 'amount_micros': 4200, 'baseline': state,
                 'final': state | {'payable_count': target, 'spend_count': target, 'payable_micros': target*4200, 'spend_micros': target*4200},
                 'samples': [{'elapsed_seconds': t, 'database': copy.deepcopy(state), 'metrics': metrics,
@@ -60,7 +61,7 @@ class SharedCapacityTests(unittest.TestCase):
                 self.assertNotIn('private-', json.dumps(summary))
 
     def test_failures_cannot_pass_sustained_acceptance(self):
-        for failure in ('write', 'one_bidder', 'fanout', 'money', 'sample', 'gap', 'backlog', 'age', 'memory', 'restart', 'minute'):
+        for failure in ('write', 'one_bidder', 'fanout', 'money', 'sample', 'gap', 'backlog', 'age', 'memory', 'restart', 'minute','notice'):
             report = self.report(1800)
             if failure == 'write': report['load']['written_in_window'] -= 1
             if failure == 'one_bidder': report['metrics_after']['dspb']['open_ads_dsp_decision_duration_seconds_count'] -= 1
@@ -73,6 +74,7 @@ class SharedCapacityTests(unittest.TestCase):
             if failure == 'memory': report['samples'][0]['containers']['dspa']['memory_percent'] = 95
             if failure == 'restart': report['containers_after']['dspa']['restarts'] = 1
             if failure == 'minute': report['load']['billable']['minutes'][5]['outcomes'] = {'duplicate': 18000}
+            if failure == 'notice': report['metrics_after']['ssp']['open_ads_ssp_notices_failed_total'] = 1
             with self.subTest(failure=failure):
                 self.assertFalse(all(capacity.checks(report, 4200).values()))
                 with self.assertRaises(RuntimeError): capacity.public_summary(report)
@@ -87,6 +89,13 @@ class SharedCapacityTests(unittest.TestCase):
         for raw in ('', json.dumps(row)+'\n'+json.dumps(row)):
             with self.subTest(raw=raw), self.assertRaises(RuntimeError):
                 capacity.container_stats(raw, {'ssp': 'abcdef'})
+
+    def test_notice_errors_trigger_diagnostics_without_request_data(self):
+        report=self.report()
+        self.assertEqual(capacity.component_errors(report['metrics_before'],report['metrics_after']),{})
+        report['metrics_after']['ssp']['open_ads_ssp_notices_failed_total']=1
+        changed=capacity.component_errors(report['metrics_before'],report['metrics_after'])
+        self.assertEqual(changed,{'ssp':{'open_ads_ssp_notices_failed_total':1}})
 
 
 if __name__ == '__main__':

@@ -1,0 +1,26 @@
+{
+  "candidate": {
+    "revision": "1bf15da2f0e8bbe435d0f97e9c6f5cca29477ca2",
+    "tree": "fbb53a8eb677a4ca159b90e2a8209b779d9b25cf",
+    "target": "linux/arm64"
+  },
+  "status": "failed",
+  "notice_routing": "concentrated-dspb",
+  "planned_duration_seconds": 1800,
+  "elapsed_at_last_sample_seconds": 360.0214955830015,
+  "sample_count": 37,
+  "stop_reason": "DSP B HTTP error increment violated zero-error acceptance; exact owned load process terminated",
+  "dspb_http_error_delta": 7.0,
+  "last_budget_errors": 0,
+  "last_underflow": 0,
+  "partial_ledger_deltas": {
+    "payable_count": 109101,
+    "spend_count": 108995,
+    "payable_micros": 458224200,
+    "spend_micros": 457779000
+  },
+  "private_capacity_sha256": "8c71d681a6e42a7db1a7d7c02ca34c9db29763050929fd35d56677e4e0569ea2",
+  "private_service_log_sha256": "c795b10845b3f863fa61fc3a8d0ad280fded07e72ea3efa6d73d02d629126514",
+  "client_final_write_counts_available": false,
+  "release_approved": false
+}

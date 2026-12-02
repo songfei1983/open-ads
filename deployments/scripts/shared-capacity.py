@@ -21,6 +21,8 @@ spec.loader.exec_module(soak)
 APPLICATIONS = ('ssp', 'dspa', 'dspb', 'dmp')
 ROLES = (*APPLICATIONS, 'console', 'mariadb', 'valkey', 'clickhouse')
 RUNTIME_KEYS = ('open_ads_go_heap_alloc_bytes', 'open_ads_go_gc_cycles_total', 'open_ads_go_goroutines')
+POOL_KEYS = ('max_open_connections','open_connections','in_use_connections','idle_connections','waits_total',
+             'wait_seconds_total','max_idle_closed_total','idle_time_closed_total','lifetime_closed_total')
 
 
 def require(condition):
@@ -87,7 +89,21 @@ def checks(report, amount):
         'real_fanout': report['metrics_after']['ssp']['open_ads_ssp_dsp_calls_total'] - report['metrics_before']['ssp']['open_ads_ssp_dsp_calls_total'] == 2 * target,
         'no_component_errors': all(report['metrics_after'][svc]['open_ads_http_errors_total'] == report['metrics_before'][svc]['open_ads_http_errors_total'] for svc in APPLICATIONS)
                                and all(report['metrics_after'][svc]['open_ads_dsp_decision_errors_total'] == report['metrics_before'][svc]['open_ads_dsp_decision_errors_total'] for svc in ('dspa', 'dspb')),
+        'all_notices_delivered': report['metrics_after']['ssp']['open_ads_ssp_notices_failed_total'] == report['metrics_before']['ssp']['open_ads_ssp_notices_failed_total'],
     })
+    return result
+
+
+def component_errors(before, after):
+    result = {}
+    for role in APPLICATIONS:
+        keys = ['open_ads_http_errors_total']
+        if role == 'ssp':
+            keys += ['open_ads_ssp_dsp_errors_total','open_ads_ssp_dsp_timeouts_total','open_ads_ssp_notices_failed_total']
+        elif role in ('dspa','dspb'):
+            keys += ['open_ads_dsp_decision_errors_total','open_ads_dsp_decision_timeouts_total']
+        changed = {key:after[role][key]-before[role][key] for key in keys if after[role][key] != before[role][key]}
+        if changed:result[role] = changed
     return result
 
 
@@ -96,6 +112,7 @@ def public_summary(report):
     load = report['load']
     samples = report['samples']
     require(report['host']['loader_system'] in ('Darwin', 'Linux') and report['host']['loader_architecture'] in ('arm64', 'aarch64', 'x86_64', 'amd64'))
+    require(report['notice_routing'] in ('per-instance','concentrated-dspb'))
     require(report['host']['docker_cpus'] > 0 and report['host']['docker_memory_bytes'] > 0)
     require(all(math.isfinite(m['operation']['p99_ms']) and m['operation']['p99_ms'] >= 0 for m in load['billable']['minutes']))
     target = 300 * report['duration_seconds']
@@ -110,6 +127,7 @@ def public_summary(report):
               'max_pending': max(s['database']['pending'] for s in samples),
               'max_oldest_pending_seconds': max(s['database']['oldest_pending_seconds'] for s in samples),
               'all_checks_passed': True, 'resources': {}, 'runtime': {},
+              'notice_routing': report['notice_routing'], 'database_pools': {},
               'host': {key: report['host'][key] for key in ('loader_system', 'loader_architecture', 'docker_cpus', 'docker_memory_bytes')},
               'minutes': [{'minute': int(m['minute']), 'accepted': int(m['outcomes']['accepted']),
                            'sdk_p99_ms': float(m['sdk']['p99_ms']), 'operation_p99_ms': float(m['operation']['p99_ms'])} for m in load['billable']['minutes']],
@@ -127,15 +145,19 @@ def public_summary(report):
     for role in APPLICATIONS:
         values = [s['metrics'][role] for s in samples]
         result['runtime'][role] = {key: {'first': values[0][key], 'last': values[-1][key], 'max': max(v[key] for v in values)} for key in RUNTIME_KEYS}
+    for role in ('dspa','dspb'):
+        result['database_pools'][role] = {key: {'first': samples[0]['metrics'][role]['open_ads_dsp_db_'+key],
+            'last': samples[-1]['metrics'][role]['open_ads_dsp_db_'+key],
+            'max': max(s['metrics'][role]['open_ads_dsp_db_'+key] for s in samples)} for key in POOL_KEYS}
     result['database_status'] = {key: {'first': int(samples[0]['database']['db_status'][key]), 'last': int(samples[-1]['database']['db_status'][key])}
                                  for key in ('THREADS_CONNECTED', 'THREADS_RUNNING', 'INNODB_ROW_LOCK_WAITS', 'INNODB_ROW_LOCK_TIME')}
     return result
 
 
-def measure(root, revision, fixture, sender, environment, containers, metrics, sql, duration):
+def measure(root, revision, fixture, sender, environment, containers, metrics, sql, duration, routing):
     report = {'revision': revision, 'duration_seconds': duration, 'warmup_seconds': 120 if duration == 1800 else 5,
               'amount_micros': fixture['amount_micros'], 'passed': False, 'phase': 'preparing',
-              'samples': [], 'sample_errors': [], 'started_at': stamp()}
+              'samples': [], 'sample_errors': [], 'started_at': stamp(), 'notice_routing': routing}
     path = root / 'capacity-report.json'
 
     def save():
@@ -184,6 +206,17 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
                     try:
                         service_metrics = observe('metrics', lambda: {role: metrics(role) for role in APPLICATIONS})
                         require(all(key in service_metrics[role] for role in APPLICATIONS for key in RUNTIME_KEYS))
+                        changed = component_errors(report['metrics_before'],service_metrics)
+                        if changed:
+                            report['triggered_component_errors'] = changed
+                            try:
+                                diagnostic = sql('SHOW ENGINE INNODB STATUS; SELECT trx_id,trx_state,trx_started,trx_wait_started,trx_mysql_thread_id,trx_rows_locked,trx_query FROM information_schema.INNODB_TRX; SELECT * FROM information_schema.INNODB_LOCK_WAITS;',timeout=8)
+                                (root/'database-diagnostic.txt').write_text(diagnostic)
+                                report['database_diagnostic_captured'] = True
+                            except Exception as error:
+                                report['database_diagnostic_captured'] = False
+                                report['database_diagnostic_error_type'] = type(error).__name__
+                            raise RuntimeError('component zero-error acceptance already failed')
                         resources = observe('containers', lambda: container_stats(subprocess.check_output([
                             'docker', 'stats', '--no-stream', '--format', '{{json .}}', *containers.values()], text=True, timeout=8), containers))
                         state = observe('database', snapshot)

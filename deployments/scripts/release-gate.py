@@ -275,6 +275,7 @@ def execute(args, gate):
                              source, [('openads-i8-shared-' + args.label, output / 'compose.json')])
         report = read_report(output / 'report.json')
         require(report['revision'] == identities['candidate']['revision'])
+        require(report['notice_routing'] == 'per-instance')
         required = {'verified-immutable-runtime-identities', 'TLS-300-QPS-release-gate', 'independent-incremental-restore', 'recovery-fails-closed'}
         require(required <= {s['step'] for s in report['steps']})
         spec = importlib.util.spec_from_file_location('shared_capacity', source / 'deployments/scripts/shared-capacity.py')
@@ -282,6 +283,7 @@ def execute(args, gate):
         spec.loader.exec_module(capacity)
         measured = read_report(output / 'capacity-report.json')
         require(measured['revision'] == identities['candidate']['revision'] and measured['duration_seconds'] == (1800 if args.sustained else 20))
+        require(measured['notice_routing'] == report['notice_routing'])
         summary = capacity.public_summary(measured)
         return {'report_sha256': sha(output / 'report.json'), 'native_mtls': True, 'real_dsp_replicas': True,
                 'qps': 300, 'duration_seconds': measured['duration_seconds'], 'incremental_revocation_restore': True,

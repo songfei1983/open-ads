@@ -26,6 +26,11 @@ PROVIDER='dmp-provider-01'
 SEGMENT='seg-tech-enthusiasts'
 
 
+def notice_url(service, concentrated=False):
+    if service not in ('dspa','dspb'):raise ValueError('invalid DSP role')
+    return 'https://'+('dspb' if concentrated else service)+':8081'
+
+
 def run(args, **options):
     return subprocess.check_output(args, **options)
 
@@ -47,6 +52,7 @@ def main():
     parser.add_argument('--image-tag',required=True)
     parser.add_argument('--release',type=Path,required=True)
     parser.add_argument('--sustained',action='store_true',help='120s warmup and fixed 1800s/540000-operation shared window')
+    parser.add_argument('--concentrated-notices',action='store_true',help='diagnostic stress profile: route all notices to DSP B')
     args=parser.parse_args()
     if not re.fullmatch('[a-z0-9-]{1,25}',args.label):parser.error('invalid label')
     spec=importlib.util.spec_from_file_location('release_guard',REPO/'deployments/scripts/check-release.py')
@@ -120,10 +126,11 @@ def main():
             'SSP_INTERNAL_TOKEN':credentials['ssp_internal'],'DMP_INTERNAL_TOKEN':credentials['internal'],
             'DSP_LEASE_TOKEN_KEY':credentials['lease_key'],'SSP_TOKEN_KEY':credentials['token_key'],'SSP_SUBJECT_HMAC_KEY':credentials['hmac_key'],
             'SSP_INTERNAL_URL':'https://ssp:8080','DSP_URL':'https://dspa:8081','DMP_URL':'https://dmp:8082',
-            'DSP_BASE_NOTICE_URL':'https://dspb:8081','DSP_SETTLEMENT_CACHE_EPOCH':base,
+            'DSP_SETTLEMENT_CACHE_EPOCH':base,
             'OPENADS_ASSET_STORE_ROOT':'/assets',
             'SSP_ADMIN_URL':'https://ssp:8080','DSP_ADMIN_URL':'https://dspa:8081','DMP_ADMIN_URL':'https://dmp:8082',
         }
+        if source=='dsp':env['DSP_BASE_NOTICE_URL']=notice_url(name,args.concentrated_notices)
         if source=='console':env['OPENADS_TLS_ALLOWED_PEERS']='spiffe://sandbox/operator'
         if source!='console':
             peers={'dmp':['ssp','operator','other'],'ssp':['operator','dspa','dspb'],'dsp':['operator','ssp','dspa','dspb']}[source]
@@ -144,7 +151,8 @@ def main():
             'environment':env,'ports':[f'127.0.0.1:{ports[name]}:{8083 if source=="console" else 8080 if source=="ssp" else 8082 if source=="dmp" else 8081}'],'volumes':mounts}
     composefile=root/'compose.json';composefile.write_text(json.dumps(compose,indent=2))
     dc=['docker','compose','-p',base,'-f',str(composefile)]
-    report={'revision':manifest['revision'],'steps':[],'passed':False}
+    routing='concentrated-dspb' if args.concentrated_notices else 'per-instance'
+    report={'revision':manifest['revision'],'notice_routing':routing,'steps':[],'passed':False}
     def record(step,**details):
         report['steps'].append({'step':step,'at':datetime.datetime.now(datetime.timezone.utc).isoformat(),**details})
         (root/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(step,flush=True)
@@ -201,7 +209,7 @@ def main():
             subprocess.run(['bash',str(REPO/'ssp/scripts/filled-path.sh')],env=os.environ|{
                 'PATH':str(wrapper)+os.pathsep+os.environ['PATH'],'SSP_BASE_URL':'https://127.0.0.1:8080','DSP_BASE_URL':'https://127.0.0.1:8081',
                 'SSP_ADMIN_TOKEN':credentials['ssp_admin'],'DSP_ADMIN_TOKEN':credentials['dsp_admin'],
-                'SSP_DSP_BID_URL':'https://dspa:8081/openrtb2/bid','SSP_DSP_CALLBACK_HOST':'dspb',
+                'SSP_DSP_BID_URL':'https://dspa:8081/openrtb2/bid','SSP_DSP_CALLBACK_HOST':'dspb' if args.concentrated_notices else 'dspa',
                 'FILLED_PATH_FIXTURE_FILE':str(fixture),'FILLED_PATH_SITE_DOMAIN':base+'.test',
             },stdout=log,stderr=subprocess.STDOUT,check=True,timeout=150,cwd=REPO)
         for service in ('ssp','dspa','dspb'):ready(service)
@@ -209,7 +217,7 @@ def main():
             digest=dexec(service,'sha256sum','/'+source).decode().split()[0]
             assert digest==manifest['files']['bin/'+source]
         record('verified-immutable-runtime-identities',revision=manifest['revision'])
-        record('mutual-TLS-filled-path',sdk_billable=1,supply_billable=1,callback_instance='DSP B')
+        record('mutual-TLS-filled-path',sdk_billable=1,supply_billable=1,callback_instance='DSP B' if args.concentrated_notices else 'DSP A')
         for identity in ('none','rogue'):
             try:api('dmp','/healthz',identity=identity)
             except (ssl.SSLError,urllib.error.URLError,ConnectionError):pass
@@ -288,6 +296,9 @@ def main():
         fixture=json.loads(performance_fixture.read_text())
         for endpoint in api('ssp','/admin/v1/dsp-endpoints'):
             api('dspa','/admin/v1/ssp/creative-registry/sync',{'dsp_endpoint_id':endpoint['id']},expected=(200,))
+        for role in ('dspa','dspb'):
+            _,proof=bid(role)
+            assert proof['burl'].startswith(notice_url(role,args.concentrated_notices)+'/')
         # Keep the same 300 QPS release gate with native workload TLS.
         sender=root/'sdk-load'
         subprocess.run(['go','build','-o',str(sender),'./ssp/scripts/sdk-load'],cwd=REPO,check=True)
@@ -297,7 +308,7 @@ def main():
         capacity=importlib.util.module_from_spec(spec);spec.loader.exec_module(capacity)
         duration=1800 if args.sustained else 20
         summary=capacity.measure(root,manifest['revision'],fixture,sender,tls_env,
-            {service:container(service) for service in ('ssp','dspa','dspb','dmp','console','mariadb','valkey','clickhouse')},metrics,sql,duration)
+            {service:container(service) for service in ('ssp','dspa','dspb','dmp','console','mariadb','valkey','clickhouse')},metrics,sql,duration,routing)
         observation=json.loads((root/'capacity-report.json').read_text())
         metric_deltas={svc:{key:value-observation['metrics_before'][svc].get(key,0) for key,value in values.items()}
                        for svc,values in observation['metrics_after'].items()}
