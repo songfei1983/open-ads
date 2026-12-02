@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import traceback
 
 REPO = Path(__file__).resolve().parents[2]
 SERVICES = ('ssp', 'dsp', 'dmp', 'console')
@@ -96,6 +97,8 @@ class Gate:
             self.stage.update(status='failed', exit_code=code, finished_at=now())
             self.report.update(status='failed', finished_at=now())
             self.write()
+            with (self.output / (name + '.log')).open('a') as log:
+                traceback.print_exc(file=log)
             raise
         self.stage.update(status='passed', exit_code=0, finished_at=now(), summary=summary)
         self.write()

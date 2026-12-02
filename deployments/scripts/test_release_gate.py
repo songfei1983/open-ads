@@ -25,6 +25,19 @@ guard = load('check-release')
 
 
 class ReleaseGateTests(unittest.TestCase):
+    def test_fanout_uses_fresh_domain_and_syncs_both_endpoint_registries(self):
+        environment = {'FILLED_PATH_SITE_DOMAIN': 'single.test', 'SSP_ADMIN_TOKEN': 'private-ssp', 'DSP_ADMIN_TOKEN': 'private-dsp'}
+        responses = [io.BytesIO(json.dumps([{'id': 'endpoint-a'}, {'id': 'endpoint-b'}]).encode()),
+                     io.BytesIO(b'{"accepted_count":2}'), io.BytesIO(b'{"accepted_count":2}')]
+        with (patch.object(component.subprocess, 'run') as seed,
+              patch.object(component.urllib.request, 'urlopen', side_effect=responses) as request,
+              patch.object(component.time, 'sleep')):
+            component.prepare_fanout(environment)
+        self.assertEqual(seed.call_args.kwargs['env']['FILLED_PATH_SITE_DOMAIN'], 'single-fanout.test')
+        self.assertEqual(environment['FILLED_PATH_SITE_DOMAIN'], 'single.test')
+        synced = [json.loads(call.args[0].data)['dsp_endpoint_id'] for call in request.call_args_list[1:]]
+        self.assertEqual(synced, ['endpoint-a', 'endpoint-b'])
+
     def test_failed_sandbox_still_releases_its_network_and_retains_original_exit(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

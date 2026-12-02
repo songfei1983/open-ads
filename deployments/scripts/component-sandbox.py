@@ -10,10 +10,31 @@ import subprocess
 import sys
 import tarfile
 import time
+import urllib.request
 
 REPO = Path(__file__).resolve().parents[2]
 SCENARIOS = ('sdk', 'bid', 'bid-no-match', 'resolve', 'resolve-hit', 'resolve-miss',
              'resolve-revoked', 'outbox', 'impression', 'replay', 'settlement', 'fanout')
+
+
+def prepare_fanout(environment):
+    # A second property must not reuse the tenant's unique site external_id.
+    fanout_env = environment | {'FILLED_PATH_SITE_DOMAIN': environment['FILLED_PATH_SITE_DOMAIN'].removesuffix('.test') + '-fanout.test'}
+    subprocess.run(['bash', str(REPO / 'ssp/scripts/filled-path.sh')], cwd=REPO, env=fanout_env, check=True, timeout=150)
+    request = urllib.request.Request('http://127.0.0.1:8080/admin/v1/dsp-endpoints',
+                                     headers={'Authorization': 'Bearer ' + environment['SSP_ADMIN_TOKEN']})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        endpoints = json.load(response)
+    if len(endpoints) != 2:
+        raise RuntimeError('fanout requires exactly two endpoints')
+    for endpoint in endpoints:
+        request = urllib.request.Request('http://127.0.0.1:8081/admin/v1/ssp/creative-registry/sync',
+            data=json.dumps({'dsp_endpoint_id': endpoint['id']}).encode(),
+            headers={'Authorization': 'Bearer ' + environment['DSP_ADMIN_TOKEN'], 'Content-Type': 'application/json'})
+        with urllib.request.urlopen(request, timeout=10) as response:
+            if json.load(response)['accepted_count'] < 1:
+                raise RuntimeError('fanout endpoint has no accepted creatives')
+    time.sleep(2)  # Allow both one-second SSP manifest polls before the measured window.
 
 
 def summarize(report, revision):
@@ -104,7 +125,7 @@ def main():
         subprocess.run(['bash', str(REPO / 'ssp/scripts/filled-path.sh')], cwd=REPO, env=environment, check=True, timeout=150)
         for scenario in SCENARIOS:
             if scenario == 'fanout':
-                subprocess.run(['bash', str(REPO / 'ssp/scripts/filled-path.sh')], cwd=REPO, env=environment, check=True, timeout=150)
+                prepare_fanout(environment)
             path = root / (scenario + '.json')
             subprocess.run([sys.executable, str(REPO / 'ssp/scripts/release-load.py'), scenario,
                             '--fixture', str(fixture), '--mariadb-container', base + '-mariadb',
