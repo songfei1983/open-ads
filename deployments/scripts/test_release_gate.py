@@ -25,6 +25,19 @@ guard = load('check-release')
 
 
 class ReleaseGateTests(unittest.TestCase):
+    def test_warmup_keeps_cold_no_fill_separate_from_formal_window(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = {'written_in_window': 1500, 'transport_errors': {}, 'outcomes': {'filled': 1498, 'no_fill': 2}}
+            with patch.object(component.subprocess, 'check_output', return_value=json.dumps(result).encode()):
+                observed = component.warmup(Path(directory), {'placement': 'synthetic', 'origin': 'https://single.test'}, 'owned-app', 'sdk')
+            self.assertEqual(observed['no_fill'], 2)
+            self.assertEqual(observed['written_in_window'], 1500)
+            self.assertTrue((Path(directory) / 'sdk-warmup.json').exists())
+            result['outcomes'] = {'no_fill': 1500}
+            with patch.object(component.subprocess, 'check_output', return_value=json.dumps(result).encode()):
+                with self.assertRaises(RuntimeError):
+                    component.warmup(Path(directory), {'placement': 'synthetic', 'origin': 'https://single.test'}, 'owned-app', 'sdk')
+
     def test_fanout_uses_fresh_domain_and_syncs_both_endpoint_registries(self):
         environment = {'FILLED_PATH_SITE_DOMAIN': 'single.test', 'SSP_ADMIN_TOKEN': 'private-ssp', 'DSP_ADMIN_TOKEN': 'private-dsp'}
         responses = [io.BytesIO(json.dumps([{'id': 'endpoint-a'}, {'id': 'endpoint-b'}]).encode()),

@@ -52,7 +52,7 @@ def container_stats(raw, containers):
         disk = [size(v) for v in row['BlockIO'].split('/')]
         require(len(network) == len(disk) == 2)
         result[role] = {'cpu_percent': float(row['CPUPerc'].removesuffix('%')),
-                        'rss_bytes': size(row['MemUsage'].split('/')[0]),
+                        'memory_usage_bytes': size(row['MemUsage'].split('/')[0]),
                         'memory_percent': float(row['MemPerc'].removesuffix('%')), 'pids': int(row['PIDs']),
                         'network_rx_bytes': network[0], 'network_tx_bytes': network[1],
                         'disk_read_bytes': disk[0], 'disk_write_bytes': disk[1]}
@@ -120,9 +120,9 @@ def public_summary(report):
         first = [s['containers'][role] for s in samples if s['elapsed_seconds'] < min(300, report['duration_seconds']/2)]
         last = [s['containers'][role] for s in samples if s['elapsed_seconds'] >= max(report['duration_seconds']-300, report['duration_seconds']/2)]
         result['resources'][role] = {'max_cpu_percent': max(v['cpu_percent'] for v in values),
-            'peak_rss_bytes': max(v['rss_bytes'] for v in values), 'max_memory_percent': max(v['memory_percent'] for v in values),
-            'first_rss_median_bytes': statistics.median(v['rss_bytes'] for v in first),
-            'last_rss_median_bytes': statistics.median(v['rss_bytes'] for v in last),
+            'peak_memory_usage_bytes': max(v['memory_usage_bytes'] for v in values), 'max_memory_percent': max(v['memory_percent'] for v in values),
+            'first_memory_median_bytes': statistics.median(v['memory_usage_bytes'] for v in first),
+            'last_memory_median_bytes': statistics.median(v['memory_usage_bytes'] for v in last),
             **{key + '_delta': values[-1][key] - values[0][key] for key in ('network_rx_bytes', 'network_tx_bytes', 'disk_read_bytes', 'disk_write_bytes')}}
     for role in APPLICATIONS:
         values = [s['metrics'][role] for s in samples]
@@ -136,7 +136,6 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
     report = {'revision': revision, 'duration_seconds': duration, 'warmup_seconds': 120 if duration == 1800 else 5,
               'amount_micros': fixture['amount_micros'], 'passed': False, 'phase': 'preparing',
               'samples': [], 'sample_errors': [], 'started_at': stamp()}
-    database = SimpleNamespace(sql=sql)
     path = root / 'capacity-report.json'
 
     def save():
@@ -145,6 +144,7 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
         temporary.replace(path)
 
     def snapshot(full=False):
+        database = SimpleNamespace(sql=lambda query: sql(query, timeout=60 if full else 8))
         return soak.database_snapshot(database, fixture, '00000000000000000000000000000001', full=full)
 
     def drain():
@@ -158,7 +158,7 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
             time.sleep(.25)
 
     def states():
-        rows = json.loads(subprocess.check_output(['docker', 'inspect', *containers.values()], text=True))
+        rows = json.loads(subprocess.check_output(['docker', 'inspect', *containers.values()], text=True, timeout=10))
         return {role: {'id': row['Id'], 'started_at': row['State']['StartedAt'], 'running': row['State']['Running'],
                        'oom_killed': row['State']['OOMKilled'], 'restarts': row['RestartCount']}
                 for role, row in zip(containers, rows)}
@@ -189,7 +189,7 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
                         state = observe('database', snapshot)
                         loader = None
                         if process.poll() is None:
-                            observation = subprocess.run(['ps', '-p', str(process.pid), '-o', 'pcpu=,rss='], capture_output=True, text=True)
+                            observation = subprocess.run(['ps', '-p', str(process.pid), '-o', 'pcpu=,rss='], capture_output=True, text=True, timeout=2)
                             require(observation.returncode == 0 or process.poll() is not None)
                             if observation.returncode == 0:
                                 raw = observation.stdout.split()
@@ -227,12 +227,16 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
     save()
     try:
         report['host'] = {'loader_system': platform.system(), 'loader_architecture': platform.machine(),
-                          'docker_cpus': int(subprocess.check_output(['docker', 'info', '--format', '{{.NCPU}}'], text=True)),
-                          'docker_memory_bytes': int(subprocess.check_output(['docker', 'info', '--format', '{{.MemTotal}}'], text=True))}
+                          'docker_cpus': int(subprocess.check_output(['docker', 'info', '--format', '{{.NCPU}}'], text=True, timeout=10)),
+                          'docker_memory_bytes': int(subprocess.check_output(['docker', 'info', '--format', '{{.MemTotal}}'], text=True, timeout=10))}
         report['phase'] = 'warmup'
         save()
         report['warmup'] = load(report['warmup_seconds'], False)
-        require(report['warmup']['outcomes'] == {'accepted': 300*report['warmup_seconds']})
+        require(report['warmup']['written_in_window'] == 300*report['warmup_seconds'] and not report['warmup']['transport_errors'])
+        require(report['warmup']['outcomes'].get('accepted', 0) > 0 and set(report['warmup']['outcomes']) <= {'accepted', 'no_fill'})
+        if duration == 1800:
+            last = report['warmup']['billable']['minutes'][-1]
+            require(last['sdk']['count'] > 0 and last['outcomes'] == {'accepted': last['sdk']['count']} and last['sdk']['p99_ms'] <= 100)
         drain()
         report['baseline'] = snapshot(full=True)
         require(report['baseline']['budget_accounts'] and all(a['limit']-a['spent']-a['leased'] >= 300*duration*fixture['amount_micros'] for a in report['baseline']['budget_accounts']))

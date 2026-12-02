@@ -264,6 +264,7 @@ def execute(args, gate):
         report = read_report(output / 'report.json')
         summaries = component_summary(report, identities['candidate']['revision'])
         return {'report_sha256': sha(output / 'report.json'), 'qps': 300, 'duration_seconds': 20,
+                'warmup_seconds': 5, 'prewarmed_scenarios': ['sdk', 'fanout'],
                 'scenarios': summaries, 'topology': 'one SSP, one DSP, one DMP; fanout uses two endpoints to the same DSP'}
 
     def shared():

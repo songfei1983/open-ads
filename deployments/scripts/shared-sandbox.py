@@ -150,7 +150,7 @@ def main():
         (root/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(step,flush=True)
     def container(service):return run(dc+['ps','-aq',service],text=True).strip()
     def dexec(service,*arguments,**options):return run(['docker','exec','-i',container(service),*arguments],**options)
-    def sql(query):return dexec('mariadb','sh','-c','MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -uroot -NB',input=query.encode()).decode().strip()
+    def sql(query,timeout=30):return dexec('mariadb','sh','-c','MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -uroot -NB',input=query.encode(),timeout=timeout).decode().strip()
     def ch(query,service='clickhouse',data=None):return dexec(service,'clickhouse-client','--query',query,**({'input':data} if data is not None else {}))
     contexts={}
     for name in ('operator','ssp','other','rogue'):

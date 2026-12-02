@@ -20,7 +20,7 @@ class SharedCapacityTests(unittest.TestCase):
                          'open_ads_dsp_decision_duration_seconds_count': 0, 'open_ads_dsp_decision_errors_total': 0,
                          'open_ads_ssp_dsp_calls_total': 0, 'open_ads_ssp_dsp_errors_total': 0,
                          'open_ads_ssp_dsp_timeouts_total': 0} for role in capacity.APPLICATIONS}
-        resources = {role: {'cpu_percent': 1, 'rss_bytes': 100, 'memory_percent': 1, 'pids': 1,
+        resources = {role: {'cpu_percent': 1, 'memory_usage_bytes': 100, 'memory_percent': 1, 'pids': 1,
                            'network_rx_bytes': 0, 'network_tx_bytes': 0, 'disk_read_bytes': 0, 'disk_write_bytes': 0}
                      for role in capacity.ROLES}
         containers = {role: {'id': role, 'running': True, 'oom_killed': False, 'restarts': 0} for role in capacity.ROLES}
@@ -83,7 +83,7 @@ class SharedCapacityTests(unittest.TestCase):
         row = {'ID': 'abc', 'NetIO': '1kB / 2kB', 'BlockIO': '3MB / 4MB', 'CPUPerc': '1.2%',
                'MemUsage': '5MiB / 1GiB', 'MemPerc': '0.5%', 'PIDs': '2'}
         parsed = capacity.container_stats(json.dumps(row), {'ssp': 'abcdef'})
-        self.assertEqual(parsed['ssp']['rss_bytes'], 5*1024**2)
+        self.assertEqual(parsed['ssp']['memory_usage_bytes'], 5*1024**2)
         for raw in ('', json.dumps(row)+'\n'+json.dumps(row)):
             with self.subTest(raw=raw), self.assertRaises(RuntimeError):
                 capacity.container_stats(raw, {'ssp': 'abcdef'})

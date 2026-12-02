@@ -37,6 +37,18 @@ def prepare_fanout(environment):
     time.sleep(2)  # Allow both one-second SSP manifest polls before the measured window.
 
 
+def warmup(root, fixture, app, scenario):
+    raw = subprocess.check_output(['docker', 'exec', app, '/probe/warmup-sender',
+        '-placement', fixture['placement'], '-origin', fixture['origin'], '-qps', '300', '-duration', '5s'], timeout=30)
+    result = json.loads(raw)
+    (root / (scenario + '-warmup.json')).write_bytes(raw)
+    if (result['written_in_window'] != 1500 or result['transport_errors']
+            or not result['outcomes'].get('filled') or set(result['outcomes']) - {'filled', 'no_fill'}):
+        raise RuntimeError('component warmup did not establish a healthy filled path')
+    return {'seconds': 5, 'written_in_window': result['written_in_window'],
+            'filled': result['outcomes'].get('filled', 0), 'no_fill': result['outcomes'].get('no_fill', 0)}
+
+
 def summarize(report, revision):
     if (report['status'] != 'passed' or report['revision'] != revision
             or report['target_qps'] != 300 or report['duration_seconds'] != 20
@@ -123,9 +135,14 @@ def main():
             'FILLED_PATH_FIXTURE_FILE': str(fixture), 'FILLED_PATH_SITE_DOMAIN': base + '.test',
             'FILLED_PATH_DAILY_BUDGET_MICROS': '10000000000', 'FILLED_PATH_LIFETIME_BUDGET_MICROS': '100000000000'}
         subprocess.run(['bash', str(REPO / 'ssp/scripts/filled-path.sh')], cwd=REPO, env=environment, check=True, timeout=150)
+        subprocess.run(['go', 'build', '-o', str(root / 'warmup-sender'), './ssp/scripts/sdk-load'], cwd=REPO,
+                       env=os.environ | {'GOOS': 'linux', 'GOARCH': arch, 'CGO_ENABLED': '0'}, check=True)
+        report['warmups'] = {}
         for scenario in SCENARIOS:
             if scenario == 'fanout':
                 prepare_fanout(environment)
+            if scenario in ('sdk', 'fanout'):
+                report['warmups'][scenario] = warmup(root, json.loads(fixture.read_text()), app, scenario)
             path = root / (scenario + '.json')
             subprocess.run([sys.executable, str(REPO / 'ssp/scripts/release-load.py'), scenario,
                             '--fixture', str(fixture), '--mariadb-container', base + '-mariadb',

@@ -356,6 +356,9 @@ func (e *Engine) callBidder(ctx context.Context, endpoint snapshot.DSPEndpoint, 
 	// chunked JSON; Decode alone may stop before the final chunk and trailer.
 	payload, err := io.ReadAll(io.LimitReader(response.Body, maxBidResponseBytes+1))
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+			return bidderResult{endpoint: endpoint, err: err, outcome: "timeout"}
+		}
 		return bidderResult{endpoint: endpoint, err: err, outcome: "error"}
 	}
 	if len(payload) > maxBidResponseBytes {
