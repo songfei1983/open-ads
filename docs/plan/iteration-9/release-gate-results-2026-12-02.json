@@ -1,0 +1,240 @@
+{
+  "schema_version": 1,
+  "gate_set": "I9-02",
+  "status": "passed",
+  "release_approved": false,
+  "pending_milestones": [
+    "I9-03",
+    "I9-04"
+  ],
+  "started_at": "2026-12-02T07:22:37.381983+00:00",
+  "candidate": {
+    "revision": "8d87373f9ee6f2bc788921f5bb2c794bcee85193",
+    "tree": "1c41838ff8b4b54c92774cf59a95906eea91c892",
+    "target": "linux/arm64"
+  },
+  "rollback": {
+    "revision": "d054434e4d3b1160505c335302ed1fa32611c0ed",
+    "tree": "eec89a36bd985f5cdb799f18efcad30fd042d791",
+    "target": "linux/arm64"
+  },
+  "stages": [
+    {
+      "name": "preflight",
+      "status": "passed",
+      "started_at": "2026-12-02T07:22:37.382268+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-02T07:22:38.384430+00:00",
+      "summary": {
+        "fixed_source_exported": true,
+        "native_architecture": "arm64",
+        "ports_available": true
+      }
+    },
+    {
+      "name": "source-checks",
+      "status": "passed",
+      "started_at": "2026-12-02T07:22:38.384666+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-02T07:23:00.984432+00:00",
+      "summary": {
+        "modules": [
+          "identity",
+          "ssp",
+          "dsp",
+          "dmp",
+          "console"
+        ],
+        "noncached_race_and_vet": true,
+        "python_tools_passed": true
+      }
+    },
+    {
+      "name": "vulnerability",
+      "status": "passed",
+      "started_at": "2026-12-02T07:23:00.984859+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-02T07:23:07.489216+00:00",
+      "summary": {
+        "scanner_version": "v1.10.0",
+        "module_count": 5,
+        "including_tests": true
+      }
+    },
+    {
+      "name": "artifacts",
+      "status": "passed",
+      "started_at": "2026-12-02T07:23:07.489686+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-02T07:23:17.148767+00:00",
+      "summary": {
+        "archive_sha256": "e432b2a47bbb7214dec9e751cf0882bd0a78eabe873a159cdfa2d532d622c98d",
+        "rollback_archive_sha256": "ac67355e2f212c1fa0a32341a7134c9f2d5c585c5a7fce10283dd969d8aebef6",
+        "reproducible": true,
+        "binary_scans_passed": 4,
+        "capability_profile": "shared"
+      }
+    },
+    {
+      "name": "images",
+      "status": "passed",
+      "started_at": "2026-12-02T07:23:17.149539+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-02T07:23:19.539886+00:00",
+      "summary": {
+        "images": [
+          {
+            "service": "ssp",
+            "id": "sha256:35f0eb2cf065ae9b462f6efcc19e1fcc608754a945e2411d5858341ad9469445",
+            "architecture": "arm64",
+            "binary_sha256": "ffd59da819a0d63cd49ca2cec348b16397207b0445c5fc56544717107474d095"
+          },
+          {
+            "service": "dsp",
+            "id": "sha256:b58ec0f7e835d5e50601ee72cd499d4890942dfbe67c634a719d02dbfa928b7d",
+            "architecture": "arm64",
+            "binary_sha256": "a84bd321591d935886d82f6b13f996c0e41f16bda0567700d150b13dedc1be31"
+          },
+          {
+            "service": "dmp",
+            "id": "sha256:b4f715e4999f1ba5f262b1bca33319aaea89a19d79262dde0e942f196a2d77ae",
+            "architecture": "arm64",
+            "binary_sha256": "70dcbf253163c69c44b50e618d3aeb9e1da42c0bd9042a43640d305e513f3f5b"
+          },
+          {
+            "service": "console",
+            "id": "sha256:6cd8460eea888c39f1033aade57804f0a03fe7faefd7549334c9579178754bf9",
+            "architecture": "arm64",
+            "binary_sha256": "e58a6d792e48f926478f468fa257137d482bd60e7eeb3bfa7c0dcec738b2b963"
+          }
+        ]
+      }
+    },
+    {
+      "name": "recovery",
+      "status": "passed",
+      "started_at": "2026-12-02T07:23:19.540804+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-02T07:23:54.347704+00:00",
+      "summary": {
+        "report_sha256": "d6913c1e68abb620f5d5ef9ff6e880182cf813f13511ebd46ef1c66af880efed",
+        "upgrade_rollback_and_offline_restore": true
+      }
+    },
+    {
+      "name": "components",
+      "status": "passed",
+      "started_at": "2026-12-02T07:23:54.348069+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-02T07:28:39.954623+00:00",
+      "summary": {
+        "report_sha256": "c71829b796032a4177b378939c6d2e9f428e8f6327ff1ec39cafab0dbb6f9c65",
+        "qps": 300,
+        "duration_seconds": 20,
+        "scenarios": {
+          "sdk": {
+            "passed": true,
+            "written_in_window": 6000,
+            "p95_ms": 2.388625,
+            "p99_ms": 2.865958,
+            "all_checks_passed": true
+          },
+          "bid": {
+            "passed": true,
+            "written_in_window": 6000,
+            "p95_ms": 2.373583,
+            "p99_ms": 2.87375,
+            "all_checks_passed": true
+          },
+          "bid-no-match": {
+            "passed": true,
+            "written_in_window": 6000,
+            "p95_ms": 1.288,
+            "p99_ms": 1.871958,
+            "all_checks_passed": true
+          },
+          "resolve": {
+            "passed": true,
+            "written_in_window": 6000,
+            "p95_ms": 3.38325,
+            "p99_ms": 4.528958,
+            "all_checks_passed": true
+          },
+          "resolve-hit": {
+            "passed": true,
+            "written_in_window": 6000,
+            "p95_ms": 4.083125,
+            "p99_ms": 5.461208,
+            "all_checks_passed": true
+          },
+          "resolve-miss": {
+            "passed": true,
+            "written_in_window": 6000,
+            "p95_ms": 4.162708,
+            "p99_ms": 5.43,
+            "all_checks_passed": true
+          },
+          "resolve-revoked": {
+            "passed": true,
+            "written_in_window": 6000,
+            "p95_ms": 1.799042,
+            "p99_ms": 2.4015,
+            "all_checks_passed": true
+          },
+          "outbox": {
+            "passed": true,
+            "written_in_window": 6000,
+            "p95_ms": 3.385625,
+            "p99_ms": 4.677333,
+            "all_checks_passed": true
+          },
+          "impression": {
+            "passed": true,
+            "written_in_window": 6000,
+            "p95_ms": 3.395833,
+            "p99_ms": 4.267959,
+            "all_checks_passed": true
+          },
+          "replay": {
+            "passed": true,
+            "written_in_window": 6000,
+            "p95_ms": 3.291875,
+            "p99_ms": 3.971542,
+            "all_checks_passed": true
+          },
+          "settlement": {
+            "passed": true,
+            "written_in_window": 6000,
+            "p95_ms": 4.610458,
+            "p99_ms": 5.331,
+            "all_checks_passed": true
+          },
+          "fanout": {
+            "passed": true,
+            "written_in_window": 6000,
+            "p95_ms": 1.657792,
+            "p99_ms": 2.059583,
+            "all_checks_passed": true
+          }
+        },
+        "topology": "one SSP, one DSP, one DMP; fanout uses two endpoints to the same DSP"
+      }
+    },
+    {
+      "name": "shared",
+      "status": "passed",
+      "started_at": "2026-12-02T07:28:39.955431+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-02T07:29:43.262847+00:00",
+      "summary": {
+        "report_sha256": "0e4db030b27c0f77a2a9a42c3b5cfe594860a9255b65da9180e5d5371ae5bcc0",
+        "native_mtls": true,
+        "real_dsp_replicas": true,
+        "qps": 300,
+        "duration_seconds": 20,
+        "incremental_revocation_restore": true
+      }
+    }
+  ],
+  "finished_at": "2026-12-02T07:29:43.263789+00:00"
+}
