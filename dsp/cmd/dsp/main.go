@@ -330,7 +330,8 @@ func openDatabase(cfg *config.Config) (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(16)
-	db.SetMaxIdleConns(8)
+	// Retain the bounded pool across notification bursts instead of redialing.
+	db.SetMaxIdleConns(16)
 	db.SetConnMaxLifetime(5 * time.Minute)
 	db.SetConnMaxIdleTime(time.Minute)
 

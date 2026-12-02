@@ -209,6 +209,8 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
                         changed = component_errors(report['metrics_before'],service_metrics)
                         if changed:
                             report['triggered_component_errors'] = changed
+                            report['error_observed_at'] = stamp()
+                            report['error_metrics'] = service_metrics
                             try:
                                 diagnostic = sql('SHOW ENGINE INNODB STATUS; SELECT trx_id,trx_state,trx_started,trx_wait_started,trx_mysql_thread_id,trx_rows_locked,trx_query FROM information_schema.INNODB_TRX; SELECT * FROM information_schema.INNODB_LOCK_WAITS;',timeout=8)
                                 (root/'database-diagnostic.txt').write_text(diagnostic)

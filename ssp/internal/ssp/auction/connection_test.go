@@ -1,12 +1,15 @@
 package auction
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -15,6 +18,37 @@ import (
 
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/snapshot"
 )
+
+type tracedTimeoutTransport struct{}
+
+func (tracedTimeoutTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	trace := httptrace.ContextClientTrace(r.Context())
+	trace.GotConn(httptrace.GotConnInfo{Reused: true})
+	trace.WroteRequest(httptrace.WroteRequestInfo{})
+	return nil, context.DeadlineExceeded
+}
+
+func TestBidderTimeoutRecordsTransportPhaseWithoutURL(t *testing.T) {
+	var output bytes.Buffer
+	engine := &Engine{Client: &http.Client{Transport: tracedTimeoutTransport{}}, Logger: slog.New(slog.NewJSONHandler(&output, nil))}
+	result := engine.callBidder(context.Background(), snapshot.DSPEndpoint{
+		ID: "safe-endpoint", BidURL: "https://dsp.test/bid?secret=private-token", TimeoutMS: 100,
+	}, []byte(`{}`), Request{AuctionID: "safe-request"}, time.Now().Add(time.Second))
+	if result.outcome != "timeout" {
+		t.Fatalf("got %q, want timeout", result.outcome)
+	}
+	text := output.String()
+	for _, forbidden := range []string{"private-token", "https://", "secret="} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("timeout log exposed %q", forbidden)
+		}
+	}
+	for _, required := range []string{`"connection_reused":true`, `"first_byte_ns":0`, `"written_ns":`, "safe-request", "safe-endpoint"} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("timeout log missing %q", required)
+		}
+	}
+}
 
 type bodyErrorTransport struct{ readErr error }
 
