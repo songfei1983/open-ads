@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 def load(name):
@@ -24,6 +25,24 @@ guard = load('check-release')
 
 
 class ReleaseGateTests(unittest.TestCase):
+    def test_failed_sandbox_still_releases_its_network_and_retains_original_exit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / 'compose.json'
+            config.write_text('{}')
+            runner = gate.Gate(root, {})
+            failure = subprocess.CalledProcessError(37, ['sandbox'])
+            for cleanup_failure in (None, RuntimeError('cleanup unavailable')):
+                results = [failure, cleanup_failure, '', ''] if cleanup_failure else [failure, None, '', '']
+                with self.subTest(cleanup_failure=bool(cleanup_failure)), patch.object(runner, 'command', side_effect=results) as command:
+                    with self.assertRaises(subprocess.CalledProcessError) as caught:
+                        runner.sandbox_command(['sandbox'], root, [('owned-project', config)])
+                    self.assertEqual(caught.exception.returncode, 37)
+                    cleanup = command.call_args_list[1].args[0]
+                    self.assertIn('owned-project', cleanup)
+                    self.assertIn('down', cleanup)
+                    self.assertNotIn('--volumes', cleanup)
+
     def test_real_subprocess_failure_is_nonzero_and_output_stays_private(self):
         with tempfile.TemporaryDirectory() as directory:
             runner = gate.Gate(Path(directory), {})

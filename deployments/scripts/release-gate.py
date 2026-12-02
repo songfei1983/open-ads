@@ -121,6 +121,26 @@ class Gate:
                 raise subprocess.CalledProcessError(process.returncode, arguments)
             return result.decode().strip() if capture else None
 
+    def sandbox_command(self, arguments, source, projects):
+        failure = None
+        try:
+            self.command(arguments, cwd=source)
+        except (Exception, KeyboardInterrupt) as error:
+            failure = error
+        try:
+            for project, config in projects:
+                if config.exists():
+                    # Keep data volumes and private evidence; release containers and scarce subnets.
+                    self.command(['docker', 'compose', '-p', project, '-f', config, 'down', '--remove-orphans'])
+                selector = 'label=com.docker.compose.project=' + project
+                for command in (['docker', 'ps', '-aq'], ['docker', 'network', 'ls', '-q']):
+                    require(not self.command(command + ['--filter', selector], capture=True))
+        except (Exception, KeyboardInterrupt):
+            if failure is None:
+                raise
+        if failure is not None:
+            raise failure
+
 
 def execute(args, gate):
     root = gate.output
@@ -223,8 +243,9 @@ def execute(args, gate):
 
     def recovery():
         output = root / 'recovery'
-        gate.command([sys.executable, source / 'deployments/scripts/release-recovery.py',
-                      '--old', root / 'rollback', '--new', root / 'candidate-a', '--label', args.label, '--output', output], cwd=source)
+        gate.sandbox_command([sys.executable, source / 'deployments/scripts/release-recovery.py',
+                              '--old', root / 'rollback', '--new', root / 'candidate-a', '--label', args.label, '--output', output],
+                             source, [('openads-i8-release-' + args.label + suffix, source / 'deployments/docker-compose.yml') for suffix in ('', '-restore')])
         report = read_report(output / 'report.json')
         require(report['artifacts']['new'] == identities['candidate'] | {'toolchain': 'go1.27.4'})
         require(report['artifacts']['old'] == identities['rollback'] | {'toolchain': 'go1.27.4'})
@@ -234,8 +255,9 @@ def execute(args, gate):
 
     def components():
         output = root / 'components'
-        gate.command([sys.executable, source / 'deployments/scripts/component-sandbox.py',
-                      '--release', root / 'candidate-a', '--label', args.label, '--output', output], cwd=source)
+        gate.sandbox_command([sys.executable, source / 'deployments/scripts/component-sandbox.py',
+                              '--release', root / 'candidate-a', '--label', args.label, '--output', output],
+                             source, [('openads-i9-components-' + args.label, source / 'deployments/docker-compose.yml')])
         report = read_report(output / 'report.json')
         summaries = component_summary(report, identities['candidate']['revision'])
         return {'report_sha256': sha(output / 'report.json'), 'qps': 300, 'duration_seconds': 20,
@@ -243,8 +265,9 @@ def execute(args, gate):
 
     def shared():
         output = root / 'shared'
-        gate.command([sys.executable, source / 'deployments/scripts/shared-sandbox.py',
-                      '--release', root / 'candidate-a', '--image-tag', image_tag, '--label', args.label, '--output', output], cwd=source)
+        gate.sandbox_command([sys.executable, source / 'deployments/scripts/shared-sandbox.py',
+                              '--release', root / 'candidate-a', '--image-tag', image_tag, '--label', args.label, '--output', output],
+                             source, [('openads-i8-shared-' + args.label, output / 'compose.json')])
         report = read_report(output / 'report.json')
         require(report['revision'] == identities['candidate']['revision'])
         required = {'verified-immutable-runtime-identities', 'TLS-300-QPS-release-gate', 'independent-incremental-restore', 'recovery-fails-closed'}
@@ -283,7 +306,7 @@ def main():
     allowed = ('PATH', 'HOME', 'TMPDIR', 'GOCACHE', 'GOMODCACHE', 'GOPATH', 'DOCKER_HOST',
                'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY')
     environment = {key: os.environ[key] for key in allowed if key in os.environ}
-    environment.update(GOTOOLCHAIN='go1.27.4', PYTHONDONTWRITEBYTECODE='1')
+    environment.update(GOTOOLCHAIN='go1.27.4', GOENV='off', GOFLAGS='', PYTHONDONTWRITEBYTECODE='1')
     gate = Gate(args.output, environment)
     try:
         execute(args, gate)
