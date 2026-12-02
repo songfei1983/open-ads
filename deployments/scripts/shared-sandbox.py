@@ -46,6 +46,7 @@ def main():
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--image-tag',required=True)
     parser.add_argument('--release',type=Path,required=True)
+    parser.add_argument('--sustained',action='store_true',help='120s warmup and fixed 1800s/540000-operation shared window')
     args=parser.parse_args()
     if not re.fullmatch('[a-z0-9-]{1,25}',args.label):parser.error('invalid label')
     spec=importlib.util.spec_from_file_location('release_guard',REPO/'deployments/scripts/check-release.py')
@@ -282,7 +283,7 @@ def main():
                 'SSP_ADMIN_TOKEN':credentials['ssp_admin'],'DSP_ADMIN_TOKEN':credentials['dsp_admin'],
                 'SSP_DSP_BID_URL':'https://dspb:8081/openrtb2/bid','SSP_DSP_CALLBACK_HOST':'dspb',
                 'FILLED_PATH_FIXTURE_FILE':str(performance_fixture),'FILLED_PATH_SITE_DOMAIN':base+'-perf.test',
-                'FILLED_PATH_DAILY_BUDGET_MICROS':'1000000000','FILLED_PATH_LIFETIME_BUDGET_MICROS':'10000000000',
+                'FILLED_PATH_DAILY_BUDGET_MICROS':'10000000000','FILLED_PATH_LIFETIME_BUDGET_MICROS':'100000000000',
             },stdout=log,stderr=subprocess.STDOUT,check=True,timeout=150,cwd=REPO)
         fixture=json.loads(performance_fixture.read_text())
         for endpoint in api('ssp','/admin/v1/dsp-endpoints'):
@@ -292,40 +293,18 @@ def main():
         subprocess.run(['go','build','-o',str(sender),'./ssp/scripts/sdk-load'],cwd=REPO,check=True)
         tls_env=os.environ|{'OPENADS_TLS_CA_FILE':str(ca/'ca.pem'),
             'OPENADS_TLS_CERT_FILE':str(root/'certs/operator/cert.pem'),'OPENADS_TLS_KEY_FILE':str(root/'certs/operator/key.pem')}
-        warmup=run([str(sender),'-placement',fixture['placement'],'-origin',fixture['origin'],'-billable','-qps','300','-duration','5s'],env=tls_env)
-        (root/'TLS-warmup.json').write_bytes(warmup)
-        for _ in range(240):
-            if int(sql('SELECT COUNT(*) FROM ssp_db.ssp_billable_outbox WHERE published_at IS NULL;'))==0:break
-            time.sleep(.25)
-        time.sleep(1)
-        before_payable=int(sql("SELECT COUNT(*) FROM ssp_db.publisher_payable_ledger WHERE entry_type='billable';"))
-        before_spend=int(sql("SELECT COUNT(*) FROM dsp_db.advertiser_spend_ledger WHERE entry_type='billable';"))
-        before_metrics={svc:metrics(svc) for svc in ('ssp','dspa','dspb')}
-        raw=run([str(sender),'-placement',fixture['placement'],'-origin',fixture['origin'],'-billable','-qps','300','-duration','20s'],env=tls_env)
-        (root/'TLS-load.json').write_bytes(raw)
-        load=json.loads(raw)
-        for _ in range(240):
-            if int(sql('SELECT COUNT(*) FROM ssp_db.ssp_billable_outbox WHERE published_at IS NULL;'))==0:break
-            time.sleep(.25)
-        time.sleep(1)
-        after_metrics={svc:metrics(svc) for svc in ('ssp','dspa','dspb')}
-        metric_deltas={svc:{key:value-before_metrics[svc].get(key,0) for key,value in values.items()} for svc,values in after_metrics.items()}
+        spec=importlib.util.spec_from_file_location('shared_capacity',REPO/'deployments/scripts/shared-capacity.py')
+        capacity=importlib.util.module_from_spec(spec);spec.loader.exec_module(capacity)
+        duration=1800 if args.sustained else 20
+        summary=capacity.measure(root,manifest['revision'],fixture,sender,tls_env,
+            {service:container(service) for service in ('ssp','dspa','dspb','dmp','console','mariadb','valkey','clickhouse')},metrics,sql,duration)
+        observation=json.loads((root/'capacity-report.json').read_text())
+        metric_deltas={svc:{key:value-observation['metrics_before'][svc].get(key,0) for key,value in values.items()}
+                       for svc,values in observation['metrics_after'].items()}
         (root/'TLS-component-metrics.json').write_text(json.dumps(metric_deltas,indent=2)+'\n')
-        record('TLS-capacity-observation',outcomes=load['outcomes'],p99_ms=load['p99_ms'],components=metric_deltas)
-        assert load['target']==6000 and load['written_in_window']==6000 and load['not_sent']==0
-        assert load['outcomes']=={'accepted':6000} and not load['transport_errors'] and load['p99_ms']<=100
-        assert int(sql('SELECT COUNT(*) FROM ssp_db.ssp_billable_outbox WHERE published_at IS NULL;'))==0
-        assert int(sql("SELECT COUNT(*) FROM ssp_db.publisher_payable_ledger WHERE entry_type='billable';"))-before_payable==6000
-        assert int(sql("SELECT COUNT(*) FROM dsp_db.advertiser_spend_ledger WHERE entry_type='billable';"))-before_spend==6000
-        assert int(sql('SELECT COUNT(*) FROM dsp_db.budget_account WHERE spent_micros+leased_micros>budget_limit_micros;'))==0
-        for service in ('dspa','dspb'):
-            assert metric_deltas[service]['open_ads_dsp_decision_duration_seconds_count']==6000
-            assert metric_deltas[service]['open_ads_dsp_decision_errors_total']==0
-            assert metric_deltas[service]['open_ads_http_errors_total']==0
-        assert metric_deltas['ssp']['open_ads_ssp_dsp_calls_total']==12000
-        assert metric_deltas['ssp']['open_ads_ssp_dsp_errors_total']==0
-        assert metric_deltas['ssp']['open_ads_ssp_dsp_timeouts_total']==0
-        record('TLS-300-QPS-release-gate' ,actual_primary_writes=6000,accepted_impressions=6000,p95_ms=load['p95_ms'],p99_ms=load['p99_ms'],both_ledger_deltas=6000)
+        record('TLS-capacity-observation',outcomes=observation['load']['outcomes'],p99_ms=summary['operation_p99_ms'],components=metric_deltas)
+        record('TLS-300-QPS-release-gate',actual_primary_writes=summary['primary_writes'],accepted_impressions=summary['accepted_impressions'],
+               p95_ms=summary['operation_p95_ms'],p99_ms=summary['operation_p99_ms'],both_ledger_deltas=summary['both_ledger_deltas'],duration_seconds=duration)
         # Seed two known members, then back up BEFORE accepting the revocation.
         for resource,body in [('namespaces',{'id':NAMESPACE,'display_name':'I8','hashing_algorithm':'hmac-sha256','subject_key_version':1,'retention_months':3}),
                 ('providers',{'id':PROVIDER,'display_name':'I8','namespace':NAMESPACE,'license_version':'sandbox-v1'}),

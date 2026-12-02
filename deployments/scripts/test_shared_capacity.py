@@ -1,0 +1,93 @@
+import copy
+import importlib.util
+import json
+from pathlib import Path
+import unittest
+
+spec = importlib.util.spec_from_file_location('shared_capacity', Path(__file__).with_name('shared-capacity.py'))
+capacity = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(capacity)
+
+
+class SharedCapacityTests(unittest.TestCase):
+    def report(self, duration=20):
+        target = 300 * duration
+        state = {'budget_errors': 0, 'underflow': 0, 'pending': 0, 'oldest_pending_seconds': 0,
+                 'quarantined': 0, 'budget_spent_errors': 0, 'payable_count': 0, 'payable_micros': 0,
+                 'spend_count': 0, 'spend_micros': 0, 'db_status': {k: '0' for k in (
+                     'THREADS_CONNECTED', 'THREADS_RUNNING', 'INNODB_ROW_LOCK_WAITS', 'INNODB_ROW_LOCK_TIME')}}
+        metrics = {role: {**{key: 1 for key in capacity.RUNTIME_KEYS}, 'open_ads_http_errors_total': 0,
+                         'open_ads_dsp_decision_duration_seconds_count': 0, 'open_ads_dsp_decision_errors_total': 0,
+                         'open_ads_ssp_dsp_calls_total': 0, 'open_ads_ssp_dsp_errors_total': 0,
+                         'open_ads_ssp_dsp_timeouts_total': 0} for role in capacity.APPLICATIONS}
+        resources = {role: {'cpu_percent': 1, 'rss_bytes': 100, 'memory_percent': 1, 'pids': 1,
+                           'network_rx_bytes': 0, 'network_tx_bytes': 0, 'disk_read_bytes': 0, 'disk_write_bytes': 0}
+                     for role in capacity.ROLES}
+        containers = {role: {'id': role, 'running': True, 'oom_killed': False, 'restarts': 0} for role in capacity.ROLES}
+        after = copy.deepcopy(metrics)
+        for role in ('dspa', 'dspb'):
+            after[role]['open_ads_dsp_decision_duration_seconds_count'] = target
+        after['ssp']['open_ads_ssp_dsp_calls_total'] = 2 * target
+        minutes = [{'minute': i, 'sdk': {'count': min(60, duration-i*60)*300, 'p99_ms': 3},
+                    'operation': {'p99_ms': 4}, 'outcomes': {'accepted': min(60, duration-i*60)*300}}
+                   for i in range((duration+59)//60)]
+        return {'passed': True, 'revision': 'a'*40, 'duration_seconds': duration, 'warmup_seconds': 120 if duration == 1800 else 5,
+                'amount_micros': 4200, 'baseline': state,
+                'final': state | {'payable_count': target, 'spend_count': target, 'payable_micros': target*4200, 'spend_micros': target*4200},
+                'samples': [{'elapsed_seconds': t, 'database': copy.deepcopy(state), 'metrics': metrics,
+                             'containers': copy.deepcopy(resources), 'loader': {'rss_bytes': 100, 'cpu_percent': 1}} for t in range(0, duration, 10)],
+                'sample_errors': [], 'metrics_before': metrics, 'metrics_after': after,
+                'containers_before': copy.deepcopy(containers), 'containers_after': copy.deepcopy(containers), 'drain_seconds': 1,
+                'host': {'loader_system': 'Linux', 'loader_architecture': 'arm64', 'docker_cpus': 4, 'docker_memory_bytes': 10**9},
+                'load': {'target': target, 'window_seconds': duration, 'target_qps': 300, 'sent': target,
+                         'written_in_window': target, 'not_sent': 0, 'written_after_window': 0,
+                         'not_written': 0, 'missed_schedule': 0, 'concurrency_limited': 0,
+                         'outcomes': {'accepted': target}, 'transport_errors': {}, 'p95_ms': 3, 'p99_ms': 4,
+                         'billable': {'impression_written': target, 'impression_written_after_window': 0,
+                                      'sdk': {'p95_ms': 2, 'p99_ms': 3}, 'minutes': minutes}}}
+
+    def test_short_and_formal_counts_are_distinct_and_summary_is_safe(self):
+        for duration, target in ((20, 6000), (1800, 540000)):
+            with self.subTest(duration=duration):
+                report = self.report(duration)
+                report['credential'] = 'private-token'
+                report['samples'][0]['raw_subject'] = 'private-subject'
+                report['metrics_before']['ssp']['private_label'] = 'private-token'
+                self.assertTrue(all(capacity.checks(report, 4200).values()))
+                summary = capacity.public_summary(report)
+                self.assertEqual(summary['primary_writes'], target)
+                self.assertEqual(len(summary['minutes']), (duration+59)//60)
+                self.assertNotIn('private-', json.dumps(summary))
+
+    def test_failures_cannot_pass_sustained_acceptance(self):
+        for failure in ('write', 'one_bidder', 'fanout', 'money', 'sample', 'gap', 'backlog', 'age', 'memory', 'restart', 'minute'):
+            report = self.report(1800)
+            if failure == 'write': report['load']['written_in_window'] -= 1
+            if failure == 'one_bidder': report['metrics_after']['dspb']['open_ads_dsp_decision_duration_seconds_count'] -= 1
+            if failure == 'fanout': report['metrics_after']['ssp']['open_ads_ssp_dsp_calls_total'] -= 1
+            if failure == 'money': report['final']['spend_micros'] -= 1
+            if failure == 'sample': report['sample_errors'].append({'error_type': 'TimeoutError'})
+            if failure == 'gap': report['samples'] = report['samples'][10:]
+            if failure == 'backlog': report['samples'][0]['database']['pending'] = 601
+            if failure == 'age': report['samples'][0]['database']['oldest_pending_seconds'] = 6
+            if failure == 'memory': report['samples'][0]['containers']['dspa']['memory_percent'] = 95
+            if failure == 'restart': report['containers_after']['dspa']['restarts'] = 1
+            if failure == 'minute': report['load']['billable']['minutes'][5]['outcomes'] = {'duplicate': 18000}
+            with self.subTest(failure=failure):
+                self.assertFalse(all(capacity.checks(report, 4200).values()))
+                with self.assertRaises(RuntimeError): capacity.public_summary(report)
+
+    def test_resource_units_and_missing_containers_are_checked(self):
+        self.assertEqual(capacity.size('1.5MiB'), 1.5*1024**2)
+        self.assertEqual(capacity.size('2kB'), 2000)
+        row = {'ID': 'abc', 'NetIO': '1kB / 2kB', 'BlockIO': '3MB / 4MB', 'CPUPerc': '1.2%',
+               'MemUsage': '5MiB / 1GiB', 'MemPerc': '0.5%', 'PIDs': '2'}
+        parsed = capacity.container_stats(json.dumps(row), {'ssp': 'abcdef'})
+        self.assertEqual(parsed['ssp']['rss_bytes'], 5*1024**2)
+        for raw in ('', json.dumps(row)+'\n'+json.dumps(row)):
+            with self.subTest(raw=raw), self.assertRaises(RuntimeError):
+                capacity.container_stats(raw, {'ssp': 'abcdef'})
+
+
+if __name__ == '__main__':
+    unittest.main()

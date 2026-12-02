@@ -156,7 +156,7 @@ def execute(args, gate):
         lock_path = Path(tempfile.gettempdir()) / f'openads-release-gate-{os.getuid()}.lock'
         lock = os.fdopen(os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), 'w')
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        for tool in ('git', 'go', 'gofmt', 'make', 'docker', 'openssl', 'bash', 'curl'):
+        for tool in ('git', 'go', 'gofmt', 'make', 'docker', 'openssl', 'bash', 'curl', 'ps'):
             require(shutil.which(tool, path=gate.env['PATH']) is not None)
         for name, value in [('candidate', args.revision), ('rollback', args.rollback_revision)]:
             revision = gate.command(['git', 'rev-parse', '--verify', '--end-of-options', value + '^{commit}'], cwd=REPO, capture=True)
@@ -269,14 +269,22 @@ def execute(args, gate):
     def shared():
         output = root / 'shared'
         gate.sandbox_command([sys.executable, source / 'deployments/scripts/shared-sandbox.py',
-                              '--release', root / 'candidate-a', '--image-tag', image_tag, '--label', args.label, '--output', output],
+                              '--release', root / 'candidate-a', '--image-tag', image_tag, '--label', args.label, '--output', output,
+                              *(['--sustained'] if args.sustained else [])],
                              source, [('openads-i8-shared-' + args.label, output / 'compose.json')])
         report = read_report(output / 'report.json')
         require(report['revision'] == identities['candidate']['revision'])
         required = {'verified-immutable-runtime-identities', 'TLS-300-QPS-release-gate', 'independent-incremental-restore', 'recovery-fails-closed'}
         require(required <= {s['step'] for s in report['steps']})
+        spec = importlib.util.spec_from_file_location('shared_capacity', source / 'deployments/scripts/shared-capacity.py')
+        capacity = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(capacity)
+        measured = read_report(output / 'capacity-report.json')
+        require(measured['revision'] == identities['candidate']['revision'] and measured['duration_seconds'] == (1800 if args.sustained else 20))
+        summary = capacity.public_summary(measured)
         return {'report_sha256': sha(output / 'report.json'), 'native_mtls': True, 'real_dsp_replicas': True,
-                'qps': 300, 'duration_seconds': 20, 'incremental_revocation_restore': True}
+                'qps': 300, 'duration_seconds': measured['duration_seconds'], 'incremental_revocation_restore': True,
+                'capacity_report_sha256': sha(output / 'capacity-report.json'), 'capacity': summary}
 
     try:
         for name, action in [('preflight', preflight), ('source-checks', source_checks), ('vulnerability', vulnerability),
@@ -284,6 +292,8 @@ def execute(args, gate):
                              ('components', components), ('shared', shared)]:
             gate.step(name, action)
         gate.report.update(status='passed', finished_at=now())
+        if args.sustained:
+            gate.report.update(gate_set='I9-02+I9-03', pending_milestones=['I9-04'])
         gate.write()
     finally:
         if lock is not None:
@@ -297,6 +307,7 @@ def main():
     parser.add_argument('--arch', choices=('arm64', 'amd64'), required=True)
     parser.add_argument('--label', required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--sustained', action='store_true', help='include the fixed 30-minute I9-03 shared acceptance')
     args = parser.parse_args()
     if not re.fullmatch('[a-z0-9-]{1,25}', args.label):
         parser.error('label must be 1-25 lowercase letters, digits or hyphens')
@@ -316,7 +327,7 @@ def main():
     except (Exception, KeyboardInterrupt):
         print('release gate failed; inspect the private stage logs', file=sys.stderr)
         return 1
-    print('I9-02 checks passed; I9-03 and I9-04 remain pending', flush=True)
+    print('I9-02+I9-03 checks passed; I9-04 remains pending' if args.sustained else 'I9-02 checks passed; I9-03 and I9-04 remain pending', flush=True)
     return 0
 
 
