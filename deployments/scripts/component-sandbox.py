@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Run all twelve 300 QPS component scenarios using an immutable Linux release."""
+import argparse
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tarfile
+import time
+
+REPO = Path(__file__).resolve().parents[2]
+SCENARIOS = ('sdk', 'bid', 'bid-no-match', 'resolve', 'resolve-hit', 'resolve-miss',
+             'resolve-revoked', 'outbox', 'impression', 'replay', 'settlement', 'fanout')
+
+
+def summarize(report, revision):
+    if (report['status'] != 'passed' or report['revision'] != revision
+            or report['target_qps'] != 300 or report['duration_seconds'] != 20
+            or not report['checks'] or any(value is not True for value in report['checks'].values())):
+        raise RuntimeError('component report did not pass fixed candidate checks')
+    load = report['load']
+    if load['written_in_window'] != 6000:
+        raise RuntimeError('component did not write 6000 requests in the window')
+    # Explicit scalar selection keeps credentials, subject IDs and arbitrary child fields out.
+    return {'passed': True, 'written_in_window': 6000,
+            'p95_ms': float(load['p95_ms']), 'p99_ms': float(load['p99_ms']), 'all_checks_passed': True}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--release', type=Path, required=True)
+    parser.add_argument('--label', required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    if not re.fullmatch('[a-z0-9-]{1,25}', args.label):
+        parser.error('invalid label')
+    os.umask(0o077)
+    args.output.mkdir(mode=0o700, parents=True, exist_ok=False)
+    root = args.output.resolve()
+    spec = importlib.util.spec_from_file_location('guard', REPO / 'deployments/scripts/check-release.py')
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    manifest = guard.verify_release(args.release, 'shared')
+    base = 'openads-i9-components-' + args.label
+    compose = ['docker', 'compose', '-p', base, '-f', str(REPO / 'deployments/docker-compose.yml')]
+    report = {'revision': manifest['revision'], 'passed': False, 'scenarios': {}}
+    owned = []
+
+    def run(arguments, **kwargs):
+        return subprocess.check_output([str(a) for a in arguments], **kwargs)
+
+    def wait(arguments):
+        for _ in range(160):
+            if subprocess.run(arguments, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+                return
+            time.sleep(.5)
+        raise RuntimeError('component sandbox readiness deadline exceeded')
+
+    try:
+        if run(['docker', 'ps', '-aq', '--filter', 'label=com.docker.compose.project=' + base]).strip():
+            raise RuntimeError('sandbox label is already in use')
+        architecture = run(['docker', 'info', '--format', '{{.Architecture}}'], text=True).strip()
+        arch = {'aarch64': 'arm64', 'arm64': 'arm64', 'x86_64': 'amd64', 'amd64': 'amd64'}.get(architecture)
+        if manifest['target'] != 'linux/' + str(arch):
+            raise RuntimeError('component sandbox requires native release architecture')
+        expanded = root / 'release'
+        expanded.mkdir()
+        with tarfile.open(args.release / 'release.tar.gz') as archive:
+            archive.extractall(expanded, filter='data')
+        config = json.loads(run(compose + ['config', '--format', 'json']))['services']
+        tokens = {f'{s.upper()}_ADMIN_TOKEN': config[s]['environment'][f'{s.upper()}_ADMIN_TOKEN'] for s in ('ssp', 'dsp', 'dmp')}
+        tokens['DMP_INTERNAL_TOKEN'] = config['dmp']['environment']['DMP_INTERNAL_TOKEN']
+        for service in ('mariadb', 'valkey', 'clickhouse'):
+            name = base + '-' + service
+            run(compose + ['run', '-d', '--no-deps', '--name', name, service])
+            owned.append(name)
+        wait(['docker', 'exec', base + '-mariadb', 'sh', '-c', 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb -uroot -NBe "SELECT COUNT(*) FROM dsp_db.tenant"'])
+        wait(['docker', 'exec', base + '-clickhouse', 'clickhouse-client', '--query', 'SELECT COUNT(*) FROM dmp.dmp_snapshot_import'])
+        app = base + '-app'
+        (root / 'assets').mkdir()
+        run(['docker', 'run', '--rm', '-d', '--name', app, '--network', base + '_default', '-v', str(root) + ':/probe',
+             '-p', '127.0.0.1:8080:8080', '-p', '127.0.0.1:8081:8081', '-p', '127.0.0.1:8082:8082',
+             '--entrypoint', '/bin/sh', 'valkey/valkey:7.2-alpine', '-c', 'sleep 7200'])
+        owned.append(app)
+        for service in ('dmp', 'dsp', 'ssp'):
+            env = config[service]['environment'] | {
+                'SSP_DB_HOST': base + '-mariadb', 'DSP_DB_HOST': base + '-mariadb',
+                'CLICKHOUSE_ADDR': base + '-clickhouse:9000', 'VALKEY_ADDR': base + '-valkey:6379',
+                'DSP_VALKEY_ADDR': base + '-valkey:6379', 'DSP_URL': 'http://127.0.0.1:8081',
+                'DMP_URL': 'http://127.0.0.1:8082', 'DSP_BASE_NOTICE_URL': 'http://127.0.0.1:8081',
+                'SSP_INTERNAL_URL': 'http://127.0.0.1:8080', 'OPENADS_ASSET_STORE_ROOT': '/probe/assets',
+                'DSP_SETTLEMENT_CACHE_EPOCH': base}
+            flags = [arg for key, value in env.items() for arg in ('-e', f'{key}={value}')]
+            run(['docker', 'exec', '-d', *flags, app, '/bin/sh', '-c', f'/probe/release/bin/{service} >/probe/{service}.log 2>&1'])
+        for port in (8080, 8081, 8082):
+            wait(['curl', '-fsS', f'http://127.0.0.1:{port}/healthz'])
+        fixture = root / 'fixture.json'
+        environment = os.environ | tokens | {'OPENADS_GATE_REVISION': manifest['revision'],
+            'FILLED_PATH_FIXTURE_FILE': str(fixture), 'FILLED_PATH_SITE_DOMAIN': base + '.test',
+            'FILLED_PATH_DAILY_BUDGET_MICROS': '10000000000', 'FILLED_PATH_LIFETIME_BUDGET_MICROS': '100000000000'}
+        subprocess.run(['bash', str(REPO / 'ssp/scripts/filled-path.sh')], cwd=REPO, env=environment, check=True, timeout=150)
+        for scenario in SCENARIOS:
+            if scenario == 'fanout':
+                subprocess.run(['bash', str(REPO / 'ssp/scripts/filled-path.sh')], cwd=REPO, env=environment, check=True, timeout=150)
+            path = root / (scenario + '.json')
+            subprocess.run([sys.executable, str(REPO / 'ssp/scripts/release-load.py'), scenario,
+                            '--fixture', str(fixture), '--mariadb-container', base + '-mariadb',
+                            '--load-container', app, '--duration', '20', '--max-p99-ms', '100', '--report', str(path)],
+                           cwd=REPO, env=environment, check=True)
+            child = json.loads(path.read_text())
+            if child['scenario'] != scenario:
+                raise RuntimeError('wrong component scenario report')
+            report['scenarios'][scenario] = summarize(child, manifest['revision'])
+            (root / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
+        report['passed'] = True
+    finally:
+        (root / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
+        for name in reversed(owned):
+            subprocess.run(['docker', 'rm', '-f', name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

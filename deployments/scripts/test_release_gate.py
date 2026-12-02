@@ -1,0 +1,133 @@
+import contextlib
+import copy
+import importlib.util
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name.replace('-', '_'), Path(__file__).with_name(name + '.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+gate = load('release-gate')
+component = load('component-sandbox')
+builder = load('build-release')
+guard = load('check-release')
+
+
+class ReleaseGateTests(unittest.TestCase):
+    def test_real_subprocess_failure_is_nonzero_and_output_stays_private(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runner = gate.Gate(Path(directory), {})
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(subprocess.CalledProcessError):
+                runner.step('source-checks', lambda: runner.command([
+                    sys.executable, '-c', 'import sys; print("secret-token"); sys.exit(37)']))
+            report = json.loads((Path(directory) / 'report.json').read_text())
+            self.assertEqual(report['stages'][0]['exit_code'], 37)
+            self.assertNotIn('secret-token', json.dumps(report))
+            self.assertIn('secret-token', (Path(directory) / 'source-checks.log').read_text())
+
+    def test_command_failure_and_interrupt_persist_failure_without_secrets(self):
+        for failure in (subprocess.CalledProcessError(37, ['secret-command'], output='secret-token'),
+                        KeyboardInterrupt('secret-token'), RuntimeError('secret-token')):
+            with self.subTest(failure=type(failure).__name__), tempfile.TemporaryDirectory() as directory:
+                runner = gate.Gate(Path(directory), {})
+
+                def fail():
+                    raise failure
+
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(type(failure)):
+                    runner.step('components', fail)
+                report = json.loads((Path(directory) / 'report.json').read_text())
+                self.assertEqual(report['status'], 'failed')
+                self.assertFalse(report['release_approved'])
+                self.assertEqual(report['stages'][0]['exit_code'], 37 if isinstance(failure, subprocess.CalledProcessError) else 130 if isinstance(failure, KeyboardInterrupt) else 1)
+                self.assertNotIn('secret', json.dumps(report))
+
+    def test_missing_or_unsuccessful_child_report_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'child.json'
+            with self.assertRaises(FileNotFoundError):
+                gate.read_report(path)
+            for value in ({}, {'passed': False}, {'passed': 'true'}, {'passed': 1}):
+                with self.subTest(value=value):
+                    path.write_text(json.dumps(value))
+                    with self.assertRaises(RuntimeError):
+                        gate.read_report(path)
+
+    def test_component_reports_require_every_scenario_and_only_copy_safe_scalars(self):
+        child = {'passed': True, 'written_in_window': 6000, 'p95_ms': 5, 'p99_ms': 20,
+                 'all_checks_passed': True, 'raw_subject': 'secret-subject', 'token': 'secret-token'}
+        report = {'revision': 'a' * 40, 'scenarios': {name: dict(child) for name in gate.SCENARIOS}}
+        clean = gate.component_summary(report, 'a' * 40)
+        self.assertEqual(len(clean), 12)
+        self.assertNotIn('secret', json.dumps(clean))
+        for kind in ('wrong_revision', 'missing_scenario', 'failed', 'missing_write', 'tail_latency', 'nan'):
+            value = copy.deepcopy(report)
+            if kind == 'wrong_revision':
+                value['revision'] = 'b' * 40
+            elif kind == 'missing_scenario':
+                del value['scenarios']['replay']
+            else:
+                key, data = {'failed': ('passed', False), 'missing_write': ('written_in_window', 5999),
+                             'tail_latency': ('p99_ms', 101), 'nan': ('p99_ms', float('nan'))}[kind]
+                value['scenarios']['sdk'][key] = data
+            with self.subTest(kind=kind), self.assertRaises(RuntimeError):
+                gate.component_summary(value, 'a' * 40)
+
+    def test_component_summary_does_not_accept_empty_checks_or_other_candidate(self):
+        report = {'status': 'passed', 'revision': 'a' * 40, 'target_qps': 300, 'duration_seconds': 20,
+                  'checks': {'actual_writes': True}, 'load': {'written_in_window': 6000, 'p95_ms': 2, 'p99_ms': 3},
+                  'subject': 'secret-subject'}
+        self.assertNotIn('secret', json.dumps(component.summarize(report, 'a' * 40)))
+        for change in ({'checks': {}}, {'checks': {'actual_writes': False}}, {'revision': 'b' * 40},
+                       {'duration_seconds': 1}, {'target_qps': 299}, {'load': {'written_in_window': 5999}}):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                component.summarize(report | change, 'a' * 40)
+
+    def test_release_identity_inventory_and_tampering_fail_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stage = root / 'stage'
+            files = [*(f'bin/{s}' for s in gate.SERVICES), 'console-web/index.html', 'RUNBOOK.md',
+                     *(f'migrations/{s}/001.sql' for s in ('ssp', 'dsp', 'dmp'))]
+            for name in files:
+                path = stage / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('fixture')
+            manifest = {'revision': 'a' * 40, 'tree': 'b' * 40, 'target': 'linux/arm64', 'toolchain': 'go1.27.4',
+                        'capabilities': sorted(guard.SHARED_CAPABILITIES),
+                        'files': {name: builder.sha(stage / name) for name in files}}
+
+            def pack():
+                (stage / 'manifest.json').write_text(json.dumps(manifest))
+                (root / 'release.tar.gz').unlink(missing_ok=True)
+                builder.pack(stage, root / 'release.tar.gz', 123)
+                (root / 'manifest.json').write_text(json.dumps(manifest))
+                (root / 'SHA256SUMS').write_text(builder.sha(root / 'release.tar.gz') + '  release.tar.gz\n')
+
+            pack()
+            gate.validate_release(guard, root, 'a' * 40, 'b' * 40, 'arm64')
+            for revision, tree, arch in [('c' * 40, 'b' * 40, 'arm64'), ('a' * 40, 'c' * 40, 'arm64'), ('a' * 40, 'b' * 40, 'amd64')]:
+                with self.subTest(revision=revision, tree=tree, arch=arch), self.assertRaises(RuntimeError):
+                    gate.validate_release(guard, root, revision, tree, arch)
+            (stage / 'bin/console').unlink()
+            del manifest['files']['bin/console']
+            pack()
+            with self.assertRaises(RuntimeError):
+                gate.validate_release(guard, root, 'a' * 40, 'b' * 40, 'arm64')
+            (root / 'release.tar.gz').write_bytes(b'tampered')
+            with self.assertRaises(RuntimeError):
+                gate.validate_release(guard, root, 'a' * 40, 'b' * 40, 'arm64')
+
+
+if __name__ == '__main__':
+    unittest.main()

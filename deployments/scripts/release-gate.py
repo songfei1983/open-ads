@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""Run the I9-02 manual release checks against one immutable Git candidate."""
+import argparse
+import datetime
+import fcntl
+import hashlib
+import importlib.util
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+REPO = Path(__file__).resolve().parents[2]
+SERVICES = ('ssp', 'dsp', 'dmp', 'console')
+MODULES = ('identity', *SERVICES)
+SCENARIOS = ('sdk', 'bid', 'bid-no-match', 'resolve', 'resolve-hit', 'resolve-miss',
+             'resolve-revoked', 'outbox', 'impression', 'replay', 'settlement', 'fanout')
+GOVULNCHECK_VERSION = 'v1.10.0'
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def sha(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def require(condition):
+    if not condition:
+        raise RuntimeError('release gate validation failed')
+
+
+def read_report(path):
+    value = json.loads(path.read_text())
+    require(value.get('passed') is True)
+    return value
+
+
+def component_summary(report, revision):
+    require(report['revision'] == revision and set(report['scenarios']) == set(SCENARIOS))
+    summaries = {}
+    for name in SCENARIOS:
+        child = report['scenarios'][name]
+        require(child['passed'] is True and child['all_checks_passed'] is True and child['written_in_window'] == 6000)
+        values = {key: float(child[key]) for key in ('p95_ms', 'p99_ms')}
+        require(all(math.isfinite(value) and 0 <= value <= 100 for value in values.values()))
+        summaries[name] = {'passed': True, 'written_in_window': 6000, **values, 'all_checks_passed': True}
+    return summaries
+
+
+def validate_release(guard, directory, revision, tree, arch):
+    manifest = guard.verify_release(directory, 'shared')
+    require(manifest['revision'] == revision and manifest['tree'] == tree)
+    require(manifest['target'] == 'linux/' + arch and manifest['toolchain'] == 'go1.27.4')
+    required = {*(f'bin/{service}' for service in SERVICES), 'console-web/index.html', 'RUNBOOK.md'}
+    require(required <= manifest['files'].keys())
+    for service in ('ssp', 'dsp', 'dmp'):
+        require(any(name.startswith(f'migrations/{service}/') for name in manifest['files']))
+    return manifest
+
+
+class Gate:
+    def __init__(self, output, environment):
+        self.output = output
+        self.env = environment
+        self.report = {'schema_version': 1, 'gate_set': 'I9-02', 'status': 'running',
+                       'release_approved': False, 'pending_milestones': ['I9-03', 'I9-04'],
+                       'started_at': now(), 'candidate': None, 'rollback': None, 'stages': []}
+        self.stage = None
+        self.write()
+
+    def write(self):
+        temporary = self.output / 'report.json.tmp'
+        temporary.write_text(json.dumps(self.report, indent=2) + '\n')
+        temporary.replace(self.output / 'report.json')
+
+    def step(self, name, action):
+        self.stage = {'name': name, 'status': 'running', 'started_at': now()}
+        self.report['stages'].append(self.stage)
+        self.write()
+        print(name + ': running', flush=True)
+        try:
+            summary = action()
+        except (Exception, KeyboardInterrupt) as error:
+            code = error.returncode if isinstance(error, subprocess.CalledProcessError) else 130 if isinstance(error, KeyboardInterrupt) else 1
+            self.stage.update(status='failed', exit_code=code, finished_at=now())
+            self.report.update(status='failed', finished_at=now())
+            self.write()
+            raise
+        self.stage.update(status='passed', exit_code=0, finished_at=now(), summary=summary)
+        self.write()
+        print(name + ': passed', flush=True)
+        return summary
+
+    def command(self, arguments, cwd=None, extra_env=None, capture=False):
+        with (self.output / (self.stage['name'] + '.log')).open('ab') as log:
+            process = subprocess.Popen([str(a) for a in arguments], cwd=cwd,
+                                       env=self.env | (extra_env or {}), start_new_session=True,
+                                       stdout=subprocess.PIPE if capture else log, stderr=log)
+            try:
+                result, _ = process.communicate()
+            except KeyboardInterrupt:
+                os.killpg(process.pid, signal.SIGINT)
+                try:
+                    process.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.wait()
+                raise
+            if process.returncode:
+                raise subprocess.CalledProcessError(process.returncode, arguments)
+            return result.decode().strip() if capture else None
+
+
+def execute(args, gate):
+    root = gate.output
+    source = root / 'source'
+    identities = {}
+    lock = None
+
+    def preflight():
+        nonlocal lock
+        lock_path = Path(tempfile.gettempdir()) / f'openads-release-gate-{os.getuid()}.lock'
+        lock = os.fdopen(os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), 'w')
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for tool in ('git', 'go', 'gofmt', 'make', 'docker', 'openssl', 'bash', 'curl'):
+            require(shutil.which(tool, path=gate.env['PATH']) is not None)
+        for name, value in [('candidate', args.revision), ('rollback', args.rollback_revision)]:
+            revision = gate.command(['git', 'rev-parse', '--verify', '--end-of-options', value + '^{commit}'], cwd=REPO, capture=True)
+            require(re.fullmatch('[0-9a-f]{40}', revision) is not None)
+            tree = gate.command(['git', 'rev-parse', revision + '^{tree}'], cwd=REPO, capture=True)
+            identities[name] = {'revision': revision, 'tree': tree, 'target': 'linux/' + args.arch}
+            gate.report[name] = identities[name]
+        require(identities['candidate']['revision'] != identities['rollback']['revision'])
+        architecture = gate.command(['docker', 'info', '--format', '{{.Architecture}}'], capture=True)
+        require({'aarch64': 'arm64', 'arm64': 'arm64', 'x86_64': 'amd64', 'amd64': 'amd64'}.get(architecture) == args.arch)
+        for project in ('openads-i8-release-' + args.label, 'openads-i8-release-' + args.label + '-restore',
+                        'openads-i9-components-' + args.label, 'openads-i8-shared-' + args.label):
+            selector = 'label=com.docker.compose.project=' + project
+            for command in (['docker', 'ps', '-aq'], ['docker', 'volume', 'ls', '-q'], ['docker', 'network', 'ls', '-q']):
+                require(not gate.command(command + ['--filter', selector], capture=True))
+        for port in (8080, 8081, 8082, 8083, 18081):
+            with socket.socket() as probe:
+                probe.settimeout(1)
+                require(probe.connect_ex(('127.0.0.1', port)) != 0)
+        archive = root / 'source.tar'
+        with archive.open('wb') as output:
+            subprocess.run(['git', 'archive', identities['candidate']['revision']], cwd=REPO,
+                           env=gate.env, stdout=output, stderr=subprocess.DEVNULL, check=True)
+        source.mkdir()
+        with tarfile.open(archive) as exported:
+            exported.extractall(source, filter='data')
+        return {'fixed_source_exported': True, 'native_architecture': args.arch, 'ports_available': True}
+
+    def source_checks():
+        for module in MODULES:
+            cwd = source / module
+            require(not gate.command(['gofmt', '-l', '.'], cwd=cwd, capture=True))
+            for command in (['go', 'vet', './...'], ['go', 'test', '-race', '-count=1', './...']):
+                gate.command(command, cwd=cwd, extra_env={'GOWORK': 'off'})
+        gate.command([sys.executable, '-m', 'unittest', 'discover', '-s', 'deployments/scripts', '-p', 'test_*.py'], cwd=source)
+        gate.command([sys.executable, '-m', 'unittest', 'discover', '-s', 'ssp/scripts', '-p', 'test_*.py'], cwd=source)
+        return {'modules': list(MODULES), 'noncached_race_and_vet': True, 'python_tools_passed': True}
+
+    def vulnerability():
+        tools = root / 'tools'
+        tools.mkdir()
+        gate.command(['go', 'install', 'golang.org/x/vuln/cmd/govulncheck@' + GOVULNCHECK_VERSION],
+                     cwd=source, extra_env={'GOBIN': str(tools)})
+        gate.command(['make', 'vulnerability-check', 'GOVULNCHECK=' + str(tools / 'govulncheck')], cwd=source)
+        return {'scanner_version': GOVULNCHECK_VERSION, 'module_count': len(MODULES), 'including_tests': True}
+
+    manifests = {}
+
+    def artifacts():
+        spec = importlib.util.spec_from_file_location('release_guard', source / 'deployments/scripts/check-release.py')
+        guard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(guard)
+        for name, identity in [('candidate-a', identities['candidate']), ('candidate-b', identities['candidate']), ('rollback', identities['rollback'])]:
+            directory = root / name
+            gate.command([sys.executable, source / 'deployments/scripts/build-release.py', '--revision', identity['revision'],
+                          '--arch', args.arch, '--output', directory], cwd=REPO)
+            manifests[name] = validate_release(guard, directory, identity['revision'], identity['tree'], args.arch)
+        require(sha(root / 'candidate-a/release.tar.gz') == sha(root / 'candidate-b/release.tar.gz'))
+        expanded = root / 'candidate-files'
+        expanded.mkdir()
+        with tarfile.open(root / 'candidate-a/release.tar.gz') as archive:
+            archive.extractall(expanded, filter='data')
+        for service in SERVICES:
+            gate.command([root / 'tools/govulncheck', '-mode=binary', expanded / 'bin' / service], cwd=source)
+        return {'archive_sha256': sha(root / 'candidate-a/release.tar.gz'),
+                'rollback_archive_sha256': sha(root / 'rollback/release.tar.gz'),
+                'reproducible': True, 'binary_scans_passed': len(SERVICES), 'capability_profile': 'shared'}
+
+    image_tag = None
+
+    def images():
+        nonlocal image_tag
+        image_tag = 'gate-' + args.label + '-' + identities['candidate']['revision'][:12]
+        summaries = []
+        for service in SERVICES:
+            image = f'openads-i8-{service}:{image_tag}'
+            gate.command(['docker', 'build', '--platform', 'linux/' + args.arch, '--target', 'runtime',
+                          '--build-arg', 'VCS_REF=' + identities['candidate']['revision'],
+                          '-f', source / service / 'Dockerfile', '-t', image, source], cwd=source)
+            info = json.loads(gate.command(['docker', 'image', 'inspect', image], capture=True))[0]
+            require(info['Os'] == 'linux' and info['Architecture'] == args.arch)
+            require(info['Config']['Labels']['org.opencontainers.image.revision'] == identities['candidate']['revision'])
+            digest = gate.command(['docker', 'run', '--rm', '--entrypoint', 'sha256sum', image, '/' + service], capture=True).split()[0]
+            require(digest == manifests['candidate-a']['files']['bin/' + service])
+            summaries.append({'service': service, 'id': info['Id'], 'architecture': args.arch, 'binary_sha256': digest})
+        return {'images': summaries}
+
+    def recovery():
+        output = root / 'recovery'
+        gate.command([sys.executable, source / 'deployments/scripts/release-recovery.py',
+                      '--old', root / 'rollback', '--new', root / 'candidate-a', '--label', args.label, '--output', output], cwd=source)
+        report = read_report(output / 'report.json')
+        require(report['artifacts']['new'] == identities['candidate'] | {'toolchain': 'go1.27.4'})
+        require(report['artifacts']['old'] == identities['rollback'] | {'toolchain': 'go1.27.4'})
+        required = {'quiescent-backup', 'compatible-application-rollback', 'clickhouse-restored-facts-match', 'fresh-volume-restore-with-source-offline'}
+        require(required <= {s['step'] for s in report['steps']})
+        return {'report_sha256': sha(output / 'report.json'), 'upgrade_rollback_and_offline_restore': True}
+
+    def components():
+        output = root / 'components'
+        gate.command([sys.executable, source / 'deployments/scripts/component-sandbox.py',
+                      '--release', root / 'candidate-a', '--label', args.label, '--output', output], cwd=source)
+        report = read_report(output / 'report.json')
+        summaries = component_summary(report, identities['candidate']['revision'])
+        return {'report_sha256': sha(output / 'report.json'), 'qps': 300, 'duration_seconds': 20,
+                'scenarios': summaries, 'topology': 'one SSP, one DSP, one DMP; fanout uses two endpoints to the same DSP'}
+
+    def shared():
+        output = root / 'shared'
+        gate.command([sys.executable, source / 'deployments/scripts/shared-sandbox.py',
+                      '--release', root / 'candidate-a', '--image-tag', image_tag, '--label', args.label, '--output', output], cwd=source)
+        report = read_report(output / 'report.json')
+        require(report['revision'] == identities['candidate']['revision'])
+        required = {'verified-immutable-runtime-identities', 'TLS-300-QPS-release-gate', 'independent-incremental-restore', 'recovery-fails-closed'}
+        require(required <= {s['step'] for s in report['steps']})
+        return {'report_sha256': sha(output / 'report.json'), 'native_mtls': True, 'real_dsp_replicas': True,
+                'qps': 300, 'duration_seconds': 20, 'incremental_revocation_restore': True}
+
+    try:
+        for name, action in [('preflight', preflight), ('source-checks', source_checks), ('vulnerability', vulnerability),
+                             ('artifacts', artifacts), ('images', images), ('recovery', recovery),
+                             ('components', components), ('shared', shared)]:
+            gate.step(name, action)
+        gate.report.update(status='passed', finished_at=now())
+        gate.write()
+    finally:
+        if lock is not None:
+            lock.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--revision', required=True)
+    parser.add_argument('--rollback-revision', required=True)
+    parser.add_argument('--arch', choices=('arm64', 'amd64'), required=True)
+    parser.add_argument('--label', required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    if not re.fullmatch('[a-z0-9-]{1,25}', args.label):
+        parser.error('label must be 1-25 lowercase letters, digits or hyphens')
+    os.umask(0o077)
+    args.output = args.output.resolve()
+    if args.output.is_relative_to(REPO):
+        parser.error('private output must be outside the repository')
+    args.output.mkdir(mode=0o700, parents=True, exist_ok=False)
+    # Keep tooling configuration; application/Compose credentials must use fresh sandbox defaults.
+    allowed = ('PATH', 'HOME', 'TMPDIR', 'GOCACHE', 'GOMODCACHE', 'GOPATH', 'DOCKER_HOST',
+               'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY')
+    environment = {key: os.environ[key] for key in allowed if key in os.environ}
+    environment.update(GOTOOLCHAIN='go1.27.4', PYTHONDONTWRITEBYTECODE='1')
+    gate = Gate(args.output, environment)
+    try:
+        execute(args, gate)
+    except (Exception, KeyboardInterrupt):
+        print('release gate failed; inspect the private stage logs', file=sys.stderr)
+        return 1
+    print('I9-02 checks passed; I9-03 and I9-04 remain pending', flush=True)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

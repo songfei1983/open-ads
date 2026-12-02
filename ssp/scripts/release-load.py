@@ -357,7 +357,7 @@ def main():
               "max_end_backlog": args.max_end_backlog,
               "load_container": args.load_container,
               "setup": {},
-              "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "revision": os.environ.get("OPENADS_GATE_REVISION") or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
               "started_at": datetime.now(timezone.utc).isoformat(), "status": "failed"}
     try:
         with tempfile.TemporaryDirectory(prefix="openads-release-load-") as path:
