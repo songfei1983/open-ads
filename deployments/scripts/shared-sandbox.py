@@ -392,6 +392,13 @@ def main():
         record('recovery-fails-closed',rejected=negative)
         report['passed']=True
     finally:
+        try:
+            with (root/'services.log').open('wb') as log:
+                captured=subprocess.run(dc+['logs','--no-color','--timestamps'],stdout=log,stderr=subprocess.STDOUT,timeout=120)
+            report['service_logs_captured']=captured.returncode==0
+        except (OSError,subprocess.TimeoutExpired):
+            report['service_logs_captured']=False
+        if not report['service_logs_captured']:report['passed']=False
         (root/'report.json').write_text(json.dumps(report,indent=2)+'\n')
         subprocess.run(dc+['stop'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     if not report['passed']:raise SystemExit(1)

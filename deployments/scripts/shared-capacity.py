@@ -208,7 +208,7 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
                         print(f'shared samples={len(report["samples"])} elapsed={int(tick-started)}s pending={state["pending"]}', flush=True)
                     require(time.monotonic()-started <= seconds+30)
                     try:
-                        process.wait(timeout=max(0, (10 if seconds == 1800 else 5) - (time.monotonic()-tick)))
+                        process.wait(timeout=max(0, 10 - (time.monotonic()-tick)))
                     except subprocess.TimeoutExpired:
                         pass
                 code = process.wait(timeout=seconds+30 if not monitored else 30)

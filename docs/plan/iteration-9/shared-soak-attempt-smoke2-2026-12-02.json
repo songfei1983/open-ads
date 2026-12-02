@@ -1,0 +1,258 @@
+{
+  "attempt": {
+    "schema_version": 1,
+    "gate_set": "I9-02",
+    "status": "failed",
+    "release_approved": false,
+    "pending_milestones": [
+      "I9-03",
+      "I9-04"
+    ],
+    "started_at": "2026-12-02T12:58:38.973764+00:00",
+    "candidate": {
+      "revision": "f5de6c67df6fa599b67835ea5d9aced4c9e8e7ea",
+      "tree": "7e0e088629c44438ef73e8cf383637055d45ea41",
+      "target": "linux/arm64"
+    },
+    "rollback": {
+      "revision": "d054434e4d3b1160505c335302ed1fa32611c0ed",
+      "tree": "eec89a36bd985f5cdb799f18efcad30fd042d791",
+      "target": "linux/arm64"
+    },
+    "stages": [
+      {
+        "name": "preflight",
+        "status": "passed",
+        "started_at": "2026-12-02T12:58:38.974099+00:00",
+        "exit_code": 0,
+        "finished_at": "2026-12-02T12:58:41.886878+00:00",
+        "summary": {
+          "fixed_source_exported": true,
+          "native_architecture": "arm64",
+          "ports_available": true
+        }
+      },
+      {
+        "name": "source-checks",
+        "status": "passed",
+        "started_at": "2026-12-02T12:58:41.887307+00:00",
+        "exit_code": 0,
+        "finished_at": "2026-12-02T12:59:05.440406+00:00",
+        "summary": {
+          "modules": [
+            "identity",
+            "ssp",
+            "dsp",
+            "dmp",
+            "console"
+          ],
+          "noncached_race_and_vet": true,
+          "python_tools_passed": true
+        }
+      },
+      {
+        "name": "vulnerability",
+        "status": "passed",
+        "started_at": "2026-12-02T12:59:05.440962+00:00",
+        "exit_code": 0,
+        "finished_at": "2026-12-02T12:59:12.473237+00:00",
+        "summary": {
+          "scanner_version": "v1.10.0",
+          "module_count": 5,
+          "including_tests": true
+        }
+      },
+      {
+        "name": "artifacts",
+        "status": "passed",
+        "started_at": "2026-12-02T12:59:12.474005+00:00",
+        "exit_code": 0,
+        "finished_at": "2026-12-02T12:59:23.137242+00:00",
+        "summary": {
+          "archive_sha256": "f458578962b8710b48ec1128f8a959a329a9cb466b9c0d9afb96453457afa6b1",
+          "rollback_archive_sha256": "ac67355e2f212c1fa0a32341a7134c9f2d5c585c5a7fce10283dd969d8aebef6",
+          "reproducible": true,
+          "binary_scans_passed": 4,
+          "capability_profile": "shared"
+        }
+      },
+      {
+        "name": "images",
+        "status": "passed",
+        "started_at": "2026-12-02T12:59:23.137843+00:00",
+        "exit_code": 0,
+        "finished_at": "2026-12-02T12:59:32.212398+00:00",
+        "summary": {
+          "images": [
+            {
+              "service": "ssp",
+              "id": "sha256:26e7963664d9d8ddce611805cfbbb09d8b84c97c63d57e41db5790e61aebef78",
+              "architecture": "arm64",
+              "binary_sha256": "3f6f0222afdf0632f9a189df5e36c612627fb957934f91018e99f7effe647f1b"
+            },
+            {
+              "service": "dsp",
+              "id": "sha256:e085a0f8f8a705513c8475e7330c80465bd96b523dd1827ee42f40712710274a",
+              "architecture": "arm64",
+              "binary_sha256": "a84bd321591d935886d82f6b13f996c0e41f16bda0567700d150b13dedc1be31"
+            },
+            {
+              "service": "dmp",
+              "id": "sha256:6498a0cb2c9cd4052cf9d04d26b8c3be10aeaa41765be092f3cdd3d435435962",
+              "architecture": "arm64",
+              "binary_sha256": "70dcbf253163c69c44b50e618d3aeb9e1da42c0bd9042a43640d305e513f3f5b"
+            },
+            {
+              "service": "console",
+              "id": "sha256:533401ed1bc9dab111da5b5fcf5a5ff3c04b92b40c1be7b23b3b1a660972bcf3",
+              "architecture": "arm64",
+              "binary_sha256": "e58a6d792e48f926478f468fa257137d482bd60e7eeb3bfa7c0dcec738b2b963"
+            }
+          ]
+        }
+      },
+      {
+        "name": "recovery",
+        "status": "passed",
+        "started_at": "2026-12-02T12:59:32.213389+00:00",
+        "exit_code": 0,
+        "finished_at": "2026-12-02T13:00:09.146374+00:00",
+        "summary": {
+          "report_sha256": "bd2e41a9548cb610ca1c8de2b6952c2e374873b3760c05824ec3bc63ae39c271",
+          "upgrade_rollback_and_offline_restore": true
+        }
+      },
+      {
+        "name": "components",
+        "status": "passed",
+        "started_at": "2026-12-02T13:00:09.147217+00:00",
+        "exit_code": 0,
+        "finished_at": "2026-12-02T13:05:17.722259+00:00",
+        "summary": {
+          "report_sha256": "19ccd766ceaa91d5e6805683e67a1586cf62134ccf545a9ec9a269b3a73b95b8",
+          "qps": 300,
+          "duration_seconds": 20,
+          "warmup_seconds": 5,
+          "prewarmed_scenarios": [
+            "sdk",
+            "fanout"
+          ],
+          "scenarios": {
+            "sdk": {
+              "passed": true,
+              "written_in_window": 6000,
+              "p95_ms": 2.891083,
+              "p99_ms": 3.975666,
+              "all_checks_passed": true
+            },
+            "bid": {
+              "passed": true,
+              "written_in_window": 6000,
+              "p95_ms": 4.379,
+              "p99_ms": 6.563125,
+              "all_checks_passed": true
+            },
+            "bid-no-match": {
+              "passed": true,
+              "written_in_window": 6000,
+              "p95_ms": 2.621042,
+              "p99_ms": 4.130625,
+              "all_checks_passed": true
+            },
+            "resolve": {
+              "passed": true,
+              "written_in_window": 6000,
+              "p95_ms": 4.020792,
+              "p99_ms": 5.024792,
+              "all_checks_passed": true
+            },
+            "resolve-hit": {
+              "passed": true,
+              "written_in_window": 6000,
+              "p95_ms": 4.80375,
+              "p99_ms": 7.677,
+              "all_checks_passed": true
+            },
+            "resolve-miss": {
+              "passed": true,
+              "written_in_window": 6000,
+              "p95_ms": 4.907292,
+              "p99_ms": 6.561792,
+              "all_checks_passed": true
+            },
+            "resolve-revoked": {
+              "passed": true,
+              "written_in_window": 6000,
+              "p95_ms": 3.985958,
+              "p99_ms": 6.031209,
+              "all_checks_passed": true
+            },
+            "outbox": {
+              "passed": true,
+              "written_in_window": 6000,
+              "p95_ms": 4.032125,
+              "p99_ms": 7.134417,
+              "all_checks_passed": true
+            },
+            "impression": {
+              "passed": true,
+              "written_in_window": 6000,
+              "p95_ms": 3.588917,
+              "p99_ms": 5.331958,
+              "all_checks_passed": true
+            },
+            "replay": {
+              "passed": true,
+              "written_in_window": 6000,
+              "p95_ms": 4.201583,
+              "p99_ms": 6.046083,
+              "all_checks_passed": true
+            },
+            "settlement": {
+              "passed": true,
+              "written_in_window": 6000,
+              "p95_ms": 4.811416,
+              "p99_ms": 6.238792,
+              "all_checks_passed": true
+            },
+            "fanout": {
+              "passed": true,
+              "written_in_window": 6000,
+              "p95_ms": 2.19225,
+              "p99_ms": 2.932125,
+              "all_checks_passed": true
+            }
+          },
+          "topology": "one SSP, one DSP, one DMP; fanout uses two endpoints to the same DSP"
+        }
+      },
+      {
+        "name": "shared",
+        "status": "failed",
+        "started_at": "2026-12-02T13:05:17.723079+00:00",
+        "exit_code": 1,
+        "finished_at": "2026-12-02T13:06:13.012053+00:00"
+      }
+    ],
+    "finished_at": "2026-12-02T13:06:13.012128+00:00"
+  },
+  "shared_observation": {
+    "primary_writes": 6000,
+    "outcomes": {
+      "accepted": 6000
+    },
+    "operation_p99_ms": 28.666667,
+    "sample_count": 5,
+    "failed_checks": [
+      "no_bidder_errors",
+      "no_component_errors"
+    ],
+    "ssp_timeout_delta": 6.0,
+    "host": {
+      "loader_system": "Darwin",
+      "loader_architecture": "arm64",
+      "docker_cpus": 6,
+      "docker_memory_bytes": 4106805248
+    }
+  }
+}
