@@ -42,3 +42,18 @@ python3 deployments/scripts/release-gate.py \
 只有实际完整通过后才将 scope 写成 `I9-02+I9-03`、待验收列表剩 `I9-04`；仍不批准生产发布。正式窗口结束后继续进行独立撤回恢复，再回收本轮容器/网络，保留数据卷和私有证据。此窗口不等于 DMP resolve 的持续 300 QPS 验收；既有 DMP 各逻辑 20 秒场景保留。
 
 正式共享拓扑要求每台 DSP 返回自身稳定通知地址，跨 owner 结算/重放仍由前置功能场景验证。旧的全部通知集中到 B 的额外压力场景已留失败证据，不属于该正常拓扑的通过声明；可直接在共享启动器使用 `--concentrated-notices` 诊断复现，统一发布门禁不接受此标志。正式窗口任意 HTTP/决策/bidder/notice 错误计数变化都会失败，先尝试保存私有 InnoDB 锁现场，再停止本任务发压并保留局部快照。私有服务日志在清理前保存，不能提交整个目录。
+
+## 本机开发验收档位（负责人已确认）
+
+2026-12-03 新增显式 `--acceptance-profile local-dev`，默认仍为 `strict`。完整运行示例：
+
+```sh
+python3 deployments/scripts/release-gate.py \
+  --revision <固定完整提交> --rollback-revision d054434 --arch arm64 \
+  --label <全新标签> --output /tmp/<全新私有目录> \
+  --sustained --acceptance-profile local-dev
+```
+
+该档位仍须300 QPS、30分钟、540000次实写及整体P99<=100 ms，仅拍卖阶段已分类超时/no-fill有0.1%总预算，每分钟成功率>=99%。曝光发出后全部明确accepted，双边账本按实际accepted数和金额对账；500、未知错误、notice失败、资金/安全差错不放行。详见 [本机验收方案](local-acceptance-plan.md)。
+
+共享子报告和统一报告必须声明相同档位，不能用local-dev子报告冒充strict。12个组件窗口、恢复及安全场景保持原要求；默认短窗不清除I9-03待验收。完整local-dev成功才写 `gate_set=I9-02+I9-03-local-dev`、`strict_capacity_accepted=false`、I9-04仍待验收、`release_approved=false`。新档位必须真实重跑，不改写历史严格失败。

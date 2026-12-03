@@ -52,6 +52,7 @@ def main():
     parser.add_argument('--image-tag',required=True)
     parser.add_argument('--release',type=Path,required=True)
     parser.add_argument('--sustained',action='store_true',help='120s warmup and fixed 1800s/540000-operation shared window')
+    parser.add_argument('--acceptance-profile',choices=('strict','local-dev'),default='strict')
     parser.add_argument('--concentrated-notices',action='store_true',help='diagnostic stress profile: route all notices to DSP B')
     args=parser.parse_args()
     if not re.fullmatch('[a-z0-9-]{1,25}',args.label):parser.error('invalid label')
@@ -154,7 +155,7 @@ def main():
     composefile=root/'compose.json';composefile.write_text(json.dumps(compose,indent=2))
     dc=['docker','compose','-p',base,'-f',str(composefile)]
     routing='concentrated-dspb' if args.concentrated_notices else 'per-instance'
-    report={'revision':manifest['revision'],'notice_routing':routing,'steps':[],'passed':False}
+    report={'revision':manifest['revision'],'notice_routing':routing,'acceptance_profile':args.acceptance_profile,'steps':[],'passed':False}
     def record(step,**details):
         report['steps'].append({'step':step,'at':datetime.datetime.now(datetime.timezone.utc).isoformat(),**details})
         (root/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(step,flush=True)
@@ -318,7 +319,7 @@ def main():
         capacity=importlib.util.module_from_spec(spec);spec.loader.exec_module(capacity)
         duration=1800 if args.sustained else 20
         summary=capacity.measure(root,manifest['revision'],fixture,sender,tls_env,
-            {service:container(service) for service in ('ssp','dspa','dspb','dmp','console','mariadb','valkey','clickhouse')},metrics,sql,duration,routing,diagnostic=diagnostic)
+            {service:container(service) for service in ('ssp','dspa','dspb','dmp','console','mariadb','valkey','clickhouse')},metrics,sql,duration,routing,diagnostic=diagnostic,profile=args.acceptance_profile)
         observation=json.loads((root/'capacity-report.json').read_text())
         metric_deltas={svc:{key:value-observation['metrics_before'][svc].get(key,0) for key,value in values.items()}
                        for svc,values in observation['metrics_after'].items()}

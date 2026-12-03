@@ -12,6 +12,17 @@ func probeBillable(client *http.Client, body, origin string) sample {
 	started := time.Now()
 	result, data := probeHTTP(client, "sdk", loadCase{Body: json.RawMessage(body)}, origin)
 	result.sdkElapsed = time.Since(started)
+	result.stage = "sdk"
+	if result.outcome == "no_fill" {
+		var response struct {
+			Diagnostics struct {
+				Outcome string `json:"outcome"`
+			} `json:"diagnostics"`
+		}
+		if json.Unmarshal(data, &response) != nil || response.Diagnostics.Outcome != "no_fill" {
+			result.outcome = "unclassified_no_fill"
+		}
+	}
 	if result.outcome != "filled" {
 		return result
 	}
@@ -32,6 +43,7 @@ func probeBillable(client *http.Client, body, origin string) sample {
 		return result
 	}
 	started = time.Now()
+	result.stage = "impression"
 	impression := probeCase(client, "impression", loadCase{Body: payload}, "")
 	result.impressionElapsed = time.Since(started)
 	result.impressionWrittenAt = impression.writtenAt
@@ -57,6 +69,7 @@ func summarizeBillable(results []sample, start time.Time, duration time.Duration
 	var sdk, impression []time.Duration
 	statuses := map[int]int{}
 	written, afterWindow := 0, 0
+	stages, transports := stageCounts(results)
 	for _, result := range results {
 		if result.outcome == "" {
 			continue
@@ -91,8 +104,30 @@ func summarizeBillable(results []sample, start time.Time, duration time.Duration
 		}
 		windows[index] = map[string]any{"minute": index, "sdk": latencySummary(sdkTimes),
 			"impression": latencySummary(impressionTimes), "operation": latencySummary(operationTimes), "outcomes": outcomes}
+		stageOutcomes, stageTransports := stageCounts(samples)
+		windows[index]["stage_outcomes"], windows[index]["stage_transport_errors"] = stageOutcomes, stageTransports
 	}
 	return map[string]any{"sdk": latencySummary(sdk), "impression": latencySummary(impression),
 		"impression_written": written, "impression_written_after_window": afterWindow,
-		"impression_http_status": statuses, "minutes": windows}
+		"impression_http_status": statuses, "minutes": windows, "stage_outcomes": stages, "stage_transport_errors": transports}
+}
+
+func stageCounts(results []sample) (map[string]map[string]int, map[string]map[string]int) {
+	outcomes, transports := map[string]map[string]int{}, map[string]map[string]int{}
+	for _, result := range results {
+		if result.outcome == "" {
+			continue
+		}
+		if outcomes[result.stage] == nil {
+			outcomes[result.stage] = map[string]int{}
+		}
+		outcomes[result.stage][result.outcome]++
+		if result.transport != "" {
+			if transports[result.stage] == nil {
+				transports[result.stage] = map[string]int{}
+			}
+			transports[result.stage][result.transport]++
+		}
+	}
+	return outcomes, transports
 }

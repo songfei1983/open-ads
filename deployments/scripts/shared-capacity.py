@@ -23,6 +23,7 @@ ROLES = (*APPLICATIONS, 'console', 'mariadb', 'valkey', 'clickhouse')
 RUNTIME_KEYS = ('open_ads_go_heap_alloc_bytes', 'open_ads_go_gc_cycles_total', 'open_ads_go_goroutines')
 POOL_KEYS = ('max_open_connections','open_connections','in_use_connections','idle_connections','waits_total',
              'wait_seconds_total','max_idle_closed_total','idle_time_closed_total','lifetime_closed_total')
+PROFILES = ('strict', 'local-dev')
 
 
 def require(condition):
@@ -63,7 +64,38 @@ def container_stats(raw, containers):
     return result
 
 
+def classified_auction_results(outcomes, stages, transports):
+    accepted, no_fill, timeout = (outcomes.get(key, 0) for key in ('accepted','no_fill','transport_error'))
+    sdk = {key:value for key,value in (('no_fill',no_fill),('transport_error',timeout)) if value}
+    expected = ({'sdk':sdk} if sdk else {}) | ({'impression':{'accepted':accepted}} if accepted else {})
+    return (all(type(value) is int and value >= 0 for value in outcomes.values())
+            and set(outcomes) <= {'accepted','no_fill','transport_error'} and stages == expected
+            and transports == ({'sdk':{'timeout':timeout}} if timeout else {}))
+
+
+def local_load_checks(load, target):
+    billable, outcomes = load['billable'], load['outcomes']
+    accepted, timeout = outcomes.get('accepted',0), outcomes.get('transport_error',0)
+    minutes = billable['minutes']
+    return {
+        'classified_auction_results': classified_auction_results(outcomes, billable.get('stage_outcomes',{}), billable.get('stage_transport_errors',{}))
+            and load['transport_errors'] == ({'timeout':timeout} if timeout else {}) and sum(outcomes.values()) == target,
+        'auction_availability': accepted*1000 >= target*999,
+        'minute_availability': bool(minutes) and sum(m['sdk']['count'] for m in minutes) == target
+            and all(m['sdk']['count'] > 0 and sum(m['outcomes'].values()) == m['sdk']['count']
+                    and m['outcomes'].get('accepted',0)*100 >= m['sdk']['count']*99
+                    and classified_auction_results(m['outcomes'],m.get('stage_outcomes',{}),m.get('stage_transport_errors',{})) for m in minutes)
+            and all(sum(m['outcomes'].get(key,0) for m in minutes) == outcomes.get(key,0) for key in ('accepted','no_fill','transport_error')),
+        'all_impressions_written': billable['impression_written'] == accepted and billable['impression']['count'] == accepted,
+        'all_first_impressions_accepted': sum(billable['impression_http_status'].values()) == accepted
+            and all(200 <= int(status) < 300 for status in billable['impression_http_status']),
+        'no_http_failures': all(int(status) == 0 or 200 <= int(status) < 300 for status in load['http_status']),
+    }
+
+
 def checks(report, amount):
+    profile = report.get('acceptance_profile','strict')
+    require(profile in PROFILES)
     target = 300 * report['duration_seconds']
     load = report['load']
     base = dict(report, metrics_before={'8080': report['metrics_before']['ssp']},
@@ -91,18 +123,41 @@ def checks(report, amount):
                                and all(report['metrics_after'][svc]['open_ads_dsp_decision_errors_total'] == report['metrics_before'][svc]['open_ads_dsp_decision_errors_total'] for svc in ('dspa', 'dspb')),
         'all_notices_delivered': report['metrics_after']['ssp']['open_ads_ssp_notices_failed_total'] == report['metrics_before']['ssp']['open_ads_ssp_notices_failed_total'],
     })
+    if profile == 'local-dev':
+        for key in ('no_transport_errors','no_bidder_errors','all_minutes_healthy','no_component_errors'):
+            del result[key]
+        result.update(local_load_checks(load,target))
+        accepted = load['outcomes'].get('accepted',0)
+        result['payable_reconciled'] = report['final']['payable_count']-report['baseline']['payable_count'] == accepted and report['final']['payable_micros']-report['baseline']['payable_micros'] == accepted*amount
+        result['spend_reconciled'] = report['final']['spend_count']-report['baseline']['spend_count'] == accepted and report['final']['spend_micros']-report['baseline']['spend_micros'] == accepted*amount
+        result['no_unclassified_component_failures'] = not component_errors(report['metrics_before'],report['metrics_after'],profile,target)
+        result['warmup_and_window_components'] = not component_errors(report.get('warmup_metrics_before',report['metrics_before']),report['metrics_after'],profile,target+300*report['warmup_seconds'])
+        timeouts = report['metrics_after']['ssp']['open_ads_ssp_dsp_timeouts_total']-report['metrics_before']['ssp']['open_ads_ssp_dsp_timeouts_total']
+        result['both_bidders'] = all(target-target//1000 <= report['metrics_after'][svc]['open_ads_dsp_decision_duration_seconds_count']-report['metrics_before'][svc]['open_ads_dsp_decision_duration_seconds_count'] <= target
+            and target-(report['metrics_after'][svc]['open_ads_dsp_decision_duration_seconds_count']-report['metrics_before'][svc]['open_ads_dsp_decision_duration_seconds_count']) <= timeouts for svc in ('dspa','dspb'))
     return result
 
 
-def component_errors(before, after):
+def component_errors(before, after, profile='strict', target=0):
+    require(profile in PROFILES)
     result = {}
     for role in APPLICATIONS:
         keys = ['open_ads_http_errors_total']
         if role == 'ssp':
             keys += ['open_ads_ssp_dsp_errors_total','open_ads_ssp_dsp_timeouts_total','open_ads_ssp_notices_failed_total']
+            if profile == 'local-dev':
+                keys += [key for key in ('open_ads_ssp_bids_invalid_response_total','open_ads_ssp_bids_currency_mismatch_total','open_ads_ssp_bids_creative_rejected_total') if key in before[role] and key in after[role]]
         elif role in ('dspa','dspb'):
             keys += ['open_ads_dsp_decision_errors_total','open_ads_dsp_decision_timeouts_total']
         changed = {key:after[role][key]-before[role][key] for key in keys if after[role][key] != before[role][key]}
+        if profile == 'local-dev' and not any(value < 0 for value in changed.values()):
+            if role == 'ssp':
+                key = 'open_ads_ssp_dsp_timeouts_total'
+                if changed.get(key,0) <= 2*(target//1000):changed.pop(key,None)
+            elif role in ('dspa','dspb'):
+                errors, timeouts = 'open_ads_dsp_decision_errors_total','open_ads_dsp_decision_timeouts_total'
+                if changed.get(errors,0) == changed.get(timeouts,0) and changed.get(timeouts,0) <= target//1000:
+                    changed.pop(errors,None);changed.pop(timeouts,None)
         if changed:result[role] = changed
     return result
 
@@ -116,11 +171,15 @@ def public_summary(report):
     require(report['host']['docker_cpus'] > 0 and report['host']['docker_memory_bytes'] > 0)
     require(all(math.isfinite(m['operation']['p99_ms']) and m['operation']['p99_ms'] >= 0 for m in load['billable']['minutes']))
     target = 300 * report['duration_seconds']
-    result = {'revision': report['revision'], 'duration_seconds': report['duration_seconds'], 'qps': 300,
+    accepted = load['outcomes']['accepted']
+    result = {'revision': report['revision'], 'acceptance_profile':report.get('acceptance_profile','strict'), 'duration_seconds': report['duration_seconds'], 'qps': 300,
               'warmup_seconds': report['warmup_seconds'], 'primary_writes': load['written_in_window'],
               'accepted_impressions': load['outcomes']['accepted'], 'impression_writes': load['billable']['impression_written'],
               'impression_writes_after_primary_window': load['billable']['impression_written_after_window'],
-              'both_ledger_deltas': target, 'both_ledger_micros_delta': target * report['amount_micros'],
+              'both_ledger_deltas': accepted, 'both_ledger_micros_delta': accepted * report['amount_micros'],
+              'auction_failures':target-accepted,'success_rate':accepted/target,
+              'both_bidder_decisions':{role:int(report['metrics_after'][role]['open_ads_dsp_decision_duration_seconds_count']-report['metrics_before'][role]['open_ads_dsp_decision_duration_seconds_count']) for role in ('dspa','dspb')},
+              'component_error_deltas':component_errors(report['metrics_before'],report['metrics_after']),
               'sdk_p95_ms': load['billable']['sdk']['p95_ms'], 'sdk_p99_ms': load['billable']['sdk']['p99_ms'],
               'operation_p95_ms': load['p95_ms'], 'operation_p99_ms': load['p99_ms'],
               'sample_count': len(samples), 'drain_seconds': report['drain_seconds'],
@@ -129,7 +188,8 @@ def public_summary(report):
               'all_checks_passed': True, 'resources': {}, 'runtime': {},
               'notice_routing': report['notice_routing'], 'database_pools': {},
               'host': {key: report['host'][key] for key in ('loader_system', 'loader_architecture', 'docker_cpus', 'docker_memory_bytes')},
-              'minutes': [{'minute': int(m['minute']), 'accepted': int(m['outcomes']['accepted']),
+              'minutes': [{'minute': int(m['minute']), 'accepted': int(m['outcomes'].get('accepted',0)),
+                           'no_fill':int(m['outcomes'].get('no_fill',0)),'auction_timeouts':int(m.get('stage_transport_errors',{}).get('sdk',{}).get('timeout',0)),
                            'sdk_p99_ms': float(m['sdk']['p99_ms']), 'operation_p99_ms': float(m['operation']['p99_ms'])} for m in load['billable']['minutes']],
               'loader': {'peak_rss_bytes': max(s['loader']['rss_bytes'] for s in samples if s['loader'] is not None),
                          'max_cpu_percent': max(s['loader']['cpu_percent'] for s in samples if s['loader'] is not None)}}
@@ -154,10 +214,11 @@ def public_summary(report):
     return result
 
 
-def measure(root, revision, fixture, sender, environment, containers, metrics, sql, duration, routing, diagnostic=None):
+def measure(root, revision, fixture, sender, environment, containers, metrics, sql, duration, routing, diagnostic=None, profile='strict'):
+    require(profile in PROFILES)
     report = {'revision': revision, 'duration_seconds': duration, 'warmup_seconds': 120 if duration == 1800 else 5,
               'amount_micros': fixture['amount_micros'], 'passed': False, 'phase': 'preparing',
-              'samples': [], 'sample_errors': [], 'started_at': stamp(), 'notice_routing': routing}
+              'samples': [], 'sample_errors': [], 'started_at': stamp(), 'notice_routing': routing, 'acceptance_profile':profile}
     path = root / 'capacity-report.json'
 
     def save():
@@ -206,7 +267,9 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
                     try:
                         service_metrics = observe('metrics', lambda: {role: metrics(role) for role in APPLICATIONS})
                         require(all(key in service_metrics[role] for role in APPLICATIONS for key in RUNTIME_KEYS))
-                        changed = component_errors(report['metrics_before'],service_metrics)
+                        changed = component_errors(report['metrics_before'],service_metrics,profile,300*duration)
+                        if profile == 'local-dev':
+                            changed |= component_errors(report['warmup_metrics_before'],service_metrics,profile,300*(duration+report['warmup_seconds']))
                         if changed:
                             report['triggered_component_errors'] = changed
                             report['error_observed_at'] = stamp()
@@ -215,8 +278,8 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
                                 try:report['error_diagnostic'] = diagnostic()
                                 except Exception as error:report['diagnostic_error_type'] = type(error).__name__
                             try:
-                                diagnostic = sql('SHOW ENGINE INNODB STATUS; SELECT trx_id,trx_state,trx_started,trx_wait_started,trx_mysql_thread_id,trx_rows_locked,trx_query FROM information_schema.INNODB_TRX; SELECT * FROM information_schema.INNODB_LOCK_WAITS;',timeout=8)
-                                (root/'database-diagnostic.txt').write_text(diagnostic)
+                                innodb_state = sql('SHOW ENGINE INNODB STATUS; SELECT trx_id,trx_state,trx_started,trx_wait_started,trx_mysql_thread_id,trx_rows_locked,trx_query FROM information_schema.INNODB_TRX; SELECT * FROM information_schema.INNODB_LOCK_WAITS;',timeout=8)
+                                (root/'database-diagnostic.txt').write_text(innodb_state)
                                 report['database_diagnostic_captured'] = True
                             except Exception as error:
                                 report['database_diagnostic_captured'] = False
@@ -268,16 +331,35 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
                           'docker_cpus': int(subprocess.check_output(['docker', 'info', '--format', '{{.NCPU}}'], text=True, timeout=10)),
                           'docker_memory_bytes': int(subprocess.check_output(['docker', 'info', '--format', '{{.MemTotal}}'], text=True, timeout=10))}
         if diagnostic is not None:report['diagnostic_before'] = diagnostic()
+        if profile == 'local-dev':
+            drain()
+            report['warmup_baseline'] = snapshot(full=True)
+        warmup_metrics_before = {role:metrics(role) for role in APPLICATIONS}
+        if profile == 'local-dev':report['warmup_metrics_before'] = warmup_metrics_before
         report['phase'] = 'warmup'
         save()
         report['warmup'] = load(report['warmup_seconds'], False)
-        require(report['warmup']['written_in_window'] == 300*report['warmup_seconds'] and not report['warmup']['transport_errors'])
-        require(report['warmup']['outcomes'].get('accepted', 0) > 0 and set(report['warmup']['outcomes']) <= {'accepted', 'no_fill'})
-        if duration == 1800:
+        warmup = report['warmup']
+        require(warmup['written_in_window'] == 300*report['warmup_seconds'])
+        if profile == 'local-dev':
+            warmup_checks = local_load_checks(warmup,300*report['warmup_seconds'])
+            require(all(value for key,value in warmup_checks.items() if key not in ('auction_availability','minute_availability')))
+            last = warmup['billable']['minutes'][-1]
+            require(last['outcomes'].get('accepted',0)*100 >= last['sdk']['count']*99 and last['sdk']['p99_ms'] <= 100)
+            warmup_metrics_after = {role:metrics(role) for role in APPLICATIONS}
+            report['warmup_component_deltas'] = component_errors(warmup_metrics_before,warmup_metrics_after)
+            require(not component_errors(warmup_metrics_before,warmup_metrics_after,profile,300*report['warmup_seconds']))
+        else:
+            require(not warmup['transport_errors'] and warmup['outcomes'].get('accepted',0) > 0 and set(warmup['outcomes']) <= {'accepted','no_fill'})
+        if duration == 1800 and profile == 'strict':
             last = report['warmup']['billable']['minutes'][-1]
             require(last['sdk']['count'] > 0 and last['outcomes'] == {'accepted': last['sdk']['count']} and last['sdk']['p99_ms'] <= 100)
         drain()
         report['baseline'] = snapshot(full=True)
+        if profile == 'local-dev':
+            accepted = warmup['outcomes'].get('accepted',0)
+            require(all(report['baseline'][key]-report['warmup_baseline'][key] == accepted*(fixture['amount_micros'] if key.endswith('micros') else 1)
+                        for key in ('payable_count','payable_micros','spend_count','spend_micros')))
         require(report['baseline']['budget_accounts'] and all(a['limit']-a['spent']-a['leased'] >= 300*duration*fixture['amount_micros'] for a in report['baseline']['budget_accounts']))
         report['metrics_before'] = {role: metrics(role) for role in APPLICATIONS}
         report['containers_before'] = states()

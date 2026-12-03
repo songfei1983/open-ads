@@ -3,12 +3,37 @@ package observability
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"net"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestDecisionClassifiesSocketDeadlinesWithoutHidingErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		err      error
+		timeouts string
+	}{
+		{"context", context.DeadlineExceeded, "1"},
+		{"socket", &net.OpError{Op: "read", Err: os.ErrDeadlineExceeded}, "1"},
+		{"unknown", errors.New("store unavailable"), "0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			metrics := &Metrics{}
+			metrics.ObserveDecision(true, true, tc.err, time.Millisecond)
+			response := httptest.NewRecorder()
+			metrics.Handler(response, httptest.NewRequest("GET", "/metrics", nil))
+			body := response.Body.String()
+			if !strings.Contains(body, "open_ads_dsp_decision_errors_total 1\n") || !strings.Contains(body, "open_ads_dsp_decision_timeouts_total "+tc.timeouts+"\n") {
+				t.Fatal("decision error classification lost")
+			}
+		})
+	}
+}
 
 func TestDatabaseMetricsExposeOnlyPoolCounts(t *testing.T) {
 	metrics := &Metrics{}

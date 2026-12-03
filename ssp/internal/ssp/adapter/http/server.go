@@ -392,7 +392,7 @@ func (s *Server) handleAdRequests(w http.ResponseWriter, r *http.Request) {
 	segments, resolveErr := s.resolveAudience(r.Context(), reqID, placement, request)
 	if resolveErr != nil {
 		s.logger.Warn("audience resolve failed; failing closed", slog.String("request_id", reqID), slog.Any("error", resolveErr))
-		writeNoFill(w, reqID, "no_fill")
+		writeNoFill(w, reqID, "audience_unavailable")
 		s.logAuction(reqID, "", placement.ID, "no_fill_audience", started)
 		return
 	}
@@ -416,7 +416,7 @@ func (s *Server) handleAdRequests(w http.ResponseWriter, r *http.Request) {
 	ad, err := s.mintAd(r, manifest, placement, outcome)
 	if err != nil {
 		s.logger.Error("failed to mint SDK render tokens", slog.String("request_id", reqID), slog.Any("error", err))
-		writeNoFill(w, reqID, "no_fill")
+		writeNoFill(w, reqID, "token_error")
 		return
 	}
 	go s.engine.Notify(context.Background(), outcome)

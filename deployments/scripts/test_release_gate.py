@@ -25,6 +25,17 @@ guard = load('check-release')
 
 
 class ReleaseGateTests(unittest.TestCase):
+    def test_reports_cannot_impersonate_another_acceptance_profile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'report.json'
+            for actual in ('strict','local-dev',None,'unknown'):
+                path.write_text(json.dumps({'passed':True,**({'acceptance_profile':actual} if actual is not None else {})}))
+                for expected in ('strict','local-dev'):
+                    with self.subTest(actual=actual,expected=expected):
+                        if (actual or 'strict')==expected:gate.read_report(path,expected)
+                        else:
+                            with self.assertRaises(RuntimeError):gate.read_report(path,expected)
+
     def test_warmup_keeps_cold_no_fill_separate_from_formal_window(self):
         with tempfile.TemporaryDirectory() as directory:
             result = {'written_in_window': 1500, 'transport_errors': {}, 'outcomes': {'filled': 1498, 'no_fill': 2}}

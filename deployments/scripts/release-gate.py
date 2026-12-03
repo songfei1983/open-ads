@@ -41,9 +41,11 @@ def require(condition):
         raise RuntimeError('release gate validation failed')
 
 
-def read_report(path):
+def read_report(path, profile=None):
     value = json.loads(path.read_text())
     require(value.get('passed') is True)
+    if profile is not None:
+        require(profile in ('strict','local-dev') and value.get('acceptance_profile','strict') == profile)
     return value
 
 
@@ -271,9 +273,10 @@ def execute(args, gate):
         output = root / 'shared'
         gate.sandbox_command([sys.executable, source / 'deployments/scripts/shared-sandbox.py',
                               '--release', root / 'candidate-a', '--image-tag', image_tag, '--label', args.label, '--output', output,
+                              '--acceptance-profile',args.acceptance_profile,
                               *(['--sustained'] if args.sustained else [])],
                              source, [('openads-i8-shared-' + args.label, output / 'compose.json')])
-        report = read_report(output / 'report.json')
+        report = read_report(output / 'report.json',args.acceptance_profile)
         require(report['revision'] == identities['candidate']['revision'])
         require(report['notice_routing'] == 'per-instance')
         required = {'verified-immutable-runtime-identities', 'TLS-300-QPS-release-gate', 'independent-incremental-restore', 'recovery-fails-closed'}
@@ -281,7 +284,7 @@ def execute(args, gate):
         spec = importlib.util.spec_from_file_location('shared_capacity', source / 'deployments/scripts/shared-capacity.py')
         capacity = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(capacity)
-        measured = read_report(output / 'capacity-report.json')
+        measured = read_report(output / 'capacity-report.json',args.acceptance_profile)
         require(measured['revision'] == identities['candidate']['revision'] and measured['duration_seconds'] == (1800 if args.sustained else 20))
         require(measured['notice_routing'] == report['notice_routing'])
         summary = capacity.public_summary(measured)
@@ -296,7 +299,8 @@ def execute(args, gate):
             gate.step(name, action)
         gate.report.update(status='passed', finished_at=now())
         if args.sustained:
-            gate.report.update(gate_set='I9-02+I9-03', pending_milestones=['I9-04'])
+            gate.report.update(gate_set='I9-02+I9-03'+('-local-dev' if args.acceptance_profile == 'local-dev' else ''), pending_milestones=['I9-04'],
+                               strict_capacity_accepted=args.acceptance_profile == 'strict')
         gate.write()
     finally:
         if lock is not None:
@@ -311,6 +315,7 @@ def main():
     parser.add_argument('--label', required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--sustained', action='store_true', help='include the fixed 30-minute I9-03 shared acceptance')
+    parser.add_argument('--acceptance-profile',choices=('strict','local-dev'),default='strict')
     args = parser.parse_args()
     if not re.fullmatch('[a-z0-9-]{1,25}', args.label):
         parser.error('label must be 1-25 lowercase letters, digits or hyphens')
@@ -325,12 +330,15 @@ def main():
     environment = {key: os.environ[key] for key in allowed if key in os.environ}
     environment.update(GOTOOLCHAIN='go1.27.4', GOENV='off', GOFLAGS='', PYTHONDONTWRITEBYTECODE='1')
     gate = Gate(args.output, environment)
+    gate.report['acceptance_profile'] = args.acceptance_profile
+    gate.report['strict_capacity_accepted'] = False
+    gate.write()
     try:
         execute(args, gate)
     except (Exception, KeyboardInterrupt):
         print('release gate failed; inspect the private stage logs', file=sys.stderr)
         return 1
-    print('I9-02+I9-03 checks passed; I9-04 remains pending' if args.sustained else 'I9-02 checks passed; I9-03 and I9-04 remain pending', flush=True)
+    print(args.acceptance_profile+': '+('I9-02+I9-03 checks passed; I9-04 remains pending' if args.sustained else 'I9-02 checks passed; I9-03 and I9-04 remain pending'), flush=True)
     return 0
 
 

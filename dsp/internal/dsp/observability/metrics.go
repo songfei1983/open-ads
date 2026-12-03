@@ -122,7 +122,7 @@ func (m *Metrics) ObserveDecision(candidate, noBid bool, err error, duration tim
 	}
 	if err != nil {
 		m.decisionErrors.Add(1)
-		if errors.Is(err, context.DeadlineExceeded) {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
 			m.decisionTimeouts.Add(1)
 		}
 	}
