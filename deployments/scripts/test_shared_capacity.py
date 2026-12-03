@@ -12,6 +12,35 @@ spec.loader.exec_module(capacity)
 
 
 class SharedCapacityTests(unittest.TestCase):
+    def test_database_disk_rejects_invalid_observations(self):
+        valid = 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda 20000000 10000000 9000000 53% /var/lib/mysql\n'
+        with mock.patch.object(capacity.subprocess, 'check_output', return_value=valid):
+            self.assertEqual(capacity.database_disk('owned-db')['available_bytes'], 9000000*1024)
+        for raw in ('', valid+valid, valid.replace('9000000', '-1'), valid.replace('9000000', '30000000')):
+            with self.subTest(raw=raw), mock.patch.object(capacity.subprocess, 'check_output', return_value=raw):
+                with self.assertRaises(RuntimeError): capacity.database_disk('owned-db')
+
+    def test_low_disk_prevents_any_warmup_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with (mock.patch.object(capacity.subprocess, 'check_output', return_value='4'),
+                  mock.patch.object(capacity, 'database_disk', return_value={'total_bytes':64*1024**3,'available_bytes':7*1024**3}),
+                  mock.patch.object(capacity.subprocess, 'Popen') as sender):
+                with self.assertRaises(RuntimeError):
+                    capacity.measure(root, 'a'*40, {'amount_micros':4200}, root/'unused', {}, {'mariadb':'owned-db'},
+                        lambda role:{}, lambda *a,**kw:'', 1800, 'per-instance')
+                sender.assert_not_called()
+            report = json.loads((root/'capacity-report.json').read_text())
+            self.assertEqual(report['phase'],'failed')
+            self.assertEqual(report['database_disk_before']['available_bytes'],7*1024**3)
+
+    def test_low_or_missing_disk_sample_cannot_pass(self):
+        report = self.report()
+        report['samples'][-1]['database_disk']['available_bytes'] = capacity.DISK_FLOOR_BYTES-1
+        self.assertFalse(capacity.checks(report,4200)['disk_headroom'])
+        del report['samples'][-1]['database_disk']
+        with self.assertRaises(KeyError):capacity.checks(report,4200)
+
     def test_preparation_failure_still_retains_private_diagnostics(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -53,6 +82,7 @@ class SharedCapacityTests(unittest.TestCase):
                 'amount_micros': 4200, 'baseline': state,
                 'final': state | {'payable_count': target, 'spend_count': target, 'payable_micros': target*4200, 'spend_micros': target*4200},
                 'samples': [{'elapsed_seconds': t, 'database': copy.deepcopy(state), 'metrics': metrics,
+                             'database_disk': {'total_bytes':64*1024**3,'available_bytes':10*1024**3},
                              'containers': copy.deepcopy(resources), 'loader': {'rss_bytes': 100, 'cpu_percent': 1}} for t in range(0, duration, 10)],
                 'sample_errors': [], 'metrics_before': metrics, 'metrics_after': after,
                 'containers_before': copy.deepcopy(containers), 'containers_after': copy.deepcopy(containers), 'drain_seconds': 1,
@@ -150,6 +180,7 @@ class SharedCapacityTests(unittest.TestCase):
         def output(arguments,**options):
             if arguments[1]=='info':return '6' if arguments[-1]=='{{.NCPU}}' else '4106805248'
             if arguments[1]=='inspect':return json.dumps([{'Id':role,'State':{'StartedAt':'same','Running':True,'OOMKilled':False},'RestartCount':0} for role in capacity.ROLES])
+            if arguments[1]=='exec':return 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda 20000000 1000000 18000000 5% /var/lib/mysql\n'
             raise AssertionError('unexpected subprocess')
         class Process:
             pid=9876543

@@ -24,6 +24,7 @@ RUNTIME_KEYS = ('open_ads_go_heap_alloc_bytes', 'open_ads_go_gc_cycles_total', '
 POOL_KEYS = ('max_open_connections','open_connections','in_use_connections','idle_connections','waits_total',
              'wait_seconds_total','max_idle_closed_total','idle_time_closed_total','lifetime_closed_total')
 PROFILES = ('strict', 'local-dev')
+DISK_FLOOR_BYTES = 1024**3
 
 
 def require(condition):
@@ -33,6 +34,17 @@ def require(condition):
 
 def stamp():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def database_disk(container):
+    raw = subprocess.check_output(['docker', 'exec', container, 'df', '-Pk', '/var/lib/mysql'], text=True, timeout=8)
+    rows = raw.splitlines()
+    require(len(rows) == 2)
+    values = rows[1].split()
+    require(len(values) == 6 and all(value.isdecimal() for value in values[1:4]))
+    total, used, available = (int(value)*1024 for value in values[1:4])
+    require(0 < total and 0 <= used <= total and 0 <= available <= total)
+    return {'total_bytes': total, 'available_bytes': available}
 
 
 def size(value):
@@ -114,6 +126,7 @@ def checks(report, amount):
                            and all(0 < b-a <= 30 for a, b in zip(elapsed, elapsed[1:])),
         'steady_outbox': all(s['database']['pending'] <= 600 and s['database']['oldest_pending_seconds'] <= 5 for s in samples),
         'memory_boundary': all(c['memory_percent'] < 95 for s in samples for c in s['containers'].values()),
+        'disk_headroom': all(s['database_disk']['available_bytes'] >= DISK_FLOOR_BYTES for s in samples),
         'stable_containers': report['containers_before'] == report['containers_after'] and all(v['running'] and not v['oom_killed'] for v in report['containers_after'].values()),
         'all_containers_sampled': set(report['containers_before']) == set(ROLES) and all(set(s['containers']) == set(ROLES) for s in samples),
         'drain_deadline': report['drain_seconds'] <= 60,
@@ -183,6 +196,7 @@ def public_summary(report):
               'sdk_p95_ms': load['billable']['sdk']['p95_ms'], 'sdk_p99_ms': load['billable']['sdk']['p99_ms'],
               'operation_p95_ms': load['p95_ms'], 'operation_p99_ms': load['p99_ms'],
               'sample_count': len(samples), 'drain_seconds': report['drain_seconds'],
+              'minimum_database_disk_available_bytes': min(s['database_disk']['available_bytes'] for s in samples),
               'max_pending': max(s['database']['pending'] for s in samples),
               'max_oldest_pending_seconds': max(s['database']['oldest_pending_seconds'] for s in samples),
               'all_checks_passed': True, 'resources': {}, 'runtime': {},
@@ -288,6 +302,7 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
                         resources = observe('containers', lambda: container_stats(subprocess.check_output([
                             'docker', 'stats', '--no-stream', '--format', '{{json .}}', *containers.values()], text=True, timeout=8), containers))
                         state = observe('database', snapshot)
+                        disk = observe('database_disk', lambda: database_disk(containers['mariadb']))
                         loader = None
                         if process.poll() is None:
                             observation = subprocess.run(['ps', '-p', str(process.pid), '-o', 'pcpu=,rss='], capture_output=True, text=True, timeout=2)
@@ -297,8 +312,9 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
                                 loader = {'cpu_percent': float(raw[0]), 'rss_bytes': int(raw[1])*1024}
                         report['samples'].append({'at': stamp(), 'elapsed_seconds': tick-started, 'metrics': service_metrics,
                             'database': state, 'containers': resources, 'loader': loader,
+                            'database_disk': disk,
                             'sampling_seconds': time.monotonic()-tick, 'observation_intervals': intervals})
-                        if state['budget_errors'] or state['underflow'] or any(v['memory_percent'] >= 95 for v in resources.values()):
+                        if state['budget_errors'] or state['underflow'] or disk['available_bytes'] < DISK_FLOOR_BYTES or any(v['memory_percent'] >= 95 for v in resources.values()):
                             raise RuntimeError('shared capacity safety boundary')
                     except Exception as error:
                         report['sample_errors'].append({'at': stamp(), 'error_type': type(error).__name__})
@@ -330,6 +346,11 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
         report['host'] = {'loader_system': platform.system(), 'loader_architecture': platform.machine(),
                           'docker_cpus': int(subprocess.check_output(['docker', 'info', '--format', '{{.NCPU}}'], text=True, timeout=10)),
                           'docker_memory_bytes': int(subprocess.check_output(['docker', 'info', '--format', '{{.MemTotal}}'], text=True, timeout=10))}
+        report['database_disk_before'] = database_disk(containers['mariadb'])
+        # Working reserve for this fixture, not a claim about production storage capacity.
+        report['required_database_disk_bytes'] = (8 if duration == 1800 else 1)*DISK_FLOOR_BYTES
+        save()
+        require(report['database_disk_before']['available_bytes'] >= report['required_database_disk_bytes'])
         if diagnostic is not None:report['diagnostic_before'] = diagnostic()
         if profile == 'local-dev':
             drain()

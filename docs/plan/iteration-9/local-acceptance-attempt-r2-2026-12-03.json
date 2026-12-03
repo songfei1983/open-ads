@@ -1,0 +1,22 @@
+{
+  "revision": "66fc9153264161f57fc6a81937895296ac3903a4",
+  "acceptance_profile": "local-dev",
+  "status": "failed",
+  "failure_stage": "warmup",
+  "planned_duration_seconds": 1800,
+  "formal_window_started": false,
+  "sample_count": 0,
+  "warmup_primary_writes": 36000,
+  "warmup_outcomes": {
+    "accepted": 16536,
+    "unexpected_response": 19464
+  },
+  "warmup_impression_http_status": {
+    "202": 16536,
+    "503": 19464
+  },
+  "failure_reason": "Docker VM data filesystem exhausted; MariaDB errno 28 / tables full",
+  "docker_vm_available_kib_after_failure": 61776,
+  "private_capacity_sha256": "62c9a05900cbeaccaac9481be248a478db8d95fb5c0a0bc65be4d4b178ecec06",
+  "release_approved": false
+}
