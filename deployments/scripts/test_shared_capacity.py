@@ -238,13 +238,26 @@ class SharedCapacityTests(unittest.TestCase):
     def test_resource_units_and_missing_containers_are_checked(self):
         self.assertEqual(capacity.size('1.5MiB'), 1.5*1024**2)
         self.assertEqual(capacity.size('2kB'), 2000)
-        row = {'ID': 'abc', 'NetIO': '1kB / 2kB', 'BlockIO': '3MB / 4MB', 'CPUPerc': '1.2%',
+        self.assertEqual(capacity.size('1e+03MB'), 10**9)
+        self.assertEqual(capacity.size('1.024E3KiB'), 1024**2)
+        for invalid in ('NaNMB','InfB','-1MB','1e309GB','1.2.3MB','1e+MB','1XB'):
+            with self.subTest(invalid=invalid), self.assertRaises(RuntimeError):capacity.size(invalid)
+        row = {'ID': 'abc', 'NetIO': '1e+03MB / 2kB', 'BlockIO': '3MB / 4MB', 'CPUPerc': '1.2%',
                'MemUsage': '5MiB / 1GiB', 'MemPerc': '0.5%', 'PIDs': '2'}
         parsed = capacity.container_stats(json.dumps(row), {'ssp': 'abcdef'})
         self.assertEqual(parsed['ssp']['memory_usage_bytes'], 5*1024**2)
+        self.assertEqual(parsed['ssp']['network_rx_bytes'],10**9)
         for raw in ('', json.dumps(row)+'\n'+json.dumps(row)):
             with self.subTest(raw=raw), self.assertRaises(RuntimeError):
                 capacity.container_stats(raw, {'ssp': 'abcdef'})
+
+    def test_unparseable_docker_stats_retains_exact_private_output(self):
+        raw = '{"ID":"owned","NetIO":"unexpected"}\n'
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            with mock.patch.object(capacity.subprocess,'check_output',return_value=raw):
+                with self.assertRaises(RuntimeError):capacity.observe_container_stats(root,{'ssp':'owned'})
+            self.assertEqual((root/'container-stats-failed.jsonl').read_text(),raw)
 
     def test_notice_errors_trigger_diagnostics_without_request_data(self):
         report=self.report()

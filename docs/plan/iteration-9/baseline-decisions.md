@@ -188,3 +188,9 @@ DSP仅启用现有驱动InterpolateParams并显式固定原默认utf8mb4_general
 所有归档/恢复I/O结束后，固定`cc93f9e`以全新s4沙箱验证通过：1500次预热及6000次正式操作全部accepted，完整操作P99 16.715208 ms，采样最低数据库文件系统余量10156888064 bytes，账务/组件/安全/实例替换/恢复通过。[短窗摘要](local-acceptance-disk-smoke-2026-12-03.json)。此前有恢复I/O干扰的[s3失败](local-acceptance-attempt-s3-2026-12-03.json)保持。
 
 继续以同一候选、全新`i903-local-r3`标签执行统一门禁、独立预热和1800秒正式本机窗口。期间不运行额外构建、归档、恢复、剖面或数据库探针，容量采样自身开销保留在真实验收中。实际通过前I9-03仍进行中，I9-04待验收。
+
+## 第 27 步 · 长窗采样单位解析修正
+
+第三轮全部门禁前置及12组件通过、36000次预热全部accepted，正式采样到80秒；约90秒在`container_stats -> size`解析NetIO时抛出RuntimeError而停止，[失败摘要](local-acceptance-attempt-r3-2026-12-03.json)。最后有效采样无组件/预算错误、磁盘8337448960 bytes，未取得完整客户端最终计数。失败原始格式未保留，不能断言具体字段原值。
+
+复核Docker官方go-units `HumanSizeWithPrecision`使用`%.*g`，可生成`1e+03MB`；旧正则拒绝这种有效输出。修正支持科学计数法并拒绝NaN/Inf/溢出/负数和未知单位，数值仍须有限非负；新增资源解析失败时保留原始私有JSONL，维持缺失容器/采样失败阻断。37项Python工具测试通过。官方依据：https://github.com/docker/go-units/blob/master/size.go。此修正仅影响观测工具，业务二进制与所有容量/账务/安全门槛保持。下一步固定新候选，存储余量充分后短窗再正式执行。

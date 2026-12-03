@@ -1,0 +1,25 @@
+{
+  "revision": "cc93f9efc9d3b9fcc7b8415751c091063ccfc121",
+  "status": "failed",
+  "acceptance_profile": "local-dev",
+  "failure_location": "container_stats -> size parser",
+  "failure_reason": "RuntimeError parsing docker stats NetIO size; failing raw value was not retained",
+  "unsupported_valid_format_identified": "scientific notation such as 1e+03MB (Docker uses %g formatting)",
+  "warmup_outcomes": {
+    "accepted": 36000
+  },
+  "sample_count": 9,
+  "last_valid_sample_seconds": 80.00193320901599,
+  "last_valid_sample_database_disk_bytes": 8337448960,
+  "sample_errors": [
+    {
+      "at": "2026-12-03T14:33:57.725129+00:00",
+      "error_type": "RuntimeError"
+    }
+  ],
+  "triggered_component_errors": {},
+  "post_stop_component_deltas": {},
+  "client_final_write_counts_available": false,
+  "private_capacity_sha256": "46cdc32b0b862ca2a81f8ca96fd754f54a194067d4f2d198c46e895ca8b227e8",
+  "release_approved": false
+}

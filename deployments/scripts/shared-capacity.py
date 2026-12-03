@@ -48,11 +48,13 @@ def database_disk(container):
 
 
 def size(value):
-    match = re.fullmatch(r'([0-9.]+)\s*(B|kB|MB|GB|TB|KiB|MiB|GiB|TiB)', value.strip())
+    match = re.fullmatch(r'([0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)\s*(B|kB|MB|GB|TB|KiB|MiB|GiB|TiB)', value.strip())
     require(match is not None)
     factors = {'B': 1, 'kB': 1000, 'MB': 1000**2, 'GB': 1000**3, 'TB': 1000**4,
                'KiB': 1024, 'MiB': 1024**2, 'GiB': 1024**3, 'TiB': 1024**4}
-    return float(match[1]) * factors[match[2]]
+    result = float(match[1]) * factors[match[2]]
+    require(math.isfinite(result))
+    return result
 
 
 def container_stats(raw, containers):
@@ -74,6 +76,15 @@ def container_stats(raw, containers):
         require(all(math.isfinite(v) and v >= 0 for v in result[role].values()))
     require(result.keys() == containers.keys())
     return result
+
+
+def observe_container_stats(root, containers):
+    raw = subprocess.check_output(['docker', 'stats', '--no-stream', '--format', '{{json .}}', *containers.values()], text=True, timeout=8)
+    try:
+        return container_stats(raw, containers)
+    except Exception:
+        (root/'container-stats-failed.jsonl').write_text(raw)
+        raise
 
 
 def classified_auction_results(outcomes, stages, transports):
@@ -299,8 +310,7 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
                                 report['database_diagnostic_captured'] = False
                                 report['database_diagnostic_error_type'] = type(error).__name__
                             raise RuntimeError('component zero-error acceptance already failed')
-                        resources = observe('containers', lambda: container_stats(subprocess.check_output([
-                            'docker', 'stats', '--no-stream', '--format', '{{json .}}', *containers.values()], text=True, timeout=8), containers))
+                        resources = observe('containers', lambda: observe_container_stats(root, containers))
                         state = observe('database', snapshot)
                         disk = observe('database_disk', lambda: database_disk(containers['mariadb']))
                         loader = None
