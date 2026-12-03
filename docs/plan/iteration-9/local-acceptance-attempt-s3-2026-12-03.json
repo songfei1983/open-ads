@@ -1,0 +1,24 @@
+{
+  "revision": "cc93f9efc9d3b9fcc7b8415751c091063ccfc121",
+  "status": "failed",
+  "acceptance_profile": "local-dev",
+  "execution_interference": "Concurrent isolated archive-restore verification added VM disk I/O; failure retained, quiet rerun required.",
+  "warmup_outcomes": {
+    "accepted": 1500
+  },
+  "sample_count": 1,
+  "triggered_component_errors": {
+    "ssp": {
+      "open_ads_ssp_notices_failed_total": 221.0
+    },
+    "dspa": {
+      "open_ads_http_errors_total": 65.0
+    },
+    "dspb": {
+      "open_ads_http_errors_total": 75.0
+    }
+  },
+  "client_final_write_counts_available": false,
+  "private_capacity_sha256": "1f7f8880965ea08dfc3fde16b30bc48b6477b29ab1832b70a7828277bfffce51",
+  "release_approved": false
+}
