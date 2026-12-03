@@ -166,7 +166,8 @@ def main():
         # Read the operator-only secret inside the container, never in argv/logs.
         script='task_cache_diagnostic_secret=$(awk \'$1=="user" && $2=="diagnostic" {for(i=1;i<=NF;i++) if(substr($i,1,1)==">") print substr($i,2)}\' /etc/valkey/users.acl); export REDISCLI_AUTH="$task_cache_diagnostic_secret"; exec valkey-cli --user diagnostic --json "$@"'
         def command(*args):return dexec('valkey','sh','-c',script,'sh',*args,timeout=5).decode()
-        return {'valkey_latency_events':json.loads(command('LATENCY','LATEST')),'valkey_info':command('INFO','all')}
+        return {'valkey_latency_events':json.loads(command('LATENCY','LATEST')),'valkey_info':command('INFO','all'),
+                'valkey_latency_history':{event:json.loads(command('LATENCY','HISTORY',event)) for event in ('command','expire-cycle','fork')}}
     contexts={}
     for name in ('operator','ssp','other','rogue'):
         ctx=ssl.create_default_context(cafile=str(ca/'ca.pem'));ctx.minimum_version=ssl.TLSVersion.TLSv1_3

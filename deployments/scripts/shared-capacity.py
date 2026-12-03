@@ -300,6 +300,12 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
     finally:
         if not report['passed']:
             report['phase'] = 'failed'
+            if diagnostic is not None and 'error_diagnostic' not in report:
+                try:report['error_diagnostic'] = diagnostic()
+                except Exception as error:report['diagnostic_error_type'] = type(error).__name__
+            if 'error_metrics' not in report:
+                try:report['error_metrics'] = {role: metrics(role) for role in APPLICATIONS}
+                except Exception as error:report['error_metrics_error_type'] = type(error).__name__
             try:
                 report['partial_final'] = snapshot(full=True)
             except Exception as error:

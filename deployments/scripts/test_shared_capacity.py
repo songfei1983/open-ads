@@ -3,6 +3,8 @@ import importlib.util
 import json
 from pathlib import Path
 import unittest
+import tempfile
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location('shared_capacity', Path(__file__).with_name('shared-capacity.py'))
 capacity = importlib.util.module_from_spec(spec)
@@ -10,6 +12,20 @@ spec.loader.exec_module(capacity)
 
 
 class SharedCapacityTests(unittest.TestCase):
+    def test_preparation_failure_still_retains_private_diagnostics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            def unavailable(*args, **kwargs):
+                raise RuntimeError('unavailable')
+            with mock.patch.object(capacity.subprocess, 'check_output', side_effect=RuntimeError('host observation failed')):
+                with self.assertRaises(RuntimeError):
+                    capacity.measure(root, 'a'*40, {'amount_micros':4200}, root/'unused', {}, {},
+                        lambda role:{'ready':1}, unavailable, 20, 'per-instance', diagnostic=lambda:{'private':'metadata'})
+            report = json.loads((root/'capacity-report.json').read_text())
+            self.assertEqual(report['phase'], 'failed')
+            self.assertEqual(report['error_diagnostic'], {'private':'metadata'})
+            self.assertEqual(set(report['error_metrics']), set(capacity.APPLICATIONS))
+
     def report(self, duration=20):
         target = 300 * duration
         state = {'budget_errors': 0, 'underflow': 0, 'pending': 0, 'oldest_pending_seconds': 0,

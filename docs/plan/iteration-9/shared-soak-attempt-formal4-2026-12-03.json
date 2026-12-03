@@ -1,0 +1,25 @@
+{
+  "revision": "925d289a99689fa3ef6fb3788d3f65a399b1f017",
+  "status": "failed-before-measurement",
+  "formal_window_started": false,
+  "warmup_duration_seconds": 120,
+  "warmup_writes": 36000,
+  "warmup_outcomes": {
+    "accepted": 35970,
+    "no_fill": 30
+  },
+  "last_warmup_minute_outcomes": {
+    "accepted": 17970,
+    "no_fill": 30
+  },
+  "last_warmup_minute_sdk_p99_ms": 6.529958,
+  "bidder_timeout_log_count": 43,
+  "budget_reserve_timeout_log_count": 18,
+  "observed_http_completion_gap_ms": {
+    "ssp": 59.71,
+    "dspa": 63.18,
+    "dspb": 56.63
+  },
+  "interpretation": "shared completion gaps precede timeout burst; connection reuse observed; logs alone cannot distinguish VM scheduling, I/O or logging backpressure",
+  "release_approved": false
+}
