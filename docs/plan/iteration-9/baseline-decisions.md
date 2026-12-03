@@ -150,3 +150,19 @@ I9-03 仍未完成。本机方案继续有效；已向负责人提交运行环�
 ## 第 21 步 · 本机档位真实短窗
 
 固定 `e309730` 导出、构建归档和四镜像，显式local-dev的真实mTLS双DSP短窗、实例替换/跨owner、角色/租户拒绝与独立恢复全部通过；[摘要](local-acceptance-smoke-2026-12-03.json) 保留实际写入、失败分类、双方实收及账务量。预热与正式窗口账务独立核对，不把拍卖失败假计曝光。下一步用同一候选、全新 `i903-local-r1` 标签/卷运行完整发布门禁和1800秒本机正式窗口。完成前I9-03继续进行中。
+
+## 第 22 步 · 本机首轮正式窗口按硬错误停止
+
+`e309730` 七项CI及全部门禁前置、12组件通过，预热36000次全部accepted。正式约120秒检测到SSP notice失败2次、DSP B HTTP500一次，按约定硬门禁停止，[失败摘要](local-acceptance-attempt-r1-2026-12-03.json) 保留，未取得完整客户端最终计数。最后有效采样预算/underflow为零、pending54、已采峰值228；不能以拍卖容差放行500或通知失败。
+
+日志确认loss通知约299–300 ms，InnoDB现场多笔预算租约行锁等待。继续沿数据库排障流程复核参数化查询的默认prepare/execute/close开销；先做只读协议计数、重复基准和类型/转义往返验证，再决定修改。原子事务、金额、持久化、调用期限和硬门槛均不放宽。
+
+## 第 23 步 · 持锁期间的协议开销与真库验证
+
+只读MariaDB协议对照各10次、每次500个含金额int64/二进制/引号反斜杠NUL及UTF8文本/UTC时间的查询，默认模式每组产生prepare/execute/close各500，插值模式均为0，中位38.744→20.635 ms；普通/NO_BACKSLASH_ESCAPES往返通过。[基准](sql-protocol-benchmark-2026-12-03.json)。这一结果证明去除额外协议工作，不是完整结算容量或所有超时的唯一归因。官方驱动文档亦说明该开关减少一次性参数调用的prepare/execute/close开销：[interpolateParams](https://github.com/go-sql-driver/mysql#interpolateparams)。
+
+DSP仅启用现有驱动InterpolateParams并显式固定原默认utf8mb4_general_ci，调用仍为带参数Query/Exec，不自行拼接数据SQL。金额、事务隔离与锁顺序、持久化、最大连接数/期限均保持。独立数据库只读复核未发现rows/事务/context泄漏；确认当前应用未修改会话字符集，JSON只有3处写入JSON列后再读取，其他UUID/hash保持二进制。
+
+准备验证曾捕获直接二进制参数JSON_UNQUOTE表达式的模式差异，不将其隐藏为等价；该表达式未用于应用查询。新增集成测试明确覆盖应用真实JSON列写/读（试验事务回滚）、显式UTF8文本JSON函数、精确大整数/二进制/NULL/时间、两种SQL_mode及工厂连接的实际prepare计数。此配置仅就当前MariaDB实现验证，不外推未来MySQL原生JSON或任意二进制JSON表达式。[真库结果](sql-interpolation-verification-2026-12-03.json)：40项含子测试、race通过、0跳过/0失败，覆盖租约/结算/幂等/故障回滚。前两次准备失败保留在本机独立日志；原窗口r1失败不改写。
+
+33项工具回归通过，含integration标签的vet通过。下一步新固定候选真实短窗与完整本机门禁，通知和HTTP500仍为零，不以提高超时或忽略错误准出。

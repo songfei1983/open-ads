@@ -321,6 +321,9 @@ func openDatabase(cfg *config.Config) (*sql.DB, error) {
 		DBName:    cfg.DBName,
 		ParseTime: true,
 		Loc:       time.UTC,
+		// Avoid prepare/execute/close for each statement while holding budget locks.
+		InterpolateParams: true,
+		Collation:         "utf8mb4_general_ci",
 		// MariaDB uses the native password plugin; ensure the driver uses it.
 		AllowNativePasswords: true,
 	}

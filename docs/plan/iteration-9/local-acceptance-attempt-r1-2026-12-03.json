@@ -1,0 +1,23 @@
+{
+  "revision": "e3097304ea33f9b3f6a63b3af763dabc6c4e60a8",
+  "acceptance_profile": "local-dev",
+  "status": "failed",
+  "planned_duration_seconds": 1800,
+  "sample_count": 12,
+  "elapsed_at_last_sample_seconds": 110.00467087491415,
+  "triggered_component_errors": {
+    "ssp": {
+      "open_ads_ssp_notices_failed_total": 2.0
+    },
+    "dspb": {
+      "open_ads_http_errors_total": 1.0
+    }
+  },
+  "error_observed_at": "2026-12-03T13:39:48.092019+00:00",
+  "last_budget_errors": 0,
+  "last_underflow": 0,
+  "client_final_write_counts_available": false,
+  "private_capacity_sha256": "57872249b141abbd1849d2c53f20fbac3cda1092f4a875893a619066a0a32a7b",
+  "private_service_logs_sha256": "0d4022b9f80f13480ed9f4dbcae0492d9ea4e5e9231d3977d3983b3a1b9d2b41",
+  "release_approved": false
+}

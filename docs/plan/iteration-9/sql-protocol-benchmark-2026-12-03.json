@@ -1,0 +1,249 @@
+{
+  "scenario": "read-only SELECT with int64, binary bytes, quoted UTF8/NUL text, UTC datetime; normal and NO_BACKSLASH_ESCAPES modes verified",
+  "iterations_per_trial": 500,
+  "trials": [
+    {
+      "interpolate": true,
+      "iterations": 500,
+      "milliseconds": 19.899125,
+      "commands": {
+        "Com_stmt_close": 0,
+        "Com_stmt_execute": 0,
+        "Com_stmt_prepare": 0
+      },
+      "escaping_verified": true
+    },
+    {
+      "interpolate": false,
+      "iterations": 500,
+      "milliseconds": 40.4585,
+      "commands": {
+        "Com_stmt_close": 500,
+        "Com_stmt_execute": 500,
+        "Com_stmt_prepare": 500
+      },
+      "escaping_verified": true
+    },
+    {
+      "interpolate": false,
+      "iterations": 500,
+      "milliseconds": 37.380417,
+      "commands": {
+        "Com_stmt_close": 500,
+        "Com_stmt_execute": 500,
+        "Com_stmt_prepare": 500
+      },
+      "escaping_verified": true
+    },
+    {
+      "interpolate": true,
+      "iterations": 500,
+      "milliseconds": 21.355791,
+      "commands": {
+        "Com_stmt_close": 0,
+        "Com_stmt_execute": 0,
+        "Com_stmt_prepare": 0
+      },
+      "escaping_verified": true
+    },
+    {
+      "interpolate": true,
+      "iterations": 500,
+      "milliseconds": 20.936875,
+      "commands": {
+        "Com_stmt_close": 0,
+        "Com_stmt_execute": 0,
+        "Com_stmt_prepare": 0
+      },
+      "escaping_verified": true
+    },
+    {
+      "interpolate": false,
+      "iterations": 500,
+      "milliseconds": 39.622167,
+      "commands": {
+        "Com_stmt_close": 500,
+        "Com_stmt_execute": 500,
+        "Com_stmt_prepare": 500
+      },
+      "escaping_verified": true
+    },
+    {
+      "interpolate": false,
+      "iterations": 500,
+      "milliseconds": 39.320334,
+      "commands": {
+        "Com_stmt_close": 500,
+        "Com_stmt_execute": 500,
+        "Com_stmt_prepare": 500
+      },
+      "escaping_verified": true
+    },
+    {
+      "interpolate": true,
+      "iterations": 500,
+      "milliseconds": 20.708333,
+      "commands": {
+        "Com_stmt_close": 0,
+        "Com_stmt_execute": 0,
+        "Com_stmt_prepare": 0
+      },
+      "escaping_verified": true
+    },
+    {
+      "interpolate": true,
+      "iterations": 500,
+      "milliseconds": 20.827458,
+      "commands": {
+        "Com_stmt_close": 0,
+        "Com_stmt_execute": 0,
+        "Com_stmt_prepare": 0
+      },
+      "escaping_verified": true
+    },
+    {
+      "interpolate": false,
+      "iterations": 500,
+      "milliseconds": 38.836875,
+      "commands": {
+        "Com_stmt_close": 500,
+        "Com_stmt_execute": 500,
+        "Com_stmt_prepare": 500
+      },
+      "escaping_verified": true
+    },
+    {
+      "interpolate": false,
+      "iterations": 500,
+      "milliseconds": 38.651375,
+      "commands": {
+        "Com_stmt_close": 500,
+        "Com_stmt_execute": 500,
+        "Com_stmt_prepare": 500
+      },
+      "escaping_verified": true
+    },
+    {
+      "interpolate": true,
+      "iterations": 500,
+      "milliseconds": 20.561,
+      "commands": {
+        "Com_stmt_close": 0,
+        "Com_stmt_execute": 0,
+        "Com_stmt_prepare": 0
+      },
+      "escaping_verified": true
+    },
+    {
+      "interpolate": true,
+      "iterations": 500,
+      "milliseconds": 21.245084,
+      "commands": {
+        "Com_stmt_close": 0,
+        "Com_stmt_execute": 0,
+        "Com_stmt_prepare": 0
+      },
+      "escaping_verified": true
+    },
+    {
+      "interpolate": false,
+      "iterations": 500,
+      "milliseconds": 23.871167,
+      "commands": {
+        "Com_stmt_close": 500,
+        "Com_stmt_execute": 500,
+        "Com_stmt_prepare": 500
+      },
+      "escaping_verified": true
+    },
+    {
+      "interpolate": false,
+      "iterations": 500,
+      "milliseconds": 22.284417,
+      "commands": {
+        "Com_stmt_close": 500,
+        "Com_stmt_execute": 500,
+        "Com_stmt_prepare": 500
+      },
+      "escaping_verified": true
+    },
+    {
+      "interpolate": true,
+      "iterations": 500,
+      "milliseconds": 11.730959,
+      "commands": {
+        "Com_stmt_close": 0,
+        "Com_stmt_execute": 0,
+        "Com_stmt_prepare": 0
+      },
+      "escaping_verified": true
+    },
+    {
+      "interpolate": true,
+      "iterations": 500,
+      "milliseconds": 12.221291,
+      "commands": {
+        "Com_stmt_close": 0,
+        "Com_stmt_execute": 0,
+        "Com_stmt_prepare": 0
+      },
+      "escaping_verified": true
+    },
+    {
+      "interpolate": false,
+      "iterations": 500,
+      "milliseconds": 29.144083,
+      "commands": {
+        "Com_stmt_close": 500,
+        "Com_stmt_execute": 500,
+        "Com_stmt_prepare": 500
+      },
+      "escaping_verified": true
+    },
+    {
+      "interpolate": false,
+      "iterations": 500,
+      "milliseconds": 39.054083,
+      "commands": {
+        "Com_stmt_close": 500,
+        "Com_stmt_execute": 500,
+        "Com_stmt_prepare": 500
+      },
+      "escaping_verified": true
+    },
+    {
+      "interpolate": true,
+      "iterations": 500,
+      "milliseconds": 20.45375,
+      "commands": {
+        "Com_stmt_close": 0,
+        "Com_stmt_execute": 0,
+        "Com_stmt_prepare": 0
+      },
+      "escaping_verified": true
+    }
+  ],
+  "modes": {
+    "False": {
+      "trials": 10,
+      "median_ms": 38.744125,
+      "commands_per_500": {
+        "Com_stmt_close": 500,
+        "Com_stmt_execute": 500,
+        "Com_stmt_prepare": 500
+      },
+      "all_escaping_verified": true
+    },
+    "True": {
+      "trials": 10,
+      "median_ms": 20.6346665,
+      "commands_per_500": {
+        "Com_stmt_close": 0,
+        "Com_stmt_execute": 0,
+        "Com_stmt_prepare": 0
+      },
+      "all_escaping_verified": true
+    }
+  },
+  "scope": "protocol microbenchmark, not settlement capacity or unique attribution of all timeouts"
+}
