@@ -52,6 +52,8 @@ class SharedCapacityTests(unittest.TestCase):
             with self.subTest(duration=duration):
                 report = self.report(duration)
                 report['credential'] = 'private-token'
+                report['diagnostic_before'] = {'valkey_info':'private-server-metadata'}
+                report['error_diagnostic'] = {'valkey_info':'private-error-metadata'}
                 report['samples'][0]['raw_subject'] = 'private-subject'
                 report['metrics_before']['ssp']['private_label'] = 'private-token'
                 self.assertTrue(all(capacity.checks(report, 4200).values()))

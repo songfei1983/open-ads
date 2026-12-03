@@ -154,7 +154,7 @@ def public_summary(report):
     return result
 
 
-def measure(root, revision, fixture, sender, environment, containers, metrics, sql, duration, routing):
+def measure(root, revision, fixture, sender, environment, containers, metrics, sql, duration, routing, diagnostic=None):
     report = {'revision': revision, 'duration_seconds': duration, 'warmup_seconds': 120 if duration == 1800 else 5,
               'amount_micros': fixture['amount_micros'], 'passed': False, 'phase': 'preparing',
               'samples': [], 'sample_errors': [], 'started_at': stamp(), 'notice_routing': routing}
@@ -211,6 +211,9 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
                             report['triggered_component_errors'] = changed
                             report['error_observed_at'] = stamp()
                             report['error_metrics'] = service_metrics
+                            if diagnostic is not None:
+                                try:report['error_diagnostic'] = diagnostic()
+                                except Exception as error:report['diagnostic_error_type'] = type(error).__name__
                             try:
                                 diagnostic = sql('SHOW ENGINE INNODB STATUS; SELECT trx_id,trx_state,trx_started,trx_wait_started,trx_mysql_thread_id,trx_rows_locked,trx_query FROM information_schema.INNODB_TRX; SELECT * FROM information_schema.INNODB_LOCK_WAITS;',timeout=8)
                                 (root/'database-diagnostic.txt').write_text(diagnostic)
@@ -264,6 +267,7 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
         report['host'] = {'loader_system': platform.system(), 'loader_architecture': platform.machine(),
                           'docker_cpus': int(subprocess.check_output(['docker', 'info', '--format', '{{.NCPU}}'], text=True, timeout=10)),
                           'docker_memory_bytes': int(subprocess.check_output(['docker', 'info', '--format', '{{.MemTotal}}'], text=True, timeout=10))}
+        if diagnostic is not None:report['diagnostic_before'] = diagnostic()
         report['phase'] = 'warmup'
         save()
         report['warmup'] = load(report['warmup_seconds'], False)
@@ -280,6 +284,7 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
         report['phase'] = 'measuring'
         save()
         report['load'] = load(duration, True)
+        if diagnostic is not None:report['diagnostic_after'] = diagnostic()
         report['phase'] = 'draining'
         save()
         report['drain_seconds'] = drain()

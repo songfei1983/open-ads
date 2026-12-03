@@ -388,13 +388,10 @@ func (e *Engine) callBidder(ctx context.Context, endpoint snapshot.DSPEndpoint, 
 		return bidderResult{endpoint: endpoint, err: fmt.Errorf("bid response exceeds size limit"), outcome: "error"}
 	}
 	var decoded wireResponse
-	decoder := json.NewDecoder(bytes.NewReader(payload))
-	decoder.UseNumber()
-	if err := decoder.Decode(&decoded); err != nil {
+	// The bounded body is already complete; avoid a second streaming buffer.
+	// Typed json.Number fields retain decimal precision and Unmarshal rejects tails.
+	if err := json.Unmarshal(payload, &decoded); err != nil {
 		return bidderResult{endpoint: endpoint, err: err, outcome: "error"}
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		return bidderResult{endpoint: endpoint, err: fmt.Errorf("bid response contains trailing data"), outcome: "error"}
 	}
 	return bidderResult{endpoint: endpoint, response: decoded, outcome: "ok"}
 }

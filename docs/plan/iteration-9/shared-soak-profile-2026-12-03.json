@@ -1,0 +1,25 @@
+{
+  "diagnostic_only": true,
+  "release_acceptance": false,
+  "base_revision": "853f9cd4922e037abada71b2fefe3f4b97c35d30",
+  "temporary_loopback_pprof": true,
+  "temporary_valkey_latency_events": true,
+  "default_rdb_preserved": true,
+  "profiles": {
+    "dspa-alloc-after.pb.gz": "2c6200c0710787c29e33d5dc901fbefc96d49ffdb0d1ae7c8d57853ffc3f1ac7",
+    "dspa-trace.out": "8069b3731b901ce0af0ea31425463d9827a24b7f78607d2aa8d5b0b5476a4b48",
+    "dspb-sched.pb.gz": "1f8974157cfd6b65a12861178b2cec94d9cc5820f2a3d80ede00c646c83cb38f",
+    "ssp-trace.out": "88db9f8206c564728e375694fb39655cb62f547d1b3e04337eaf228207977589",
+    "dspb-cpu.pb.gz": "37492472e8facb0ef0e521235167d4c0853489d7abfa290d347ff12acabf836d",
+    "dspb-alloc-after.pb.gz": "d367168f16b0f0573298ced5bf1cd4a5c19d7be67a82e435bcc4071267b004bd",
+    "ssp-alloc-after.pb.gz": "dfeb76ba9a5985ae6687811614e5eae4b44e2fab7238e8e706cdd612d625f670",
+    "dspa-cpu.pb.gz": "de92aa8cb55bfe2c51ab04ab93fac76aa9f8bc8d3ade666850c67c94d43323a6",
+    "ssp-alloc-before.pb.gz": "e2dc1767a8777714f4463e1980f30da3bd921794ce91463e8392bde66d1ea8e6",
+    "dspa-alloc-before.pb.gz": "1bfe5a97bea28382912db0deb1de8c8864e6b062ef6bbcd5c1c0938338961e16",
+    "ssp-cpu.pb.gz": "b1a02bb74e38028484c9289a053b75de528792d9f003e45e84b7c9925e503379",
+    "dspb-trace.out": "54435d6f1e848fce4af2198b1cac1ce548174ce86bda8fcfaa9dd1942c5d01b4",
+    "dspb-alloc-before.pb.gz": "a4dd79843f8cfbb21ec27feed65f8c1db5c9f66e0f450a66129a53a3fa889dbe"
+  },
+  "ssp_allocated_bytes_approx": 11791929180.16,
+  "interpretation": "allocation hotspot observed; profiling overhead and diagnostic-only Valkey/application recreation prevent this run from serving as formal acceptance or unique attribution of the earlier timeout"
+}

@@ -52,6 +52,39 @@ func TestBidderTimeoutRecordsTransportPhaseWithoutURL(t *testing.T) {
 
 type bodyErrorTransport struct{ readErr error }
 
+type responseTransport struct{ payload string }
+
+func (t responseTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(t.payload))}, nil
+}
+
+func BenchmarkCallBidderDecode(b *testing.B) {
+	payload := `{"id":"auction","cur":"USD","seatbid":[{"bid":[{"id":"bid","impid":"1","price":4.200001,"crid":"creative","ext":{"reservation_ref":"` + strings.Repeat("a", 4096) + `"}}]}]}`
+	engine := &Engine{Client: &http.Client{Transport: responseTransport{payload: payload}}}
+	endpoint := snapshot.DSPEndpoint{BidURL: "https://dsp.test/bid", TimeoutMS: 100}
+	b.ReportAllocs()
+	for b.Loop() {
+		result := engine.callBidder(context.Background(), endpoint, []byte(`{}`), Request{}, time.Now().Add(time.Second))
+		if result.err != nil || result.response.SeatBid[0].Bid[0].Price.String() != "4.200001" {
+			b.Fatal("failed to preserve bid response price")
+		}
+	}
+}
+
+func TestBidderPreservesDecimalPrice(t *testing.T) {
+	for _, price := range []string{"4.200001", `"4.200001"`} {
+		engine := &Engine{Client: &http.Client{Transport: responseTransport{
+			payload: `{"id":"auction","seatbid":[{"bid":[{"price":` + price + `}]}]}`,
+		}}}
+		result := engine.callBidder(context.Background(), snapshot.DSPEndpoint{
+			BidURL: "https://dsp.test/bid", TimeoutMS: 100,
+		}, []byte(`{}`), Request{}, time.Now().Add(time.Second))
+		if result.err != nil || result.response.SeatBid[0].Bid[0].Price.String() != "4.200001" {
+			t.Fatalf("price %s did not retain precision: %v", price, result.err)
+		}
+	}
+}
+
 func (t bodyErrorTransport) RoundTrip(*http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(iotest.ErrReader(t.readErr))}, nil
 }

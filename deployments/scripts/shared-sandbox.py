@@ -68,7 +68,7 @@ def main():
     base='openads-i8-shared-'+args.label
     config=json.loads(run(['docker','compose','-f',str(REPO/'deployments/docker-compose.yml'),'config','--format','json']))
     services=config['services']
-    credentials={key:secrets.token_hex(24) for key in ('root','ssp_db','dsp_db','ssp_cache','dsp_cache','dmp_cache','ch','ssp_admin','dsp_admin','dmp_admin','internal','ssp_internal')}
+    credentials={key:secrets.token_hex(24) for key in ('root','ssp_db','dsp_db','ssp_cache','dsp_cache','dmp_cache','cache_diagnostic','ch','ssp_admin','dsp_admin','dmp_admin','internal','ssp_internal')}
     credentials|={k:secrets.token_hex(32) for k in ('lease_key','token_key','hmac_key')}
     def openssl(*arguments):
         with (root/'certificate-generation.log').open('ab') as log:
@@ -90,6 +90,7 @@ def main():
     acl=root/'users.acl'
     commands=' +ping +get +set +del +mget +eval +hget +hset +hincrby +pexpire +pexpireat +exists +zadd +zrem +zcard +zremrangebyscore +zrangebyscore +time'
     acl.write_text('user default off\n'+''.join(f'user {s} on >{credentials[s+"_cache"]} ~{s}:*'+commands+(' +info' if s=='dsp' else '')+'\n' for s in ('ssp','dsp','dmp')))
+    with acl.open('a') as output:output.write(f'user diagnostic on >{credentials["cache_diagnostic"]} -@all +info +latency\n')
     compose={'services':{},'networks':{'mesh':{},'data':{'internal':True}},'volumes':{}}
     for name in ('mariadb','clickhouse','valkey'):
         service={key:services[name][key] for key in ('image','command','environment') if key in services[name]}
@@ -104,6 +105,7 @@ def main():
             service['volumes'].append(volume)
         if name=='mariadb':service['environment']|={'MYSQL_ROOT_PASSWORD':credentials['root'],'MYSQL_PASSWORD':secrets.token_hex(24)}
         if name=='clickhouse':service['environment']['CLICKHOUSE_PASSWORD']=credentials['ch']
+        if name=='valkey':service['command']+=['--latency-monitor-threshold','1']
         compose['services'][name]=service
     identities={
         'spiffe://sandbox/ssp':{'Caller':'ssp','Tenant':TENANT,'Scopes':['audiences:resolve']},
@@ -160,6 +162,11 @@ def main():
     def dexec(service,*arguments,**options):return run(['docker','exec','-i',container(service),*arguments],**options)
     def sql(query,timeout=30):return dexec('mariadb','sh','-c','MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -uroot -NB',input=query.encode(),timeout=timeout).decode().strip()
     def ch(query,service='clickhouse',data=None):return dexec(service,'clickhouse-client','--query',query,**({'input':data} if data is not None else {}))
+    def diagnostic():
+        # Read the operator-only secret inside the container, never in argv/logs.
+        script='task_cache_diagnostic_secret=$(awk \'$1=="user" && $2=="diagnostic" {for(i=1;i<=NF;i++) if(substr($i,1,1)==">") print substr($i,2)}\' /etc/valkey/users.acl); export REDISCLI_AUTH="$task_cache_diagnostic_secret"; exec valkey-cli --user diagnostic --json "$@"'
+        def command(*args):return dexec('valkey','sh','-c',script,'sh',*args,timeout=5).decode()
+        return {'valkey_latency_events':json.loads(command('LATENCY','LATEST')),'valkey_info':command('INFO','all')}
     contexts={}
     for name in ('operator','ssp','other','rogue'):
         ctx=ssl.create_default_context(cafile=str(ca/'ca.pem'));ctx.minimum_version=ssl.TLSVersion.TLSv1_3
@@ -248,9 +255,11 @@ def main():
                 ip=inspect['NetworkSettings']['Networks'][base+'_data']['IPAddress']
                 assert subprocess.run(['docker','exec',probe,'nc','-z','-w','2',ip,str(port)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode!=0
         finally:run(['docker','rm','-f',probe])
-        for operation in [('GET','dsp:foreign'),('ACL','GETUSER','dsp'),('CONFIG','GET','*'),('FLUSHALL',)]:
+        for operation in [('GET','dsp:foreign'),('ACL','GETUSER','dsp'),('CONFIG','GET','*'),('LATENCY','LATEST'),('FLUSHALL',)]:
             result=dexec('valkey','valkey-cli','--no-auth-warning','--user','ssp','--pass',credentials['ssp_cache'],*operation).decode()
             assert 'NOPERM' in result
+        result=dexec('valkey','valkey-cli','--no-auth-warning','--user','dsp','--pass',credentials['dsp_cache'],'LATENCY','LATEST').decode()
+        assert 'NOPERM' in result
         record('storage-network-isolation',cross_domain_key_denied=True,ACL_admin_denied=True,config_admin_denied=True,flush_denied=True,credentials_scoped_per_service=True)
         fixture=json.loads(fixture.read_text())
         def bid(service):
@@ -308,7 +317,7 @@ def main():
         capacity=importlib.util.module_from_spec(spec);spec.loader.exec_module(capacity)
         duration=1800 if args.sustained else 20
         summary=capacity.measure(root,manifest['revision'],fixture,sender,tls_env,
-            {service:container(service) for service in ('ssp','dspa','dspb','dmp','console','mariadb','valkey','clickhouse')},metrics,sql,duration,routing)
+            {service:container(service) for service in ('ssp','dspa','dspb','dmp','console','mariadb','valkey','clickhouse')},metrics,sql,duration,routing,diagnostic=diagnostic)
         observation=json.loads((root/'capacity-report.json').read_text())
         metric_deltas={svc:{key:value-observation['metrics_before'][svc].get(key,0) for key,value in values.items()}
                        for svc,values in observation['metrics_after'].items()}
