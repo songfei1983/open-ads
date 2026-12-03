@@ -194,3 +194,7 @@ DSP仅启用现有驱动InterpolateParams并显式固定原默认utf8mb4_general
 第三轮全部门禁前置及12组件通过、36000次预热全部accepted，正式采样到80秒；约90秒在`container_stats -> size`解析NetIO时抛出RuntimeError而停止，[失败摘要](local-acceptance-attempt-r3-2026-12-03.json)。最后有效采样无组件/预算错误、磁盘8337448960 bytes，未取得完整客户端最终计数。失败原始格式未保留，不能断言具体字段原值。
 
 复核Docker官方go-units `HumanSizeWithPrecision`使用`%.*g`，可生成`1e+03MB`；旧正则拒绝这种有效输出。修正支持科学计数法并拒绝NaN/Inf/溢出/负数和未知单位，数值仍须有限非负；新增资源解析失败时保留原始私有JSONL，维持缺失容器/采样失败阻断。37项Python工具测试通过。官方依据：https://github.com/docker/go-units/blob/master/size.go。此修正仅影响观测工具，业务二进制与所有容量/账务/安全门槛保持。下一步固定新候选，存储余量充分后短窗再正式执行。
+
+## 第 28 步 · 资源解析修正候选的静默短窗
+
+固定`d45943a`七项CI通过；独立s5短窗全部通过，1500次预热/6000次正式accepted，完整操作P99 8.654334 ms，组件/账务/安全/替换/恢复符合门槛。[摘要](local-acceptance-parser-smoke-2026-12-03.json)。额外8个此前停止的组件MariaDB测试卷双重校验归档到SSD，恢复工作余量，当前3个失败长窗原卷保持；[存储证据](component-storage-recovery-2026-12-03.json)。以同一候选、全新r4标签开始完整门禁和正式30分钟窗口，保持无额外重负载。
