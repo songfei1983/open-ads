@@ -1,0 +1,326 @@
+{
+  "revision": "e3097304ea33f9b3f6a63b3af763dabc6c4e60a8",
+  "acceptance_profile": "local-dev",
+  "duration_seconds": 20,
+  "qps": 300,
+  "warmup_seconds": 5,
+  "primary_writes": 6000,
+  "accepted_impressions": 6000,
+  "impression_writes": 6000,
+  "impression_writes_after_primary_window": 0,
+  "both_ledger_deltas": 6000,
+  "both_ledger_micros_delta": 25200000,
+  "auction_failures": 0,
+  "success_rate": 1.0,
+  "both_bidder_decisions": {
+    "dspa": 6000,
+    "dspb": 6000
+  },
+  "component_error_deltas": {},
+  "sdk_p95_ms": 3.234084,
+  "sdk_p99_ms": 4.444,
+  "operation_p95_ms": 6.454625,
+  "operation_p99_ms": 12.068542,
+  "sample_count": 3,
+  "drain_seconds": 0.09372137498576194,
+  "max_pending": 191,
+  "max_oldest_pending_seconds": 0,
+  "all_checks_passed": true,
+  "resources": {
+    "ssp": {
+      "max_cpu_percent": 54.6,
+      "peak_memory_usage_bytes": 18224250.88,
+      "max_memory_percent": 0.44,
+      "first_memory_median_bytes": 17804820.48,
+      "last_memory_median_bytes": 17941135.36,
+      "network_rx_bytes_delta": 95100000.0,
+      "network_tx_bytes_delta": 103400000.0,
+      "disk_read_bytes_delta": 0.0,
+      "disk_write_bytes_delta": 0.0
+    },
+    "dspa": {
+      "max_cpu_percent": 61.89,
+      "peak_memory_usage_bytes": 15749611.52,
+      "max_memory_percent": 0.38,
+      "first_memory_median_bytes": 13610516.48,
+      "last_memory_median_bytes": 15676211.2,
+      "network_rx_bytes_delta": 70200000.0,
+      "network_tx_bytes_delta": 100200000.0,
+      "disk_read_bytes_delta": 0.0,
+      "disk_write_bytes_delta": 0.0
+    },
+    "dspb": {
+      "max_cpu_percent": 57.14,
+      "peak_memory_usage_bytes": 15518924.8,
+      "max_memory_percent": 0.38,
+      "first_memory_median_bytes": 15435038.72,
+      "last_memory_median_bytes": 15450767.36,
+      "network_rx_bytes_delta": 70300000.0,
+      "network_tx_bytes_delta": 99800000.0,
+      "disk_read_bytes_delta": 0.0,
+      "disk_write_bytes_delta": 0.0
+    },
+    "dmp": {
+      "max_cpu_percent": 0.08,
+      "peak_memory_usage_bytes": 11010048.0,
+      "max_memory_percent": 0.27,
+      "first_memory_median_bytes": 10485760.0,
+      "last_memory_median_bytes": 10745806.848000001,
+      "network_rx_bytes_delta": 8200.0,
+      "network_tx_bytes_delta": 15000.0,
+      "disk_read_bytes_delta": 0.0,
+      "disk_write_bytes_delta": 0.0
+    },
+    "console": {
+      "max_cpu_percent": 0.0,
+      "peak_memory_usage_bytes": 18150850.56,
+      "max_memory_percent": 0.44,
+      "first_memory_median_bytes": 18150850.56,
+      "last_memory_median_bytes": 18150850.56,
+      "network_rx_bytes_delta": 0.0,
+      "network_tx_bytes_delta": 0.0,
+      "disk_read_bytes_delta": 0.0,
+      "disk_write_bytes_delta": 0.0
+    },
+    "mariadb": {
+      "max_cpu_percent": 96.8,
+      "peak_memory_usage_bytes": 217894092.8,
+      "max_memory_percent": 5.31,
+      "first_memory_median_bytes": 168296448.0,
+      "last_memory_median_bytes": 208037478.4,
+      "network_rx_bytes_delta": 108900000.0,
+      "network_tx_bytes_delta": 103800000.0,
+      "disk_read_bytes_delta": 0.0,
+      "disk_write_bytes_delta": 358000000.0
+    },
+    "valkey": {
+      "max_cpu_percent": 10.65,
+      "peak_memory_usage_bytes": 57336135.68,
+      "max_memory_percent": 1.4,
+      "first_memory_median_bytes": 45476741.12,
+      "last_memory_median_bytes": 54641295.36,
+      "network_rx_bytes_delta": 55100000.0,
+      "network_tx_bytes_delta": 23130000.0,
+      "disk_read_bytes_delta": 0.0,
+      "disk_write_bytes_delta": 0.0
+    },
+    "clickhouse": {
+      "max_cpu_percent": 4.59,
+      "peak_memory_usage_bytes": 1045744844.8,
+      "max_memory_percent": 25.46,
+      "first_memory_median_bytes": 1010407833.6,
+      "last_memory_median_bytes": 1042651545.5999999,
+      "network_rx_bytes_delta": 1400.0,
+      "network_tx_bytes_delta": 600.0,
+      "disk_read_bytes_delta": 0.0,
+      "disk_write_bytes_delta": 30000.0
+    }
+  },
+  "runtime": {
+    "ssp": {
+      "open_ads_go_heap_alloc_bytes": {
+        "first": 1447936.0,
+        "last": 1928736.0,
+        "max": 1928736.0
+      },
+      "open_ads_go_gc_cycles_total": {
+        "first": 436.0,
+        "last": 2203.0,
+        "max": 2203.0
+      },
+      "open_ads_go_goroutines": {
+        "first": 20.0,
+        "last": 66.0,
+        "max": 71.0
+      }
+    },
+    "dspa": {
+      "open_ads_go_heap_alloc_bytes": {
+        "first": 1754864.0,
+        "last": 2344544.0,
+        "max": 2344544.0
+      },
+      "open_ads_go_gc_cycles_total": {
+        "first": 105.0,
+        "last": 540.0,
+        "max": 540.0
+      },
+      "open_ads_go_goroutines": {
+        "first": 30.0,
+        "last": 44.0,
+        "max": 49.0
+      }
+    },
+    "dspb": {
+      "open_ads_go_heap_alloc_bytes": {
+        "first": 1792032.0,
+        "last": 1314304.0,
+        "max": 1792032.0
+      },
+      "open_ads_go_gc_cycles_total": {
+        "first": 110.0,
+        "last": 560.0,
+        "max": 560.0
+      },
+      "open_ads_go_goroutines": {
+        "first": 31.0,
+        "last": 36.0,
+        "max": 39.0
+      }
+    },
+    "dmp": {
+      "open_ads_go_heap_alloc_bytes": {
+        "first": 2309048.0,
+        "last": 2559416.0,
+        "max": 2559416.0
+      },
+      "open_ads_go_gc_cycles_total": {
+        "first": 0.0,
+        "last": 0.0,
+        "max": 0.0
+      },
+      "open_ads_go_goroutines": {
+        "first": 9.0,
+        "last": 9.0,
+        "max": 9.0
+      }
+    }
+  },
+  "notice_routing": "per-instance",
+  "database_pools": {
+    "dspa": {
+      "max_open_connections": {
+        "first": 16.0,
+        "last": 16.0,
+        "max": 16.0
+      },
+      "open_connections": {
+        "first": 15.0,
+        "last": 16.0,
+        "max": 16.0
+      },
+      "in_use_connections": {
+        "first": 0.0,
+        "last": 6.0,
+        "max": 10.0
+      },
+      "idle_connections": {
+        "first": 15.0,
+        "last": 10.0,
+        "max": 15.0
+      },
+      "waits_total": {
+        "first": 0.0,
+        "last": 27.0,
+        "max": 27.0
+      },
+      "wait_seconds_total": {
+        "first": 0.0,
+        "last": 0.21772138,
+        "max": 0.21772138
+      },
+      "max_idle_closed_total": {
+        "first": 0.0,
+        "last": 0.0,
+        "max": 0.0
+      },
+      "idle_time_closed_total": {
+        "first": 0.0,
+        "last": 0.0,
+        "max": 0.0
+      },
+      "lifetime_closed_total": {
+        "first": 0.0,
+        "last": 0.0,
+        "max": 0.0
+      }
+    },
+    "dspb": {
+      "max_open_connections": {
+        "first": 16.0,
+        "last": 16.0,
+        "max": 16.0
+      },
+      "open_connections": {
+        "first": 16.0,
+        "last": 16.0,
+        "max": 16.0
+      },
+      "in_use_connections": {
+        "first": 0.0,
+        "last": 3.0,
+        "max": 4.0
+      },
+      "idle_connections": {
+        "first": 16.0,
+        "last": 13.0,
+        "max": 16.0
+      },
+      "waits_total": {
+        "first": 0.0,
+        "last": 39.0,
+        "max": 39.0
+      },
+      "wait_seconds_total": {
+        "first": 0.0,
+        "last": 0.425416543,
+        "max": 0.425416543
+      },
+      "max_idle_closed_total": {
+        "first": 0.0,
+        "last": 0.0,
+        "max": 0.0
+      },
+      "idle_time_closed_total": {
+        "first": 0.0,
+        "last": 0.0,
+        "max": 0.0
+      },
+      "lifetime_closed_total": {
+        "first": 0.0,
+        "last": 0.0,
+        "max": 0.0
+      }
+    }
+  },
+  "host": {
+    "loader_system": "Darwin",
+    "loader_architecture": "arm64",
+    "docker_cpus": 6,
+    "docker_memory_bytes": 4106805248
+  },
+  "minutes": [
+    {
+      "minute": 0,
+      "accepted": 6000,
+      "no_fill": 0,
+      "auction_timeouts": 0,
+      "sdk_p99_ms": 4.444,
+      "operation_p99_ms": 12.068542
+    }
+  ],
+  "loader": {
+    "peak_rss_bytes": 27525120,
+    "max_cpu_percent": 16.6
+  },
+  "database_status": {
+    "THREADS_CONNECTED": {
+      "first": 37,
+      "last": 41
+    },
+    "THREADS_RUNNING": {
+      "first": 21,
+      "last": 1
+    },
+    "INNODB_ROW_LOCK_WAITS": {
+      "first": 7006,
+      "last": 24702
+    },
+    "INNODB_ROW_LOCK_TIME": {
+      "first": 39499,
+      "last": 142534
+    }
+  },
+  "private_capacity_sha256": "cee6b51b246acdeb60638d7e636cb0e542298d052d192f1973acc886cb0f5768",
+  "private_service_log_sha256": "d3f4b23b2ec767c90ef70d2dcf6fda48eb546a8edbcaeb1be0625fad4d3acace"
+}
