@@ -1,0 +1,142 @@
+{
+  "samples": {
+    "0": [
+      {
+        "round": 1,
+        "iterations": 4166,
+        "ns_per_operation": 906805.0,
+        "bytes_per_operation": 25501,
+        "allocations_per_operation": 373,
+        "raw_sha256": "fa00960fc425b057d44a40afcd504516e1c139bbcf81c8e5dae41986aca816c4"
+      },
+      {
+        "round": 2,
+        "iterations": 1776,
+        "ns_per_operation": 2137072.0,
+        "bytes_per_operation": 25453,
+        "allocations_per_operation": 373,
+        "raw_sha256": "30237d02b196244fda50daf1ca8f02c7bbc0ff34ceb304498229c4dd70783c1f"
+      },
+      {
+        "round": 3,
+        "iterations": 1467,
+        "ns_per_operation": 2134947.0,
+        "bytes_per_operation": 25420,
+        "allocations_per_operation": 372,
+        "raw_sha256": "4a769d610347943b4a2a96c24a951f1b04ecc23ee6fd3a57c9cd4391c2285145"
+      },
+      {
+        "round": 4,
+        "iterations": 1809,
+        "ns_per_operation": 2103645.0,
+        "bytes_per_operation": 25477,
+        "allocations_per_operation": 372,
+        "raw_sha256": "93ff8000141681c042bc1be2dbdd6f4d0370ea3fef4903be1af8c13528988b7f"
+      },
+      {
+        "round": 5,
+        "iterations": 1791,
+        "ns_per_operation": 2085169.0,
+        "bytes_per_operation": 25386,
+        "allocations_per_operation": 372,
+        "raw_sha256": "5b4407c237871f68afb0719829e02086b1eaf69ef447574502c299b81ff6efd5"
+      },
+      {
+        "round": 6,
+        "iterations": 1687,
+        "ns_per_operation": 2138786.0,
+        "bytes_per_operation": 25376,
+        "allocations_per_operation": 372,
+        "raw_sha256": "7806a723dfec58404e88613638c221c24fa1e9cdd76e39627596625dff3a3047"
+      }
+    ],
+    "1": [
+      {
+        "round": 1,
+        "iterations": 4602,
+        "ns_per_operation": 1604345.0,
+        "bytes_per_operation": 25282,
+        "allocations_per_operation": 372,
+        "raw_sha256": "a8ec5588fc6d64988e8ad6f122145cc82f04c025fb5dd46c0b68898754faaab6"
+      },
+      {
+        "round": 2,
+        "iterations": 1593,
+        "ns_per_operation": 2242147.0,
+        "bytes_per_operation": 25431,
+        "allocations_per_operation": 372,
+        "raw_sha256": "548959e5ee65d0c77fb8668d343c52f3d163aa753ce114927215ab03231faa33"
+      },
+      {
+        "round": 3,
+        "iterations": 1623,
+        "ns_per_operation": 2212025.0,
+        "bytes_per_operation": 25321,
+        "allocations_per_operation": 372,
+        "raw_sha256": "b9629cbcb3872534890e62d9aba4c30eb15f882a947d07b3534f4147d8e0fabb"
+      },
+      {
+        "round": 4,
+        "iterations": 1609,
+        "ns_per_operation": 2221895.0,
+        "bytes_per_operation": 25264,
+        "allocations_per_operation": 372,
+        "raw_sha256": "d91b0bf1590f9fba231fbe46ce60d7e73b013abca11c1876247e7c5b2b7c1d25"
+      },
+      {
+        "round": 5,
+        "iterations": 1592,
+        "ns_per_operation": 2251825.0,
+        "bytes_per_operation": 25413,
+        "allocations_per_operation": 372,
+        "raw_sha256": "dd86d76af3d69258e817eb3ade2f76e58f6c99368431d20f8cedd33444453d81"
+      },
+      {
+        "round": 6,
+        "iterations": 1574,
+        "ns_per_operation": 2241032.0,
+        "bytes_per_operation": 25297,
+        "allocations_per_operation": 372,
+        "raw_sha256": "ee8fa8f71ded627c4825c8c94f9c47a24dc17b15a1269381f1685fe7b883f6b3"
+      }
+    ]
+  },
+  "paired_default_to_single_ratio": [
+    0.56521820431391,
+    0.9531364357466303,
+    0.9651550050293284,
+    0.9467796633054217,
+    0.9259906964351138,
+    0.9543754841519443
+  ],
+  "server_query_profile": [
+    {
+      "log_comment": "resolve-read-benchmark-1",
+      "queries": "33874",
+      "mean_ms": 2.254767668418256,
+      "p99_ms": "6",
+      "distinct_threads_per_query": 7.0227903406742636,
+      "max_distinct_threads": "10",
+      "cpu_us_per_query": 1401.1274428765425,
+      "cpu_wait_us_per_query": 332.74044990258017
+    },
+    {
+      "log_comment": "resolve-read-benchmark-0",
+      "queries": "26604",
+      "mean_ms": 2.2296647120733724,
+      "p99_ms": "5",
+      "distinct_threads_per_query": 9.54510599909788,
+      "max_distinct_threads": "14",
+      "cpu_us_per_query": 1507.8762216208088,
+      "cpu_wait_us_per_query": 527.7777777777778
+    }
+  ],
+  "conclusion": "reject max_threads=1 for latency optimization; fresh-fixture median ns/op +5.29%, p=0.041 n=6; no production setting change",
+  "limitations": [
+    "store-level throughput benchmark, not HTTP or native-runner capacity",
+    "initial non-reset experiment drifted with accumulated parts and is retained separately",
+    "thread_ids counts distinct threads used over a query, not simultaneous concurrency"
+  ],
+  "benchmark_source_sha256": "d9b6622c11f209083e6462739092d019ddb774f61ad889240fd8cc7d5f38bda5",
+  "benchstat_module": "v0.0.0-20261117185222-4febdb082b2c"
+}

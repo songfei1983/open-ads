@@ -16,7 +16,7 @@ import (
 	"github.com/songfei1983/open-ads/dmp/internal/dmp/snapshot"
 )
 
-func newIntegrationStore(t *testing.T) (*snapshot.Store, *control.ClickHouseStore, uuid.UUID) {
+func newIntegrationStore(t testing.TB) (*snapshot.Store, *control.ClickHouseStore, uuid.UUID) {
 	t.Helper()
 	addr := os.Getenv("DMP_CLICKHOUSE_TEST_ADDR")
 	if addr == "" {
@@ -42,7 +42,7 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
-func seedDefinitions(t *testing.T, defs *control.ClickHouseStore) {
+func seedDefinitions(t testing.TB, defs *control.ClickHouseStore) {
 	t.Helper()
 	ctx := context.Background()
 	meta := control.Mutation{Actor: "snapshot-test", RequestID: "req-snapshot-1"}

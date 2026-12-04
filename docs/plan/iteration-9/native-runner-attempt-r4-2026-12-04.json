@@ -1,0 +1,226 @@
+{
+  "schema_version": 1,
+  "gate_set": "I9-02",
+  "status": "failed",
+  "release_approved": false,
+  "pending_milestones": [
+    "I9-03",
+    "I9-04"
+  ],
+  "started_at": "2026-12-04T06:18:15.422108+00:00",
+  "candidate": {
+    "revision": "273bb3587c7c0c5f63002f7ccca219f1dc725884",
+    "tree": "43524d8f279dda0c057883417a55954168cc5a17",
+    "target": "linux/arm64"
+  },
+  "rollback": {
+    "revision": "d054434e4d3b1160505c335302ed1fa32611c0ed",
+    "tree": "eec89a36bd985f5cdb799f18efcad30fd042d791",
+    "target": "linux/arm64"
+  },
+  "stages": [
+    {
+      "name": "preflight",
+      "status": "passed",
+      "started_at": "2026-12-04T06:18:15.422540+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-04T06:18:15.719375+00:00",
+      "summary": {
+        "fixed_source_exported": true,
+        "native_architecture": "arm64",
+        "ports_available": true
+      }
+    },
+    {
+      "name": "source-checks",
+      "status": "passed",
+      "started_at": "2026-12-04T06:18:15.720008+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-04T06:19:33.110239+00:00",
+      "summary": {
+        "modules": [
+          "identity",
+          "ssp",
+          "dsp",
+          "dmp",
+          "console"
+        ],
+        "noncached_race_and_vet": true,
+        "python_tools_passed": true
+      }
+    },
+    {
+      "name": "vulnerability",
+      "status": "passed",
+      "started_at": "2026-12-04T06:19:33.110876+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-04T06:19:46.281392+00:00",
+      "summary": {
+        "scanner_version": "v1.10.0",
+        "module_count": 5,
+        "including_tests": true
+      }
+    },
+    {
+      "name": "artifacts",
+      "status": "passed",
+      "started_at": "2026-12-04T06:19:46.282017+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-04T06:20:28.303387+00:00",
+      "summary": {
+        "archive_sha256": "53af9d417df3c1c190e296303927686b5d8823f78dcce20479681892efa92045",
+        "rollback_archive_sha256": "c34cb215c7e92afb1dc1a89149d38aae7f3c72f381c2f8d5285fc9561fa2861a",
+        "reproducible": true,
+        "binary_scans_passed": 4,
+        "capability_profile": "shared"
+      }
+    },
+    {
+      "name": "images",
+      "status": "passed",
+      "started_at": "2026-12-04T06:20:28.304137+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-04T06:21:32.252448+00:00",
+      "summary": {
+        "images": [
+          {
+            "service": "ssp",
+            "id": "sha256:394f109c2d4f228ff3ca22bddff1a8f48131f93b7d229c804bcb56fc376a26fb",
+            "architecture": "arm64",
+            "binary_sha256": "8fe93158e3cb79e76e3cf4fe073ca7f3aa502f0bd8cc45a448176e3c507fc21e"
+          },
+          {
+            "service": "dsp",
+            "id": "sha256:4fcd0276cb513878d1306a4f865c37ed1c3ba644a8bbd12272400c9556513c3b",
+            "architecture": "arm64",
+            "binary_sha256": "e1a8fd37c8fa376e22d27b7dde62f21adec3341b76bf2381b8096901fcb5587a"
+          },
+          {
+            "service": "dmp",
+            "id": "sha256:547c073eb7447d4b4862c2c2a54ff5b93930d76e819324c75aa3404da1b1b242",
+            "architecture": "arm64",
+            "binary_sha256": "9c025f895ba093a12a47273a13ec619c2439273fe2c712036557cef2de7c055f"
+          },
+          {
+            "service": "console",
+            "id": "sha256:7bee3c08fb8001bceffef9e2f23280b55144b4b74d783e80683463d1872f1b45",
+            "architecture": "arm64",
+            "binary_sha256": "e58a6d792e48f926478f468fa257137d482bd60e7eeb3bfa7c0dcec738b2b963"
+          }
+        ]
+      }
+    },
+    {
+      "name": "recovery",
+      "status": "passed",
+      "started_at": "2026-12-04T06:21:32.253146+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-04T06:22:28.457249+00:00",
+      "summary": {
+        "report_sha256": "0cbb5c5ea7ea74c25cc985f127eaad6a6f68f1176bcb93928a1aa256d05768f1",
+        "upgrade_rollback_and_offline_restore": true
+      }
+    },
+    {
+      "name": "components",
+      "status": "failed",
+      "started_at": "2026-12-04T06:22:28.457872+00:00",
+      "exit_code": 1,
+      "finished_at": "2026-12-04T06:24:30.448326+00:00"
+    }
+  ],
+  "acceptance_profile": "local-dev",
+  "strict_capacity_accepted": false,
+  "finished_at": "2026-12-04T06:24:30.448348+00:00",
+  "native_runner_evidence": {
+    "workflow_run_id": 47280244696,
+    "job_id": 144863798046,
+    "go_ci_run_id": 47280244473,
+    "go_ci_jobs_passed": 7,
+    "authenticated_decryption_and_report_hash_verified": true,
+    "encrypted_inventory": {
+      "revision": "273bb3587c7c0c5f63002f7ccca219f1dc725884",
+      "status": "failed",
+      "cipher": "CMS AES-256-GCM / RSA-OAEP-SHA256",
+      "cipher_bytes": 1898965,
+      "cipher_sha256": "32907368333ed35debb93ef4c8e0db15e9d6dbb81d2ac8d016568dbed213ec66",
+      "recipient_certificate_sha256": "ef58b149aaf6fd13f190a3b0912717835f7dd0c63aaf651eb8bdd27e084ea9b8",
+      "private_report_sha256": "653cc247305ddec71c306895b32f4a33a1e78d343de84fdf41668932670a085c",
+      "scope": "dynamic reports/logs/configuration/certificates/restore evidence; reproducible source and binaries excluded; Docker volumes not exported",
+      "release_approved": false
+    },
+    "formal_shared_window_started": false,
+    "rotation_started": false
+  },
+  "component_failure": {
+    "scenario": "resolve-hit",
+    "checks": {
+      "sent_target": true,
+      "written_target": true,
+      "no_transport_errors": true,
+      "no_unexpected_responses": true,
+      "expected_outcomes": true,
+      "load_cleanup_succeeded": true,
+      "component_p99": false
+    },
+    "load": {
+      "written_in_window": 6000,
+      "p50_ms": 13.657566,
+      "p95_ms": 126.764854,
+      "p99_ms": 272.49817,
+      "outcomes": {
+        "segments": 6000
+      },
+      "transport_errors": {},
+      "http_status": {
+        "200": 6000
+      }
+    },
+    "metrics_delta": {
+      "8082": {
+        "open_ads_go_heap_alloc_bytes": 1277784.0,
+        "open_ads_go_heap_inuse_bytes": 1916928.0,
+        "open_ads_go_gc_cycles_total": 188.0,
+        "open_ads_go_gc_pause_seconds_total": 0.068882823,
+        "open_ads_go_gc_last_256_pause_max_seconds": 0.001863802,
+        "open_ads_go_goroutines": 0.0,
+        "open_ads_http_requests_total": 6001.0,
+        "open_ads_http_errors_total": 0.0,
+        "open_ads_http_request_duration_seconds_sum": 203.051202696,
+        "open_ads_http_request_duration_seconds_count": 6001.0,
+        "open_ads_http_request_duration_seconds_bucket{le=\"0.005\"}": 1.0,
+        "open_ads_http_request_duration_seconds_bucket{le=\"0.010\"}": 856.0,
+        "open_ads_http_request_duration_seconds_bucket{le=\"0.025\"}": 4139.0,
+        "open_ads_http_request_duration_seconds_bucket{le=\"0.050\"}": 4904.0,
+        "open_ads_http_request_duration_seconds_bucket{le=\"0.100\"}": 5509.0,
+        "open_ads_http_request_duration_seconds_bucket{le=\"0.250\"}": 5908.0,
+        "open_ads_http_request_duration_seconds_bucket{le=\"+Inf\"}": 6001.0
+      }
+    },
+    "backend_query_profile": {
+      "publication": {
+        "whole_second_bucket_count": 19,
+        "query_count": 5685,
+        "worst_per_second_query_p99_ms": 34,
+        "max_query_ms": 45,
+        "max_threads_used": 6,
+        "max_distinct_client_ports_in_one_second": 6,
+        "cpu_us_per_query": 3644.9625329815303,
+        "cpu_wait_us_per_query": 1874.4297273526824
+      },
+      "membership": {
+        "whole_second_bucket_count": 19,
+        "query_count": 5672,
+        "worst_per_second_query_p99_ms": 10,
+        "max_query_ms": 43,
+        "max_threads_used": 4,
+        "max_distinct_client_ports_in_one_second": 6,
+        "cpu_us_per_query": 2834.653385049365,
+        "cpu_wait_us_per_query": 1222.6197108603667
+      }
+    },
+    "profile_sha256": "0dfc27092f56137463f7f9ea25a6a17191d8532f5a17923f9be3ddbae04da7a1",
+    "root_cause_fully_confirmed": false,
+    "next_step": "controlled alternating benchmark of existing two fresh reads with default versus max_threads=1; no production setting change yet"
+  }
+}
