@@ -44,5 +44,6 @@
     "business_code_and_thresholds_unchanged": true
   },
   "go_ci_run_id": 47276933435,
-  "go_ci_jobs_passed": 7
+  "go_ci_jobs_passed": 7,
+  "public_job_log_sha256": "bc0fbf09bb3d0c459aae628f51181b5094cad3abdd20520b0d96e1e651dfbc2d"
 }
