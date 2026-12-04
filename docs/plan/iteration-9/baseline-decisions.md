@@ -358,3 +358,7 @@ I9-03标记已完成（local-dev），I9当前3/4；I9-04待开始。原严格�
 DEBUG下记录准入、publication整体/Query、membership整体/Query、最终屏障和整体耗时；ClickHouse查询ID只取内部UUID加固定后缀。默认INFO不创建追踪，不改变SQL、缓存、连接/线程上限和屏障。52项工具测试通过，包括延迟以外失败不放行、正式门禁拒绝诊断报告、诊断状态认证加密与篡改拒绝；DMP全包非缓存race/vet、actionlint和diff检查通过。本机未设置真库地址的测试跳过项不计为集成通过，真库回归由随后CI执行。
 
 独立临时ClickHouse24.3已实际验证per-query微秒时间戳/内部查询ID输出和进程发现。固定候选诊断只执行同样前置负载及四种resolve，采样宿主CPU、进程CPU和主线程调度计数；工作流标题明确“not acceptance”，报告始终passed=false/release_approved=false，不替代12组件、共享30分钟或轮换验收。先普通提交通过七项CI，再显式启动一次原生诊断。
+
+## 第 55 步 · 固定候选原生阶段诊断
+
+`7f6c9bc`[七项CI](https://github.com/songfei1983/open-ads/actions/runs/47302778645)全部成功，包括真库集成及漏洞扫描。本步显式启动一次标准原生ARM64 Runner诊断，采集同一内部请求在接口和ClickHouse的对应耗时，并保留宿主/进程CPU和Valkey日志。没有修改规格或部署发布；本次完成也不计I9正式验收通过。
