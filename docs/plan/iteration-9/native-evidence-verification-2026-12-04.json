@@ -1,0 +1,11 @@
+{
+  "linux_openssl": "3.0.2",
+  "local_openssl": "4.1.0",
+  "AES_256_GCM_RSA_OAEP_SHA256_roundtrip": true,
+  "tamper_rejected": true,
+  "cipher_source_sha256": "901915d73180822b15407baaa9859265c1d0f3e954cddeba1b5765a09fd085e5",
+  "unit_tests": 34,
+  "max_artifact_bytes": 268435456,
+  "retention_days": 1,
+  "failed_preflight_evidence_sealed": true
+}
