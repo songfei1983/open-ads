@@ -57,3 +57,5 @@ python3 deployments/scripts/release-gate.py \
 该档位仍须300 QPS、30分钟、540000次实写及整体P99<=100 ms，仅拍卖阶段已分类超时/no-fill有0.1%总预算，每分钟成功率>=99%。曝光发出后全部明确accepted，双边账本按实际accepted数和金额对账；500、未知错误、notice失败、资金/安全差错不放行。详见 [本机验收方案](local-acceptance-plan.md)。
 
 共享子报告和统一报告必须声明相同档位，不能用local-dev子报告冒充strict。12个组件窗口、恢复及安全场景保持原要求；默认短窗不清除I9-03待验收。完整local-dev成功才写 `gate_set=I9-02+I9-03-local-dev`、`strict_capacity_accepted=false`、I9-04仍待验收、`release_approved=false`。新档位必须真实重跑，不改写历史严格失败。
+
+2026-12-04，固定候选`d45943a`已完整通过本机local-dev持续门禁，[验收结论](local-acceptance.md)、[正式报告](local-acceptance-results-2026-12-04.json)。该结果仅对应此候选，I9-04仍待验收，后续发布须对新revision重新执行。

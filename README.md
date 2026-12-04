@@ -51,4 +51,4 @@ Go 版本:模块统一要求 1.27.4+（包含标准库安全修复 GO-2026-6809�
 
 2026-12-01，Iteration 8 的 I8-01 至 I8-04 已完成本机 Sandbox 验收，包含依赖安全、持续 300 QPS、可复现构建与恢复、双 DSP/mTLS/撤回增量恢复。已合并至 `main`（合并提交 `4823db4`），结果与手动复跑入口见 [本轮最终验收](docs/plan/iteration-8/final-acceptance.md)。
 
-2026-12-02，Iteration 9 聚焦发布与运维完善，工作分支 `codex/iteration-9`。I9-01 CI 基线与 I9-02 统一手动发布门禁已完成，当前 2/4；门禁真实执行已通过构建/扫描/恢复、12 项 300 QPS 组件及共享 mTLS 验证。使用 [统一手动发布入口](docs/plan/iteration-9/release-gate.md)，逐步记录见 [I9 开发与验收](docs/plan/iteration-9/baseline-decisions.md)。下一步为同候选 30 分钟持续共享验证和证书轮换，本轮尚未整体完成。
+2026-12-04，Iteration 9 聚焦发布与运维完善，工作分支 `codex/iteration-9`。I9-01、I9-02及I9-03本机持续验收已完成，当前3/4；固定候选按local-dev档位完成300 QPS / 30分钟 / 540000次主请求和曝光全部受理，双方账务一致、零组件错误。[正式验收结论](docs/plan/iteration-9/local-acceptance.md)、[统一手动发布入口](docs/plan/iteration-9/release-gate.md)、[逐步记录](docs/plan/iteration-9/baseline-decisions.md)。下一步I9-04证书轮换与恢复演练，本轮尚未整体完成或批准发布。
