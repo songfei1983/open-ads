@@ -268,3 +268,11 @@ I9-03标记已完成（local-dev），I9当前3/4；I9-04待开始。原严格�
 ## 第 39 步 · 准备项CI通过并显式启动最终门禁
 
 `3ad5cf1`的[七项CI](https://github.com/songfei1983/open-ads/actions/runs/47274983552)全部通过，包括Linux上的证据封装回归和真实数据库集成；普通推送下手动长窗作业确实skipped。静态actionlint/diff检查及本机43项工具测试通过，私钥仍为忽略目录内0600，未提交。以本步显式标记提交固定最终候选，启动完整原生ARM64、local-dev、持续及轮换共同门禁。结果产生前仍保留I9-03/I9-04待最终验收，不合并或发布。
+
+## 第 40 步 · 首次原生恢复失败与挂载权限修正
+
+`834dc20`的[七项常规CI](https://github.com/songfei1983/open-ads/actions/runs/47275292964)通过；[首次原生门禁](https://github.com/songfei1983/open-ads/actions/runs/47275292972)实际4 CPU、16715862016 bytes内存，前5阶段通过，恢复阶段MariaDB tenant表就绪检查80秒未成功，尚未进入组件或长窗。[失败摘要](native-runner-attempt-r1-2026-12-04.json)保留。218857 bytes认证密文已下载，本机解密及recipient/原报告SHA256一致；原容器日志未采集，不能声称唯一确认了该容器的内部报错。
+
+确定性复现同一Git archive在umask077与Python data_filter下将公开初始化/迁移目录留为0700；data_filter明确不设置目录mode。真实断网Linux容器中，MariaDB mysql用户0700拒绝、0755可读。修正只对已通过data_filter安全边界的公开源码目录设0755，外层私有目录保持0700，路径逃逸仍被拒绝。另验证Valkey真实setpriv用户无法读取runner所属0600 ACL，改为其只读挂载可读0444，外层0700继续保护宿主凭据，不放宽私钥/证据权限。依据：[Python tarfile数据过滤](https://docs.python.org/3.12/library/tarfile.html#tarfile.data_filter)。
+
+恢复失败时在停止本轮容器前补采私有日志，限时且采集失败不替代原异常。36项部署工具回归通过，新增私有umask下公开挂载可读/外层保持私有/路径逃逸拒绝及日志采集回归；业务代码、资源配置和全部门槛保持。下一步CI与新固定候选完整复验，不将权限探针当容量通过。

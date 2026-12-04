@@ -96,6 +96,8 @@ def main():
     commands=' +ping +get +set +del +mget +eval +hget +hset +hincrby +pexpire +pexpireat +exists +zadd +zrem +zcard +zremrangebyscore +zrangebyscore +time'
     acl.write_text('user default off\n'+''.join(f'user {s} on >{credentials[s+"_cache"]} ~{s}:*'+commands+(' +info' if s=='dsp' else '')+'\n' for s in ('ssp','dsp','dmp')))
     with acl.open('a') as output:output.write(f'user diagnostic on >{credentials["cache_diagnostic"]} -@all +info +latency\n')
+    # The host parent stays 0700; only this read-only mount is visible to Valkey UID 999.
+    acl.chmod(0o444)
     compose={'services':{},'networks':{'mesh':{},'data':{'internal':True}},'volumes':{}}
     for name in ('mariadb','clickhouse','valkey'):
         service={key:services[name][key] for key in ('image','command','environment') if key in services[name]}

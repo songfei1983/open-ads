@@ -41,6 +41,14 @@ def require(condition):
         raise RuntimeError('release gate validation failed')
 
 
+def public_source_filter(member, destination):
+    member = tarfile.data_filter(member, destination)
+    # data_filter leaves directory modes unset; umask 077 would block datastore UIDs.
+    if member is not None and member.isdir():
+        member = member.replace(mode=0o755)
+    return member
+
+
 def read_report(path, profile=None):
     value = json.loads(path.read_text())
     require(value.get('passed') is True)
@@ -191,7 +199,7 @@ def execute(args, gate):
                            env=gate.env, stdout=output, stderr=subprocess.DEVNULL, check=True)
         source.mkdir()
         with tarfile.open(archive) as exported:
-            exported.extractall(source, filter='data')
+            exported.extractall(source, filter=public_source_filter)
         return {'fixed_source_exported': True, 'native_architecture': args.arch, 'ports_available': True}
 
     def source_checks():

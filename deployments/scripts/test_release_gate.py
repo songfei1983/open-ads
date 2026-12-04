@@ -3,9 +3,11 @@ import copy
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -25,6 +27,27 @@ guard = load('check-release')
 
 
 class ReleaseGateTests(unittest.TestCase):
+    def test_public_source_mount_directories_are_readable_under_private_umask(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / 'source.tar'
+            with tarfile.open(archive, 'w') as output:
+                folder = tarfile.TarInfo('mariadb-init');folder.type = tarfile.DIRTYPE;folder.mode = 0o777
+                output.addfile(folder)
+                file = tarfile.TarInfo('mariadb-init/init.sql');file.size = 7;file.mode = 0o666
+                output.addfile(file, io.BytesIO(b'fixture'))
+            private = root / 'private';private.mkdir(mode=0o700)
+            previous = os.umask(0o077)
+            try:
+                with tarfile.open(archive) as source:source.extractall(private, filter=gate.public_source_filter)
+            finally:
+                os.umask(previous)
+            self.assertEqual(private.stat().st_mode & 0o777, 0o700)
+            self.assertEqual((private / 'mariadb-init').stat().st_mode & 0o777, 0o755)
+            self.assertEqual((private / 'mariadb-init/init.sql').stat().st_mode & 0o777, 0o644)
+            outside = tarfile.TarInfo('../outside')
+            with self.assertRaises(tarfile.FilterError):gate.public_source_filter(outside, str(private))
+
     def test_rotation_and_short_capacity_cannot_clear_unexecuted_milestones(self):
         for profile in ('strict','local-dev'):
             for sustained in (False,True):

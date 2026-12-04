@@ -25,6 +25,16 @@ def wait(args):
     raise RuntimeError('service readiness deadline exceeded')
 
 
+def capture_logs(root, names):
+    for name in names:
+        with (root / (name + '.container.log')).open('wb') as output:
+            try:
+                subprocess.run(['docker', 'logs', '--timestamps', name], stdout=output,
+                               stderr=subprocess.STDOUT, timeout=20, check=False)
+            except (OSError, subprocess.TimeoutExpired):
+                output.write(b'\nContainer log capture unavailable\n')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--old', type=Path, required=True)
@@ -195,6 +205,8 @@ def main():
     finally:
         results.setdefault('passed',False)
         (root/'report.json').write_text(json.dumps(results,indent=2)+'\n')
+        if not results['passed']:
+            capture_logs(root, owned)
         for name in reversed(owned): subprocess.run(['docker','stop',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     if not results['passed']: raise SystemExit(1)
 
