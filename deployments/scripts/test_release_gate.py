@@ -27,6 +27,18 @@ guard = load('check-release')
 
 
 class ReleaseGateTests(unittest.TestCase):
+    def test_component_query_diagnostics_follow_measurement_and_do_not_mask_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(component.subprocess, 'run', side_effect=[subprocess.TimeoutExpired('docker',30), None]) as command:
+                component.capture_query_diagnostics(Path(directory), 'owned-clickhouse')
+            self.assertEqual(command.call_count, 2)
+            for call in command.call_args_list:
+                self.assertEqual(call.args[0][:5], ['docker','exec','owned-clickhouse','clickhouse-client','--query'])
+            query = command.call_args_list[1].args[0][-1]
+            self.assertIn('GROUP BY second, kind',query)
+            self.assertNotIn('SELECT query,',query)
+            self.assertIn('unavailable',(Path(directory)/'clickhouse-query-diagnostics.log').read_text())
+
     def test_public_source_mount_directories_are_readable_under_private_umask(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

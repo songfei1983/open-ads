@@ -17,6 +17,32 @@ SCENARIOS = ('sdk', 'bid', 'bid-no-match', 'resolve', 'resolve-hit', 'resolve-mi
              'resolve-revoked', 'outbox', 'impression', 'replay', 'settlement', 'fanout')
 
 
+def capture_query_diagnostics(root, container):
+    # Collect only after measurement; retain no raw queries or subject tokens.
+    queries = ['SYSTEM FLUSH LOGS', """SELECT query_start_time AS second,
+        if(position(query, 'FROM dmp_snapshot_publication') > 0, 'publication', 'membership') AS kind,
+        count() AS queries, quantileExact(0.5)(query_duration_ms) AS p50_ms,
+        quantileExact(0.99)(query_duration_ms) AS p99_ms, max(query_duration_ms) AS max_ms,
+        uniqExact(port) AS client_ports, sum(read_rows) AS read_rows,
+        max(length(thread_ids)) AS max_threads_used,
+        sum(ProfileEvents['UserTimeMicroseconds']) AS user_cpu_us,
+        sum(ProfileEvents['SystemTimeMicroseconds']) AS system_cpu_us,
+        sum(ProfileEvents['OSCPUWaitMicroseconds']) AS cpu_wait_us
+        FROM system.query_log WHERE type='QueryFinish' AND is_initial_query=1
+          AND query_start_time >= now() - INTERVAL 15 MINUTE
+          AND query NOT LIKE '%system.query_log%'
+          AND (position(query, 'FROM dmp_snapshot_publication') > 0
+               OR position(query, 'FROM dmp_membership_snapshot') > 0)
+        GROUP BY second, kind ORDER BY second, kind FORMAT JSONEachRow"""]
+    with (root / 'clickhouse-query-diagnostics.log').open('wb') as output:
+        for query in queries:
+            try:
+                subprocess.run(['docker', 'exec', container, 'clickhouse-client', '--query', query],
+                               stdout=output, stderr=subprocess.STDOUT, timeout=30, check=False)
+            except (OSError, subprocess.TimeoutExpired):
+                output.write(b'\nQuery diagnostics unavailable\n')
+
+
 def prepare_fanout(environment):
     # A second property must not reuse the tenant's unique site external_id.
     fanout_env = environment | {'FILLED_PATH_SITE_DOMAIN': environment['FILLED_PATH_SITE_DOMAIN'].removesuffix('.test') + '-fanout.test'}
@@ -157,6 +183,8 @@ def main():
         report['passed'] = True
     finally:
         (root / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
+        if base + '-clickhouse' in owned:
+            capture_query_diagnostics(root, base + '-clickhouse')
         for name in reversed(owned):
             subprocess.run(['docker', 'rm', '-f', name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return 0
