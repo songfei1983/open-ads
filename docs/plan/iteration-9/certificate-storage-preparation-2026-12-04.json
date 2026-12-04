@@ -1,0 +1,12 @@
+{
+  "archived_old_fixture_volumes": 28,
+  "protected_acceptance_and_rotation_volumes": 14,
+  "total_archive_bytes": 7145713152,
+  "all_second_source_reads_match": true,
+  "archive_files_sha256_rechecked_before_release": true,
+  "protected_volumes_verified_before_and_after": true,
+  "private_manifest_sha256": "54301726a23c35584e32c82fe8db41b31cd49eeb9224bd98bb39544beee6589b",
+  "original_final_capacity_and_latest_rotation_volumes_retained": true,
+  "scope": "exact old recovery and short-window MariaDB fixtures; no failed shared long-window or final accepted volume released",
+  "initial_broad_cleanup_rejected_without_execution": true
+}

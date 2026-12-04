@@ -1,0 +1,65 @@
+{
+  "revision": "5ea8661c618cb32c7851aa15adaee2c28b5ff270",
+  "passed": true,
+  "stages": [
+    "old-trust",
+    "overlap-trust",
+    "new-leaves",
+    "overlap-rollback",
+    "retired-ca",
+    "expired-server-recovery"
+  ],
+  "rotated_services": [
+    "ssp",
+    "dspa",
+    "dspb",
+    "dmp",
+    "console"
+  ],
+  "ca_fingerprints": {
+    "old": "467dadb5463d9dbc2a3328e95fb35229048af7c4eff84c776a12d93430d9bf9b",
+    "new": "7c3b295ec86e06aa51658fc3cf3e0a3ff7ec379aefd828fe83c0bf8e42d07a2c"
+  },
+  "leaf_fingerprints": {
+    "ssp": {
+      "old": "2b18629fb5d3a3a95029549399e19918558dd3a16d750718e432ef78d0fd8e8c",
+      "new": "76e8b99bd1c2a8f0b5a1bb63809343d57f2a48b9eadff7dc85d76c78bf069782"
+    },
+    "dspa": {
+      "old": "531865962423ef8f8bbbcbf4abc112d1c850f41b4ef768f37ec518efcb19e611",
+      "new": "0a37b716cd525afc0d8faa34a336245dac78421c219b251e30134bfa96891295"
+    },
+    "dspb": {
+      "old": "cc05ad03feb2e0b5f432a5d815dd6ceb49160f639a3e2327c0395d1371eb2574",
+      "new": "b4362a1dcebfe913ad7dc3228f3b7732554c1e670ddc0f75bd9314c27fcaccaf"
+    },
+    "dmp": {
+      "old": "02145d00ee2f28665f5e0620fc04b7e6380ca6b58f268547802ab90c47ed17c4",
+      "new": "7d1becbf0e191781be2dcb65b33d47325636c5e4c4184e08cff5d51c117ddf2b"
+    },
+    "operator": {
+      "old": "6ba79496bdb0149ebbc82c6cc4b11282ef898caed831cf95cc42e412c774b8f9",
+      "new": "c1adbe2aa058dee8f0220479907eca7af83520528cd85f5bb3ed5c7c559a8bf9"
+    },
+    "other": {
+      "old": "2df7a1858219eed0cc6c2d0ed08653d0219b37500dec46a82b0356f4f1429b86",
+      "new": "f83e11df467e73cb713178ec604649fe42be057daec327b9c9bc85fa4c197332"
+    },
+    "rogue": {
+      "old": "e13ca32008fc3c85b637ce6802dd98d74749256403be13e2aff38b3ed209c70c",
+      "new": "f11c7026541d280430031d647e83e33faba650215ef75de5de606dcb4c3e2071"
+    }
+  },
+  "accepted_impressions": 11,
+  "both_ledger_count_delta": 11,
+  "both_ledger_micros_delta": 46200,
+  "duplicate_impressions": 21,
+  "readiness_no_fill": 0,
+  "all_boundaries_passed": true,
+  "new_only_recovery": true,
+  "scope": "short-window rotation and post-rotation restore; not sustained acceptance",
+  "all_shared_steps_passed": true,
+  "private_rotation_sha256": "2d20c7e16721c8b404c20b1b98863bbcb07b921e04032e1859d693963761a53e",
+  "private_shared_sha256": "4d302bd96575b1612040c2cede4b019b556e52127c6e47fdb757a2ae918bb3eb",
+  "release_approved": false
+}
