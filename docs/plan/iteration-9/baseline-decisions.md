@@ -276,3 +276,7 @@ I9-03标记已完成（local-dev），I9当前3/4；I9-04待开始。原严格�
 确定性复现同一Git archive在umask077与Python data_filter下将公开初始化/迁移目录留为0700；data_filter明确不设置目录mode。真实断网Linux容器中，MariaDB mysql用户0700拒绝、0755可读。修正只对已通过data_filter安全边界的公开源码目录设0755，外层私有目录保持0700，路径逃逸仍被拒绝。另验证Valkey真实setpriv用户无法读取runner所属0600 ACL，改为其只读挂载可读0444，外层0700继续保护宿主凭据，不放宽私钥/证据权限。依据：[Python tarfile数据过滤](https://docs.python.org/3.12/library/tarfile.html#tarfile.data_filter)。
 
 恢复失败时在停止本轮容器前补采私有日志，限时且采集失败不替代原异常。36项部署工具回归通过，新增私有umask下公开挂载可读/外层保持私有/路径逃逸拒绝及日志采集回归；业务代码、资源配置和全部门槛保持。下一步CI与新固定候选完整复验，不将权限探针当容量通过。
+
+## 第 41 步 · Linux挂载修正CI通过并重新固定候选
+
+`b3d6c11`的[七项CI](https://github.com/songfei1983/open-ads/actions/runs/47276672665)全部通过；普通推送仍跳过长窗。以本步显式标记提交固定新候选，重新执行完整八阶段原生ARM64、local-dev、持续及轮换门禁。首次失败和私有原始证据保持，未修改业务运行时或降低容量/账务/安全标准。通过前I9两项仍待最终验收。
