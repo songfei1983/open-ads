@@ -1,0 +1,25 @@
+{
+  "revision": "489a9994398b94e14ba41fbea233afa390892038",
+  "status": "failed",
+  "scope": "short window; stopped after warmup before rotation",
+  "warmup_outcomes": {
+    "accepted": 1500
+  },
+  "warmup_operation_p99_ms": 146.916416,
+  "warmup_component_deltas": {
+    "ssp": {
+      "open_ads_ssp_dsp_timeouts_total": 26.0,
+      "open_ads_ssp_notices_failed_total": 209.0
+    },
+    "dspa": {
+      "open_ads_http_errors_total": 59.0,
+      "open_ads_dsp_decision_errors_total": 2.0,
+      "open_ads_dsp_decision_timeouts_total": 2.0
+    },
+    "dspb": {
+      "open_ads_http_errors_total": 73.0
+    }
+  },
+  "private_capacity_sha256": "59fa655ce097635ab3861df53c0594c9590592d9bf009dfb996cc0b58f51254d",
+  "release_approved": false
+}

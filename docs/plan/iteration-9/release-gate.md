@@ -71,6 +71,6 @@ python3 deployments/scripts/release-gate.py \
   --sustained --acceptance-profile local-dev --rotate-certificates
 ```
 
-本机需有支持`openssl x509 -not_before/-not_after`的OpenSSL，脚本在启动沙箱前检查；本轮使用4.1.0。密钥、CA、环境及业务令牌仅保留在私有目录，公开轮换摘要只含固定步骤、指纹与核对计数。六个阶段必须完整、有序且全部通过；共享恢复必须在轮换之后通过。故障阶段保留失败状态，不自动重新信任已退役CA。
+本机需有支持`openssl ca -startdate/-enddate`的OpenSSL，脚本在启动沙箱前检查；本轮已分别验证Linux 3.0.2和本机4.1.0。密钥、CA、环境及业务令牌仅保留在私有目录，公开轮换摘要只含固定步骤、指纹与核对计数。六个阶段必须完整、有序且全部通过；共享恢复必须在轮换之后通过。故障阶段保留失败状态，不自动重新信任已退役CA。
 
 只有短窗加轮换成功时，仍保留I9-03待验收；持续窗口加轮换及后续恢复全部通过，才使用`gate_set=I9-02+I9-03-local-dev+I9-04`并清空I9待验收任务。`release_approved`始终为false。未传轮换选项时，原流程与I9-04待验收状态保持。

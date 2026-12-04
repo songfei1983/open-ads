@@ -70,6 +70,22 @@ def summary(report, revision):
             'readiness_no_fill':sum(p['readiness_no_fill'] for p in probes),'all_boundaries_passed':True,'new_only_recovery':True}
 
 
+def issue_leaf(directory, identity, authority, run, *, expired=False, extra_uri=False):
+    directory.mkdir(mode=0o700)
+    run('openssl','req','-new','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes','-subj','/CN='+identity,'-keyout',str(directory/'key.pem'),'-out',str(directory/'request.csr'))
+    extensions=directory/'extensions'
+    extensions.write_text('[leaf]\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\nbasicConstraints=critical,CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=serverAuth,clientAuth\nsubjectAltName=DNS:'+identity+',DNS:localhost,IP:127.0.0.1,URI:spiffe://sandbox/'+identity+(',URI:spiffe://sandbox/rogue' if extra_uri else '')+'\n')
+    common=['-in',str(directory/'request.csr'),'-out',str(directory/'cert.pem'),'-extfile',str(extensions),'-extensions','leaf']
+    if expired:
+        (authority/'issued').mkdir(exist_ok=True)
+        for name,data in {'index.txt':'','serial':'1000\n','issuer.cnf':'[ca]\ndefault_ca=issuer\n[issuer]\ndatabase=index.txt\nserial=serial\nnew_certs_dir=issued\ndefault_md=sha256\ndefault_days=1\npolicy=subject\n[subject]\ncommonName=supplied\n'}.items():
+            if not (authority/name).exists():(authority/name).write_text(data)
+        run('openssl','ca','-batch','-notext','-config',str(authority/'issuer.cnf'),'-keyfile',str(authority/'key.pem'),'-cert',str(authority/'ca.pem'),'-startdate','20000101000000Z','-enddate','20000102000000Z',*common,cwd=authority)
+    else:
+        run('openssl','x509','-req','-CA',str(authority/'ca.pem'),'-CAkey',str(authority/'key.pem'),'-CAcreateserial','-days','1',*common)
+    run('openssl','verify','-x509_strict',*(['-no_check_time'] if expired else []),'-CAfile',str(authority/'ca.pem'),str(directory/'cert.pem'))
+
+
 def exercise(root, revision, dc, ports, contexts, api, ready, probe):
     area=root/'rotation';area.mkdir(mode=0o700)
     report={'revision':revision,'passed':False,'stages':[]}
@@ -78,8 +94,8 @@ def exercise(root, revision, dc, ports, contexts, api, ready, probe):
     def record(step,probes,**fields):
         report['stages'].append({'step':step,'at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'probes':probes,**fields});save()
         print('certificate-rotation: '+step,flush=True)
-    def run(*args):
-        with (area/'operations.log').open('ab') as log:subprocess.run(args,stdout=log,stderr=log,check=True,timeout=60)
+    def run(*args,cwd=None):
+        with (area/'operations.log').open('ab') as log:subprocess.run(args,cwd=cwd,stdout=log,stderr=log,check=True,timeout=60)
     def install(path,data):
         temporary=path.with_name(path.name+'.pending');temporary.write_bytes(data);temporary.chmod(0o600);temporary.replace(path)
     def leaf(name,source):
@@ -110,21 +126,15 @@ def exercise(root, revision, dc, ports, contexts, api, ready, probe):
         return dict.fromkeys(BOUNDARIES,True)
     save()
     try:
-        help_text=subprocess.check_output(['openssl','x509','-help'],stderr=subprocess.STDOUT,text=True)
-        require('-not_before' in help_text and '-not_after' in help_text)
+        help_text=subprocess.check_output(['openssl','ca','-help'],stderr=subprocess.STDOUT,text=True)
+        require('-startdate' in help_text and '-enddate' in help_text)
         old=area/'old';old.mkdir()
         for name in IDENTITIES:shutil.copytree(root/'certs'/name,old/name)
         new=area/'new';new.mkdir();authority=new/'ca';authority.mkdir()
         run('openssl','req','-config',str(root/'ca/openssl.cnf'),'-extensions','v3_ca','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes','-days','1','-subj','/CN=I9 New Sandbox CA','-keyout',str(authority/'key.pem'),'-out',str(authority/'ca.pem'))
         old_bundle=(root/'ca/ca.pem').read_bytes();new_bundle=(authority/'ca.pem').read_bytes();both=old_bundle+new_bundle
         def issue(name,identity,expired=False,extra_uri=False):
-            directory=new/name;directory.mkdir()
-            run('openssl','req','-new','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes','-subj','/CN='+identity,'-keyout',str(directory/'key.pem'),'-out',str(directory/'request.csr'))
-            extensions=directory/'extensions'
-            extensions.write_text('subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\nbasicConstraints=critical,CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=serverAuth,clientAuth\nsubjectAltName=DNS:'+identity+',DNS:localhost,IP:127.0.0.1,URI:spiffe://sandbox/'+identity+(',URI:spiffe://sandbox/rogue' if extra_uri else '')+'\n')
-            validity=['-not_before','20000101000000Z','-not_after','20000102000000Z'] if expired else ['-days','1']
-            run('openssl','x509','-req','-in',str(directory/'request.csr'),'-CA',str(authority/'ca.pem'),'-CAkey',str(authority/'key.pem'),'-CAcreateserial',*validity,'-extfile',str(extensions),'-out',str(directory/'cert.pem'))
-            if not expired:run('openssl','verify','-x509_strict','-CAfile',str(authority/'ca.pem'),str(directory/'cert.pem'))
+            issue_leaf(new/name,identity,authority,run,expired=expired,extra_uri=extra_uri)
         for name in IDENTITIES:issue(name,name)
         issue('expired_client','operator',expired=True);issue('expired_server','dspa',expired=True)
         issue('wrong_uri','operator-extra');issue('multiple_uris','operator',extra_uri=True)

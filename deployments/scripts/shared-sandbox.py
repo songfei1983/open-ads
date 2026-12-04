@@ -58,8 +58,8 @@ def main():
     args=parser.parse_args()
     if not re.fullmatch('[a-z0-9-]{1,25}',args.label):parser.error('invalid label')
     if args.rotate_certificates:
-        help_text=run(['openssl','x509','-help'],stderr=subprocess.STDOUT,text=True)
-        if '-not_before' not in help_text or '-not_after' not in help_text:raise RuntimeError('OpenSSL explicit certificate validity options required')
+        help_text=run(['openssl','ca','-help'],stderr=subprocess.STDOUT,text=True)
+        if '-startdate' not in help_text or '-enddate' not in help_text:raise RuntimeError('OpenSSL explicit certificate validity options required')
     spec=importlib.util.spec_from_file_location('release_guard',REPO/'deployments/scripts/check-release.py')
     guard=importlib.util.module_from_spec(spec);spec.loader.exec_module(guard)
     manifest=guard.verify_release(args.release,'shared')

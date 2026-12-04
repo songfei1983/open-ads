@@ -1,0 +1,12 @@
+{
+  "openssl_version": "3.0.2",
+  "valid_chain_strictly_verified": true,
+  "expired_chain_verified_without_time_check": true,
+  "expired_chain_rejected_with_time_check": true,
+  "host_strict_context_loads_keys": true,
+  "local_openssl_version": "4.1.0",
+  "private_operations_sha256": "496703f0ec8ef482c646d6384918475c38beecfa4fd3fd1428af0c361924d670",
+  "deployment_tool_tests": 33,
+  "ssp_tool_tests": 9,
+  "scope": "portable fixture validation only; not final capacity acceptance"
+}
