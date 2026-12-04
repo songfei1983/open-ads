@@ -49,6 +49,13 @@ def read_report(path, profile=None):
     return value
 
 
+def completed_milestones(sustained, rotation, profile):
+    require(profile in ('strict','local-dev'))
+    scope='I9-02'+(('+I9-03'+('-local-dev' if profile=='local-dev' else '')) if sustained else '')+('+I9-04' if rotation else '')
+    return {'gate_set':scope,'pending_milestones':([] if sustained else ['I9-03'])+([] if rotation else ['I9-04']),
+            'strict_capacity_accepted':sustained and profile=='strict','certificate_rotation_accepted':rotation}
+
+
 def component_summary(report, revision):
     require(report['revision'] == revision and set(report['scenarios']) == set(SCENARIOS))
     summaries = {}
@@ -274,6 +281,7 @@ def execute(args, gate):
         gate.sandbox_command([sys.executable, source / 'deployments/scripts/shared-sandbox.py',
                               '--release', root / 'candidate-a', '--image-tag', image_tag, '--label', args.label, '--output', output,
                               '--acceptance-profile',args.acceptance_profile,
+                              *(['--rotate-certificates'] if args.rotate_certificates else []),
                               *(['--sustained'] if args.sustained else [])],
                              source, [('openads-i8-shared-' + args.label, output / 'compose.json')])
         report = read_report(output / 'report.json',args.acceptance_profile)
@@ -288,9 +296,19 @@ def execute(args, gate):
         require(measured['revision'] == identities['candidate']['revision'] and measured['duration_seconds'] == (1800 if args.sustained else 20))
         require(measured['notice_routing'] == report['notice_routing'])
         summary = capacity.public_summary(measured)
-        return {'report_sha256': sha(output / 'report.json'), 'native_mtls': True, 'real_dsp_replicas': True,
+        result={'report_sha256': sha(output / 'report.json'), 'native_mtls': True, 'real_dsp_replicas': True,
                 'qps': 300, 'duration_seconds': measured['duration_seconds'], 'incremental_revocation_restore': True,
                 'capacity_report_sha256': sha(output / 'capacity-report.json'), 'capacity': summary}
+        if args.rotate_certificates:
+            steps=[s['step'] for s in report['steps']]
+            require(steps.count('certificate-rotation')==1 and steps.index('certificate-rotation')<steps.index('independent-incremental-restore'))
+            spec=importlib.util.spec_from_file_location('certificate_rotation',source/'deployments/scripts/certificate-rotation.py')
+            rotation=importlib.util.module_from_spec(spec);spec.loader.exec_module(rotation)
+            result['certificate_rotation']=rotation.summary(read_report(output/'rotation-report.json'),identities['candidate']['revision'])
+            recorded=next(s for s in report['steps'] if s['step']=='certificate-rotation')
+            require(all(recorded.get(key)==value for key,value in result['certificate_rotation'].items()))
+            result['rotation_report_sha256']=sha(output/'rotation-report.json')
+        return result
 
     try:
         for name, action in [('preflight', preflight), ('source-checks', source_checks), ('vulnerability', vulnerability),
@@ -298,9 +316,7 @@ def execute(args, gate):
                              ('components', components), ('shared', shared)]:
             gate.step(name, action)
         gate.report.update(status='passed', finished_at=now())
-        if args.sustained:
-            gate.report.update(gate_set='I9-02+I9-03'+('-local-dev' if args.acceptance_profile == 'local-dev' else ''), pending_milestones=['I9-04'],
-                               strict_capacity_accepted=args.acceptance_profile == 'strict')
+        gate.report.update(completed_milestones(args.sustained,args.rotate_certificates,args.acceptance_profile))
         gate.write()
     finally:
         if lock is not None:
@@ -316,6 +332,7 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--sustained', action='store_true', help='include the fixed 30-minute I9-03 shared acceptance')
     parser.add_argument('--acceptance-profile',choices=('strict','local-dev'),default='strict')
+    parser.add_argument('--rotate-certificates',action='store_true',help='include controlled I9-04 certificate rotation and post-rotation recovery')
     args = parser.parse_args()
     if not re.fullmatch('[a-z0-9-]{1,25}', args.label):
         parser.error('label must be 1-25 lowercase letters, digits or hyphens')
@@ -338,7 +355,7 @@ def main():
     except (Exception, KeyboardInterrupt):
         print('release gate failed; inspect the private stage logs', file=sys.stderr)
         return 1
-    print(args.acceptance_profile+': '+('I9-02+I9-03 checks passed; I9-04 remains pending' if args.sustained else 'I9-02 checks passed; I9-03 and I9-04 remain pending'), flush=True)
+    print(args.acceptance_profile+': '+gate.report['gate_set']+' passed; pending='+','.join(gate.report['pending_milestones'])+'; release remains unapproved',flush=True)
     return 0
 
 

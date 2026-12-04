@@ -59,3 +59,18 @@ python3 deployments/scripts/release-gate.py \
 共享子报告和统一报告必须声明相同档位，不能用local-dev子报告冒充strict。12个组件窗口、恢复及安全场景保持原要求；默认短窗不清除I9-03待验收。完整local-dev成功才写 `gate_set=I9-02+I9-03-local-dev`、`strict_capacity_accepted=false`、I9-04仍待验收、`release_approved=false`。新档位必须真实重跑，不改写历史严格失败。
 
 2026-12-04，固定候选`d45943a`已完整通过本机local-dev持续门禁，[验收结论](local-acceptance.md)、[正式报告](local-acceptance-results-2026-12-04.json)。该结果仅对应此候选，I9-04仍待验收，后续发布须对新revision重新执行。
+
+## I9-04 程序化证书轮换
+
+在上述命令增加`--rotate-certificates`，先完成既有容量计量，再演练双CA信任、五服务叶子轮换、双信任期间回退、旧CA退役和过期服务端故障恢复，随后使用新证书执行独立DMP恢复。采用受控逐服务重建，检查使用新连接，不承诺零停机或已有连接自动重新认证。
+
+```bash
+python3 deployments/scripts/release-gate.py \
+  --revision <候选提交> --rollback-revision <兼容回滚提交> \
+  --arch arm64 --label <全新标签> --output /tmp/<私有结果目录> \
+  --sustained --acceptance-profile local-dev --rotate-certificates
+```
+
+本机需有支持`openssl x509 -not_before/-not_after`的OpenSSL，脚本在启动沙箱前检查；本轮使用4.1.0。密钥、CA、环境及业务令牌仅保留在私有目录，公开轮换摘要只含固定步骤、指纹与核对计数。六个阶段必须完整、有序且全部通过；共享恢复必须在轮换之后通过。故障阶段保留失败状态，不自动重新信任已退役CA。
+
+只有短窗加轮换成功时，仍保留I9-03待验收；持续窗口加轮换及后续恢复全部通过，才使用`gate_set=I9-02+I9-03-local-dev+I9-04`并清空I9待验收任务。`release_approved`始终为false。未传轮换选项时，原流程与I9-04待验收状态保持。

@@ -53,9 +53,13 @@ def main():
     parser.add_argument('--release',type=Path,required=True)
     parser.add_argument('--sustained',action='store_true',help='120s warmup and fixed 1800s/540000-operation shared window')
     parser.add_argument('--acceptance-profile',choices=('strict','local-dev'),default='strict')
+    parser.add_argument('--rotate-certificates',action='store_true',help='exercise controlled CA/leaf rotation before independent recovery')
     parser.add_argument('--concentrated-notices',action='store_true',help='diagnostic stress profile: route all notices to DSP B')
     args=parser.parse_args()
     if not re.fullmatch('[a-z0-9-]{1,25}',args.label):parser.error('invalid label')
+    if args.rotate_certificates:
+        help_text=run(['openssl','x509','-help'],stderr=subprocess.STDOUT,text=True)
+        if '-not_before' not in help_text or '-not_after' not in help_text:raise RuntimeError('OpenSSL explicit certificate validity options required')
     spec=importlib.util.spec_from_file_location('release_guard',REPO/'deployments/scripts/check-release.py')
     guard=importlib.util.module_from_spec(spec);spec.loader.exec_module(guard)
     manifest=guard.verify_release(args.release,'shared')
@@ -327,6 +331,46 @@ def main():
         record('TLS-capacity-observation',outcomes=observation['load']['outcomes'],p99_ms=summary['operation_p99_ms'],components=metric_deltas)
         record('TLS-300-QPS-release-gate',actual_primary_writes=summary['primary_writes'],accepted_impressions=summary['accepted_impressions'],
                p95_ms=summary['operation_p95_ms'],p99_ms=summary['operation_p99_ms'],both_ledger_deltas=summary['both_ledger_deltas'],duration_seconds=duration)
+        if args.rotate_certificates:
+            spec=importlib.util.spec_from_file_location('certificate_rotation',REPO/'deployments/scripts/certificate-rotation.py')
+            rotation=importlib.util.module_from_spec(spec);spec.loader.exec_module(rotation)
+            previous_impression=None
+            def rotation_state(full=False):
+                return capacity.soak.database_snapshot(argparse.Namespace(sql=sql),fixture,TENANT,full=full)
+            def rotation_drain():
+                deadline=time.monotonic()+60
+                while True:
+                    state=rotation_state()
+                    assert not state['budget_errors'] and not state['underflow'] and not state['quarantined']
+                    if not state['pending']:return
+                    assert time.monotonic()<deadline
+                    time.sleep(.25)
+            def rotation_probe():
+                nonlocal previous_impression
+                rotation_drain();before=rotation_state(full=True)
+                duplicates=0
+                if previous_impression is not None:
+                    replay=api('ssp','/sdk/v1/impressions',previous_impression,expected=(200,))
+                    assert replay['status']=='duplicate';duplicates+=1
+                for no_fill in range(30):
+                    sdk=api('ssp','/sdk/v1/ad-requests',{'placement_id':fixture['placement'],'slot':{'id':'rotation','width':728,'height':90},
+                        'page':{'origin':fixture['origin'],'path':'/rotation'}},headers={'Origin':fixture['origin']})
+                    if sdk.get('status')=='filled':break
+                    assert sdk.get('status')=='no_fill' and sdk.get('diagnostics',{}).get('outcome')=='no_fill'
+                    time.sleep(.2)
+                else:raise RuntimeError('rotation filled-path readiness failed')
+                impression={'event_token':sdk['ad']['event_token'],'event_id':uuid.uuid4().hex,'occurred_at':datetime.datetime.now(datetime.timezone.utc).isoformat()}
+                assert api('ssp','/sdk/v1/impressions',impression,expected=(202,))['status']=='accepted'
+                assert api('ssp','/sdk/v1/impressions',impression,expected=(200,))['status']=='duplicate'
+                duplicates+=1;rotation_drain();after=rotation_state(full=True)
+                assert all(after[key]-before[key]==(fixture['amount_micros'] if key.endswith('micros') else 1)
+                           for key in ('payable_count','payable_micros','spend_count','spend_micros'))
+                assert not after['budget_spent_errors']
+                previous_impression=impression
+                return {'accepted':1,'duplicate':duplicates,'both_ledger_count_delta':1,'both_ledger_micros_delta':fixture['amount_micros'],
+                        'budget_errors':after['budget_errors'],'underflow':after['underflow'],'quarantined':after['quarantined'],'readiness_no_fill':no_fill}
+            result=rotation.exercise(root,manifest['revision'],dc,ports,contexts,api,ready,rotation_probe)
+            record('certificate-rotation',**result)
         # Seed two known members, then back up BEFORE accepting the revocation.
         for resource,body in [('namespaces',{'id':NAMESPACE,'display_name':'I8','hashing_algorithm':'hmac-sha256','subject_key_version':1,'retention_months':3}),
                 ('providers',{'id':PROVIDER,'display_name':'I8','namespace':NAMESPACE,'license_version':'sandbox-v1'}),

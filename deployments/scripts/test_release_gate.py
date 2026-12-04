@@ -25,6 +25,18 @@ guard = load('check-release')
 
 
 class ReleaseGateTests(unittest.TestCase):
+    def test_rotation_and_short_capacity_cannot_clear_unexecuted_milestones(self):
+        for profile in ('strict','local-dev'):
+            for sustained in (False,True):
+                for rotation in (False,True):
+                    with self.subTest(profile=profile,sustained=sustained,rotation=rotation):
+                        result=gate.completed_milestones(sustained,rotation,profile)
+                        self.assertEqual(result['pending_milestones'],([] if sustained else ['I9-03'])+([] if rotation else ['I9-04']))
+                        self.assertEqual(result['strict_capacity_accepted'],sustained and profile=='strict')
+                        self.assertEqual(result['certificate_rotation_accepted'],rotation)
+                        self.assertNotIn('release_approved',result)
+                        if sustained and rotation:self.assertEqual(result['gate_set'],'I9-02+I9-03'+('-local-dev' if profile=='local-dev' else '')+'+I9-04')
+
     def test_reports_cannot_impersonate_another_acceptance_profile(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'report.json'
