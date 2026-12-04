@@ -19,11 +19,12 @@ import tarfile
 import tempfile
 import traceback
 
+import component_latency
+
 REPO = Path(__file__).resolve().parents[2]
 SERVICES = ('ssp', 'dsp', 'dmp', 'console')
 MODULES = ('identity', *SERVICES)
-SCENARIOS = ('sdk', 'bid', 'bid-no-match', 'resolve', 'resolve-hit', 'resolve-miss',
-             'resolve-revoked', 'outbox', 'impression', 'replay', 'settlement', 'fanout')
+SCENARIOS = component_latency.SCENARIOS
 GOVULNCHECK_VERSION = 'v1.10.0'
 
 
@@ -57,22 +58,32 @@ def read_report(path, profile=None):
     return value
 
 
-def completed_milestones(sustained, rotation, profile):
+def completed_milestones(sustained, rotation, profile, component_profile='standard'):
     require(profile in ('strict','local-dev'))
-    scope='I9-02'+(('+I9-03'+('-local-dev' if profile=='local-dev' else '')) if sustained else '')+('+I9-04' if rotation else '')
+    require(component_profile in component_latency.PROFILES)
+    scope='I9-02'+('-dmp-relaxed' if component_profile=='dmp-relaxed' else '')+(('+I9-03'+('-local-dev' if profile=='local-dev' else '')) if sustained else '')+('+I9-04' if rotation else '')
     return {'gate_set':scope,'pending_milestones':([] if sustained else ['I9-03'])+([] if rotation else ['I9-04']),
-            'strict_capacity_accepted':sustained and profile=='strict','certificate_rotation_accepted':rotation}
+            'strict_capacity_accepted':sustained and profile=='strict' and component_profile=='standard',
+            'standard_component_latency_accepted':component_profile=='standard','certificate_rotation_accepted':rotation}
 
 
-def component_summary(report, revision):
+def component_summary(report, revision, profile='standard'):
     require(report['revision'] == revision and set(report['scenarios']) == set(SCENARIOS))
+    require(profile in component_latency.PROFILES and report.get('component_latency_profile','standard')==profile)
     summaries = {}
     for name in SCENARIOS:
         child = report['scenarios'][name]
         require(child['passed'] is True and child['all_checks_passed'] is True and child['written_in_window'] == 6000)
         values = {key: float(child[key]) for key in ('p95_ms', 'p99_ms')}
-        require(all(math.isfinite(value) and 0 <= value <= 100 for value in values.values()))
-        summaries[name] = {'passed': True, 'written_in_window': 6000, **values, 'all_checks_passed': True}
+        thresholds = component_latency.limits(name, profile)
+        require(all(math.isfinite(value) and 0 <= value <= thresholds[key] for key,value in values.items()))
+        require(values['p95_ms'] <= values['p99_ms'])
+        for key,limit in thresholds.items():
+            declared = key.replace('_ms','_limit_ms')
+            if profile!='standard' or declared in child:
+                require(child.get(declared)==limit)
+        summaries[name] = {'passed': True, 'written_in_window': 6000, **values,
+                           'p95_limit_ms': thresholds['p95_ms'], 'p99_limit_ms': thresholds['p99_ms'], 'all_checks_passed': True}
     return summaries
 
 
@@ -276,12 +287,14 @@ def execute(args, gate):
     def components():
         output = root / 'components'
         gate.sandbox_command([sys.executable, source / 'deployments/scripts/component-sandbox.py',
-                              '--release', root / 'candidate-a', '--label', args.label, '--output', output],
+                              '--release', root / 'candidate-a', '--label', args.label, '--output', output,
+                              *(['--latency-profile',args.component_latency_profile] if args.component_latency_profile!='standard' else [])],
                              source, [('openads-i9-components-' + args.label, source / 'deployments/docker-compose.yml')])
         report = read_report(output / 'report.json')
-        summaries = component_summary(report, identities['candidate']['revision'])
+        summaries = component_summary(report, identities['candidate']['revision'], args.component_latency_profile)
         return {'report_sha256': sha(output / 'report.json'), 'qps': 300, 'duration_seconds': 20,
                 'warmup_seconds': 5, 'prewarmed_scenarios': ['sdk', 'fanout'],
+                'component_latency_profile': args.component_latency_profile,
                 'scenarios': summaries, 'topology': 'one SSP, one DSP, one DMP; fanout uses two endpoints to the same DSP'}
 
     def shared():
@@ -324,7 +337,7 @@ def execute(args, gate):
                              ('components', components), ('shared', shared)]:
             gate.step(name, action)
         gate.report.update(status='passed', finished_at=now())
-        gate.report.update(completed_milestones(args.sustained,args.rotate_certificates,args.acceptance_profile))
+        gate.report.update(completed_milestones(args.sustained,args.rotate_certificates,args.acceptance_profile,args.component_latency_profile))
         gate.write()
     finally:
         if lock is not None:
@@ -340,6 +353,7 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--sustained', action='store_true', help='include the fixed 30-minute I9-03 shared acceptance')
     parser.add_argument('--acceptance-profile',choices=('strict','local-dev'),default='strict')
+    parser.add_argument('--component-latency-profile',choices=component_latency.PROFILES,default='standard')
     parser.add_argument('--rotate-certificates',action='store_true',help='include controlled I9-04 certificate rotation and post-rotation recovery')
     args = parser.parse_args()
     if not re.fullmatch('[a-z0-9-]{1,25}', args.label):
@@ -356,6 +370,10 @@ def main():
     environment.update(GOTOOLCHAIN='go1.27.4', GOENV='off', GOFLAGS='', PYTHONDONTWRITEBYTECODE='1')
     gate = Gate(args.output, environment)
     gate.report['acceptance_profile'] = args.acceptance_profile
+    gate.report['component_latency_profile'] = args.component_latency_profile
+    gate.report['standard_component_latency_accepted'] = False
+    if args.component_latency_profile!='standard':
+        gate.report['gate_set'] = 'I9-02-dmp-relaxed'
     gate.report['strict_capacity_accepted'] = False
     gate.write()
     try:

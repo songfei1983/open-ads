@@ -3,6 +3,7 @@
 import argparse
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -12,9 +13,10 @@ import tarfile
 import time
 import urllib.request
 
+import component_latency
+
 REPO = Path(__file__).resolve().parents[2]
-SCENARIOS = ('sdk', 'bid', 'bid-no-match', 'resolve', 'resolve-hit', 'resolve-miss',
-             'resolve-revoked', 'outbox', 'impression', 'replay', 'settlement', 'fanout')
+SCENARIOS = component_latency.SCENARIOS
 
 
 def capture_query_diagnostics(root, container):
@@ -75,7 +77,7 @@ def warmup(root, fixture, app, scenario):
             'filled': result['outcomes'].get('filled', 0), 'no_fill': result['outcomes'].get('no_fill', 0)}
 
 
-def summarize(report, revision):
+def summarize(report, revision, profile='standard'):
     if (report['status'] != 'passed' or report['revision'] != revision
             or report['target_qps'] != 300 or report['duration_seconds'] != 20
             or not report['checks'] or any(value is not True for value in report['checks'].values())):
@@ -83,9 +85,17 @@ def summarize(report, revision):
     load = report['load']
     if load['written_in_window'] != 6000:
         raise RuntimeError('component did not write 6000 requests in the window')
+    thresholds = component_latency.limits(report['scenario'], profile)
+    if profile != 'standard' and any(report.get('component_'+key.replace('_ms','_limit_ms'))!=value for key,value in thresholds.items()):
+        raise RuntimeError('component report latency limits differ from selected profile')
+    values = {key: float(load[key]) for key in thresholds}
+    if (not all(math.isfinite(value) and 0 <= value <= thresholds[key] for key,value in values.items())
+            or values['p95_ms'] > values['p99_ms']):
+        raise RuntimeError('component latency exceeds selected profile')
     # Explicit scalar selection keeps credentials, subject IDs and arbitrary child fields out.
     return {'passed': True, 'written_in_window': 6000,
-            'p95_ms': float(load['p95_ms']), 'p99_ms': float(load['p99_ms']), 'all_checks_passed': True}
+            **values, 'p95_limit_ms': thresholds['p95_ms'], 'p99_limit_ms': thresholds['p99_ms'],
+            'all_checks_passed': True}
 
 
 def main():
@@ -93,6 +103,7 @@ def main():
     parser.add_argument('--release', type=Path, required=True)
     parser.add_argument('--label', required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--latency-profile', choices=component_latency.PROFILES, default='standard')
     args = parser.parse_args()
     if not re.fullmatch('[a-z0-9-]{1,25}', args.label):
         parser.error('invalid label')
@@ -105,7 +116,8 @@ def main():
     manifest = guard.verify_release(args.release, 'shared')
     base = 'openads-i9-components-' + args.label
     compose = ['docker', 'compose', '-p', base, '-f', str(REPO / 'deployments/docker-compose.yml')]
-    report = {'revision': manifest['revision'], 'passed': False, 'scenarios': {}}
+    report = {'revision': manifest['revision'], 'passed': False, 'scenarios': {},
+              'component_latency_profile': args.latency_profile}
     owned = []
 
     def run(arguments, **kwargs):
@@ -171,14 +183,16 @@ def main():
             if scenario in ('sdk', 'fanout'):
                 report['warmups'][scenario] = warmup(root, json.loads(fixture.read_text()), app, scenario)
             path = root / (scenario + '.json')
+            thresholds = component_latency.limits(scenario, args.latency_profile)
             subprocess.run([sys.executable, str(REPO / 'ssp/scripts/release-load.py'), scenario,
                             '--fixture', str(fixture), '--mariadb-container', base + '-mariadb',
-                            '--load-container', app, '--duration', '20', '--max-p99-ms', '100', '--report', str(path)],
+                            '--load-container', app, '--duration', '20',
+                            '--max-p95-ms', str(thresholds['p95_ms']), '--max-p99-ms', str(thresholds['p99_ms']), '--report', str(path)],
                            cwd=REPO, env=environment, check=True)
             child = json.loads(path.read_text())
             if child['scenario'] != scenario:
                 raise RuntimeError('wrong component scenario report')
-            report['scenarios'][scenario] = summarize(child, manifest['revision'])
+            report['scenarios'][scenario] = summarize(child, manifest['revision'], args.latency_profile)
             (root / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
         report['passed'] = True
     finally:

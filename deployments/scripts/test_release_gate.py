@@ -27,6 +27,47 @@ guard = load('check-release')
 
 
 class ReleaseGateTests(unittest.TestCase):
+    def test_relaxed_dmp_profile_is_explicit_bounded_and_not_a_strict_pass(self):
+        children = {name: {'passed': True, 'written_in_window': 6000, 'all_checks_passed': True,
+            'p95_ms': 5, 'p99_ms': 20,
+            'p95_limit_ms': gate.component_latency.limits(name,'dmp-relaxed')['p95_ms'],
+            'p99_limit_ms': gate.component_latency.limits(name,'dmp-relaxed')['p99_ms']} for name in gate.SCENARIOS}
+        for name in gate.component_latency.DMP_SCENARIOS:
+            children[name].update(p95_ms=200,p99_ms=500)
+        report={'revision':'a'*40,'component_latency_profile':'dmp-relaxed','scenarios':children}
+        self.assertEqual(gate.component_summary(report,'a'*40,'dmp-relaxed')['resolve-hit']['p99_limit_ms'],500)
+        with self.assertRaises(RuntimeError):gate.component_summary(report,'a'*40)
+        for scenario, field, invalid in [('resolve-hit','p95_ms',200.001),('resolve-miss','p99_ms',500.001),
+                ('sdk','p99_ms',100.001),('bid','p95_ms',100.001),('outbox','all_checks_passed',False),
+                ('settlement','written_in_window',5999),('resolve','p99_ms',float('nan')),
+                ('resolve-hit','p99_limit_ms',501)]:
+            bad=copy.deepcopy(report);bad['scenarios'][scenario][field]=invalid
+            with self.subTest(scenario=scenario,field=field),self.assertRaises(RuntimeError):
+                gate.component_summary(bad,'a'*40,'dmp-relaxed')
+        bad=copy.deepcopy(report);bad['component_latency_profile']='standard'
+        with self.assertRaises(RuntimeError):gate.component_summary(bad,'a'*40,'dmp-relaxed')
+        for sustained in (False,True):
+            for rotation in (False,True):
+                result=gate.completed_milestones(sustained,rotation,'strict','dmp-relaxed')
+                self.assertFalse(result['strict_capacity_accepted'])
+                self.assertFalse(result['standard_component_latency_accepted'])
+                self.assertTrue(result['gate_set'].startswith('I9-02-dmp-relaxed'))
+                self.assertEqual(result['pending_milestones'],([] if sustained else ['I9-03'])+([] if rotation else ['I9-04']))
+
+    def test_component_applies_p95_and_p99_in_the_selected_profile(self):
+        report={'scenario':'resolve-hit','status':'passed','revision':'a'*40,'target_qps':300,'duration_seconds':20,
+                'component_p95_limit_ms':200,'component_p99_limit_ms':500,
+                'checks':{'expected_outcomes':True,'component_p95':True,'component_p99':True},
+                'load':{'written_in_window':6000,'p95_ms':200,'p99_ms':500}}
+        self.assertEqual(component.summarize(report,'a'*40,'dmp-relaxed')['p95_limit_ms'],200)
+        with self.assertRaises(RuntimeError):component.summarize(report,'a'*40)
+        for change in ({'checks':{'expected_outcomes':False}}, {'load':{'written_in_window':6000,'p95_ms':201,'p99_ms':400}},
+                       {'scenario':'bid'}, {'load':{'written_in_window':5999,'p95_ms':100,'p99_ms':300}}):
+            with self.subTest(change=change),self.assertRaises(RuntimeError):
+                component.summarize(report|change,'a'*40,'dmp-relaxed')
+        with self.assertRaises(ValueError):gate.component_latency.limits('resolve','unknown')
+        with self.assertRaises(ValueError):gate.component_latency.limits('unknown','dmp-relaxed')
+
     def test_component_query_diagnostics_follow_measurement_and_do_not_mask_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(component.subprocess, 'run', side_effect=[subprocess.TimeoutExpired('docker',30), None]) as command:
@@ -187,7 +228,7 @@ class ReleaseGateTests(unittest.TestCase):
                 gate.component_summary(value, 'a' * 40)
 
     def test_component_summary_does_not_accept_empty_checks_or_other_candidate(self):
-        report = {'status': 'passed', 'revision': 'a' * 40, 'target_qps': 300, 'duration_seconds': 20,
+        report = {'status': 'passed', 'scenario': 'sdk', 'revision': 'a' * 40, 'target_qps': 300, 'duration_seconds': 20,
                   'checks': {'actual_writes': True}, 'load': {'written_in_window': 6000, 'p95_ms': 2, 'p99_ms': 3},
                   'subject': 'secret-subject'}
         self.assertNotIn('secret', json.dumps(component.summarize(report, 'a' * 40)))

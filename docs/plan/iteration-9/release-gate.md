@@ -82,3 +82,7 @@ python3 deployments/scripts/release-gate.py \
 动态证据以CMS AES-256-GCM/RSA-OAEP-SHA256加密，工件上限256 MiB、保留1天，只有密文和inventory公开；私钥在本机`tmp/private-i9-runner-evidence/recipient-key.pem`，不要提交或上传。下载后先核对cipher SHA256与recipient证书指纹，再使用`openssl cms -decrypt -binary -inform DER -recip recipient.pem -inkey recipient-key.pem -in evidence.cms -out private-evidence.tar.gz`。必须检查退出码成功后才用tar安全过滤器解包；解密失败输出不得使用。完整方案和范围见[原生Runner方案](native-runner-proposal.md)。
 
 原生Linux应用沙箱使用执行者UID/GID，保持资产0700/0440与宿主备份兼容；数据库镜像用户保持。一次性Runner中封装由sudo读取原始私有文件并直接加密，仅密文/inventory所有权交还工件上传用户，原始文件权限不批量放宽。
+
+## 2026-12-04确认的DMP组件放宽档位
+
+负责人确认仅将四个DMP resolve组件改为P95≤200ms、P99≤500ms，其余组件及共享SDK/完整操作仍100ms，300 QPS、30分钟、实发、账务/安全/错误硬条件保持。显式添加`--component-latency-profile dmp-relaxed`；默认standard和历史报告保持原100ms。当前原生手动入口已选择新档位，具体标准、完整命令和scope见[放宽验收方案](dmp-relaxed-acceptance-plan-2026-12-04.md)。实际完整通过前仍不得标记I9完成；新报告不会冒充原严格通过。

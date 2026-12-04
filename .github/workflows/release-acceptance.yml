@@ -77,7 +77,7 @@ jobs:
             --rollback-revision d054434e4d3b1160505c335302ed1fa32611c0ed \
             --arch arm64 --label "gha-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --output "$RUNNER_TEMP/private-evidence" \
-            --sustained --acceptance-profile local-dev --rotate-certificates
+            --sustained --acceptance-profile local-dev --component-latency-profile dmp-relaxed --rotate-certificates
       - name: Seal private evidence
         id: seal
         if: always() && hashFiles('.github/evidence-recipient.pem') != ''
