@@ -195,11 +195,11 @@ def main():
         with urllib.request.urlopen(request,context=contexts['operator'],timeout=3) as response:lines=response.read().decode().splitlines()
         return {line.split()[0]:float(line.split()[1]) for line in lines if line and not line.startswith('#') and len(line.split())==2 and '_bucket{' not in line}
     def ready(service,path="/readyz"):
-
+        last_error=None
         for _ in range(100):
             try:api(service,path);return
-            except (OSError,RuntimeError):time.sleep(.3)
-        raise RuntimeError(service+' readiness deadline exceeded')
+            except (OSError,RuntimeError) as error:last_error=error;time.sleep(.3)
+        raise RuntimeError(service+' readiness deadline exceeded') from last_error
     def wait_data():
         for _ in range(120):
             try:

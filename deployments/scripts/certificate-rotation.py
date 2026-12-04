@@ -92,6 +92,8 @@ def exercise(root, revision, dc, ports, contexts, api, ready, probe):
         for name in ('operator','ssp','other','rogue'):contexts[name]=context(bundle,root/'certs'/name)
         contexts['none']=context(bundle)
     def recreate(service,wait=True):
+        with (area/f'restart-{len(list(area.glob("restart-*.log"))):02d}-{service}.log').open('wb') as log:
+            subprocess.run([*dc,'logs','--no-color','--timestamps',service],stdout=log,stderr=subprocess.STDOUT,check=True,timeout=60)
         run(*dc,'up','-d','--no-deps','--force-recreate',service)
         if wait:ready(service)
     def accepted(service,identity):api(service,'/healthz',identity=identity)
@@ -119,10 +121,10 @@ def exercise(root, revision, dc, ports, contexts, api, ready, probe):
             directory=new/name;directory.mkdir()
             run('openssl','req','-new','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes','-subj','/CN='+identity,'-keyout',str(directory/'key.pem'),'-out',str(directory/'request.csr'))
             extensions=directory/'extensions'
-            extensions.write_text('basicConstraints=critical,CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=serverAuth,clientAuth\nsubjectAltName=DNS:'+identity+',DNS:localhost,IP:127.0.0.1,URI:spiffe://sandbox/'+identity+(',URI:spiffe://sandbox/rogue' if extra_uri else '')+'\n')
+            extensions.write_text('subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\nbasicConstraints=critical,CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=serverAuth,clientAuth\nsubjectAltName=DNS:'+identity+',DNS:localhost,IP:127.0.0.1,URI:spiffe://sandbox/'+identity+(',URI:spiffe://sandbox/rogue' if extra_uri else '')+'\n')
             validity=['-not_before','20000101000000Z','-not_after','20000102000000Z'] if expired else ['-days','1']
             run('openssl','x509','-req','-in',str(directory/'request.csr'),'-CA',str(authority/'ca.pem'),'-CAkey',str(authority/'key.pem'),'-CAcreateserial',*validity,'-extfile',str(extensions),'-out',str(directory/'cert.pem'))
-            if not expired:run('openssl','verify','-CAfile',str(authority/'ca.pem'),str(directory/'cert.pem'))
+            if not expired:run('openssl','verify','-x509_strict','-CAfile',str(authority/'ca.pem'),str(directory/'cert.pem'))
         for name in IDENTITIES:issue(name,name)
         issue('expired_client','operator',expired=True);issue('expired_server','dspa',expired=True)
         issue('wrong_uri','operator-extra');issue('multiple_uris','operator',extra_uri=True)
