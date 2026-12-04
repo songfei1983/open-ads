@@ -150,7 +150,13 @@
       "release_approved": false
     },
     "formal_shared_window_started": false,
-    "rotation_started": false
+    "rotation_started": false,
+    "host": {
+      "system": "Linux",
+      "architecture": "aarch64",
+      "docker_cpus": 4,
+      "docker_memory_bytes": 16715857920
+    }
   },
   "component_failure": {
     "scenario": "resolve-hit",
