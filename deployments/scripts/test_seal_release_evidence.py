@@ -41,3 +41,7 @@ class EvidenceTests(unittest.TestCase):
             failed=seal.seal(private,cert,root/'failed-preflight','a'*40)
             self.assertEqual(failed['status'],'failed')
             self.assertTrue((root/'failed-preflight/evidence.cms').is_file())
+            (private/'report.json').write_text(json.dumps({'status':'diagnostic-completed','passed':False,'candidate':{'revision':'a'*40}}))
+            diagnostic=seal.seal(private,cert,root/'diagnostic','a'*40)
+            self.assertEqual(diagnostic['status'],'diagnostic-completed')
+            self.assertFalse(diagnostic['release_approved'])

@@ -68,6 +68,7 @@ def completed_milestones(sustained, rotation, profile, component_profile='standa
 
 
 def component_summary(report, revision, profile='standard'):
+    require(report.get('diagnostic',False) is False)
     require(report['revision'] == revision and set(report['scenarios']) == set(SCENARIOS))
     require(profile in component_latency.PROFILES and report.get('component_latency_profile','standard')==profile)
     summaries = {}

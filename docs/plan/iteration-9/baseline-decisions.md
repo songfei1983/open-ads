@@ -348,3 +348,13 @@ I9-03标记已完成（local-dev），I9当前3/4；I9-04待开始。原严格�
 `8c9ed37`[七项CI](https://github.com/songfei1983/open-ads/actions/runs/47290374009)成功；[dmp-relaxed首次完整执行](https://github.com/songfei1983/open-ads/actions/runs/47290374027)前6阶段和前4组件通过。hit实际6000次全部HTTP200/预期segments，无传输错误或漏写；原始报告及命令明确200/500ms，P99 344.768725ms通过，P95 332.758019ms超过200ms，唯一失败检查为component_p95。未进入共享30分钟或证书轮换，待验收保持，未进一步自行提高标准。
 
 1903061 bytes密文已实际下载、本机认证解密与全部hash核对；203文件/17916736 bytes持久归档到SSD0700忽略目录、源/目标hash一致。[结果](dmp-relaxed-review-2026-12-04.md)、[机器可读摘要](dmp-relaxed-attempt-r1-2026-12-04.json)和[归档](dmp-relaxed-evidence-archive-2026-12-04.json)留证。四个业务二进制与原标准r4逐一相同，只有验收工具与规格变化，不冒称性能改善。当前规格调整已完成并真实复验，I9整体仍未完成；后续按阶段耗时方案确认长尾来源。
+
+## 第 53 步 · 逐阶段诊断启动
+
+负责人要求继续，按[逐阶段方案](resolve-phase-diagnostic-plan-2026-12-04.md)补齐接口和服务端SQL之间缺少的等待证据。使用既有DEBUG开关、安全内部UUID及固定阶段，新增隔离诊断运行和资源/Valkey留证；诊断不得冒充正式通过。先验证默认关闭、取消/错误路径、隐私及诊断边界，再固定候选真实执行，不更改200/500ms或先实施猜测优化。
+
+## 第 54 步 · 诊断实现与边界验证
+
+DEBUG下记录准入、publication整体/Query、membership整体/Query、最终屏障和整体耗时；ClickHouse查询ID只取内部UUID加固定后缀。默认INFO不创建追踪，不改变SQL、缓存、连接/线程上限和屏障。52项工具测试通过，包括延迟以外失败不放行、正式门禁拒绝诊断报告、诊断状态认证加密与篡改拒绝；DMP全包非缓存race/vet、actionlint和diff检查通过。本机未设置真库地址的测试跳过项不计为集成通过，真库回归由随后CI执行。
+
+独立临时ClickHouse24.3已实际验证per-query微秒时间戳/内部查询ID输出和进程发现。固定候选诊断只执行同样前置负载及四种resolve，采样宿主CPU、进程CPU和主线程调度计数；工作流标题明确“not acceptance”，报告始终passed=false/release_approved=false，不替代12组件、共享30分钟或轮换验收。先普通提交通过七项CI，再显式启动一次原生诊断。

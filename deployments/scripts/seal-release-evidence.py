@@ -49,7 +49,7 @@ def seal(root, recipient, output, revision):
             partial.unlink(missing_ok=True)
             raise
     with cipher.open('rb') as stream:digest=hashlib.file_digest(stream,'sha256').hexdigest()
-    inventory={'revision':revision,'status':report.get('status') if report.get('status') in ('passed','failed','running') else 'unknown',
+    inventory={'revision':revision,'status':report.get('status') if report.get('status') in ('passed','failed','running','diagnostic-completed') else 'unknown',
                'cipher':'CMS AES-256-GCM / RSA-OAEP-SHA256','cipher_bytes':cipher.stat().st_size,'cipher_sha256':digest,
                'recipient_certificate_sha256':hashlib.sha256(der).hexdigest(),
                'private_report_sha256':hashlib.sha256((root/'report.json').read_bytes()).hexdigest(),

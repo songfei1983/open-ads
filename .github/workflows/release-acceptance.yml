@@ -1,4 +1,5 @@
 name: Manual release acceptance
+run-name: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[diagnose-dmp]') && 'DMP latency diagnostic (not acceptance)' || 'Manual release acceptance' }}
 
 on:
   workflow_dispatch:
@@ -17,7 +18,8 @@ jobs:
     if: >-
       github.event.repository.private == false &&
       (github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'push' && contains(github.event.head_commit.message, '[run-release-acceptance]')))
+       (github.event_name == 'push' &&
+        (contains(github.event.head_commit.message, '[run-release-acceptance]') || contains(github.event.head_commit.message, '[diagnose-dmp]'))))
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     env:
@@ -70,14 +72,22 @@ jobs:
           shutil.copytree(root, root.with_name(root.name+'-backup'))
           assert (root/'asset').read_text() == 'fixture\n'
           PY
-      - name: Run fixed candidate full gate
+      - name: Run fixed candidate gate or DMP diagnostics
+        env:
+          DIAGNOSE_DMP: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[diagnose-dmp]') }}
         run: |
-          python3 deployments/scripts/release-gate.py \
-            --revision "$GITHUB_SHA" \
-            --rollback-revision d054434e4d3b1160505c335302ed1fa32611c0ed \
-            --arch arm64 --label "gha-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
-            --output "$RUNNER_TEMP/private-evidence" \
-            --sustained --acceptance-profile local-dev --component-latency-profile dmp-relaxed --rotate-certificates
+          if [ "$DIAGNOSE_DMP" = true ]; then
+            python3 deployments/scripts/diagnose-resolve.py \
+              --revision "$GITHUB_SHA" --arch arm64 \
+              --label "gha-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --output "$RUNNER_TEMP/private-evidence"
+          else
+            python3 deployments/scripts/release-gate.py \
+              --revision "$GITHUB_SHA" \
+              --rollback-revision d054434e4d3b1160505c335302ed1fa32611c0ed \
+              --arch arm64 --label "gha-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+              --output "$RUNNER_TEMP/private-evidence" \
+              --sustained --acceptance-profile local-dev --component-latency-profile dmp-relaxed --rotate-certificates
+          fi
       - name: Seal private evidence
         id: seal
         if: always() && hashFiles('.github/evidence-recipient.pem') != ''
