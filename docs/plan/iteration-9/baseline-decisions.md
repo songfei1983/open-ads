@@ -280,3 +280,11 @@ I9-03标记已完成（local-dev），I9当前3/4；I9-04待开始。原严格�
 ## 第 41 步 · Linux挂载修正CI通过并重新固定候选
 
 `b3d6c11`的[七项CI](https://github.com/songfei1983/open-ads/actions/runs/47276672665)全部通过；普通推送仍跳过长窗。以本步显式标记提交固定新候选，重新执行完整八阶段原生ARM64、local-dev、持续及轮换门禁。首次失败和私有原始证据保持，未修改业务运行时或降低容量/账务/安全标准。通过前I9两项仍待最终验收。
+
+## 第 42 步 · 原生资产属主边界与证据封装修正
+
+`538151b`[七项CI](https://github.com/songfei1983/open-ads/actions/runs/47276933435)成功；[第二次原生门禁](https://github.com/songfei1983/open-ads/actions/runs/47276933438)前5阶段通过，恢复阶段31秒后失败，随后证据封装明确PermissionError于recovery/assets/.tmp，未生成工件。[可确认的失败摘要](native-runner-attempt-r2-2026-12-04.json)保留公开作业可验证的事实；本次私有子报告无法导出，不能虚构恢复阶段原始异常或声称完整现场仍可用。
+
+复核资产存储本来就使用私有.tmp 0700和不可变资产0440；Linux容器以root创建这些文件，宿主runner无法读取。真实Linux UID探针复现root属主读取拒绝，并验证相同UID创建后在保持0700/0440时可备份、tar归档。恢复/组件/共享沙箱的应用统一使用执行者UID/GID（数据库仍保持其镜像用户），避免root创建宿主不可读状态，不调整业务资产权限、mTLS或只读挂载边界。
+
+一次性Runner上的证据封装改以sudo只读私有树，仍流式直接认证加密；只有密文/inventory及封装输出目录交还runner属主，原始权限不批量放宽。加入正式门禁前的真实非root容器写入、宿主私有目录备份探针，以便提前发现UID不兼容。36项部署工具与actionlint/diff通过；新候选仍须CI和完整真实门禁，不提前标记容量或轮换通过。

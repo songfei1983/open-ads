@@ -54,6 +54,22 @@ jobs:
           test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge 12582912
           docker info --format 'native runner CPUs={{.NCPU}} memory_bytes={{.MemTotal}} architecture={{.Architecture}}'
           df -Pk "$RUNNER_TEMP"
+      - name: Verify sandbox UID can back up private files
+        shell: bash
+        run: |
+          set -euo pipefail
+          task_probe=$(mktemp -d "$RUNNER_TEMP/uid-probe.XXXXXX")
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            --entrypoint sh -v "$task_probe:/probe" valkey/valkey:7.2-alpine \
+            -c 'mkdir -m 700 /probe/.tmp; echo fixture >/probe/asset; chmod 440 /probe/asset'
+          python3 - "$task_probe" <<'PY'
+          import os, shutil, sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          assert (root/'.tmp').stat().st_uid == os.getuid()
+          shutil.copytree(root, root.with_name(root.name+'-backup'))
+          assert (root/'asset').read_text() == 'fixture\n'
+          PY
       - name: Run fixed candidate full gate
         run: |
           python3 deployments/scripts/release-gate.py \
@@ -69,10 +85,12 @@ jobs:
           if [ ! -f "$RUNNER_TEMP/private-evidence/report.json" ]; then
             exit 1
           fi
-          python3 deployments/scripts/seal-release-evidence.py \
+          sudo python3 deployments/scripts/seal-release-evidence.py \
             --root "$RUNNER_TEMP/private-evidence" \
             --recipient .github/evidence-recipient.pem --revision "$GITHUB_SHA" \
             --output "$RUNNER_TEMP/sealed-evidence"
+          sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/sealed-evidence" \
+            "$RUNNER_TEMP/sealed-evidence/evidence.cms" "$RUNNER_TEMP/sealed-evidence/inventory.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.seal.outcome == 'success'
         with:

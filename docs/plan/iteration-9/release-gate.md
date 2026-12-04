@@ -80,3 +80,5 @@ python3 deployments/scripts/release-gate.py \
 负责人已确认以GitHub标准`ubuntu-24.04-arm`补做最终候选验收，保持本机失败。当前I9分支在显式包含`[run-release-acceptance]`的手动提交推送时运行`.github/workflows/release-acceptance.yml`；普通推送不运行长窗。该引导不需提前合并I9，入口合并后可workflow_dispatch。固定当前提交和原local-dev/持续/轮换参数，标准Runner不创建GCP资源。
 
 动态证据以CMS AES-256-GCM/RSA-OAEP-SHA256加密，工件上限256 MiB、保留1天，只有密文和inventory公开；私钥在本机`tmp/private-i9-runner-evidence/recipient-key.pem`，不要提交或上传。下载后先核对cipher SHA256与recipient证书指纹，再使用`openssl cms -decrypt -binary -inform DER -recip recipient.pem -inkey recipient-key.pem -in evidence.cms -out private-evidence.tar.gz`。必须检查退出码成功后才用tar安全过滤器解包；解密失败输出不得使用。完整方案和范围见[原生Runner方案](native-runner-proposal.md)。
+
+原生Linux应用沙箱使用执行者UID/GID，保持资产0700/0440与宿主备份兼容；数据库镜像用户保持。一次性Runner中封装由sudo读取原始私有文件并直接加密，仅密文/inventory所有权交还工件上传用户，原始文件权限不批量放宽。

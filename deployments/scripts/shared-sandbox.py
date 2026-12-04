@@ -157,6 +157,7 @@ def main():
         if source not in ('ssp','dsp'):mounts=[v for v in mounts if v['target']!='/assets']
         if name=='dmp':mounts.append({'type':'bind','source':str(root/'journal-volume'),'target':'/journal'})
         compose['services'][name]={'image':f'openads-i8-{source}:{args.image_tag}','networks':['mesh'] if source=='console' else ['mesh','data'],
+            'user':f'{os.getuid()}:{os.getgid()}',
             'environment':env,'ports':[f'127.0.0.1:{ports[name]}:{8083 if source=="console" else 8080 if source=="ssp" else 8082 if source=="dmp" else 8081}'],'volumes':mounts}
     composefile=root/'compose.json';composefile.write_text(json.dumps(compose,indent=2))
     dc=['docker','compose','-p',base,'-f',str(composefile)]

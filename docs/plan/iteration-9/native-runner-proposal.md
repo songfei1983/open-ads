@@ -27,3 +27,5 @@
 公开工件只有CMS密文与安全inventory，256 MiB上限、1天保留。认证加密为AES-256-GCM，内容密钥以RSA-OAEP-SHA256封装。公钥证书固定在`.github/evidence-recipient.pem`；解密私钥只在本机忽略的`tmp/private-i9-runner-evidence/recipient-key.pem`（目录0700、文件0600），不得提交或上传，须保留以解密历史证据。密文包含动态报告、日志、配置、证书和DMP恢复备份；可重建源码/二进制不重复打包，Docker原始数据卷不导出。配套报告保留同次账务一致性快照及原始计数。
 
 已实际验证OpenSSL3.0.2→4.1互通、原始私有材料解密一致、篡改拒绝，以及超出工件预算时不得生成可上传inventory。官方upload-artifact v7.0.2固定提交cf430e0；解密后核对密文、recipient和原报告SHA256，再以安全tar过滤器提取。不要在认证解密成功前提取数据。
+
+原生Linux应用沙箱使用执行者UID/GID，保持资产0700/0440与宿主备份兼容；数据库镜像用户保持。一次性Runner中封装由sudo读取原始私有文件并直接加密，仅密文/inventory所有权交还工件上传用户，原始文件权限不批量放宽。

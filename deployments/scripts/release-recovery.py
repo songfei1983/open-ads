@@ -91,7 +91,8 @@ def main():
         docker('rm','-f',app)
         owned.remove(app)
     def start_apps(version, suffix=''):
-        docker('run','--rm','-d','--name',app,'--network',base+suffix+'_default','-v',str(root)+':/probe',
+        docker('run','--rm','-d','--name',app,'--user',f'{os.getuid()}:{os.getgid()}',
+            '--network',base+suffix+'_default','-v',str(root)+':/probe',
             '-p','127.0.0.1:8080:8080','-p','127.0.0.1:8081:8081','-p','127.0.0.1:8082:8082',
             '--entrypoint','/bin/sh','valkey/valkey:7.2-alpine','-c','sleep 7200')
         owned.append(app)

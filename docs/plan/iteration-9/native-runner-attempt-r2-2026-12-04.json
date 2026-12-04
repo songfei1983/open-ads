@@ -1,0 +1,48 @@
+{
+  "candidate_revision": "538151bc1dd283eb35ba74c3c5a26f1b093d7f98",
+  "workflow_run_id": 47276933438,
+  "job_id": 144852848063,
+  "status": "failed",
+  "release_approved": false,
+  "pending_milestones": [
+    "I9-03",
+    "I9-04"
+  ],
+  "native_runner": {
+    "system": "Linux",
+    "architecture": "aarch64",
+    "docker_cpus": 4,
+    "docker_memory_bytes": 16715862016
+  },
+  "completed_stages": [
+    "preflight",
+    "source-checks",
+    "vulnerability",
+    "artifacts",
+    "images"
+  ],
+  "failed_stage": "recovery",
+  "recovery_started_at": "2026-12-04T05:54:10.190785Z",
+  "gate_failed_at": "2026-12-04T05:54:41.412571Z",
+  "encrypted_artifact_available": false,
+  "private_child_reports_available": false,
+  "capacity_window_started": false,
+  "rotation_started": false,
+  "observed_export_error": {
+    "type": "PermissionError",
+    "errno": 13,
+    "relative_path": "recovery/assets/.tmp"
+  },
+  "diagnosis": {
+    "confirmed_defect": "container-root-owned private assets cannot be read by host runner UID",
+    "exact_original_recovery_exception_available": false,
+    "linux_uid_probe": {
+      "root_owned_private_asset_refused": true,
+      "same_uid_0700_0440_backup_and_tar_passed": true
+    },
+    "fix": "run sandbox applications as host UID/GID; seal complete evidence as root on disposable hosted runner and return only cipher/inventory ownership to runner",
+    "business_code_and_thresholds_unchanged": true
+  },
+  "go_ci_run_id": 47276933435,
+  "go_ci_jobs_passed": 7
+}
