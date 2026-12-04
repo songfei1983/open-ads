@@ -74,7 +74,7 @@ jobs:
         env:
           DMP_CLICKHOUSE_TEST_ADDR: 127.0.0.1:9000
           DMP_VALKEY_TEST_ADDR: 127.0.0.1:6379
-        run: go test -race -count=1 ./dmp/...
+        run: go test -race -count=1 -tags=integration -v ./dmp/...
       - name: Start SSP and DSP for the control-plane and filled-path smoke tests
         run: |
           mkdir -p "$RUNNER_TEMP/assets"

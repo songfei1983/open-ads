@@ -55,7 +55,8 @@ func OpenClickHouse(ctx context.Context, addr, user, password, database string) 
 		Auth:         clickhouse.Auth{Database: database, Username: user, Password: password},
 		DialTimeout:  5 * time.Second,
 		MaxOpenConns: 4,
-		MaxIdleConns: 2,
+		// Retain the bounded pool across resolve bursts instead of redialing.
+		MaxIdleConns: 4,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("open clickhouse: %w", err)

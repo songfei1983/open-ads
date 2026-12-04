@@ -1,0 +1,177 @@
+{
+  "scope": "diagnostic; not release acceptance",
+  "candidate_before_pool_fix": "5ea8661c618cb32c7851aa15adaee2c28b5ff270",
+  "sdk_diagnostic": {
+    "status": "passed",
+    "p99_ms": 4.172791,
+    "outcomes": {
+      "filled": 6000
+    }
+  },
+  "resolve_miss_diagnostic": {
+    "status": "failed",
+    "p99_ms": 417.555542,
+    "outcomes": {
+      "empty": 6000
+    }
+  },
+  "host_max_heartbeat_gap_ms": 27.578625,
+  "vm_max_heartbeat_gap_ms": 109.743375,
+  "valkey_fork_usec_before_and_after": 0,
+  "clickhouse_query_aggregates": [
+    {
+      "normalized_query_hash": "2521831699192857131",
+      "count()": "6000",
+      "quantileExact(0.99)(query_duration_ms)": "8",
+      "max(query_duration_ms)": "239",
+      "sum(read_rows)": "12000",
+      "sum(arrayElement(ProfileEvents, 'OSCPUWaitMicroseconds'))": "1036709",
+      "sum(arrayElement(ProfileEvents, 'OSCPUVirtualTimeMicroseconds'))": "6638785",
+      "sum(arrayElement(ProfileEvents, 'DiskReadElapsedMicroseconds'))": "14034"
+    },
+    {
+      "normalized_query_hash": "5658575079590322976",
+      "count()": "6000",
+      "quantileExact(0.99)(query_duration_ms)": "13",
+      "max(query_duration_ms)": "252",
+      "sum(read_rows)": "6000",
+      "sum(arrayElement(ProfileEvents, 'OSCPUWaitMicroseconds'))": "1350591",
+      "sum(arrayElement(ProfileEvents, 'OSCPUVirtualTimeMicroseconds'))": "8930637",
+      "sum(arrayElement(ProfileEvents, 'DiskReadElapsedMicroseconds'))": "27110"
+    }
+  ],
+  "clickhouse_tcp_peer_counts": [
+    {
+      "normalized_query_hash": "2521831699192857131",
+      "count()": "6000",
+      "tcp_peer_ports": "1754",
+      "initial_tcp_ports": "1754"
+    },
+    {
+      "normalized_query_hash": "5658575079590322976",
+      "count()": "6000",
+      "tcp_peer_ports": "1762",
+      "initial_tcp_ports": "1762"
+    }
+  ],
+  "microbenchmark": {
+    "driver_version": "v2.50.0",
+    "go_version": "go1.27.4",
+    "max_open_unchanged": 4,
+    "paired_trials": [
+      {
+        "dials": 102,
+        "elapsed_ms": 1080.805459,
+        "idle_after": 2,
+        "idle_limit": 2,
+        "max_open": 4,
+        "queries": 200,
+        "query_errors": 0,
+        "round": 0
+      },
+      {
+        "dials": 4,
+        "elapsed_ms": 637.839417,
+        "idle_after": 4,
+        "idle_limit": 4,
+        "max_open": 4,
+        "queries": 200,
+        "query_errors": 0,
+        "round": 0
+      },
+      {
+        "dials": 4,
+        "elapsed_ms": 528.453042,
+        "idle_after": 4,
+        "idle_limit": 4,
+        "max_open": 4,
+        "queries": 200,
+        "query_errors": 0,
+        "round": 1
+      },
+      {
+        "dials": 102,
+        "elapsed_ms": 513.772709,
+        "idle_after": 2,
+        "idle_limit": 2,
+        "max_open": 4,
+        "queries": 200,
+        "query_errors": 0,
+        "round": 1
+      },
+      {
+        "dials": 102,
+        "elapsed_ms": 538.079333,
+        "idle_after": 2,
+        "idle_limit": 2,
+        "max_open": 4,
+        "queries": 200,
+        "query_errors": 0,
+        "round": 2
+      },
+      {
+        "dials": 4,
+        "elapsed_ms": 524.886709,
+        "idle_after": 4,
+        "idle_limit": 4,
+        "max_open": 4,
+        "queries": 200,
+        "query_errors": 0,
+        "round": 2
+      },
+      {
+        "dials": 4,
+        "elapsed_ms": 561.358667,
+        "idle_after": 4,
+        "idle_limit": 4,
+        "max_open": 4,
+        "queries": 200,
+        "query_errors": 0,
+        "round": 3
+      },
+      {
+        "dials": 102,
+        "elapsed_ms": 612.814667,
+        "idle_after": 2,
+        "idle_limit": 2,
+        "max_open": 4,
+        "queries": 200,
+        "query_errors": 0,
+        "round": 3
+      },
+      {
+        "dials": 102,
+        "elapsed_ms": 735.088209,
+        "idle_after": 2,
+        "idle_limit": 2,
+        "max_open": 4,
+        "queries": 200,
+        "query_errors": 0,
+        "round": 4
+      },
+      {
+        "dials": 4,
+        "elapsed_ms": 514.734667,
+        "idle_after": 4,
+        "idle_limit": 4,
+        "max_open": 4,
+        "queries": 200,
+        "query_errors": 0,
+        "round": 4
+      }
+    ],
+    "interpretation": "repeated connection-count reduction verified; elapsed times are raw microbenchmark data, not full API capacity or significance proof"
+  },
+  "factory_before_test": "failed: retained 2 of 4 connections after burst",
+  "factory_after_integration_tests": {
+    "pass": 51,
+    "skip": 0,
+    "fail": 0,
+    "race": true,
+    "vet": true
+  },
+  "private_diagnostic_metadata_sha256": "67e0551959211274ba67404ba81de580415ed607cce31d9e593ca07865418ce6",
+  "private_after_tests_sha256": "849401c458dd502be92c1310dd3fbaf109363fcdced4226350dbcb6d2fe55f10",
+  "private_micro_program_sha256": "f189385fd72fc2293a67e7abb90a3f48d2b124452af445b02e1f723c06beaf16",
+  "release_approved": false
+}
