@@ -1,0 +1,753 @@
+{
+  "schema_version": 1,
+  "gate_set": "I9-DMP-diagnostic",
+  "diagnostic": true,
+  "passed": false,
+  "status": "diagnostic-completed",
+  "candidate": {
+    "revision": "8b048704c7e58aaa3396f38c86fc609c26cc57da"
+  },
+  "pending_milestones": [
+    "I9-03",
+    "I9-04"
+  ],
+  "release_approved": false,
+  "started_at": "2026-12-05T01:36:20.698765+00:00",
+  "component_latency_profile": "dmp-relaxed",
+  "clock_ticks_per_second": 100,
+  "diagnostic_completed": true,
+  "scenarios": {
+    "sdk": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 1.817628,
+      "p99_ms": 2.239782,
+      "p95_limit_ms": 100,
+      "p99_limit_ms": 100,
+      "all_checks_passed": true,
+      "diagnostic": true,
+      "semantic_checks_passed": true
+    },
+    "bid": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 0.906679,
+      "p99_ms": 1.171774,
+      "p95_limit_ms": 100,
+      "p99_limit_ms": 100,
+      "all_checks_passed": true,
+      "diagnostic": true,
+      "semantic_checks_passed": true
+    },
+    "bid-no-match": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 0.352312,
+      "p99_ms": 0.454113,
+      "p95_limit_ms": 100,
+      "p99_limit_ms": 100,
+      "all_checks_passed": true,
+      "diagnostic": true,
+      "semantic_checks_passed": true
+    },
+    "resolve": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 5.886695,
+      "p99_ms": 7.158713,
+      "p95_limit_ms": 200,
+      "p99_limit_ms": 500,
+      "all_checks_passed": true,
+      "diagnostic": true,
+      "semantic_checks_passed": true
+    },
+    "resolve-hit": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 10.316706,
+      "p99_ms": 17.800886,
+      "p95_limit_ms": 200,
+      "p99_limit_ms": 500,
+      "all_checks_passed": true,
+      "diagnostic": true,
+      "semantic_checks_passed": true
+    },
+    "resolve-miss": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 27.871302,
+      "p99_ms": 51.243792,
+      "p95_limit_ms": 200,
+      "p99_limit_ms": 500,
+      "all_checks_passed": true,
+      "diagnostic": true,
+      "semantic_checks_passed": true
+    },
+    "resolve-revoked": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 0.579849,
+      "p99_ms": 0.811761,
+      "p95_limit_ms": 200,
+      "p99_limit_ms": 500,
+      "all_checks_passed": true,
+      "diagnostic": true,
+      "semantic_checks_passed": true
+    }
+  },
+  "pool_experiment": {
+    "diagnostic": true,
+    "passed": false,
+    "completed": true,
+    "target_qps": 300,
+    "window_seconds": 20,
+    "samples": [
+      {
+        "dispatched_in_window": 6000,
+        "p95_ms": 13.77,
+        "p99_ms": 40.97,
+        "round": 1,
+        "capacity": 4,
+        "query_profile": {
+          "queries": "12002",
+          "cpu_us": "38253533",
+          "p99_ms": "8"
+        },
+        "raw_sha256": "9eb99c419bb312c0a7182eef02e0f0304e21f70e651cbb5bd80d7777e72215c2"
+      },
+      {
+        "dispatched_in_window": 6000,
+        "p95_ms": 14.34,
+        "p99_ms": 33.4,
+        "round": 1,
+        "capacity": 8,
+        "query_profile": {
+          "queries": "12002",
+          "cpu_us": "39098805",
+          "p99_ms": "12"
+        },
+        "raw_sha256": "d6b36c0a85ba6d44170113f1d1d014608dcb15f3f9cc1215c1b9856e32887e0e"
+      },
+      {
+        "dispatched_in_window": 6000,
+        "p95_ms": 12.22,
+        "p99_ms": 17.99,
+        "round": 2,
+        "capacity": 8,
+        "query_profile": {
+          "queries": "12002",
+          "cpu_us": "38562658",
+          "p99_ms": "8"
+        },
+        "raw_sha256": "af14339cbf231e12285a6a0ae987d57497820771af438429b81ada6dcfcc80a1"
+      },
+      {
+        "dispatched_in_window": 6000,
+        "p95_ms": 12.69,
+        "p99_ms": 36.72,
+        "round": 2,
+        "capacity": 4,
+        "query_profile": {
+          "queries": "12002",
+          "cpu_us": "38657897",
+          "p99_ms": "8"
+        },
+        "raw_sha256": "46e8b1ec3d4bddd880bd3c408c3bde5140cfdf53b34dae2012e5c518478e4047"
+      },
+      {
+        "dispatched_in_window": 6000,
+        "p95_ms": 13.11,
+        "p99_ms": 57.02,
+        "round": 3,
+        "capacity": 4,
+        "query_profile": {
+          "queries": "12002",
+          "cpu_us": "39015389",
+          "p99_ms": "8"
+        },
+        "raw_sha256": "7766ffd33e55f5e95f81daba9509ccc2b6b364347cafb5268d50201118ae7370"
+      },
+      {
+        "dispatched_in_window": 6000,
+        "p95_ms": 13.07,
+        "p99_ms": 33.71,
+        "round": 3,
+        "capacity": 8,
+        "query_profile": {
+          "queries": "12002",
+          "cpu_us": "38458163",
+          "p99_ms": "12"
+        },
+        "raw_sha256": "0edb42cb713a92c922f40fb3a872cd52fd114920a9f06c8ddc26000e39774ace"
+      },
+      {
+        "dispatched_in_window": 6000,
+        "p95_ms": 12.14,
+        "p99_ms": 25.34,
+        "round": 4,
+        "capacity": 8,
+        "query_profile": {
+          "queries": "12002",
+          "cpu_us": "38954617",
+          "p99_ms": "9"
+        },
+        "raw_sha256": "354946f1adadb2afe15beb60cc94715b06676ca5a268d2024b21556d54b5b084"
+      },
+      {
+        "dispatched_in_window": 6000,
+        "p95_ms": 13.0,
+        "p99_ms": 40.75,
+        "round": 4,
+        "capacity": 4,
+        "query_profile": {
+          "queries": "12002",
+          "cpu_us": "38949715",
+          "p99_ms": "8"
+        },
+        "raw_sha256": "8096675e320cab020376a2caed86201cd01a1e097f4cf5efaada193bc2918237"
+      },
+      {
+        "dispatched_in_window": 6000,
+        "p95_ms": 17.33,
+        "p99_ms": 63.74,
+        "round": 5,
+        "capacity": 4,
+        "query_profile": {
+          "queries": "12002",
+          "cpu_us": "38215830",
+          "p99_ms": "8"
+        },
+        "raw_sha256": "e5f49dc0ec63fba95c845ec73b20890b38dc1e3cff2d924152f5caa6af2424be"
+      },
+      {
+        "dispatched_in_window": 6000,
+        "p95_ms": 12.36,
+        "p99_ms": 17.99,
+        "round": 5,
+        "capacity": 8,
+        "query_profile": {
+          "queries": "12002",
+          "cpu_us": "39279472",
+          "p99_ms": "8"
+        },
+        "raw_sha256": "abe70fad7b7be5289cd8f1c89c289f3ef533d16e9ddbb7f7978bcabdce5f8770"
+      },
+      {
+        "dispatched_in_window": 6000,
+        "p95_ms": 17.57,
+        "p99_ms": 40.85,
+        "round": 6,
+        "capacity": 8,
+        "query_profile": {
+          "queries": "12002",
+          "cpu_us": "38750296",
+          "p99_ms": "13"
+        },
+        "raw_sha256": "a0aa25b7ef37160c420c85b5567d469984d2990d1943270c09221318016157c0"
+      },
+      {
+        "dispatched_in_window": 6000,
+        "p95_ms": 12.98,
+        "p99_ms": 29.56,
+        "round": 6,
+        "capacity": 4,
+        "query_profile": {
+          "queries": "12002",
+          "cpu_us": "38606309",
+          "p99_ms": "8"
+        },
+        "raw_sha256": "1163c07af4ab96fb1451dce0d7a265e5f1f27d681c85bf208f30453476ad0ffb"
+      }
+    ],
+    "benchmark_sha256": "887fc82363b08ba25b26c352890a0169cc2a2d1159d12a5353f7036cdac676fd",
+    "revision": "8b048704c7e58aaa3396f38c86fc609c26cc57da",
+    "target_arch": "arm64"
+  },
+  "resource_sample_count": 351,
+  "resource_sample_errors": 38,
+  "resource_processes": [
+    "mariadbd",
+    "valkey-server"
+  ],
+  "component_report_sha256": "b9a2bffa226b439ba43fcf86460d4916c0c40a25f43f22d623181ae41c160582",
+  "finished_at": "2026-12-05T01:44:10.987976+00:00",
+  "pool_summary": {
+    "4": {
+      "windows": 6,
+      "total_dispatched": 36000,
+      "p95_ms_median": 13.055,
+      "p99_ms_median": 40.86,
+      "p95_ms_max": 17.33,
+      "p99_ms_max": 63.74,
+      "server_cpu_us_per_resolve_median_including_calibration": 6437.610898183636
+    },
+    "8": {
+      "windows": 6,
+      "total_dispatched": 36000,
+      "p95_ms_median": 12.715,
+      "p99_ms_median": 29.369999999999997,
+      "p95_ms_max": 17.57,
+      "p99_ms_max": 40.85,
+      "server_cpu_us_per_resolve_median_including_calibration": 6474.330361606399
+    }
+  },
+  "pool_decision": "Keep production capacity at 4; both cohorts stayed far below 200/500 ms and did not reproduce the prior HTTP violation. Pool expansion is not established as a remedy.",
+  "resource_summary": {
+    "sdk": {
+      "host_busy_percent": {
+        "n": 39,
+        "median": 17.9487,
+        "p95": 22.8426,
+        "max": 28.7879
+      },
+      "steal_percent": {
+        "n": 39,
+        "median": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "process_cpu_cores": {
+        "dmp": {
+          "n": 39,
+          "median": 0.0,
+          "p95": 0.0,
+          "max": 0.02
+        },
+        "dsp": {
+          "n": 39,
+          "median": 0.2396,
+          "p95": 0.2596,
+          "max": 0.2612
+        },
+        "ssp": {
+          "n": 39,
+          "median": 0.1997,
+          "p95": 0.2197,
+          "max": 0.2197
+        },
+        "clickhouse": {
+          "n": 39,
+          "median": 0.02,
+          "p95": 0.0799,
+          "max": 0.0799
+        },
+        "valkey-server": {
+          "n": 39,
+          "median": 0.0347,
+          "p95": 0.0399,
+          "max": 0.0399
+        },
+        "mariadbd": {
+          "n": 39,
+          "median": 0.1398,
+          "p95": 0.1597,
+          "max": 0.1597
+        },
+        "sdk-load": {
+          "n": 35,
+          "median": 0.0696,
+          "p95": 0.0799,
+          "max": 0.0998
+        }
+      },
+      "residual_busy_cores": {
+        "n": 39,
+        "median": 0.02,
+        "p95": 0.2396,
+        "max": 0.8786
+      }
+    },
+    "bid": {
+      "host_busy_percent": {
+        "n": 39,
+        "median": 6.5327,
+        "p95": 9.8214,
+        "max": 10.7143
+      },
+      "steal_percent": {
+        "n": 39,
+        "median": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "process_cpu_cores": {
+        "dmp": {
+          "n": 39,
+          "median": 0.0,
+          "p95": 0.0,
+          "max": 0.0
+        },
+        "dsp": {
+          "n": 39,
+          "median": 0.0998,
+          "p95": 0.1198,
+          "max": 0.1198
+        },
+        "ssp": {
+          "n": 39,
+          "median": 0.0,
+          "p95": 0.02,
+          "max": 0.02
+        },
+        "clickhouse": {
+          "n": 39,
+          "median": 0.02,
+          "p95": 0.0998,
+          "max": 0.1997
+        },
+        "valkey-server": {
+          "n": 39,
+          "median": 0.02,
+          "p95": 0.0399,
+          "max": 0.0399
+        },
+        "mariadbd": {
+          "n": 39,
+          "median": 0.0,
+          "p95": 0.02,
+          "max": 0.0399
+        },
+        "sdk-load": {
+          "n": 35,
+          "median": 0.0599,
+          "p95": 0.0799,
+          "max": 0.0998
+        }
+      },
+      "residual_busy_cores": {
+        "n": 39,
+        "median": 0.02,
+        "p95": 0.2106,
+        "max": 0.2396
+      }
+    },
+    "bid-no-match": {
+      "host_busy_percent": {
+        "n": 40,
+        "median": 3.5265,
+        "p95": 7.0796,
+        "max": 30.6533
+      },
+      "steal_percent": {
+        "n": 40,
+        "median": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "process_cpu_cores": {
+        "dmp": {
+          "n": 40,
+          "median": 0.0,
+          "p95": 0.0,
+          "max": 0.0
+        },
+        "dsp": {
+          "n": 40,
+          "median": 0.0399,
+          "p95": 0.0599,
+          "max": 0.0799
+        },
+        "ssp": {
+          "n": 40,
+          "median": 0.0,
+          "p95": 0.02,
+          "max": 0.02
+        },
+        "clickhouse": {
+          "n": 40,
+          "median": 0.02,
+          "p95": 0.0799,
+          "max": 0.1997
+        },
+        "valkey-server": {
+          "n": 40,
+          "median": 0.0,
+          "p95": 0.02,
+          "max": 0.02
+        },
+        "mariadbd": {
+          "n": 40,
+          "median": 0.0,
+          "p95": 0.02,
+          "max": 0.02
+        },
+        "sdk-load": {
+          "n": 36,
+          "median": 0.0399,
+          "p95": 0.0599,
+          "max": 0.0704
+        }
+      },
+      "residual_busy_cores": {
+        "n": 40,
+        "median": 0.02,
+        "p95": 0.158,
+        "max": 1.1782
+      }
+    },
+    "resolve": {
+      "host_busy_percent": {
+        "n": 39,
+        "median": 32.1429,
+        "p95": 38.1443,
+        "max": 38.8889
+      },
+      "steal_percent": {
+        "n": 39,
+        "median": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "process_cpu_cores": {
+        "dmp": {
+          "n": 39,
+          "median": 0.2196,
+          "p95": 0.2396,
+          "max": 0.2412
+        },
+        "dsp": {
+          "n": 39,
+          "median": 0.0,
+          "p95": 0.02,
+          "max": 0.02
+        },
+        "ssp": {
+          "n": 39,
+          "median": 0.0,
+          "p95": 0.02,
+          "max": 0.02
+        },
+        "clickhouse": {
+          "n": 39,
+          "median": 0.9382,
+          "p95": 1.1381,
+          "max": 1.1782
+        },
+        "valkey-server": {
+          "n": 39,
+          "median": 0.0399,
+          "p95": 0.0399,
+          "max": 0.0399
+        },
+        "mariadbd": {
+          "n": 39,
+          "median": 0.0,
+          "p95": 0.02,
+          "max": 0.02
+        },
+        "sdk-load": {
+          "n": 36,
+          "median": 0.0599,
+          "p95": 0.0799,
+          "max": 0.0799
+        }
+      },
+      "residual_busy_cores": {
+        "n": 39,
+        "median": 0.02,
+        "p95": 0.1551,
+        "max": 0.3195
+      }
+    },
+    "resolve-hit": {
+      "host_busy_percent": {
+        "n": 39,
+        "median": 58.9744,
+        "p95": 69.0,
+        "max": 72.8205
+      },
+      "steal_percent": {
+        "n": 39,
+        "median": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "process_cpu_cores": {
+        "dmp": {
+          "n": 39,
+          "median": 0.2927,
+          "p95": 0.3194,
+          "max": 0.3195
+        },
+        "dsp": {
+          "n": 39,
+          "median": 0.0,
+          "p95": 0.02,
+          "max": 0.02
+        },
+        "ssp": {
+          "n": 39,
+          "median": 0.0,
+          "p95": 0.02,
+          "max": 0.02
+        },
+        "clickhouse": {
+          "n": 39,
+          "median": 1.8969,
+          "p95": 2.2937,
+          "max": 2.4352
+        },
+        "valkey-server": {
+          "n": 39,
+          "median": 0.0399,
+          "p95": 0.0599,
+          "max": 0.0599
+        },
+        "mariadbd": {
+          "n": 39,
+          "median": 0.0,
+          "p95": 0.02,
+          "max": 0.0399
+        },
+        "sdk-load": {
+          "n": 37,
+          "median": 0.0599,
+          "p95": 0.0799,
+          "max": 0.0799
+        }
+      },
+      "residual_busy_cores": {
+        "n": 39,
+        "median": 0.02,
+        "p95": 0.2042,
+        "max": 1.078
+      }
+    },
+    "resolve-miss": {
+      "host_busy_percent": {
+        "n": 39,
+        "median": 84.3434,
+        "p95": 93.9394,
+        "max": 93.9698
+      },
+      "steal_percent": {
+        "n": 39,
+        "median": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "process_cpu_cores": {
+        "dmp": {
+          "n": 39,
+          "median": 0.2991,
+          "p95": 0.3195,
+          "max": 0.3195
+        },
+        "dsp": {
+          "n": 39,
+          "median": 0.0,
+          "p95": 0.02,
+          "max": 0.02
+        },
+        "ssp": {
+          "n": 39,
+          "median": 0.0,
+          "p95": 0.0399,
+          "max": 0.0399
+        },
+        "clickhouse": {
+          "n": 39,
+          "median": 1.977,
+          "p95": 2.2755,
+          "max": 2.3348
+        },
+        "valkey-server": {
+          "n": 39,
+          "median": 0.0399,
+          "p95": 0.0491,
+          "max": 0.0599
+        },
+        "mariadbd": {
+          "n": 39,
+          "median": 0.0,
+          "p95": 0.02,
+          "max": 0.02
+        },
+        "sdk-load": {
+          "n": 37,
+          "median": 0.0598,
+          "p95": 0.0799,
+          "max": 0.0799
+        }
+      },
+      "residual_busy_cores": {
+        "n": 39,
+        "median": 0.9386,
+        "p95": 1.0973,
+        "max": 1.1416
+      }
+    },
+    "resolve-revoked": {
+      "host_busy_percent": {
+        "n": 40,
+        "median": 5.0126,
+        "p95": 11.1607,
+        "max": 22.7273
+      },
+      "steal_percent": {
+        "n": 40,
+        "median": 0.0,
+        "p95": 0.0,
+        "max": 0.0
+      },
+      "process_cpu_cores": {
+        "dmp": {
+          "n": 40,
+          "median": 0.0651,
+          "p95": 0.0799,
+          "max": 0.0878
+        },
+        "dsp": {
+          "n": 40,
+          "median": 0.0,
+          "p95": 0.0176,
+          "max": 0.02
+        },
+        "ssp": {
+          "n": 40,
+          "median": 0.0,
+          "p95": 0.02,
+          "max": 0.02
+        },
+        "clickhouse": {
+          "n": 40,
+          "median": 0.02,
+          "p95": 0.1405,
+          "max": 0.4393
+        },
+        "valkey-server": {
+          "n": 40,
+          "median": 0.02,
+          "p95": 0.0351,
+          "max": 0.0399
+        },
+        "mariadbd": {
+          "n": 40,
+          "median": 0.0,
+          "p95": 0.02,
+          "max": 0.02
+        },
+        "sdk-load": {
+          "n": 38,
+          "median": 0.0563,
+          "p95": 0.0705,
+          "max": 0.0799
+        }
+      },
+      "residual_busy_cores": {
+        "n": 40,
+        "median": 0.0399,
+        "p95": 0.1585,
+        "max": 0.599
+      }
+    }
+  },
+  "resource_limits": "One-second/half-second samples are observational; native runner variability remains, residual host CPU is not yet attributed. Sender median about .06 cores does not explain miss residual about .94 cores.",
+  "workflow_url": "https://github.com/songfei1983/open-ads/actions/runs/47462384827",
+  "archive": {
+    "directory": "tmp/private-i9-resolve-diag-r3-20261205",
+    "files": 104,
+    "bytes": 43560059,
+    "manifest_sha256": "ab8ed0050c59ea917577b8e88a171fda840eb4c911f3e13e7bbacc30bd01ae64"
+  }
+}

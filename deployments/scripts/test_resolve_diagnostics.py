@@ -10,9 +10,15 @@ def load(name):
 
 diagnostic=load('diagnose-resolve');component=load('component-sandbox');gate=load('release-gate')
 pool=load('diagnose-resolve-pool')
+host_cpu=load('capture-host-cpu')
 
 
 class ResolveDiagnosticTests(unittest.TestCase):
+    def test_host_cpu_keeps_only_identity_and_counters_without_arguments(self):
+        fields=['0']*25;fields[0]='S';fields[1]='7';fields[11]='13';fields[12]='17';fields[19]='99'
+        value=host_cpu.process_counters(123,'123 (fixture with spaces) '+' '.join(fields))
+        self.assertEqual(value,{'pid':123,'name':'fixture with spaces','parent_pid':7,'start_ticks':99,'user_ticks':13,'system_ticks':17})
+
     def test_paced_benchmark_requires_exact_window_and_finite_ordered_latency(self):
         good='BenchmarkResolve300QPSCapacity/pool_4-4 6000 3333333 ns/op 6000 dispatched 15.2 p95-ms 20.1 p99-ms\nPASS\n'
         self.assertEqual(pool.parse_sample(good)['dispatched_in_window'],6000)

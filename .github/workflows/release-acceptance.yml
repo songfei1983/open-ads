@@ -77,6 +77,17 @@ jobs:
           DIAGNOSE_DMP: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[diagnose-dmp]') }}
           POOL_EXPERIMENT: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[pool-experiment]') }}
         run: |
+          umask 077
+          python3 deployments/scripts/capture-host-cpu.py --output "$RUNNER_TEMP/native-host-cpu.jsonl" &
+          sampler_pid=$!
+          finish_sampling() {
+            kill -TERM "$sampler_pid" 2>/dev/null || true
+            wait "$sampler_pid" || true
+            if [ -d "$RUNNER_TEMP/private-evidence" ]; then
+              mv "$RUNNER_TEMP/native-host-cpu.jsonl" "$RUNNER_TEMP/private-evidence/native-host-cpu.jsonl"
+            fi
+          }
+          trap finish_sampling EXIT
           if [ "$DIAGNOSE_DMP" = true ]; then
             extra=()
             if [ "$POOL_EXPERIMENT" = true ]; then extra+=(--pool-experiment); fi
