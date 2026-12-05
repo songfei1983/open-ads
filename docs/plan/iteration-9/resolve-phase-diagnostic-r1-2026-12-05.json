@@ -1082,7 +1082,7 @@
     "waiting_samples_1ms": 1931043,
     "fraction_with_at_least_four_observed_leases": 0.7090561939842872
   },
-  "limits": "before_server includes connection acquisition, request transmission and scheduling; observed leases are lower-bound reconstructed intervals, not driver acquire hooks; main-thread schedstat is not whole-process scheduling; MariaDB bootstrap PID changed and was absent during measured windows; five relevant processes and host CPU were present for all four windows; later sampler rediscovers owned PIDs every five seconds",
+  "limits": "before_server includes connection acquisition, request transmission and scheduling; observed leases are approximate reconstructed intervals subject to driver-release/application-scheduling offsets, not driver acquire hooks or rigorous lower bounds; main-thread schedstat is not whole-process scheduling; MariaDB bootstrap PID changed and was absent during measured windows; five relevant processes and host CPU were present for all four windows; later sampler rediscovers owned PIDs every five seconds",
   "private_archive": {
     "path": "tmp/private-i9-resolve-diag-r1-20261204",
     "files": 81,
