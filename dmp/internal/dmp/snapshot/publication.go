@@ -190,32 +190,19 @@ func (s *Store) Resolve(ctx context.Context, in ResolveInput) (ResolveResult, er
 	if err := in.Validate(); err != nil {
 		return ResolveResult{}, err
 	}
-	var publication Publication
-	var err error
 	finishPublication := observability.MeasureResolve(ctx, observability.ResolvePublication)
-	if in.SnapshotID != "" {
-		publication, err = s.PublicationOf(ctx, in.SnapshotID)
-	} else if in.ProviderID != "" {
-		publication, err = s.CurrentPublication(ctx, in.ProviderID, in.Namespace)
-	} else {
-		err = ErrNoPublication
-	}
+	publication, err := s.resolvePublication(ctx, in)
 	finishPublication()
-	if err == nil && in.SnapshotID != "" && ((in.ProviderID != "" && publication.ProviderID != in.ProviderID) || publication.Namespace != in.Namespace) {
-		return ResolveResult{}, ErrNoPublication
-	}
 	if err != nil {
-		if errors.Is(err, ErrNoPublication) {
-			return ResolveResult{}, ErrNoPublication
-		}
 		return ResolveResult{}, err
 	}
-
+	if publication.Namespace != in.Namespace || (in.ProviderID != "" && publication.ProviderID != in.ProviderID) {
+		return ResolveResult{}, ErrNoPublication
+	}
 	snapshotID, err := uuid.Parse(publication.SnapshotID)
 	if err != nil {
 		return ResolveResult{}, fmt.Errorf("%w: publication snapshot id is invalid", ErrStoreUnavailable)
 	}
-	limit := in.MaxSegments
 	finishMembership := observability.MeasureResolve(ctx, observability.ResolveMembership)
 	defer finishMembership()
 	finishQuery := observability.MeasureResolve(ctx, observability.ResolveMembershipQuery)
@@ -223,7 +210,7 @@ func (s *Store) Resolve(ctx context.Context, in ResolveInput) (ResolveResult, er
 		FROM dmp_membership_snapshot
 		WHERE tenant_id = ? AND provider_id = ? AND namespace = ? AND snapshot_id = ? AND subject_token = ?
 		ORDER BY segment_id ASC
-		LIMIT ?`, s.tenant, publication.ProviderID, publication.Namespace, snapshotID, in.SubjectToken, uint64(limit))
+		LIMIT ?`, s.tenant, publication.ProviderID, publication.Namespace, snapshotID, in.SubjectToken, uint64(in.MaxSegments))
 	finishQuery()
 	if err != nil {
 		return ResolveResult{}, fmt.Errorf("%w: read segments: %v", ErrStoreUnavailable, err)
@@ -247,6 +234,47 @@ func (s *Store) Resolve(ctx context.Context, in ResolveInput) (ResolveResult, er
 		Segments:   segments,
 		ResolvedAt: s.now(),
 	}, nil
+}
+
+// resolvePublication reads only the serving identity needed by the hot path.
+func (s *Store) resolvePublication(ctx context.Context, in ResolveInput) (Publication, error) {
+	selector := "provider_id = ? AND namespace = ?"
+	args := []any{s.tenant, in.ProviderID, in.Namespace}
+	order := "published_at DESC, snapshot_id DESC"
+	if in.SnapshotID != "" {
+		id, _ := uuid.Parse(in.SnapshotID) // Resolve already validated this input.
+		selector, args, order = "snapshot_id = ?", []any{s.tenant, id}, "published_at DESC"
+	} else if in.ProviderID == "" {
+		return Publication{}, ErrNoPublication
+	}
+	finish := observability.MeasureResolve(ctx, observability.ResolvePublicationQuery)
+	rows, err := s.conn.Query(resolveQueryContext(ctx, observability.ResolvePublicationQuery),
+		`SELECT provider_id, namespace, snapshot_id FROM dmp_snapshot_publication
+		 WHERE tenant_id = ? AND `+selector+` ORDER BY `+order+` LIMIT 1`, args...)
+	finish()
+	if err != nil {
+		return Publication{}, fmt.Errorf("%w: read serving identity: %v", ErrStoreUnavailable, err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return Publication{}, fmt.Errorf("%w: read serving identity: %v", ErrStoreUnavailable, err)
+		}
+		return Publication{}, ErrNoPublication
+	}
+	var publication Publication
+	var id uuid.UUID
+	if err := rows.Scan(&publication.ProviderID, &publication.Namespace, &id); err != nil {
+		return Publication{}, fmt.Errorf("%w: scan serving identity: %v", ErrStoreUnavailable, err)
+	}
+	if rows.Next() {
+		return Publication{}, fmt.Errorf("%w: multiple serving identities", ErrStoreUnavailable)
+	}
+	if err := rows.Err(); err != nil {
+		return Publication{}, fmt.Errorf("%w: read serving identity: %v", ErrStoreUnavailable, err)
+	}
+	publication.SnapshotID = id.String()
+	return publication, nil
 }
 
 func resolveQueryContext(ctx context.Context, phase observability.ResolvePhase) context.Context {

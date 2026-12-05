@@ -1,0 +1,1096 @@
+{
+  "date": "2026-12-05",
+  "measured_at_utc": "2026-12-04T09:11:09.472175+00:00",
+  "revision": "c6988bc78a3cedbe8ceac32272fee9bc9c5fb5bd",
+  "workflow_run_id": 47304117147,
+  "job_id": 144942671316,
+  "workflow_url": "https://github.com/songfei1983/open-ads/actions/runs/47304117147",
+  "diagnostic": true,
+  "formal_acceptance": false,
+  "release_approved": false,
+  "scenarios": {
+    "sdk": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 2.192937,
+      "p99_ms": 2.634844,
+      "p95_limit_ms": 100,
+      "p99_limit_ms": 100,
+      "all_checks_passed": true,
+      "diagnostic": true,
+      "semantic_checks_passed": true
+    },
+    "bid": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 1.131272,
+      "p99_ms": 1.428103,
+      "p95_limit_ms": 100,
+      "p99_limit_ms": 100,
+      "all_checks_passed": true,
+      "diagnostic": true,
+      "semantic_checks_passed": true
+    },
+    "bid-no-match": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 0.473457,
+      "p99_ms": 0.648854,
+      "p95_limit_ms": 100,
+      "p99_limit_ms": 100,
+      "all_checks_passed": true,
+      "diagnostic": true,
+      "semantic_checks_passed": true
+    },
+    "resolve": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 7.313781,
+      "p99_ms": 8.123975,
+      "p95_limit_ms": 200,
+      "p99_limit_ms": 500,
+      "all_checks_passed": true,
+      "diagnostic": true,
+      "semantic_checks_passed": true
+    },
+    "resolve-hit": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 34.396218,
+      "p99_ms": 53.19046,
+      "p95_limit_ms": 200,
+      "p99_limit_ms": 500,
+      "all_checks_passed": true,
+      "diagnostic": true,
+      "semantic_checks_passed": true
+    },
+    "resolve-miss": {
+      "passed": false,
+      "written_in_window": 6000,
+      "p95_ms": 970.406307,
+      "p99_ms": 1043.287501,
+      "p95_limit_ms": 200,
+      "p99_limit_ms": 500,
+      "all_checks_passed": false,
+      "diagnostic": true,
+      "semantic_checks_passed": true
+    },
+    "resolve-revoked": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 0.766528,
+      "p99_ms": 1.13168,
+      "p95_limit_ms": 200,
+      "p99_limit_ms": 500,
+      "all_checks_passed": true,
+      "diagnostic": true,
+      "semantic_checks_passed": true
+    }
+  },
+  "phase_timings": {
+    "resolve": {
+      "load": {
+        "p50_ms": 6.359537,
+        "p95_ms": 7.313781,
+        "p99_ms": 8.123975,
+        "written_in_window": 6000
+      },
+      "all_ms": {
+        "total_us": {
+          "n": 6000,
+          "p50": 6.013,
+          "p95": 6.95,
+          "p99": 7.725,
+          "p100": 22.926
+        },
+        "admit_us": {
+          "n": 6000,
+          "p50": 0.232,
+          "p95": 0.362,
+          "p99": 0.5,
+          "p100": 2.807
+        },
+        "publication_us": {
+          "n": 4000,
+          "p50": 3.22,
+          "p95": 3.691,
+          "p99": 4.437,
+          "p100": 13.181
+        },
+        "publication_query_us": {
+          "n": 4000,
+          "p50": 2.274,
+          "p95": 2.514,
+          "p99": 2.917,
+          "p100": 11.587
+        },
+        "membership_us": {
+          "n": 4000,
+          "p50": 2.703,
+          "p95": 3.172,
+          "p99": 3.533,
+          "p100": 18.665
+        },
+        "membership_query_us": {
+          "n": 4000,
+          "p50": 1.915,
+          "p95": 2.187,
+          "p99": 2.496,
+          "p100": 17.58
+        },
+        "finalize_us": {
+          "n": 4000,
+          "p50": 0.15,
+          "p95": 0.202,
+          "p99": 0.411,
+          "p100": 3.0
+        }
+      },
+      "slow_ms": {
+        "total_us": {
+          "n": 0
+        },
+        "admit_us": {
+          "n": 0
+        },
+        "publication_us": {
+          "n": 0
+        },
+        "publication_query_us": {
+          "n": 0
+        },
+        "membership_us": {
+          "n": 0
+        },
+        "membership_query_us": {
+          "n": 0
+        },
+        "finalize_us": {
+          "n": 0
+        }
+      },
+      "slow_by_start_second": {
+        "0": 0,
+        "1": 0,
+        "2": 0,
+        "3": 0,
+        "4": 0,
+        "5": 0,
+        "6": 0,
+        "7": 0,
+        "8": 0,
+        "9": 0,
+        "10": 0,
+        "11": 0,
+        "12": 0,
+        "13": 0,
+        "14": 0,
+        "15": 0,
+        "16": 0,
+        "17": 0,
+        "18": 0,
+        "19": 0
+      },
+      "all_publication": {
+        "matched": 4000,
+        "server_ms": {
+          "n": 4000,
+          "p50": 2.0,
+          "p95": 3.0,
+          "p99": 3.0,
+          "p100": 11.0
+        },
+        "client_query_ms": {
+          "n": 4000,
+          "p50": 2.274,
+          "p95": 2.514,
+          "p99": 2.917,
+          "p100": 11.587
+        },
+        "server_cpu_ms": {
+          "n": 4000,
+          "p50": 2.336,
+          "p95": 2.561,
+          "p99": 2.661,
+          "p100": 3.49
+        },
+        "server_wait_ms": {
+          "n": 4000,
+          "p50": 0.0,
+          "p95": 0.431,
+          "p99": 0.672,
+          "p100": 2.78
+        },
+        "before_server_ms": {
+          "n": 4000,
+          "p50": 0.378,
+          "p95": 0.471,
+          "p99": 0.651,
+          "p100": 2.499
+        },
+        "phase_after_query_ms": {
+          "n": 4000,
+          "p50": 0.928,
+          "p95": 1.336,
+          "p99": 1.712,
+          "p100": 3.634
+        }
+      },
+      "all_membership": {
+        "matched": 4000,
+        "server_ms": {
+          "n": 4000,
+          "p50": 2.0,
+          "p95": 2.0,
+          "p99": 2.0,
+          "p100": 17.0
+        },
+        "client_query_ms": {
+          "n": 4000,
+          "p50": 1.915,
+          "p95": 2.187,
+          "p99": 2.496,
+          "p100": 17.58
+        },
+        "server_cpu_ms": {
+          "n": 4000,
+          "p50": 1.986,
+          "p95": 2.378,
+          "p99": 2.479,
+          "p100": 16.729
+        },
+        "server_wait_ms": {
+          "n": 4000,
+          "p50": 0.003,
+          "p95": 0.137,
+          "p99": 0.519,
+          "p100": 2.183
+        },
+        "before_server_ms": {
+          "n": 4000,
+          "p50": 0.318,
+          "p95": 0.406,
+          "p99": 0.568,
+          "p100": 1.991
+        },
+        "phase_after_query_ms": {
+          "n": 4000,
+          "p50": 0.812,
+          "p95": 1.051,
+          "p99": 1.24,
+          "p100": 3.312
+        }
+      },
+      "slow_publication": {
+        "matched": 0,
+        "server_ms": {
+          "n": 0
+        },
+        "client_query_ms": {
+          "n": 0
+        },
+        "server_cpu_ms": {
+          "n": 0
+        },
+        "server_wait_ms": {
+          "n": 0
+        },
+        "before_server_ms": {
+          "n": 0
+        },
+        "phase_after_query_ms": {
+          "n": 0
+        }
+      },
+      "slow_membership": {
+        "matched": 0,
+        "server_ms": {
+          "n": 0
+        },
+        "client_query_ms": {
+          "n": 0
+        },
+        "server_cpu_ms": {
+          "n": 0
+        },
+        "server_wait_ms": {
+          "n": 0
+        },
+        "before_server_ms": {
+          "n": 0
+        },
+        "phase_after_query_ms": {
+          "n": 0
+        }
+      }
+    },
+    "resolve-hit": {
+      "load": {
+        "p50_ms": 9.227262,
+        "p95_ms": 34.396218,
+        "p99_ms": 53.19046,
+        "written_in_window": 6000
+      },
+      "all_ms": {
+        "total_us": {
+          "n": 6000,
+          "p50": 8.886,
+          "p95": 33.811,
+          "p99": 52.546,
+          "p100": 64.801
+        },
+        "admit_us": {
+          "n": 6000,
+          "p50": 0.207,
+          "p95": 0.463,
+          "p99": 1.172,
+          "p100": 3.262
+        },
+        "publication_us": {
+          "n": 6000,
+          "p50": 4.809,
+          "p95": 17.647,
+          "p99": 27.564,
+          "p100": 41.582
+        },
+        "publication_query_us": {
+          "n": 6000,
+          "p50": 2.901,
+          "p95": 14.699,
+          "p99": 24.171,
+          "p100": 38.87
+        },
+        "membership_us": {
+          "n": 6000,
+          "p50": 3.639,
+          "p95": 15.893,
+          "p99": 25.5,
+          "p100": 44.428
+        },
+        "membership_query_us": {
+          "n": 6000,
+          "p50": 2.566,
+          "p95": 13.909,
+          "p99": 23.137,
+          "p100": 40.81
+        },
+        "finalize_us": {
+          "n": 6000,
+          "p50": 0.147,
+          "p95": 0.393,
+          "p99": 0.863,
+          "p100": 2.493
+        }
+      },
+      "slow_ms": {
+        "total_us": {
+          "n": 0
+        },
+        "admit_us": {
+          "n": 0
+        },
+        "publication_us": {
+          "n": 0
+        },
+        "publication_query_us": {
+          "n": 0
+        },
+        "membership_us": {
+          "n": 0
+        },
+        "membership_query_us": {
+          "n": 0
+        },
+        "finalize_us": {
+          "n": 0
+        }
+      },
+      "slow_by_start_second": {
+        "0": 0,
+        "1": 0,
+        "2": 0,
+        "3": 0,
+        "4": 0,
+        "5": 0,
+        "6": 0,
+        "7": 0,
+        "8": 0,
+        "9": 0,
+        "10": 0,
+        "11": 0,
+        "12": 0,
+        "13": 0,
+        "14": 0,
+        "15": 0,
+        "16": 0,
+        "17": 0,
+        "18": 0,
+        "19": 0
+      },
+      "all_publication": {
+        "matched": 6000,
+        "server_ms": {
+          "n": 6000,
+          "p50": 4.0,
+          "p95": 6.0,
+          "p99": 8.0,
+          "p100": 37.0
+        },
+        "client_query_ms": {
+          "n": 6000,
+          "p50": 2.901,
+          "p95": 14.699,
+          "p99": 24.171,
+          "p100": 38.87
+        },
+        "server_cpu_ms": {
+          "n": 6000,
+          "p50": 3.265,
+          "p95": 3.507,
+          "p99": 3.635,
+          "p100": 5.315
+        },
+        "server_wait_ms": {
+          "n": 6000,
+          "p50": 0.918,
+          "p95": 3.696,
+          "p99": 5.583,
+          "p100": 9.398
+        },
+        "before_server_ms": {
+          "n": 6000,
+          "p50": 0.342,
+          "p95": 10.82,
+          "p99": 20.261,
+          "p100": 36.512
+        },
+        "phase_after_query_ms": {
+          "n": 6000,
+          "p50": 1.798,
+          "p95": 3.403,
+          "p99": 4.409,
+          "p100": 10.515
+        }
+      },
+      "all_membership": {
+        "matched": 6000,
+        "server_ms": {
+          "n": 6000,
+          "p50": 3.0,
+          "p95": 5.0,
+          "p99": 6.0,
+          "p100": 42.0
+        },
+        "client_query_ms": {
+          "n": 6000,
+          "p50": 2.566,
+          "p95": 13.909,
+          "p99": 23.137,
+          "p100": 40.81
+        },
+        "server_cpu_ms": {
+          "n": 6000,
+          "p50": 2.45,
+          "p95": 2.72,
+          "p99": 2.879,
+          "p100": 41.017
+        },
+        "server_wait_ms": {
+          "n": 6000,
+          "p50": 0.469,
+          "p95": 2.408,
+          "p99": 3.79,
+          "p100": 7.671
+        },
+        "before_server_ms": {
+          "n": 6000,
+          "p50": 0.325,
+          "p95": 10.343,
+          "p99": 19.487,
+          "p100": 26.988
+        },
+        "phase_after_query_ms": {
+          "n": 6000,
+          "p50": 1.012,
+          "p95": 2.105,
+          "p99": 3.032,
+          "p100": 38.861
+        }
+      },
+      "slow_publication": {
+        "matched": 0,
+        "server_ms": {
+          "n": 0
+        },
+        "client_query_ms": {
+          "n": 0
+        },
+        "server_cpu_ms": {
+          "n": 0
+        },
+        "server_wait_ms": {
+          "n": 0
+        },
+        "before_server_ms": {
+          "n": 0
+        },
+        "phase_after_query_ms": {
+          "n": 0
+        }
+      },
+      "slow_membership": {
+        "matched": 0,
+        "server_ms": {
+          "n": 0
+        },
+        "client_query_ms": {
+          "n": 0
+        },
+        "server_cpu_ms": {
+          "n": 0
+        },
+        "server_wait_ms": {
+          "n": 0
+        },
+        "before_server_ms": {
+          "n": 0
+        },
+        "phase_after_query_ms": {
+          "n": 0
+        }
+      }
+    },
+    "resolve-miss": {
+      "load": {
+        "p50_ms": 244.745356,
+        "p95_ms": 970.406307,
+        "p99_ms": 1043.287501,
+        "written_in_window": 6000
+      },
+      "all_ms": {
+        "total_us": {
+          "n": 6000,
+          "p50": 244.373,
+          "p95": 969.714,
+          "p99": 1042.519,
+          "p100": 1076.323
+        },
+        "admit_us": {
+          "n": 6000,
+          "p50": 0.229,
+          "p95": 0.723,
+          "p99": 1.432,
+          "p100": 2.916
+        },
+        "publication_us": {
+          "n": 6000,
+          "p50": 122.845,
+          "p95": 458.812,
+          "p99": 560.543,
+          "p100": 573.528
+        },
+        "publication_query_us": {
+          "n": 6000,
+          "p50": 119.623,
+          "p95": 455.078,
+          "p99": 556.935,
+          "p100": 569.212
+        },
+        "membership_us": {
+          "n": 6000,
+          "p50": 119.12,
+          "p95": 450.374,
+          "p99": 556.552,
+          "p100": 567.597
+        },
+        "membership_query_us": {
+          "n": 6000,
+          "p50": 117.971,
+          "p95": 449.335,
+          "p99": 555.519,
+          "p100": 566.292
+        },
+        "finalize_us": {
+          "n": 6000,
+          "p50": 0.16,
+          "p95": 0.621,
+          "p99": 1.425,
+          "p100": 4.504
+        }
+      },
+      "slow_ms": {
+        "total_us": {
+          "n": 3326,
+          "p50": 573.488,
+          "p95": 1015.695,
+          "p99": 1056.028,
+          "p100": 1076.323
+        },
+        "admit_us": {
+          "n": 3326,
+          "p50": 0.247,
+          "p95": 0.824,
+          "p99": 1.54,
+          "p100": 2.916
+        },
+        "publication_us": {
+          "n": 3326,
+          "p50": 287.865,
+          "p95": 524.934,
+          "p99": 563.885,
+          "p100": 573.528
+        },
+        "publication_query_us": {
+          "n": 3326,
+          "p50": 284.356,
+          "p95": 521.888,
+          "p99": 560.628,
+          "p100": 569.212
+        },
+        "membership_us": {
+          "n": 3326,
+          "p50": 281.92,
+          "p95": 496.253,
+          "p99": 559.682,
+          "p100": 567.597
+        },
+        "membership_query_us": {
+          "n": 3326,
+          "p50": 280.39,
+          "p95": 495.476,
+          "p99": 558.722,
+          "p100": 566.292
+        },
+        "finalize_us": {
+          "n": 3326,
+          "p50": 0.171,
+          "p95": 0.799,
+          "p99": 1.537,
+          "p100": 3.589
+        }
+      },
+      "slow_by_start_second": {
+        "0": 102,
+        "1": 300,
+        "2": 300,
+        "3": 300,
+        "4": 300,
+        "5": 300,
+        "6": 300,
+        "7": 300,
+        "8": 300,
+        "9": 300,
+        "10": 300,
+        "11": 224,
+        "12": 0,
+        "13": 0,
+        "14": 0,
+        "15": 0,
+        "16": 0,
+        "17": 0,
+        "18": 0,
+        "19": 0
+      },
+      "all_publication": {
+        "matched": 6000,
+        "server_ms": {
+          "n": 6000,
+          "p50": 6.0,
+          "p95": 9.0,
+          "p99": 12.0,
+          "p100": 46.0
+        },
+        "client_query_ms": {
+          "n": 6000,
+          "p50": 119.623,
+          "p95": 455.078,
+          "p99": 556.935,
+          "p100": 569.212
+        },
+        "server_cpu_ms": {
+          "n": 6000,
+          "p50": 3.924,
+          "p95": 4.288,
+          "p99": 4.494,
+          "p100": 5.837
+        },
+        "server_wait_ms": {
+          "n": 6000,
+          "p50": 2.784,
+          "p95": 6.837,
+          "p99": 9.615,
+          "p100": 14.913
+        },
+        "before_server_ms": {
+          "n": 6000,
+          "p50": 115.504,
+          "p95": 450.167,
+          "p99": 552.135,
+          "p100": 561.572
+        },
+        "phase_after_query_ms": {
+          "n": 6000,
+          "p50": 2.828,
+          "p95": 5.068,
+          "p99": 6.548,
+          "p100": 63.45
+        }
+      },
+      "all_membership": {
+        "matched": 6000,
+        "server_ms": {
+          "n": 6000,
+          "p50": 3.0,
+          "p95": 5.0,
+          "p99": 7.0,
+          "p100": 61.0
+        },
+        "client_query_ms": {
+          "n": 6000,
+          "p50": 117.971,
+          "p95": 449.335,
+          "p99": 555.519,
+          "p100": 566.292
+        },
+        "server_cpu_ms": {
+          "n": 6000,
+          "p50": 2.011,
+          "p95": 2.28,
+          "p99": 2.412,
+          "p100": 2.766
+        },
+        "server_wait_ms": {
+          "n": 6000,
+          "p50": 1.047,
+          "p95": 3.399,
+          "p99": 4.66,
+          "p100": 10.915
+        },
+        "before_server_ms": {
+          "n": 6000,
+          "p50": 114.427,
+          "p95": 446.193,
+          "p99": 551.913,
+          "p100": 561.877
+        },
+        "phase_after_query_ms": {
+          "n": 6000,
+          "p50": 0.786,
+          "p95": 1.951,
+          "p99": 2.642,
+          "p100": 5.731
+        }
+      },
+      "slow_publication": {
+        "matched": 3326,
+        "server_ms": {
+          "n": 3326,
+          "p50": 7.0,
+          "p95": 10.0,
+          "p99": 12.0,
+          "p100": 18.0
+        },
+        "client_query_ms": {
+          "n": 3326,
+          "p50": 284.356,
+          "p95": 521.888,
+          "p99": 560.628,
+          "p100": 569.212
+        },
+        "server_cpu_ms": {
+          "n": 3326,
+          "p50": 3.951,
+          "p95": 4.336,
+          "p99": 4.536,
+          "p100": 4.907
+        },
+        "server_wait_ms": {
+          "n": 3326,
+          "p50": 3.792,
+          "p95": 7.443,
+          "p99": 10.072,
+          "p100": 14.913
+        },
+        "before_server_ms": {
+          "n": 3326,
+          "p50": 279.914,
+          "p95": 518.203,
+          "p99": 555.802,
+          "p100": 561.572
+        },
+        "phase_after_query_ms": {
+          "n": 3326,
+          "p50": 3.344,
+          "p95": 5.386,
+          "p99": 6.838,
+          "p100": 63.45
+        }
+      },
+      "slow_membership": {
+        "matched": 3326,
+        "server_ms": {
+          "n": 3326,
+          "p50": 3.0,
+          "p95": 6.0,
+          "p99": 7.0,
+          "p100": 61.0
+        },
+        "client_query_ms": {
+          "n": 3326,
+          "p50": 280.39,
+          "p95": 495.476,
+          "p99": 558.722,
+          "p100": 566.292
+        },
+        "server_cpu_ms": {
+          "n": 3326,
+          "p50": 2.038,
+          "p95": 2.318,
+          "p99": 2.446,
+          "p100": 2.655
+        },
+        "server_wait_ms": {
+          "n": 3326,
+          "p50": 1.599,
+          "p95": 3.742,
+          "p99": 5.016,
+          "p100": 10.915
+        },
+        "before_server_ms": {
+          "n": 3326,
+          "p50": 277.161,
+          "p95": 491.154,
+          "p99": 555.551,
+          "p100": 561.877
+        },
+        "phase_after_query_ms": {
+          "n": 3326,
+          "p50": 0.985,
+          "p95": 2.142,
+          "p99": 2.844,
+          "p100": 5.731
+        }
+      }
+    },
+    "resolve-revoked": {
+      "load": {
+        "p50_ms": 0.620645,
+        "p95_ms": 0.766528,
+        "p99_ms": 1.13168,
+        "written_in_window": 6000
+      },
+      "all_ms": {
+        "total_us": {
+          "n": 6000,
+          "p50": 0.248,
+          "p95": 0.403,
+          "p99": 0.511,
+          "p100": 1.607
+        },
+        "admit_us": {
+          "n": 6000,
+          "p50": 0.226,
+          "p95": 0.379,
+          "p99": 0.472,
+          "p100": 1.586
+        },
+        "publication_us": {
+          "n": 0
+        },
+        "publication_query_us": {
+          "n": 0
+        },
+        "membership_us": {
+          "n": 0
+        },
+        "membership_query_us": {
+          "n": 0
+        },
+        "finalize_us": {
+          "n": 0
+        }
+      },
+      "slow_ms": {
+        "total_us": {
+          "n": 0
+        },
+        "admit_us": {
+          "n": 0
+        },
+        "publication_us": {
+          "n": 0
+        },
+        "publication_query_us": {
+          "n": 0
+        },
+        "membership_us": {
+          "n": 0
+        },
+        "membership_query_us": {
+          "n": 0
+        },
+        "finalize_us": {
+          "n": 0
+        }
+      },
+      "slow_by_start_second": {
+        "0": 0,
+        "1": 0,
+        "2": 0,
+        "3": 0,
+        "4": 0,
+        "5": 0,
+        "6": 0,
+        "7": 0,
+        "8": 0,
+        "9": 0,
+        "10": 0,
+        "11": 0,
+        "12": 0,
+        "13": 0,
+        "14": 0,
+        "15": 0,
+        "16": 0,
+        "17": 0,
+        "18": 0,
+        "19": 0
+      },
+      "all_publication": {
+        "matched": 0,
+        "server_ms": {
+          "n": 0
+        },
+        "client_query_ms": {
+          "n": 0
+        },
+        "server_cpu_ms": {
+          "n": 0
+        },
+        "server_wait_ms": {
+          "n": 0
+        },
+        "before_server_ms": {
+          "n": 0
+        },
+        "phase_after_query_ms": {
+          "n": 0
+        }
+      },
+      "all_membership": {
+        "matched": 0,
+        "server_ms": {
+          "n": 0
+        },
+        "client_query_ms": {
+          "n": 0
+        },
+        "server_cpu_ms": {
+          "n": 0
+        },
+        "server_wait_ms": {
+          "n": 0
+        },
+        "before_server_ms": {
+          "n": 0
+        },
+        "phase_after_query_ms": {
+          "n": 0
+        }
+      },
+      "slow_publication": {
+        "matched": 0,
+        "server_ms": {
+          "n": 0
+        },
+        "client_query_ms": {
+          "n": 0
+        },
+        "server_cpu_ms": {
+          "n": 0
+        },
+        "server_wait_ms": {
+          "n": 0
+        },
+        "before_server_ms": {
+          "n": 0
+        },
+        "phase_after_query_ms": {
+          "n": 0
+        }
+      },
+      "slow_membership": {
+        "matched": 0,
+        "server_ms": {
+          "n": 0
+        },
+        "client_query_ms": {
+          "n": 0
+        },
+        "server_cpu_ms": {
+          "n": 0
+        },
+        "server_wait_ms": {
+          "n": 0
+        },
+        "before_server_ms": {
+          "n": 0
+        },
+        "phase_after_query_ms": {
+          "n": 0
+        }
+      }
+    }
+  },
+  "resource_summary": {
+    "resolve": {
+      "samples": 40,
+      "host_busy_percent_median": 39.23,
+      "host_busy_percent_max": 48.469,
+      "host_steal_percent_max": 0.0,
+      "samples_with_core_five_processes": 40,
+      "mariadb_process_samples": 0
+    },
+    "resolve-hit": {
+      "samples": 40,
+      "host_busy_percent_median": 68.394,
+      "host_busy_percent_max": 94.0,
+      "host_steal_percent_max": 0.0,
+      "samples_with_core_five_processes": 40,
+      "mariadb_process_samples": 0
+    },
+    "resolve-miss": {
+      "samples": 40,
+      "host_busy_percent_median": 83.589,
+      "host_busy_percent_max": 94.949,
+      "host_steal_percent_max": 0.0,
+      "samples_with_core_five_processes": 40,
+      "mariadb_process_samples": 0
+    },
+    "resolve-revoked": {
+      "samples": 40,
+      "host_busy_percent_median": 6.296,
+      "host_busy_percent_max": 18.09,
+      "host_steal_percent_max": 0.0,
+      "samples_with_core_five_processes": 40,
+      "mariadb_process_samples": 0
+    }
+  },
+  "queue_correlation": {
+    "slow_requests": 3326,
+    "median_fraction_before_server": 0.9776500820232998,
+    "mean_fraction_before_server": 0.9722381091944965,
+    "waiting_samples_1ms": 1931043,
+    "fraction_with_at_least_four_observed_leases": 0.7090561939842872
+  },
+  "limits": "before_server includes connection acquisition, request transmission and scheduling; observed leases are lower-bound reconstructed intervals, not driver acquire hooks; main-thread schedstat is not whole-process scheduling; MariaDB bootstrap PID changed and was absent during measured windows; five relevant processes and host CPU were present for all four windows; later sampler rediscovers owned PIDs every five seconds",
+  "private_archive": {
+    "path": "tmp/private-i9-resolve-diag-r1-20261204",
+    "files": 81,
+    "bytes": 43605690,
+    "manifest_sha256": "b7b0b8a8cd5355951aa793babb1a181f08c77c677f3f958facff5bf19156a10b"
+  },
+  "pending_milestones": [
+    "I9-03",
+    "I9-04"
+  ]
+}

@@ -92,8 +92,11 @@ def main():
             report['clock_ticks_per_second']=os.sysconf('SC_CLK_TCK')
             while process.poll() is None:
                 tick=time.monotonic()
-                if len(pids)<6 and tick-last_discovery>=5:
-                    try:pids.update(discover_processes(base,environment))
+                if tick-last_discovery>=5:
+                    try:
+                        found=discover_processes(base,environment)
+                        identities={name:identity for name,identity in identities.items() if found.get(name)==pids.get(name)}
+                        pids=found
                     except (OSError,subprocess.TimeoutExpired):sample_errors+=1
                     last_discovery=tick
                 row={'at':now(),'host_cpu_ticks':list(map(int,Path('/proc/stat').read_text().splitlines()[0].split()[1:9])),
