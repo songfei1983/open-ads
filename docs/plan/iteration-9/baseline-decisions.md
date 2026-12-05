@@ -376,3 +376,9 @@ DEBUG下记录准入、publication整体/Query、membership整体/Query、最终
 ## 第 58 步 · 窄列读取CI通过并启动相关原生复验
 
 `88b18f3`[七项CI](https://github.com/songfei1983/open-ads/actions/runs/47460551548)全部成功，包含真库及漏洞扫描。本步固定窄列读取候选，显式启动原生七窗诊断，仍300 QPS/20秒，DMP 200/500ms；正式门禁与轮换待验收保持。补正占用重建的描述：70.91%是查询区间近似重叠，受到驱动释放/应用调度时差影响，不是精确pool统计或严格下界；接口与服务端开始之间的长等待事实不变。
+
+## 第 59 步 · 窄列短窗仍超P95、设计定速对照
+
+`a7d687a`[七项CI](https://github.com/songfei1983/open-ads/actions/runs/47460871015)成功，[原生短窗](https://github.com/songfei1983/open-ads/actions/runs/47460871016)七窗各6000次正确，miss P95/P99为358.066/393.731ms，唯一延迟失败仍P95。六服务进程采样已补齐，MariaDB接近空闲；SQL/Valkey不足以解释请求前长等待。未将不同Runner的改善差值作为代码因果证明，未启动完整门禁碰结果或扩大生产池。
+
+[定速方案](resolve-paced-pool-plan-2026-12-05.md)将先追加采集自有发压进程CPU，再在同一Runner执行六组300 QPS/6000调用的4/8连接存储对照。与既有不限速吞吐实验明确区分，生产保持4；派发不是HTTP实写，不能充当容量验收。诊断代码先工具/Go/CI，再固定候选真实执行；I9-03/I9-04待验收保持。

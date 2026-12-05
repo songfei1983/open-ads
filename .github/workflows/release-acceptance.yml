@@ -75,11 +75,14 @@ jobs:
       - name: Run fixed candidate gate or DMP diagnostics
         env:
           DIAGNOSE_DMP: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[diagnose-dmp]') }}
+          POOL_EXPERIMENT: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[pool-experiment]') }}
         run: |
           if [ "$DIAGNOSE_DMP" = true ]; then
+            extra=()
+            if [ "$POOL_EXPERIMENT" = true ]; then extra+=(--pool-experiment); fi
             python3 deployments/scripts/diagnose-resolve.py \
               --revision "$GITHUB_SHA" --arch arm64 \
-              --label "gha-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --output "$RUNNER_TEMP/private-evidence"
+              --label "gha-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --output "$RUNNER_TEMP/private-evidence" "${extra[@]}"
           else
             python3 deployments/scripts/release-gate.py \
               --revision "$GITHUB_SHA" \

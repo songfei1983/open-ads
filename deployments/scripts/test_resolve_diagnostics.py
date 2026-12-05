@@ -9,9 +9,17 @@ def load(name):
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);return module
 
 diagnostic=load('diagnose-resolve');component=load('component-sandbox');gate=load('release-gate')
+pool=load('diagnose-resolve-pool')
 
 
 class ResolveDiagnosticTests(unittest.TestCase):
+    def test_paced_benchmark_requires_exact_window_and_finite_ordered_latency(self):
+        good='BenchmarkResolve300QPSCapacity/pool_4-4 6000 3333333 ns/op 6000 dispatched 15.2 p95-ms 20.1 p99-ms\nPASS\n'
+        self.assertEqual(pool.parse_sample(good)['dispatched_in_window'],6000)
+        for bad in (good.replace('6000 dispatched','5999 dispatched'),good.replace('6000 333','1 333'),
+                    good.replace('15.2','NaN'),good.replace('20.1','inf'),good.replace('15.2','21'),good+good):
+            with self.subTest(output=bad),self.assertRaises(ValueError):pool.parse_sample(bad)
+
     def test_only_latency_failures_may_continue_diagnostic_windows(self):
         child={'scenario':'resolve-hit','revision':'a'*40,'status':'failed','target_qps':300,'duration_seconds':20,
                'component_p95_limit_ms':200,'component_p99_limit_ms':500,

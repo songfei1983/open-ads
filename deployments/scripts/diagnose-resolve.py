@@ -34,7 +34,7 @@ def discover_processes(base, environment):
         result=subprocess.run(['docker','top',base+'-'+suffix,'-eo','pid,comm'],env=environment,capture_output=True,text=True,timeout=5)
         for line in result.stdout.splitlines()[1:]:
             fields=line.split()
-            if len(fields)==2 and fields[0].isdigit() and fields[1] in ('clickhouse','clickhouse-serv','clickhouse-server','dmp','dsp','ssp','valkey-server','mariadbd'):
+            if len(fields)==2 and fields[0].isdigit() and fields[1] in ('clickhouse','clickhouse-serv','clickhouse-server','dmp','dsp','ssp','sdk-load','warmup-sender','valkey-server','mariadbd'):
                 found['clickhouse' if fields[1].startswith('clickhouse') else fields[1]]=int(fields[0])
     return found
 
@@ -54,6 +54,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--revision',required=True);parser.add_argument('--label',required=True)
     parser.add_argument('--output',type=Path,required=True);parser.add_argument('--arch',choices=('arm64','amd64'),required=True)
+    parser.add_argument('--pool-experiment',action='store_true',help='append six paired fixed-rate store experiments, without changing production capacity')
     args=parser.parse_args();root=args.output.resolve()
     if not re.fullmatch('[0-9a-f]{40}',args.revision) or not re.fullmatch('[a-z0-9-]{1,25}',args.label) or root.is_relative_to(REPO):
         parser.error('use a full revision, fresh label and private output outside repository')
@@ -112,6 +113,14 @@ def main():
                 time.sleep(.5)
             if process.returncode:raise RuntimeError('diagnostic component execution failed')
         child=json.loads((root/'components/report.json').read_text());report.update(diagnostic_result(child,args.revision))
+        if args.pool_experiment:
+            with (root/'pool-experiment.log').open('wb') as log:
+                subprocess.run([sys.executable,REPO/'deployments/scripts/diagnose-resolve-pool.py','--output',root/'pool',
+                                '--label',args.label,'--arch',args.arch],cwd=REPO,env=environment,stdout=log,stderr=subprocess.STDOUT,check=True)
+            pool=json.loads((root/'pool/report.json').read_text())
+            if pool.get('completed') is not True or pool.get('passed') is not False or len(pool.get('samples',[]))!=12:
+                raise RuntimeError('paired pool diagnostic incomplete')
+            report['pool_experiment']=pool
         report.update(status='diagnostic-completed',resource_sample_count=sample_count,resource_sample_errors=sample_errors,
                       resource_processes=sorted(pids),component_report_sha256=hashlib.sha256((root/'components/report.json').read_bytes()).hexdigest())
     except (Exception,KeyboardInterrupt):
