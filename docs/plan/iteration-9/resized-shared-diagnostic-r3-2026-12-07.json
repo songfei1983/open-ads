@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "diagnostic_only": true,
+  "passed": false,
+  "release_approved": false,
+  "runtime_revision": "29b4f21381e06dac97d991483c4b6736d830e26e",
+  "tools_revision": "c7d1d72eb9d73a62c2795d2fd62790d8dfbe0ae3",
+  "stop_reason": "planned bounded diagnostic limit; not a completed acceptance window",
+  "planned_acceptance_seconds": 1800,
+  "last_sample_seconds": 180.00934495800175,
+  "sample_count": 19,
+  "sample_errors": 0,
+  "component_error_deltas": {
+    "ssp": {},
+    "dspa": {},
+    "dspb": {},
+    "dmp": {}
+  },
+  "warmup_primary_writes": 36000,
+  "formal_final_write_counts_available": false,
+  "capacity_sha256": "cfe37f2691ef7c42cb3b68f0e446c6a9caf728f4f0bf96d7463e95252bca0b19",
+  "archive": {
+    "files": 65,
+    "bytes": 221221228,
+    "manifest_sha256": "f7dcc54e6cc61ce19e1ee88e8071192bbd6f7437796f8427dd42cda9b39907da",
+    "source_and_copy_hashes_verified": true
+  },
+  "interpretation": "No sampled component error delta was observed in this bounded run. Intermittent failure root cause remains unconfirmed; cannot substitute for 1800s acceptance."
+}
