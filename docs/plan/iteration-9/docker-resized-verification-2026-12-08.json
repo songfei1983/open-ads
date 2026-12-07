@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "verified_candidate": "851f6a9039c1f19a9dd1d30605b72d4500c79cb3",
+  "accepted_gate_set": "I9-02-dmp-relaxed+I9-03-local-dev+I9-04",
+  "release_approved": false,
+  "all_eight_stages_passed": true,
+  "all_five_child_report_hashes_match": true,
+  "all_29_capacity_checks_passed": true,
+  "capacity_check_count": 29,
+  "all_30_minutes_accepted_18000": true,
+  "all_12_components_written_6000": true,
+  "final_budget_errors": 0,
+  "final_budget_spent_errors": 0,
+  "final_underflow": 0,
+  "final_quarantined": 0,
+  "final_pending": 0,
+  "warmup_primary_writes": 36000,
+  "candidate_ci": {
+    "run_id": 47846612662,
+    "seven_jobs_passed": true
+  },
+  "public_gate_report_sha256": "7ea771f98f708e24835b6289c11412cad925f7ec34a7da4597e7d1855c2c8e67",
+  "private_archive": {
+    "files": 927,
+    "bytes": 706726892,
+    "manifest_sha256": "0b3fd07ae3da2d89d8f568d04a75252239a82276b35c45f343b546410259478b",
+    "source_and_copy_file_hashes_verified": true
+  },
+  "limits": {
+    "hardware": "local Docker Desktop, ARM64, 8 CPUs, 8290402304 bytes RAM",
+    "historical_r2_failure_retained": true,
+    "historical_r2_unique_root_cause_confirmed": false,
+    "production_release_approved": false,
+    "strict_capacity_accepted": false,
+    "standard_component_latency_accepted": false
+  },
+  "publication_checks": {
+    "private_sandbox_values_tested": 20,
+    "no_private_values_in_public_files": true,
+    "no_private_key_or_certificate_pem": true,
+    "local_document_links_exist": true,
+    "runtime_and_tooling_unchanged_since_accepted_candidate": true,
+    "all_owned_containers_and_networks_removed": true,
+    "data_volumes_retained": true
+  },
+  "independent_restore_source_offline_and_fresh_cache_verified": true,
+  "recovery_fail_closed_evidence_verified": true
+}
