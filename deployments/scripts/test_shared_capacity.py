@@ -12,6 +12,20 @@ spec.loader.exec_module(capacity)
 
 
 class SharedCapacityTests(unittest.TestCase):
+    def test_database_diagnostic_preserves_binary_innodb_output(self):
+        raw=b'INNODB STATUS\nSELECT lock_key = "\xff\x80"\n'
+        def binary_status(query, **options):
+            self.assertTrue(query.startswith('SHOW ENGINE INNODB STATUS'))
+            self.assertEqual(options['timeout'],8)
+            return raw.decode('utf-8')
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            result=capacity.capture_database_diagnostic(root,binary_status)
+            self.assertTrue(result['database_diagnostic_captured'])
+            self.assertEqual((root/'database-diagnostic.bin').read_bytes(),raw)
+            self.assertIn('INNODB STATUS',(root/'database-diagnostic.txt').read_text())
+            self.assertIn('\\xff\\x80',(root/'database-diagnostic.txt').read_text())
+
     def test_database_disk_rejects_invalid_observations(self):
         valid = 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda 20000000 10000000 9000000 53% /var/lib/mysql\n'
         with mock.patch.object(capacity.subprocess, 'check_output', return_value=valid):

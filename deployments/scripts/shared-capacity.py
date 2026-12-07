@@ -239,6 +239,20 @@ def public_summary(report):
     return result
 
 
+def capture_database_diagnostic(root, sql):
+    query = 'SHOW ENGINE INNODB STATUS; SELECT trx_id,trx_state,trx_started,trx_wait_started,trx_mysql_thread_id,trx_rows_locked,trx_query FROM information_schema.INNODB_TRX; SELECT * FROM information_schema.INNODB_LOCK_WAITS;'
+    encoding = 'utf-8'
+    try:
+        text = sql(query, timeout=8)
+    except UnicodeDecodeError as error:
+        # InnoDB may include binary UUID bytes; retain them before escaping text.
+        (root/'database-diagnostic.bin').write_bytes(error.object)
+        text = error.object.decode('utf-8', errors='backslashreplace')
+        encoding = 'utf-8/backslashreplace; original bytes in database-diagnostic.bin'
+    (root/'database-diagnostic.txt').write_text(text)
+    return {'database_diagnostic_captured': True, 'database_diagnostic_text_encoding': encoding}
+
+
 def measure(root, revision, fixture, sender, environment, containers, metrics, sql, duration, routing, diagnostic=None, profile='strict'):
     require(profile in PROFILES)
     report = {'revision': revision, 'duration_seconds': duration, 'warmup_seconds': 120 if duration == 1800 else 5,
@@ -303,9 +317,7 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
                                 try:report['error_diagnostic'] = diagnostic()
                                 except Exception as error:report['diagnostic_error_type'] = type(error).__name__
                             try:
-                                innodb_state = sql('SHOW ENGINE INNODB STATUS; SELECT trx_id,trx_state,trx_started,trx_wait_started,trx_mysql_thread_id,trx_rows_locked,trx_query FROM information_schema.INNODB_TRX; SELECT * FROM information_schema.INNODB_LOCK_WAITS;',timeout=8)
-                                (root/'database-diagnostic.txt').write_text(innodb_state)
-                                report['database_diagnostic_captured'] = True
+                                report.update(capture_database_diagnostic(root, sql))
                             except Exception as error:
                                 report['database_diagnostic_captured'] = False
                                 report['database_diagnostic_error_type'] = type(error).__name__
