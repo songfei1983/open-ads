@@ -7,8 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/google/uuid"
 
+	"github.com/songfei1983/open-ads/dmp/internal/dmp/observability"
 	"github.com/songfei1983/open-ads/identity"
 )
 
@@ -135,11 +137,13 @@ func (s *Store) Publish(ctx context.Context, snapshotID string) (Job, error) {
 
 // CurrentPublication returns the snapshot currently serving a provider/namespace.
 func (s *Store) CurrentPublication(ctx context.Context, providerID, namespace string) (Publication, error) {
-	rows, err := s.conn.Query(ctx, `SELECT provider_id, namespace, snapshot_id, expected_rows, checksum, created_at, published_at
+	finish := observability.MeasureResolve(ctx, observability.ResolvePublicationQuery)
+	rows, err := s.conn.Query(resolveQueryContext(ctx, observability.ResolvePublicationQuery), `SELECT provider_id, namespace, snapshot_id, expected_rows, checksum, created_at, published_at
 		FROM dmp_snapshot_publication
 		WHERE tenant_id = ? AND provider_id = ? AND namespace = ?
 		ORDER BY published_at DESC, snapshot_id DESC
 		LIMIT 1`, s.tenant, providerID, namespace)
+	finish()
 	if err != nil {
 		return Publication{}, fmt.Errorf("%w: read publication: %v", ErrStoreUnavailable, err)
 	}
@@ -159,11 +163,13 @@ func (s *Store) PublicationOf(ctx context.Context, snapshotID string) (Publicati
 	if err != nil {
 		return Publication{}, ErrJobNotFound
 	}
-	rows, err := s.conn.Query(ctx, `SELECT provider_id, namespace, snapshot_id, expected_rows, checksum, created_at, published_at
+	finish := observability.MeasureResolve(ctx, observability.ResolvePublicationQuery)
+	rows, err := s.conn.Query(resolveQueryContext(ctx, observability.ResolvePublicationQuery), `SELECT provider_id, namespace, snapshot_id, expected_rows, checksum, created_at, published_at
 		FROM dmp_snapshot_publication
 		WHERE tenant_id = ? AND snapshot_id = ?
 		ORDER BY published_at DESC
 		LIMIT 1`, s.tenant, id)
+	finish()
 	if err != nil {
 		return Publication{}, fmt.Errorf("%w: read publication: %v", ErrStoreUnavailable, err)
 	}
@@ -184,38 +190,28 @@ func (s *Store) Resolve(ctx context.Context, in ResolveInput) (ResolveResult, er
 	if err := in.Validate(); err != nil {
 		return ResolveResult{}, err
 	}
-	var publication Publication
-	var err error
-	if in.SnapshotID != "" {
-		publication, err = s.PublicationOf(ctx, in.SnapshotID)
-		if err == nil && in.ProviderID != "" && publication.ProviderID != in.ProviderID {
-			return ResolveResult{}, ErrNoPublication
-		}
-		if err == nil && publication.Namespace != in.Namespace {
-			return ResolveResult{}, ErrNoPublication
-		}
-	} else if in.ProviderID != "" {
-		publication, err = s.CurrentPublication(ctx, in.ProviderID, in.Namespace)
-	} else {
-		err = ErrNoPublication
-	}
+	finishPublication := observability.MeasureResolve(ctx, observability.ResolvePublication)
+	publication, err := s.resolvePublication(ctx, in)
+	finishPublication()
 	if err != nil {
-		if errors.Is(err, ErrNoPublication) {
-			return ResolveResult{}, ErrNoPublication
-		}
 		return ResolveResult{}, err
 	}
-
+	if publication.Namespace != in.Namespace || (in.ProviderID != "" && publication.ProviderID != in.ProviderID) {
+		return ResolveResult{}, ErrNoPublication
+	}
 	snapshotID, err := uuid.Parse(publication.SnapshotID)
 	if err != nil {
 		return ResolveResult{}, fmt.Errorf("%w: publication snapshot id is invalid", ErrStoreUnavailable)
 	}
-	limit := in.MaxSegments
-	rows, err := s.conn.Query(ctx, `SELECT DISTINCT segment_id
+	finishMembership := observability.MeasureResolve(ctx, observability.ResolveMembership)
+	defer finishMembership()
+	finishQuery := observability.MeasureResolve(ctx, observability.ResolveMembershipQuery)
+	rows, err := s.conn.Query(resolveQueryContext(ctx, observability.ResolveMembershipQuery), `SELECT DISTINCT segment_id
 		FROM dmp_membership_snapshot
 		WHERE tenant_id = ? AND provider_id = ? AND namespace = ? AND snapshot_id = ? AND subject_token = ?
 		ORDER BY segment_id ASC
-		LIMIT ?`, s.tenant, publication.ProviderID, publication.Namespace, snapshotID, in.SubjectToken, uint64(limit))
+		LIMIT ?`, s.tenant, publication.ProviderID, publication.Namespace, snapshotID, in.SubjectToken, uint64(in.MaxSegments))
+	finishQuery()
 	if err != nil {
 		return ResolveResult{}, fmt.Errorf("%w: read segments: %v", ErrStoreUnavailable, err)
 	}
@@ -238,6 +234,54 @@ func (s *Store) Resolve(ctx context.Context, in ResolveInput) (ResolveResult, er
 		Segments:   segments,
 		ResolvedAt: s.now(),
 	}, nil
+}
+
+// resolvePublication reads only the serving identity needed by the hot path.
+func (s *Store) resolvePublication(ctx context.Context, in ResolveInput) (Publication, error) {
+	selector := "provider_id = ? AND namespace = ?"
+	args := []any{s.tenant, in.ProviderID, in.Namespace}
+	order := "published_at DESC, snapshot_id DESC"
+	if in.SnapshotID != "" {
+		id, _ := uuid.Parse(in.SnapshotID) // Resolve already validated this input.
+		selector, args, order = "snapshot_id = ?", []any{s.tenant, id}, "published_at DESC"
+	} else if in.ProviderID == "" {
+		return Publication{}, ErrNoPublication
+	}
+	finish := observability.MeasureResolve(ctx, observability.ResolvePublicationQuery)
+	rows, err := s.conn.Query(resolveQueryContext(ctx, observability.ResolvePublicationQuery),
+		`SELECT provider_id, namespace, snapshot_id FROM dmp_snapshot_publication
+		 WHERE tenant_id = ? AND `+selector+` ORDER BY `+order+` LIMIT 1`, args...)
+	finish()
+	if err != nil {
+		return Publication{}, fmt.Errorf("%w: read serving identity: %v", ErrStoreUnavailable, err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return Publication{}, fmt.Errorf("%w: read serving identity: %v", ErrStoreUnavailable, err)
+		}
+		return Publication{}, ErrNoPublication
+	}
+	var publication Publication
+	var id uuid.UUID
+	if err := rows.Scan(&publication.ProviderID, &publication.Namespace, &id); err != nil {
+		return Publication{}, fmt.Errorf("%w: scan serving identity: %v", ErrStoreUnavailable, err)
+	}
+	if rows.Next() {
+		return Publication{}, fmt.Errorf("%w: multiple serving identities", ErrStoreUnavailable)
+	}
+	if err := rows.Err(); err != nil {
+		return Publication{}, fmt.Errorf("%w: read serving identity: %v", ErrStoreUnavailable, err)
+	}
+	publication.SnapshotID = id.String()
+	return publication, nil
+}
+
+func resolveQueryContext(ctx context.Context, phase observability.ResolvePhase) context.Context {
+	if id := observability.ResolveTraceFromContext(ctx).QueryID(phase); id != "" {
+		return clickhouse.Context(ctx, clickhouse.WithQueryID(id))
+	}
+	return ctx
 }
 
 type rowScanner interface {

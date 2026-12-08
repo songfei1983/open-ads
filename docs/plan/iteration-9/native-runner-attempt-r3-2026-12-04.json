@@ -1,0 +1,359 @@
+{
+  "schema_version": 1,
+  "gate_set": "I9-02",
+  "status": "failed",
+  "release_approved": false,
+  "pending_milestones": [
+    "I9-03",
+    "I9-04"
+  ],
+  "started_at": "2026-12-04T06:02:20.062812+00:00",
+  "candidate": {
+    "revision": "275dd1484b9eb3aaa4455ac9dad2b35f83e94b62",
+    "tree": "85d0375ae51a725590fe01b409eaf4a47fb146d9",
+    "target": "linux/arm64"
+  },
+  "rollback": {
+    "revision": "d054434e4d3b1160505c335302ed1fa32611c0ed",
+    "tree": "eec89a36bd985f5cdb799f18efcad30fd042d791",
+    "target": "linux/arm64"
+  },
+  "stages": [
+    {
+      "name": "preflight",
+      "status": "passed",
+      "started_at": "2026-12-04T06:02:20.063149+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-04T06:02:20.335343+00:00",
+      "summary": {
+        "fixed_source_exported": true,
+        "native_architecture": "arm64",
+        "ports_available": true
+      }
+    },
+    {
+      "name": "source-checks",
+      "status": "passed",
+      "started_at": "2026-12-04T06:02:20.335815+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-04T06:03:32.359219+00:00",
+      "summary": {
+        "modules": [
+          "identity",
+          "ssp",
+          "dsp",
+          "dmp",
+          "console"
+        ],
+        "noncached_race_and_vet": true,
+        "python_tools_passed": true
+      }
+    },
+    {
+      "name": "vulnerability",
+      "status": "passed",
+      "started_at": "2026-12-04T06:03:32.359751+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-04T06:03:46.099508+00:00",
+      "summary": {
+        "scanner_version": "v1.10.0",
+        "module_count": 5,
+        "including_tests": true
+      }
+    },
+    {
+      "name": "artifacts",
+      "status": "passed",
+      "started_at": "2026-12-04T06:03:46.100096+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-04T06:04:26.532523+00:00",
+      "summary": {
+        "archive_sha256": "adf7d383e11247bd0b62f061504c59cb014081b02974bc8a72788e095affd9c7",
+        "rollback_archive_sha256": "c34cb215c7e92afb1dc1a89149d38aae7f3c72f381c2f8d5285fc9561fa2861a",
+        "reproducible": true,
+        "binary_scans_passed": 4,
+        "capability_profile": "shared"
+      }
+    },
+    {
+      "name": "images",
+      "status": "passed",
+      "started_at": "2026-12-04T06:04:26.533064+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-04T06:05:24.219751+00:00",
+      "summary": {
+        "images": [
+          {
+            "service": "ssp",
+            "id": "sha256:ec3955d3f74ebbbe3832576044a34849cd10ffca9c035d418e03b554f7f6d04c",
+            "architecture": "arm64",
+            "binary_sha256": "8fe93158e3cb79e76e3cf4fe073ca7f3aa502f0bd8cc45a448176e3c507fc21e"
+          },
+          {
+            "service": "dsp",
+            "id": "sha256:d1fe701382f564fcccf2ea0ec11905de5efd660c29effd782be7b8802937b018",
+            "architecture": "arm64",
+            "binary_sha256": "e1a8fd37c8fa376e22d27b7dde62f21adec3341b76bf2381b8096901fcb5587a"
+          },
+          {
+            "service": "dmp",
+            "id": "sha256:ae649960f69d0e47b538d304c83d3da4e1c99e357dd6b4c27ef04661c798aa1e",
+            "architecture": "arm64",
+            "binary_sha256": "9c025f895ba093a12a47273a13ec619c2439273fe2c712036557cef2de7c055f"
+          },
+          {
+            "service": "console",
+            "id": "sha256:f79fcf9e212619d5fdebfa0b3972e3513ac0c21821aff42405f61a9265b057a1",
+            "architecture": "arm64",
+            "binary_sha256": "e58a6d792e48f926478f468fa257137d482bd60e7eeb3bfa7c0dcec738b2b963"
+          }
+        ]
+      }
+    },
+    {
+      "name": "recovery",
+      "status": "passed",
+      "started_at": "2026-12-04T06:05:24.220196+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-04T06:06:16.542144+00:00",
+      "summary": {
+        "report_sha256": "74092979cde1ec74174c4fcd71c00599b8222ca08a29ddef2503cf4040fae085",
+        "upgrade_rollback_and_offline_restore": true
+      }
+    },
+    {
+      "name": "components",
+      "status": "failed",
+      "started_at": "2026-12-04T06:06:16.542676+00:00",
+      "exit_code": 1,
+      "finished_at": "2026-12-04T06:08:36.654798+00:00"
+    }
+  ],
+  "acceptance_profile": "local-dev",
+  "strict_capacity_accepted": false,
+  "finished_at": "2026-12-04T06:08:36.654814+00:00",
+  "native_runner_evidence": {
+    "workflow_run_id": 47278203909,
+    "job_id": 144857030395,
+    "authenticated_decryption_and_report_hash_verified": true,
+    "encrypted_inventory": {
+      "revision": "275dd1484b9eb3aaa4455ac9dad2b35f83e94b62",
+      "status": "failed",
+      "cipher": "CMS AES-256-GCM / RSA-OAEP-SHA256",
+      "cipher_bytes": 2071767,
+      "cipher_sha256": "068b61ff8efed41933367efd92d0006c59fc21e509240640965a51ba3ffa3460",
+      "recipient_certificate_sha256": "ef58b149aaf6fd13f190a3b0912717835f7dd0c63aaf651eb8bdd27e084ea9b8",
+      "private_report_sha256": "a5bca64d7eb10d42a81b33ffe2a2d129f30a99d23415505815e5fc385e621454",
+      "scope": "dynamic reports/logs/configuration/certificates/restore evidence; reproducible source and binaries excluded; Docker volumes not exported",
+      "release_approved": false
+    },
+    "private_capacity_window_started": false,
+    "rotation_started": false,
+    "host": {
+      "system": "Linux",
+      "architecture": "aarch64",
+      "docker_cpus": 4,
+      "docker_memory_bytes": 16715862016
+    }
+  },
+  "component_failure": {
+    "scenario": "resolve-miss",
+    "target_qps": 300,
+    "duration_seconds": 20,
+    "checks": {
+      "sent_target": true,
+      "written_target": true,
+      "no_transport_errors": true,
+      "no_unexpected_responses": true,
+      "expected_outcomes": true,
+      "load_cleanup_succeeded": true,
+      "component_p99": false
+    },
+    "metrics_delta": {
+      "8082": {
+        "open_ads_go_heap_alloc_bytes": -90600.0,
+        "open_ads_go_heap_inuse_bytes": -270336.0,
+        "open_ads_go_gc_cycles_total": 191.0,
+        "open_ads_go_gc_pause_seconds_total": 0.054592772,
+        "open_ads_go_gc_last_256_pause_max_seconds": 0.00069496,
+        "open_ads_go_goroutines": 0.0,
+        "open_ads_http_requests_total": 6001.0,
+        "open_ads_http_errors_total": 0.0,
+        "open_ads_http_request_duration_seconds_sum": 167.539242156,
+        "open_ads_http_request_duration_seconds_count": 6001.0,
+        "open_ads_http_request_duration_seconds_bucket{le=\"0.005\"}": 1.0,
+        "open_ads_http_request_duration_seconds_bucket{le=\"0.010\"}": 2496.0,
+        "open_ads_http_request_duration_seconds_bucket{le=\"0.025\"}": 3919.0,
+        "open_ads_http_request_duration_seconds_bucket{le=\"0.050\"}": 4581.0,
+        "open_ads_http_request_duration_seconds_bucket{le=\"0.100\"}": 5928.0,
+        "open_ads_http_request_duration_seconds_bucket{le=\"0.250\"}": 6001.0,
+        "open_ads_http_request_duration_seconds_bucket{le=\"+Inf\"}": 6001.0
+      }
+    },
+    "load": {
+      "target": 6000,
+      "written_in_window": 6000,
+      "p50_ms": 12.619485,
+      "p95_ms": 80.729281,
+      "p99_ms": 101.851774,
+      "outcomes": {
+        "empty": 6000
+      },
+      "transport_errors": {},
+      "http_status": {
+        "200": 6000
+      },
+      "not_sent": 0,
+      "written_after_window": 0
+    },
+    "server_log_seconds": [
+      {
+        "second": 0,
+        "responses_completed": 298,
+        "over_50ms": 0,
+        "over_100ms": 0,
+        "p99_ms_integer_logged": 19
+      },
+      {
+        "second": 1,
+        "responses_completed": 299,
+        "over_50ms": 0,
+        "over_100ms": 0,
+        "p99_ms_integer_logged": 24
+      },
+      {
+        "second": 2,
+        "responses_completed": 288,
+        "over_50ms": 7,
+        "over_100ms": 0,
+        "p99_ms_integer_logged": 53
+      },
+      {
+        "second": 3,
+        "responses_completed": 297,
+        "over_50ms": 294,
+        "over_100ms": 0,
+        "p99_ms_integer_logged": 81
+      },
+      {
+        "second": 4,
+        "responses_completed": 306,
+        "over_50ms": 266,
+        "over_100ms": 0,
+        "p99_ms_integer_logged": 70
+      },
+      {
+        "second": 5,
+        "responses_completed": 299,
+        "over_50ms": 13,
+        "over_100ms": 0,
+        "p99_ms_integer_logged": 55
+      },
+      {
+        "second": 6,
+        "responses_completed": 293,
+        "over_50ms": 290,
+        "over_100ms": 66,
+        "p99_ms_integer_logged": 107
+      },
+      {
+        "second": 7,
+        "responses_completed": 301,
+        "over_50ms": 263,
+        "over_100ms": 0,
+        "p99_ms_integer_logged": 76
+      },
+      {
+        "second": 8,
+        "responses_completed": 307,
+        "over_50ms": 259,
+        "over_100ms": 0,
+        "p99_ms_integer_logged": 87
+      },
+      {
+        "second": 9,
+        "responses_completed": 308,
+        "over_50ms": 0,
+        "over_100ms": 0,
+        "p99_ms_integer_logged": 46
+      },
+      {
+        "second": 10,
+        "responses_completed": 300,
+        "over_50ms": 0,
+        "over_100ms": 0,
+        "p99_ms_integer_logged": 22
+      },
+      {
+        "second": 11,
+        "responses_completed": 304,
+        "over_50ms": 0,
+        "over_100ms": 0,
+        "p99_ms_integer_logged": 17
+      },
+      {
+        "second": 12,
+        "responses_completed": 300,
+        "over_50ms": 0,
+        "over_100ms": 0,
+        "p99_ms_integer_logged": 15
+      },
+      {
+        "second": 13,
+        "responses_completed": 297,
+        "over_50ms": 0,
+        "over_100ms": 0,
+        "p99_ms_integer_logged": 22
+      },
+      {
+        "second": 14,
+        "responses_completed": 303,
+        "over_50ms": 0,
+        "over_100ms": 0,
+        "p99_ms_integer_logged": 11
+      },
+      {
+        "second": 15,
+        "responses_completed": 300,
+        "over_50ms": 0,
+        "over_100ms": 0,
+        "p99_ms_integer_logged": 13
+      },
+      {
+        "second": 16,
+        "responses_completed": 300,
+        "over_50ms": 0,
+        "over_100ms": 0,
+        "p99_ms_integer_logged": 11
+      },
+      {
+        "second": 17,
+        "responses_completed": 300,
+        "over_50ms": 0,
+        "over_100ms": 0,
+        "p99_ms_integer_logged": 13
+      },
+      {
+        "second": 18,
+        "responses_completed": 300,
+        "over_50ms": 0,
+        "over_100ms": 0,
+        "p99_ms_integer_logged": 18
+      },
+      {
+        "second": 19,
+        "responses_completed": 300,
+        "over_50ms": 0,
+        "over_100ms": 0,
+        "p99_ms_integer_logged": 13
+      }
+    ]
+  },
+  "diagnosis": {
+    "root_cause_confirmed": false,
+    "observation": "all 6000 correct empty responses; P99 101.851774 ms exceeds 100 ms; slow server responses cluster seconds 3-8, recede after second 9",
+    "next_measurement": "post-measurement ClickHouse query_log per-second anonymous duration/threads/CPU wait/connection aggregates; no workload-window extra probes",
+    "business_code_and_thresholds_unchanged": true,
+    "note": "GC 191 cycles and 54.592772 ms aggregate pause are observations, not proof of primary cause"
+  }
+}

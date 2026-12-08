@@ -439,8 +439,16 @@ func (h *handler) resolveAudience(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
+	if h.logger.Enabled(r.Context(), slog.LevelDebug) {
+		ctx, trace := observability.WithResolveTrace(r.Context(), leaseID)
+		r = r.WithContext(ctx)
+		defer trace.Log(ctx, h.logger)
+	}
 	if h.gate != nil {
-		switch err := h.gate.Admit(r.Context(), input.Namespace, input.SubjectToken, leaseID); {
+		finish := observability.MeasureResolve(r.Context(), observability.ResolveAdmit)
+		admitErr := h.gate.Admit(r.Context(), input.Namespace, input.SubjectToken, leaseID)
+		finish()
+		switch err := admitErr; {
 		case err == nil:
 			h.observeGate("admitted")
 		case errors.Is(err, gate.ErrSubjectDenied):
@@ -463,7 +471,9 @@ func (h *handler) resolveAudience(w http.ResponseWriter, r *http.Request) {
 	result, resolveErr := h.snapshots.Resolve(r.Context(), input)
 
 	if h.gate != nil {
+		finish := observability.MeasureResolve(r.Context(), observability.ResolveFinalize)
 		finalizeErr := h.gate.Finalize(r.Context(), input.Namespace, input.SubjectToken, leaseID)
+		finish()
 		if resolveErr == nil && finalizeErr != nil {
 			// The answer may only be released if the barrier still holds.
 			if errors.Is(finalizeErr, gate.ErrSubjectDenied) {

@@ -1,0 +1,233 @@
+{
+  "base_revision": "925d289a99689fa3ef6fb3788d3f65a399b1f017",
+  "native_docker_cpus": 6,
+  "native_docker_memory_bytes": 4106805248,
+  "cases": {
+    "i903-sched1": {
+      "diagnostic_only": true,
+      "gogc": 100,
+      "phase": "passed",
+      "duration_planned_seconds": 300,
+      "warmup_seconds": 120,
+      "warmup_outcomes": {
+        "accepted": 36000
+      },
+      "warmup_last_minute_sdk_p99_ms": 4.167541,
+      "sample_count": 31,
+      "last_sample_seconds": 300.0123369169887,
+      "component_error_delta": {},
+      "error_observed_at": null,
+      "client_final_write_counts_available": true,
+      "primary_writes": 90000,
+      "outcomes": {
+        "accepted": 90000
+      },
+      "private_capacity_sha256": "4835586d85d254903d0d49b2c12a559ba063ce3492ba1f1ad459a09dd679d35d",
+      "heartbeats": {
+        "host": {
+          "sample_period_ms": 10,
+          "report_gap_threshold_ms": 20,
+          "delay_count": 0,
+          "max_gap_ms": 0,
+          "events": [],
+          "private_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "vm": {
+          "sample_period_ms": 10,
+          "report_gap_threshold_ms": 20,
+          "delay_count": 1,
+          "max_gap_ms": 25.785833,
+          "events": [
+            {
+              "at": "2026-12-03T07:55:51.907089964Z",
+              "gap_ms": 25.785833
+            }
+          ],
+          "private_sha256": "0df9bb7ae0297c39c5e287cfcea5c7ef35a831296af9048af79cc76862bf0a56"
+        }
+      },
+      "resources": {
+        "ssp": {
+          "median_cpu_percent": 46.26,
+          "median_memory_bytes": 16546529.28
+        },
+        "dspa": {
+          "median_cpu_percent": 49.44,
+          "median_memory_bytes": 16378757.12
+        },
+        "dspb": {
+          "median_cpu_percent": 49.15,
+          "median_memory_bytes": 16473128.96
+        }
+      },
+      "valkey_latency_events_on_error": null
+    },
+    "i903-sched2-gc200": {
+      "diagnostic_only": true,
+      "gogc": 200,
+      "phase": "failed",
+      "duration_planned_seconds": 300,
+      "warmup_seconds": 120,
+      "warmup_outcomes": {
+        "accepted": 35827,
+        "no_fill": 173
+      },
+      "warmup_last_minute_sdk_p99_ms": 237.962708,
+      "sample_count": 16,
+      "last_sample_seconds": 150.0114012080012,
+      "component_error_delta": {
+        "ssp": {
+          "open_ads_ssp_notices_failed_total": 10.0
+        },
+        "dspa": {
+          "open_ads_http_errors_total": 6.0,
+          "open_ads_dsp_decision_errors_total": 2.0
+        },
+        "dspb": {
+          "open_ads_dsp_decision_errors_total": 8.0
+        }
+      },
+      "error_observed_at": "2026-12-03T08:07:41.978548+00:00",
+      "client_final_write_counts_available": false,
+      "primary_writes": null,
+      "outcomes": null,
+      "private_capacity_sha256": "b3cb10ddc53c5aff381f49d34e556b630e6ff04723dea839243ae2ef94fcd15a",
+      "heartbeats": {
+        "host": {
+          "sample_period_ms": 10,
+          "report_gap_threshold_ms": 20,
+          "delay_count": 3,
+          "max_gap_ms": 71.971875,
+          "events": [
+            {
+              "at": "2026-12-03T08:04:57.945219Z",
+              "gap_ms": 40.28575
+            },
+            {
+              "at": "2026-12-03T08:04:58.017191Z",
+              "gap_ms": 71.971875
+            },
+            {
+              "at": "2026-12-03T08:04:58.776253Z",
+              "gap_ms": 32.000709
+            }
+          ],
+          "private_sha256": "6dfbb446cadbf8bc7cb816c4d62a05ad4db7c8570fa33e637850b39f0facb9ad"
+        },
+        "vm": {
+          "sample_period_ms": 10,
+          "report_gap_threshold_ms": 20,
+          "delay_count": 14,
+          "max_gap_ms": 153.737042,
+          "events": [
+            {
+              "at": "2026-12-03T08:04:53.882605339Z",
+              "gap_ms": 24.28075
+            },
+            {
+              "at": "2026-12-03T08:04:54.036342381Z",
+              "gap_ms": 153.737042
+            },
+            {
+              "at": "2026-12-03T08:04:57.948526758Z",
+              "gap_ms": 50.301125
+            },
+            {
+              "at": "2026-12-03T08:04:58.000760425Z",
+              "gap_ms": 40.568375
+            },
+            {
+              "at": "2026-12-03T08:04:58.074531883Z",
+              "gap_ms": 36.427583
+            },
+            {
+              "at": "2026-12-03T08:04:58.14225755Z",
+              "gap_ms": 23.75275
+            },
+            {
+              "at": "2026-12-03T08:04:58.285840092Z",
+              "gap_ms": 27.484625
+            },
+            {
+              "at": "2026-12-03T08:04:58.625878508Z",
+              "gap_ms": 38.266208
+            },
+            {
+              "at": "2026-12-03T08:04:58.811352092Z",
+              "gap_ms": 64.1305
+            },
+            {
+              "at": "2026-12-03T08:04:58.88682805Z",
+              "gap_ms": 38.7635
+            },
+            {
+              "at": "2026-12-03T08:04:59.09683955Z",
+              "gap_ms": 96.178834
+            },
+            {
+              "at": "2026-12-03T08:06:42.900598418Z",
+              "gap_ms": 22.438792
+            },
+            {
+              "at": "2026-12-03T08:07:37.438454263Z",
+              "gap_ms": 40.186583
+            },
+            {
+              "at": "2026-12-03T08:07:37.459014513Z",
+              "gap_ms": 20.560208
+            }
+          ],
+          "private_sha256": "0c43718bc06e4569fc2b966ee9d2656f8a1db221349ae28d8255d747bc6d6a29"
+        }
+      },
+      "resources": {
+        "ssp": {
+          "median_cpu_percent": 38.59,
+          "median_memory_bytes": 34776023.04
+        },
+        "dspa": {
+          "median_cpu_percent": 51.78,
+          "median_memory_bytes": 20352860.16
+        },
+        "dspb": {
+          "median_cpu_percent": 49.215,
+          "median_memory_bytes": 23131586.560000002
+        }
+      },
+      "valkey_latency_events_on_error": [
+        [
+          "command",
+          1796285259,
+          3,
+          200
+        ],
+        [
+          "fast-command",
+          1796285100,
+          2,
+          30
+        ],
+        [
+          "expire-cycle",
+          1796285260,
+          1,
+          272
+        ],
+        [
+          "fork",
+          1796285259,
+          1,
+          1
+        ],
+        [
+          "expire-del",
+          1796285262,
+          1,
+          14
+        ]
+      ]
+    }
+  },
+  "decision": "GOGC=200 not adopted; unequal windows and host stalls prevent causal performance comparison. Default GOGC retained. Neither run is the formal 1800s acceptance.",
+  "interpretation": "independent host/VM scheduling delays are observed during no-fill warmup; no proof of a machine throughput ceiling, and Valkey latest maxima lack exact peak times. Environment isolation and time-aligned latency history remain required."
+}

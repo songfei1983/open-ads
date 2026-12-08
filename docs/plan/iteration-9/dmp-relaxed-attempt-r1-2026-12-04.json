@@ -1,0 +1,255 @@
+{
+  "schema_version": 1,
+  "gate_set": "I9-02-dmp-relaxed",
+  "status": "failed",
+  "release_approved": false,
+  "pending_milestones": [
+    "I9-03",
+    "I9-04"
+  ],
+  "started_at": "2026-12-04T07:35:11.479417+00:00",
+  "candidate": {
+    "revision": "8c9ed378bd13ea80637f1db9730bacd9fd3d9314",
+    "tree": "7f69fc5bf6dac1c7007445ab0d97daf3c6874dcb",
+    "target": "linux/arm64"
+  },
+  "rollback": {
+    "revision": "d054434e4d3b1160505c335302ed1fa32611c0ed",
+    "tree": "eec89a36bd985f5cdb799f18efcad30fd042d791",
+    "target": "linux/arm64"
+  },
+  "stages": [
+    {
+      "name": "preflight",
+      "status": "passed",
+      "started_at": "2026-12-04T07:35:11.479819+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-04T07:35:11.775341+00:00",
+      "summary": {
+        "fixed_source_exported": true,
+        "native_architecture": "arm64",
+        "ports_available": true
+      }
+    },
+    {
+      "name": "source-checks",
+      "status": "passed",
+      "started_at": "2026-12-04T07:35:11.775942+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-04T07:36:31.498265+00:00",
+      "summary": {
+        "modules": [
+          "identity",
+          "ssp",
+          "dsp",
+          "dmp",
+          "console"
+        ],
+        "noncached_race_and_vet": true,
+        "python_tools_passed": true
+      }
+    },
+    {
+      "name": "vulnerability",
+      "status": "passed",
+      "started_at": "2026-12-04T07:36:31.503720+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-04T07:36:44.344176+00:00",
+      "summary": {
+        "scanner_version": "v1.10.0",
+        "module_count": 5,
+        "including_tests": true
+      }
+    },
+    {
+      "name": "artifacts",
+      "status": "passed",
+      "started_at": "2026-12-04T07:36:44.344818+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-04T07:37:24.900522+00:00",
+      "summary": {
+        "archive_sha256": "87281e2c188c2146ce7a9f4ffddff396c714d036c09cff128c7928decb84aee7",
+        "rollback_archive_sha256": "c34cb215c7e92afb1dc1a89149d38aae7f3c72f381c2f8d5285fc9561fa2861a",
+        "reproducible": true,
+        "binary_scans_passed": 4,
+        "capability_profile": "shared"
+      }
+    },
+    {
+      "name": "images",
+      "status": "passed",
+      "started_at": "2026-12-04T07:37:24.935962+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-04T07:38:25.235094+00:00",
+      "summary": {
+        "images": [
+          {
+            "service": "ssp",
+            "id": "sha256:9b8b1cf6ac20ac9008dca3cdf5a6a1fca0fe7ccb9c79373ac3acd1c3ba891378",
+            "architecture": "arm64",
+            "binary_sha256": "8fe93158e3cb79e76e3cf4fe073ca7f3aa502f0bd8cc45a448176e3c507fc21e"
+          },
+          {
+            "service": "dsp",
+            "id": "sha256:05f136ce732087ae708f86bbb8c232a92924468df7c97db2b05e5345a23b3acb",
+            "architecture": "arm64",
+            "binary_sha256": "e1a8fd37c8fa376e22d27b7dde62f21adec3341b76bf2381b8096901fcb5587a"
+          },
+          {
+            "service": "dmp",
+            "id": "sha256:c6df7f3837cbf8798c72998eea27a6da1a0231fff95f1aee0b05db7e449d930d",
+            "architecture": "arm64",
+            "binary_sha256": "9c025f895ba093a12a47273a13ec619c2439273fe2c712036557cef2de7c055f"
+          },
+          {
+            "service": "console",
+            "id": "sha256:ca3ef4d7eabe133dc3f4e965de9fc86f0772477f510bff26d39269783ccdc645",
+            "architecture": "arm64",
+            "binary_sha256": "e58a6d792e48f926478f468fa257137d482bd60e7eeb3bfa7c0dcec738b2b963"
+          }
+        ]
+      }
+    },
+    {
+      "name": "recovery",
+      "status": "passed",
+      "started_at": "2026-12-04T07:38:25.235663+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-04T07:39:19.904520+00:00",
+      "summary": {
+        "report_sha256": "1c21adb33dc56524e863b208c02a3acb8521952626fc1e3aa49d97014a8c3c87",
+        "upgrade_rollback_and_offline_restore": true
+      }
+    },
+    {
+      "name": "components",
+      "status": "failed",
+      "started_at": "2026-12-04T07:39:19.905123+00:00",
+      "exit_code": 1,
+      "finished_at": "2026-12-04T07:41:20.549994+00:00"
+    }
+  ],
+  "acceptance_profile": "local-dev",
+  "component_latency_profile": "dmp-relaxed",
+  "standard_component_latency_accepted": false,
+  "strict_capacity_accepted": false,
+  "finished_at": "2026-12-04T07:41:20.550014+00:00",
+  "native_runner_evidence": {
+    "workflow_run_id": 47290374027,
+    "job_id": 144897055216,
+    "go_ci_run_id": 47290374009,
+    "go_ci_jobs_passed": 7,
+    "host": {
+      "system": "Linux",
+      "architecture": "aarch64",
+      "docker_cpus": 4,
+      "docker_memory_bytes": 16715862016
+    },
+    "authenticated_decryption_and_report_hash_verified": true,
+    "encrypted_inventory": {
+      "revision": "8c9ed378bd13ea80637f1db9730bacd9fd3d9314",
+      "status": "failed",
+      "cipher": "CMS AES-256-GCM / RSA-OAEP-SHA256",
+      "cipher_bytes": 1903061,
+      "cipher_sha256": "80e92e851b9bb8c57ef7a416d97cd2727fa78fbfd9e42cfa126870f5fa4bfbd1",
+      "recipient_certificate_sha256": "ef58b149aaf6fd13f190a3b0912717835f7dd0c63aaf651eb8bdd27e084ea9b8",
+      "private_report_sha256": "9e4996f63b1809814ecd0108f61fc9c11ca04470ec57ca9f3a4e6aea2adc0f9d",
+      "scope": "dynamic reports/logs/configuration/certificates/restore evidence; reproducible source and binaries excluded; Docker volumes not exported",
+      "release_approved": false
+    },
+    "formal_shared_window_started": false,
+    "rotation_started": false,
+    "business_binary_hashes_match_original_profile_r4": true
+  },
+  "component_failure": {
+    "scenario": "resolve-hit",
+    "approved_limits_ms": {
+      "p95": 200,
+      "p99": 500
+    },
+    "checks": {
+      "sent_target": true,
+      "written_target": true,
+      "no_transport_errors": true,
+      "no_unexpected_responses": true,
+      "expected_outcomes": true,
+      "load_cleanup_succeeded": true,
+      "component_p99": true,
+      "component_p95": false
+    },
+    "load": {
+      "written_in_window": 6000,
+      "p50_ms": 9.238987,
+      "p95_ms": 332.758019,
+      "p99_ms": 344.768725,
+      "outcomes": {
+        "segments": 6000
+      },
+      "transport_errors": {},
+      "http_status": {
+        "200": 6000
+      },
+      "not_sent": 0,
+      "written_after_window": 0
+    },
+    "metrics_delta": {
+      "8082": {
+        "open_ads_go_heap_alloc_bytes": 3636496.0,
+        "open_ads_go_heap_inuse_bytes": 3653632.0,
+        "open_ads_go_gc_cycles_total": 170.0,
+        "open_ads_go_gc_pause_seconds_total": 0.040921725,
+        "open_ads_go_gc_last_256_pause_max_seconds": 0.000871023,
+        "open_ads_go_goroutines": 0.0,
+        "open_ads_http_requests_total": 6001.0,
+        "open_ads_http_errors_total": 0.0,
+        "open_ads_http_request_duration_seconds_sum": 256.656523344,
+        "open_ads_http_request_duration_seconds_count": 6001.0,
+        "open_ads_http_request_duration_seconds_bucket{le=\"0.005\"}": 1.0,
+        "open_ads_http_request_duration_seconds_bucket{le=\"0.010\"}": 4196.0,
+        "open_ads_http_request_duration_seconds_bucket{le=\"0.025\"}": 5032.0,
+        "open_ads_http_request_duration_seconds_bucket{le=\"0.050\"}": 5292.0,
+        "open_ads_http_request_duration_seconds_bucket{le=\"0.100\"}": 5301.0,
+        "open_ads_http_request_duration_seconds_bucket{le=\"0.250\"}": 5513.0,
+        "open_ads_http_request_duration_seconds_bucket{le=\"+Inf\"}": 6001.0
+      }
+    }
+  },
+  "verified_completed_components": {
+    "sdk": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 2.254705,
+      "p99_ms": 2.84386,
+      "p95_limit_ms": 100,
+      "p99_limit_ms": 100,
+      "all_checks_passed": true
+    },
+    "bid": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 1.190746,
+      "p99_ms": 1.458024,
+      "p95_limit_ms": 100,
+      "p99_limit_ms": 100,
+      "all_checks_passed": true
+    },
+    "bid-no-match": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 0.504353,
+      "p99_ms": 0.714591,
+      "p95_limit_ms": 100,
+      "p99_limit_ms": 100,
+      "all_checks_passed": true
+    },
+    "resolve": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 7.37588,
+      "p99_ms": 8.156984,
+      "p95_limit_ms": 200,
+      "p99_limit_ms": 500,
+      "all_checks_passed": true
+    }
+  }
+}

@@ -19,6 +19,11 @@ import (
 
 func certificate(t *testing.T, ca *x509.Certificate, key ed25519.PrivateKey, uri string) (tls.Certificate, []byte, []byte) {
 	t.Helper()
+	return certificateTemplate(t, ca, key, uri, nil)
+}
+
+func certificateTemplate(t *testing.T, ca *x509.Certificate, key ed25519.PrivateKey, uri string, alter func(*x509.Certificate)) (tls.Certificate, []byte, []byte) {
+	t.Helper()
 	pub, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -35,6 +40,9 @@ func certificate(t *testing.T, ca *x509.Certificate, key ed25519.PrivateKey, uri
 		leaf.KeyUsage |= x509.KeyUsageCertSign
 		ca = leaf
 		key = private
+	}
+	if alter != nil {
+		alter(leaf)
 	}
 	raw, err := x509.CreateCertificate(rand.Reader, leaf, ca, pub, key)
 	if err != nil {

@@ -35,6 +35,7 @@ type sample struct {
 	impressionElapsed   time.Duration
 	impressionWrittenAt time.Time
 	impressionStatus    int
+	stage               string
 }
 
 type loadJob struct {

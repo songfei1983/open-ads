@@ -58,6 +58,7 @@ func main() {
 			os.Exit(1)
 		}
 		defer db.Close()
+		server.Metrics().SetDatabaseStats(db.Stats)
 		store, err = control.NewSQLStore(db, tenantID)
 		if err != nil {
 			logger.Error("failed to initialize DSP management store", slog.Any("error", err))
@@ -320,6 +321,9 @@ func openDatabase(cfg *config.Config) (*sql.DB, error) {
 		DBName:    cfg.DBName,
 		ParseTime: true,
 		Loc:       time.UTC,
+		// Avoid prepare/execute/close for each statement while holding budget locks.
+		InterpolateParams: true,
+		Collation:         "utf8mb4_general_ci",
 		// MariaDB uses the native password plugin; ensure the driver uses it.
 		AllowNativePasswords: true,
 	}
@@ -329,7 +333,8 @@ func openDatabase(cfg *config.Config) (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(16)
-	db.SetMaxIdleConns(8)
+	// Retain the bounded pool across notification bursts instead of redialing.
+	db.SetMaxIdleConns(16)
 	db.SetConnMaxLifetime(5 * time.Minute)
 	db.SetConnMaxIdleTime(time.Minute)
 

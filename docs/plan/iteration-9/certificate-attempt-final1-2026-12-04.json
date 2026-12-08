@@ -1,0 +1,28 @@
+{
+  "revision": "5ea8661c618cb32c7851aa15adaee2c28b5ff270",
+  "status": "failed",
+  "failure_stage": "components: resolve-miss",
+  "planned_sustained_window_started": false,
+  "certificate_rotation_started": false,
+  "written_in_window": 6000,
+  "outcomes": {
+    "empty": 6000
+  },
+  "http_status": {
+    "200": 6000
+  },
+  "p95_ms": 10.175209,
+  "p99_ms": 159.238959,
+  "required_p99_ms": 100,
+  "failed_checks": [
+    "component_p99"
+  ],
+  "same_business_binary_hashes_as_accepted_I9_03": true,
+  "slow_server_completions_by_window_second": {
+    "0": 98
+  },
+  "server_max_duration_ms": 203,
+  "attribution": "undetermined; no runtime application change or threshold change made",
+  "private_failure_report_sha256": "e308975ff2fcc590cba89f046cebdcdf579ea427b927211998efcec37312bf1a",
+  "release_approved": false
+}

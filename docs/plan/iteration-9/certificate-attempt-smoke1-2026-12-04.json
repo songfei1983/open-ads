@@ -1,0 +1,14 @@
+{
+  "revision": "c94e813e0639952fdc0a51677fe78e20222a9b47",
+  "status": "failed",
+  "completed_stages": [
+    "old-trust",
+    "overlap-trust"
+  ],
+  "failure_stage": "new-leaves: SSP readiness",
+  "root_cause": "new leaf omitted Authority Key Identifier; strict Python X.509 validation rejected certificate",
+  "verified_client_error": "CERTIFICATE_VERIFY_FAILED: Missing Authority Key Identifier",
+  "corrective_action": "include SKI/AKI; verify newly signed leaves with openssl verify -x509_strict before installation",
+  "private_report_sha256": "7663a3d80425aac187099186b644f00343b5df209d3988293c5a31803248a30c",
+  "release_approved": false
+}

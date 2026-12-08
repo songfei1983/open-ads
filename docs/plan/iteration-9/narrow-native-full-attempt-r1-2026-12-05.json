@@ -1,0 +1,173 @@
+{
+  "schema_version": 1,
+  "gate_set": "I9-02-dmp-relaxed",
+  "status": "failed",
+  "release_approved": false,
+  "pending_milestones": [
+    "I9-03",
+    "I9-04"
+  ],
+  "started_at": "2026-12-05T01:50:13.557158+00:00",
+  "candidate": {
+    "revision": "29b4f21381e06dac97d991483c4b6736d830e26e",
+    "tree": "5f9b728a202385987cff4b43bd357af5ac0f5b82",
+    "target": "linux/arm64"
+  },
+  "rollback": {
+    "revision": "d054434e4d3b1160505c335302ed1fa32611c0ed",
+    "tree": "eec89a36bd985f5cdb799f18efcad30fd042d791",
+    "target": "linux/arm64"
+  },
+  "stages": [
+    {
+      "name": "preflight",
+      "status": "passed",
+      "started_at": "2026-12-05T01:50:13.557514+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-05T01:50:13.838699+00:00",
+      "summary": {
+        "fixed_source_exported": true,
+        "native_architecture": "arm64",
+        "ports_available": true
+      }
+    },
+    {
+      "name": "source-checks",
+      "status": "passed",
+      "started_at": "2026-12-05T01:50:13.839180+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-05T01:51:31.412634+00:00",
+      "summary": {
+        "modules": [
+          "identity",
+          "ssp",
+          "dsp",
+          "dmp",
+          "console"
+        ],
+        "noncached_race_and_vet": true,
+        "python_tools_passed": true
+      }
+    },
+    {
+      "name": "vulnerability",
+      "status": "passed",
+      "started_at": "2026-12-05T01:51:31.413197+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-05T01:51:44.948007+00:00",
+      "summary": {
+        "scanner_version": "v1.10.0",
+        "module_count": 5,
+        "including_tests": true
+      }
+    },
+    {
+      "name": "artifacts",
+      "status": "passed",
+      "started_at": "2026-12-05T01:51:44.949523+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-05T01:52:25.682043+00:00",
+      "summary": {
+        "archive_sha256": "0780776640b1e15e1b499c4839dfbe24b99c6eca4647d1f991009ee135fec5ff",
+        "rollback_archive_sha256": "c34cb215c7e92afb1dc1a89149d38aae7f3c72f381c2f8d5285fc9561fa2861a",
+        "reproducible": true,
+        "binary_scans_passed": 4,
+        "capability_profile": "shared"
+      }
+    },
+    {
+      "name": "images",
+      "status": "passed",
+      "started_at": "2026-12-05T01:52:25.682597+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-05T01:53:24.229393+00:00",
+      "summary": {
+        "images": [
+          {
+            "service": "ssp",
+            "id": "sha256:54733cf161ac4b4a7630c274ae7127d46c1bd8bec16050d17e389de335d66526",
+            "architecture": "arm64",
+            "binary_sha256": "8fe93158e3cb79e76e3cf4fe073ca7f3aa502f0bd8cc45a448176e3c507fc21e"
+          },
+          {
+            "service": "dsp",
+            "id": "sha256:ff509d569e734ab796db860b0b4399ea71cd63007b628cb2d4eaebfa7a42a556",
+            "architecture": "arm64",
+            "binary_sha256": "e1a8fd37c8fa376e22d27b7dde62f21adec3341b76bf2381b8096901fcb5587a"
+          },
+          {
+            "service": "dmp",
+            "id": "sha256:0bf637b4717dfd45b26c47793a980d7f58a5442a3ccd4004faafbad1cb21909c",
+            "architecture": "arm64",
+            "binary_sha256": "dd658c1bca84df13dc72304c96f9c1cceff6f3cf883c4d16572d819dba93e155"
+          },
+          {
+            "service": "console",
+            "id": "sha256:b911ae13382c49a386d011884bf1bb8420db911689461ca61f1903d11bba1d6e",
+            "architecture": "arm64",
+            "binary_sha256": "e58a6d792e48f926478f468fa257137d482bd60e7eeb3bfa7c0dcec738b2b963"
+          }
+        ]
+      }
+    },
+    {
+      "name": "recovery",
+      "status": "passed",
+      "started_at": "2026-12-05T01:53:24.229955+00:00",
+      "exit_code": 0,
+      "finished_at": "2026-12-05T01:54:15.197520+00:00",
+      "summary": {
+        "report_sha256": "e5ee30018f58752d0623c9a72c3084a90d806f091141e2f6c485b91bb061336b",
+        "upgrade_rollback_and_offline_restore": true
+      }
+    },
+    {
+      "name": "components",
+      "status": "failed",
+      "started_at": "2026-12-05T01:54:15.198046+00:00",
+      "exit_code": 1,
+      "finished_at": "2026-12-05T01:56:36.574835+00:00"
+    }
+  ],
+  "acceptance_profile": "local-dev",
+  "component_latency_profile": "dmp-relaxed",
+  "standard_component_latency_accepted": false,
+  "strict_capacity_accepted": false,
+  "finished_at": "2026-12-05T01:56:36.574853+00:00",
+  "workflow_url": "https://github.com/songfei1983/open-ads/actions/runs/47463848758",
+  "failed_component": {
+    "scenario": "resolve-miss",
+    "written_in_window": 6000,
+    "p95_ms": 811.914397,
+    "p99_ms": 887.069792,
+    "failed_checks": [
+      "component_p99",
+      "component_p95"
+    ]
+  },
+  "host_process_evidence": {
+    "process": "provjobd2839284",
+    "ancestry_names": [
+      "systemd",
+      "hosted-compute-",
+      "sudo",
+      "provjobd2839284"
+    ],
+    "already_present_before_gate": true,
+    "sampled_user_cpu_seconds_during_miss": 11.01,
+    "sampled_system_cpu_seconds_during_miss": 0.49,
+    "sampled_cpu_seconds": 11.5,
+    "high_cpu_interval_relative_to_miss_seconds": [
+      1.86,
+      12.97
+    ],
+    "interpretation": "platform process CPU contention overlaps the API long tail and contributes to the observed queue; not a proof excluding every application cost; no platform process was stopped or modified",
+    "related_primary_reference": "https://github.com/actions/runner-images/issues/15272"
+  },
+  "archive": {
+    "directory": "tmp/private-i9-narrow-full-r1-20261205",
+    "file_count": 205,
+    "bytes": 28489533,
+    "manifest_sha256": "18840f824d042d9abb3f3ec36abb6a6cb662dcb3e3f903c5b4fa7b242ff2b7b8"
+  }
+}

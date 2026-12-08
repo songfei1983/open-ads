@@ -1,0 +1,8 @@
+{
+  "archived_stopped_volumes": 8,
+  "total_bytes": 3262509056,
+  "all_source_second_reads_match": true,
+  "private_manifest_sha256": "963759556270fe9a7eb06c138903eb40310dca970224fa21cf90b0a0cb876a3a",
+  "original_failed_shared_r1_r2_r3_volumes_retained": true,
+  "restore_tool": "GNU tar --delay-directory-restore -xpf"
+}

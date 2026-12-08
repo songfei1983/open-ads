@@ -1,0 +1,29 @@
+{
+  "candidate": {
+    "revision": "853f9cd4922e037abada71b2fefe3f4b97c35d30",
+    "tree": "0f94b3ab0617e05ef00af491e5d4bd4441a45655",
+    "target": "linux/arm64"
+  },
+  "status": "failed",
+  "notice_routing": "per-instance",
+  "planned_duration_seconds": 1800,
+  "last_sample_seconds": 10.000614208052866,
+  "error_observed_at": "2026-12-02T14:30:04.952539+00:00",
+  "triggered_component_errors": {
+    "dspa": {
+      "open_ads_dsp_decision_errors_total": 5.0
+    },
+    "dspb": {
+      "open_ads_dsp_decision_errors_total": 5.0
+    }
+  },
+  "database_diagnostic_captured": true,
+  "pool_max_idle_closed_delta": {
+    "dspa": 0.0,
+    "dspb": 0.0
+  },
+  "private_capacity_sha256": "f4ad5212618ccdde88e10141e63ffd6021aa53b30f91cd73abe7e22478730953",
+  "private_service_log_sha256": "9016a197f01ed20b777ea22ebfcaaf759118a319824084faa78d278b02aaa309",
+  "client_final_write_counts_available": false,
+  "release_approved": false
+}

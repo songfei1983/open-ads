@@ -1,0 +1,35 @@
+{
+  "candidate": {
+    "revision": "48f6f33c870e62b8d8c603c2877bfa4705e2b04a",
+    "tree": "191bd5a12a30a0cde0f2bdf2d86fb7d08caba684",
+    "target": "linux/arm64"
+  },
+  "status": "failed",
+  "notice_routing": "per-instance",
+  "planned_duration_seconds": 1800,
+  "elapsed_at_last_sample_seconds": 170.006252125022,
+  "sample_count": 18,
+  "stop_reason": "SSP bidder timeout violated zero-error acceptance; owned loader stopped automatically",
+  "triggered_component_errors": {
+    "ssp": {
+      "open_ads_ssp_dsp_timeouts_total": 1.0
+    }
+  },
+  "database_diagnostic_captured": true,
+  "last_budget_errors": 0,
+  "last_underflow": 0,
+  "partial_ledger_deltas": {
+    "payable_count": 54048,
+    "spend_count": 53801,
+    "payable_micros": 227001600,
+    "spend_micros": 225964200
+  },
+  "pool_max_idle_closed_delta": {
+    "dspa": 3045.0,
+    "dspb": 3110.0
+  },
+  "private_capacity_sha256": "b7e95d65a9e828ac03b0f1f073ce8ed86dc694cb5aec38aaf67dfd302be0a76e",
+  "private_service_log_sha256": "f4fa43441c78681f0bc623b34ae340ee859712e09d09171dc2d9b70a0dcc31f7",
+  "client_final_write_counts_available": false,
+  "release_approved": false
+}

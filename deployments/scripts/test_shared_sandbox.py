@@ -11,6 +11,11 @@ spec.loader.exec_module(shared)
 
 
 class RestoreChecks(unittest.TestCase):
+    def test_instance_notices_and_concentrated_stress_are_distinct(self):
+        self.assertEqual(shared.notice_url('dspa'),'https://dspa:8081')
+        self.assertEqual(shared.notice_url('dspb'),'https://dspb:8081')
+        self.assertEqual(shared.notice_url('dspa',True),'https://dspb:8081')
+
     def test_inventory_and_age_fail_closed(self):
         with tempfile.TemporaryDirectory() as directory:
             backup=Path(directory)/'backup';journal=Path(directory)/'journal'

@@ -1,0 +1,12 @@
+{
+  "passed": true,
+  "go_race": true,
+  "real_mariadb": true,
+  "real_valkey": true,
+  "interpolate_params": true,
+  "collation": "utf8mb4_general_ci",
+  "test_passes_including_subtests": 40,
+  "skipped": 0,
+  "failed": 0,
+  "private_test_log_sha256": "30f21a3a5170ee5e3b8a6cbb127f68d0a7500807fa0cc71a3c1438be90ac8a3c"
+}

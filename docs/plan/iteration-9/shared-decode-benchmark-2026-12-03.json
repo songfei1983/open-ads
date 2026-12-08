@@ -1,0 +1,122 @@
+{
+  "diagnostic_microbenchmark_only": true,
+  "scenario": "bounded 4KiB reservation bid response with typed decimal price",
+  "repetitions_per_candidate": 10,
+  "benchtime": "500ms",
+  "before": {
+    "ns_per_op_median": 9925.0,
+    "bytes_per_op_median": 34977.0,
+    "allocs_per_op_median": 61.0
+  },
+  "after": {
+    "ns_per_op_median": 6002.0,
+    "bytes_per_op_median": 18080.5,
+    "allocs_per_op_median": 47.0
+  },
+  "permutation_two_sided_p": 1.082508822446903e-05,
+  "before_rows": [
+    [
+      10324.0,
+      34976,
+      61
+    ],
+    [
+      9977.0,
+      34978,
+      61
+    ],
+    [
+      9937.0,
+      34978,
+      61
+    ],
+    [
+      9851.0,
+      34977,
+      61
+    ],
+    [
+      9840.0,
+      34975,
+      61
+    ],
+    [
+      9918.0,
+      34979,
+      61
+    ],
+    [
+      9972.0,
+      34976,
+      61
+    ],
+    [
+      9932.0,
+      34977,
+      61
+    ],
+    [
+      9875.0,
+      34977,
+      61
+    ],
+    [
+      9874.0,
+      34976,
+      61
+    ]
+  ],
+  "after_rows": [
+    [
+      6301.0,
+      18083,
+      47
+    ],
+    [
+      6097.0,
+      18081,
+      47
+    ],
+    [
+      5933.0,
+      18079,
+      47
+    ],
+    [
+      5933.0,
+      18078,
+      47
+    ],
+    [
+      6002.0,
+      18080,
+      47
+    ],
+    [
+      5999.0,
+      18081,
+      47
+    ],
+    [
+      6005.0,
+      18081,
+      47
+    ],
+    [
+      5999.0,
+      18081,
+      47
+    ],
+    [
+      6229.0,
+      18080,
+      47
+    ],
+    [
+      6002.0,
+      18080,
+      47
+    ]
+  ],
+  "scope": "local macOS ARM64 microbenchmark; not Linux shared capacity or proof of unique timeout root cause"
+}

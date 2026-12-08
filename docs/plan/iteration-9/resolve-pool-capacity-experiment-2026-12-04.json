@@ -1,0 +1,142 @@
+{
+  "samples": {
+    "4": [
+      {
+        "round": 1,
+        "iterations": 4093,
+        "ns_per_operation": 909238.0,
+        "bytes_per_operation": 25411,
+        "allocations_per_operation": 373,
+        "raw_sha256": "1fb6093228b8e885c73bf1f931e351d44fe8a91bf0a57a11c15d209b7b2d74c2"
+      },
+      {
+        "round": 2,
+        "iterations": 1465,
+        "ns_per_operation": 2363704.0,
+        "bytes_per_operation": 25495,
+        "allocations_per_operation": 373,
+        "raw_sha256": "ab133a6cda19367e0998909465959f39c3aab2d0517f1f06554c2275fb4ff9a8"
+      },
+      {
+        "round": 3,
+        "iterations": 1563,
+        "ns_per_operation": 2260682.0,
+        "bytes_per_operation": 25525,
+        "allocations_per_operation": 373,
+        "raw_sha256": "8b44501c9fcf2809b7a868d06db311ae3db7c2fbe3f7d5f0a748fc241168580d"
+      },
+      {
+        "round": 4,
+        "iterations": 1628,
+        "ns_per_operation": 2336839.0,
+        "bytes_per_operation": 25544,
+        "allocations_per_operation": 373,
+        "raw_sha256": "5e66bf2a41f0dc9e549a0012ca722da0d2d1e9aa8b4453fe67cba342fc8bd258"
+      },
+      {
+        "round": 5,
+        "iterations": 1560,
+        "ns_per_operation": 2365859.0,
+        "bytes_per_operation": 25481,
+        "allocations_per_operation": 372,
+        "raw_sha256": "98773e0ab8654beb1cb6ca84b23afb492300b45a5d09add53f87d7ccc2ba86ed"
+      },
+      {
+        "round": 6,
+        "iterations": 1399,
+        "ns_per_operation": 2310540.0,
+        "bytes_per_operation": 25435,
+        "allocations_per_operation": 373,
+        "raw_sha256": "c113de66ef639ac3cf5060ac59fe7f1d4a6232e8b0e24a0f34aadd262e4faee4"
+      }
+    ],
+    "8": [
+      {
+        "round": 1,
+        "iterations": 4936,
+        "ns_per_operation": 1428334.0,
+        "bytes_per_operation": 25512,
+        "allocations_per_operation": 373,
+        "raw_sha256": "9acbf07c9a2d0780c1838550716b890ff2bd7d3c6e16f9bed239819a003d79cd"
+      },
+      {
+        "round": 2,
+        "iterations": 1510,
+        "ns_per_operation": 2292659.0,
+        "bytes_per_operation": 25566,
+        "allocations_per_operation": 373,
+        "raw_sha256": "fa0a02d0c1887b7a7067294bdc30b1d707d8e11ce554009b2bff8927a11c0878"
+      },
+      {
+        "round": 3,
+        "iterations": 1623,
+        "ns_per_operation": 2143844.0,
+        "bytes_per_operation": 25541,
+        "allocations_per_operation": 373,
+        "raw_sha256": "ad1d84ac9a3180da3410428526eecfb9ee111de61ef37466ccbdcca47b0d3648"
+      },
+      {
+        "round": 4,
+        "iterations": 1768,
+        "ns_per_operation": 2130599.0,
+        "bytes_per_operation": 25455,
+        "allocations_per_operation": 373,
+        "raw_sha256": "426af2aa65e497988a6b4dbf6b52bbe4663fa28d1079c37f925918591639e6c0"
+      },
+      {
+        "round": 5,
+        "iterations": 1516,
+        "ns_per_operation": 2274601.0,
+        "bytes_per_operation": 25470,
+        "allocations_per_operation": 373,
+        "raw_sha256": "9a6a9e94f4a2288afd86bb98bc2a71415c7a968850401f1ed92e039bfd67186d"
+      },
+      {
+        "round": 6,
+        "iterations": 1599,
+        "ns_per_operation": 2330753.0,
+        "bytes_per_operation": 25633,
+        "allocations_per_operation": 373,
+        "raw_sha256": "47fb2e741d98b6f2341a9417a9477373957e9e90d86de7a2d80c6cb3dbfcf713"
+      }
+    ]
+  },
+  "paired_pool4_to_pool8_ratio": [
+    0.6365723983326029,
+    1.0309880361623773,
+    1.0544993012551287,
+    1.0967990691819531,
+    1.0401204431018891,
+    0.9913276953842813
+  ],
+  "server_query_profile": [
+    {
+      "log_comment": "resolve-pool-benchmark-4",
+      "queries": "30932",
+      "mean_ms": 2.1003168240010344,
+      "p99_ms": "6",
+      "distinct_threads_per_query": 9.828042156989525,
+      "max_distinct_threads": "15",
+      "cpu_us_per_query": 1485.0367903788956,
+      "cpu_wait_us_per_query": 445.50565757144705
+    },
+    {
+      "log_comment": "resolve-pool-benchmark-8",
+      "queries": "29666",
+      "mean_ms": 5.886671610597991,
+      "p99_ms": "13",
+      "distinct_threads_per_query": 9.934065934065934,
+      "max_distinct_threads": "15",
+      "cpu_us_per_query": 1808.1117440841367,
+      "cpu_wait_us_per_query": 1028.6983078271421
+    }
+  ],
+  "conclusion": "reject increasing connection capacity from 4 to 8: throughput difference not significant (p=0.240 n=6), server query p99 6 to 13 ms and greater mean CPU/wait; no production pool capacity change",
+  "benchmark_source_sha256": "b7fe48fb7d9f2e250d62f861c0b77b4d27b95d0ef505c48a888dc766f948c2ea",
+  "limitations": [
+    "store-level benchmark on Mac-to-Docker connection, not native API acceptance",
+    "fresh synthetic tables reset before every 3-second window; merges paused in this disposable diagnostic only",
+    "thread_ids counts distinct threads over query lifetime, not simultaneous concurrency",
+    "first pair differs from later samples; all samples retained, no selective exclusion"
+  ]
+}

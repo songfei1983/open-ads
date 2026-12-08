@@ -16,7 +16,7 @@ import (
 	"github.com/songfei1983/open-ads/dmp/internal/dmp/snapshot"
 )
 
-func newIntegrationStore(t *testing.T) (*snapshot.Store, *control.ClickHouseStore, uuid.UUID) {
+func newIntegrationStore(t testing.TB) (*snapshot.Store, *control.ClickHouseStore, uuid.UUID) {
 	t.Helper()
 	addr := os.Getenv("DMP_CLICKHOUSE_TEST_ADDR")
 	if addr == "" {
@@ -42,7 +42,7 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
-func seedDefinitions(t *testing.T, defs *control.ClickHouseStore) {
+func seedDefinitions(t testing.TB, defs *control.ClickHouseStore) {
 	t.Helper()
 	ctx := context.Background()
 	meta := control.Mutation{Actor: "snapshot-test", RequestID: "req-snapshot-1"}
@@ -258,6 +258,11 @@ func TestSnapshotPublishAndResolve(t *testing.T) {
 	}); !errors.Is(err, snapshot.ErrNoPublication) {
 		t.Fatalf("unpublished snapshot must not resolve, got %v", err)
 	}
+	if _, err := store.Resolve(ctx, snapshot.ResolveInput{
+		Namespace: "publisher-account-v1", SnapshotID: job.SnapshotID, SubjectToken: token,
+	}); !errors.Is(err, snapshot.ErrNoPublication) {
+		t.Fatalf("pinned unpublished snapshot must not resolve, got %v", err)
+	}
 
 	published, err := store.Publish(ctx, job.SnapshotID)
 	if err != nil {
@@ -277,7 +282,7 @@ func TestSnapshotPublishAndResolve(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if result.SnapshotID != job.SnapshotID || len(result.Segments) != 1 {
+	if result.SnapshotID != job.SnapshotID || len(result.Segments) != 1 || result.Segments[0].ID != "seg-sports-fans" {
 		t.Fatalf("unexpected resolve result: %+v", result)
 	}
 
@@ -316,7 +321,7 @@ func TestSnapshotPublishAndResolve(t *testing.T) {
 	moved, err := store.Resolve(ctx, snapshot.ResolveInput{
 		Namespace: "publisher-account-v1", ProviderID: "dmp-provider-01", SubjectToken: other,
 	})
-	if err != nil || len(moved.Segments) != 1 {
+	if err != nil || len(moved.Segments) != 1 || moved.SnapshotID != second.SnapshotID {
 		t.Fatalf("new publication must serve its rows: %v %+v", err, moved)
 	}
 
@@ -327,6 +332,41 @@ func TestSnapshotPublishAndResolve(t *testing.T) {
 	})
 	if err != nil || len(pinned.Segments) != 2 {
 		t.Fatalf("published snapshot must stay resolvable by id: %v %+v", err, pinned)
+	}
+	withoutProvider, err := store.Resolve(ctx, snapshot.ResolveInput{
+		Namespace: "publisher-account-v1", SubjectToken: token, SnapshotID: job.SnapshotID,
+	})
+	if err != nil || len(withoutProvider.Segments) != 2 || withoutProvider.ProviderID != "dmp-provider-01" {
+		t.Fatalf("pinned lookup may omit provider: %v %+v", err, withoutProvider)
+	}
+	stale, err := store.Resolve(ctx, snapshot.ResolveInput{
+		Namespace: "publisher-account-v1", ProviderID: "dmp-provider-01", SubjectToken: token,
+	})
+	if err != nil || len(stale.Segments) != 0 || stale.SnapshotID != second.SnapshotID {
+		t.Fatalf("latest publication must hide previous memberships: %v %+v", err, stale)
+	}
+	for _, input := range []snapshot.ResolveInput{
+		{Namespace: "wrong-namespace", SnapshotID: job.SnapshotID, SubjectToken: token},
+		{Namespace: "publisher-account-v1", ProviderID: "wrong-provider", SnapshotID: job.SnapshotID, SubjectToken: token},
+		{Namespace: "publisher-account-v1", SnapshotID: uuid.NewString(), SubjectToken: token},
+		{Namespace: "publisher-account-v1", SubjectToken: token},
+	} {
+		if _, err := store.Resolve(ctx, input); !errors.Is(err, snapshot.ErrNoPublication) {
+			t.Fatalf("lookup outside serving scope must fail: %v", err)
+		}
+	}
+	conn, err := clickhouseConn(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	otherTenant := snapshot.NewStore(conn, defs, uuid.New())
+	for _, id := range []string{"", job.SnapshotID} {
+		if _, err := otherTenant.Resolve(ctx, snapshot.ResolveInput{
+			Namespace: "publisher-account-v1", ProviderID: "dmp-provider-01", SubjectToken: token, SnapshotID: id,
+		}); !errors.Is(err, snapshot.ErrNoPublication) {
+			t.Fatalf("other tenant must not see publication or memberships: %v", err)
+		}
 	}
 }
 

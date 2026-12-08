@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import http.client
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -246,7 +247,7 @@ def ledger_counts(sandbox, ids, settlement_only):
     return result
 
 
-def run_load(binary, workdir, scenario, fixture, duration, cases, max_p99, container=None):
+def run_load(binary, workdir, scenario, fixture, duration, cases, max_p99, container=None, max_p95=None):
     command = [str(binary), "-qps", str(QPS), "-duration", f"{duration}s"]
     if scenario in ("sdk", "fanout"):
         command += ["-placement", fixture["placement"], "-origin", fixture["origin"]]
@@ -290,6 +291,8 @@ def run_load(binary, workdir, scenario, fixture, duration, cases, max_p99, conta
         checks["produced_filled_ads"] = load["outcomes"].get("filled", 0) > 0
     if max_p99 is not None:
         checks["component_p99"] = load["p99_ms"] <= max_p99
+    if max_p95 is not None:
+        checks["component_p95"] = load["p95_ms"] <= max_p95
     return load, checks
 
 
@@ -336,12 +339,16 @@ def main():
     parser.add_argument("--duration", type=int, default=20, help="seconds at 300 QPS")
     parser.add_argument("--drain-timeout", type=int, default=60, help="maximum seconds for asynchronous reconciliation")
     parser.add_argument("--max-p99-ms", type=float, help="approved per-component P99 limit")
+    parser.add_argument("--max-p95-ms", type=float, help="approved per-component P95 limit")
     parser.add_argument("--max-end-backlog", type=int, help="approved maximum pending outbox items at the end of load")
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--load-container", help="run the Linux load generator inside the local sandbox application container")
     args = parser.parse_args()
-    if args.duration <= 0 or args.drain_timeout < 0 or (args.max_p99_ms is not None and args.max_p99_ms <= 0):
-        parser.error("duration and P99 limit must be positive; drain timeout must be nonnegative")
+    if args.duration <= 0 or args.drain_timeout < 0 or (args.max_p99_ms is not None and (not math.isfinite(args.max_p99_ms) or args.max_p99_ms <= 0)):
+        parser.error("duration and finite P99 limit must be positive; drain timeout must be nonnegative")
+    if args.max_p95_ms is not None and (not math.isfinite(args.max_p95_ms) or args.max_p95_ms <= 0
+                                      or (args.max_p99_ms is not None and args.max_p95_ms > args.max_p99_ms)):
+        parser.error("P95 limit must be finite, positive and no greater than P99")
     if args.max_end_backlog is not None and (args.scenario != "outbox" or args.max_end_backlog < 0):
         parser.error("--max-end-backlog requires the outbox scenario and a nonnegative value")
     if not args.scenario.startswith("resolve") and not args.fixture:
@@ -353,11 +360,12 @@ def main():
     sandbox = Sandbox(args.mariadb_container)
     ports = {"bid": (8081,), "settlement": (8081,), "resolve": (8082,)}.get(args.scenario.split("-", 1)[0], (8080, 8081))
     report = {"scenario": args.scenario, "target_qps": QPS, "duration_seconds": args.duration,
-              "component_p99_limit_ms": args.max_p99_ms, "drain_timeout_seconds": args.drain_timeout,
+              "component_p99_limit_ms": args.max_p99_ms, "component_p95_limit_ms": args.max_p95_ms,
+              "drain_timeout_seconds": args.drain_timeout,
               "max_end_backlog": args.max_end_backlog,
               "load_container": args.load_container,
               "setup": {},
-              "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "revision": os.environ.get("OPENADS_GATE_REVISION") or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
               "started_at": datetime.now(timezone.utc).isoformat(), "status": "failed"}
     try:
         with tempfile.TemporaryDirectory(prefix="openads-release-load-") as path:
@@ -393,7 +401,8 @@ def main():
                     raise RuntimeError("original exposures did not reconcile before replay")
             before = {port: sandbox.metrics(port) for port in ports}
             report["load"], report["checks"] = run_load(
-                binary, directory, args.scenario, fixture, args.duration, cases, args.max_p99_ms, args.load_container)
+                binary, directory, args.scenario, fixture, args.duration, cases, args.max_p99_ms, args.load_container,
+                max_p95=args.max_p95_ms)
             after = {port: sandbox.metrics(port) for port in ports}
             report["metrics_delta"] = {
                 port: {key: round(value - before[port].get(key, 0), 9) for key, value in after[port].items()}

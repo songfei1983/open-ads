@@ -15,9 +15,11 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptrace"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/dmp"
@@ -319,7 +321,7 @@ func (e *Engine) Run(ctx context.Context, manifest *snapshot.Manifest, request R
 	return outcome
 }
 
-func (e *Engine) callBidder(ctx context.Context, endpoint snapshot.DSPEndpoint, body []byte, request Request, deadline time.Time) bidderResult {
+func (e *Engine) callBidder(ctx context.Context, endpoint snapshot.DSPEndpoint, body []byte, request Request, deadline time.Time) (result bidderResult) {
 	budget := time.Until(deadline)
 	endpointBudget := time.Duration(endpoint.TimeoutMS) * time.Millisecond
 	if endpointBudget <= 0 || endpointBudget > budget {
@@ -330,6 +332,27 @@ func (e *Engine) callBidder(ctx context.Context, endpoint snapshot.DSPEndpoint, 
 	}
 	callCtx, cancel := context.WithTimeout(ctx, endpointBudget)
 	defer cancel()
+	started := time.Now()
+	var connected, written, firstByte atomic.Int64
+	var reused atomic.Bool
+	callCtx = httptrace.WithClientTrace(callCtx, &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) {
+			connected.Store(time.Since(started).Nanoseconds())
+			reused.Store(info.Reused)
+		},
+		WroteRequest:         func(httptrace.WroteRequestInfo) { written.Store(time.Since(started).Nanoseconds()) },
+		GotFirstResponseByte: func() { firstByte.Store(time.Since(started).Nanoseconds()) },
+	})
+	defer func() {
+		if result.outcome == "timeout" && e.Logger != nil {
+			// Raw transport errors may embed the full URL; only emit timings and IDs.
+			e.Logger.WarnContext(ctx, "DSP bid timed out", slog.String("request_id", request.AuctionID),
+				slog.String("endpoint_id", endpoint.ID), slog.Duration("budget", endpointBudget),
+				slog.Duration("elapsed", time.Since(started)), slog.Bool("connection_reused", reused.Load()),
+				slog.Int64("connected_ns", connected.Load()), slog.Int64("written_ns", written.Load()),
+				slog.Int64("first_byte_ns", firstByte.Load()))
+		}
+	}()
 	httpRequest, err := http.NewRequestWithContext(callCtx, http.MethodPost, endpoint.BidURL, bytes.NewReader(body))
 	if err != nil {
 		return bidderResult{endpoint: endpoint, err: err, outcome: "error"}
@@ -356,19 +379,19 @@ func (e *Engine) callBidder(ctx context.Context, endpoint snapshot.DSPEndpoint, 
 	// chunked JSON; Decode alone may stop before the final chunk and trailer.
 	payload, err := io.ReadAll(io.LimitReader(response.Body, maxBidResponseBytes+1))
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+			return bidderResult{endpoint: endpoint, err: err, outcome: "timeout"}
+		}
 		return bidderResult{endpoint: endpoint, err: err, outcome: "error"}
 	}
 	if len(payload) > maxBidResponseBytes {
 		return bidderResult{endpoint: endpoint, err: fmt.Errorf("bid response exceeds size limit"), outcome: "error"}
 	}
 	var decoded wireResponse
-	decoder := json.NewDecoder(bytes.NewReader(payload))
-	decoder.UseNumber()
-	if err := decoder.Decode(&decoded); err != nil {
+	// The bounded body is already complete; avoid a second streaming buffer.
+	// Typed json.Number fields retain decimal precision and Unmarshal rejects tails.
+	if err := json.Unmarshal(payload, &decoded); err != nil {
 		return bidderResult{endpoint: endpoint, err: err, outcome: "error"}
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		return bidderResult{endpoint: endpoint, err: fmt.Errorf("bid response contains trailing data"), outcome: "error"}
 	}
 	return bidderResult{endpoint: endpoint, response: decoded, outcome: "ok"}
 }

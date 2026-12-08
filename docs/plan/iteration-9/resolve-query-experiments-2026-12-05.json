@@ -1,0 +1,459 @@
+{
+  "date": "2026-12-05",
+  "method": "six alternating pairs; fresh reset of disposable synthetic tables before each sample; fixed 4-connection pool, default query threads, 4 Go CPUs, 3s throughput window; ClickHouse 24.3 in local Docker; not HTTP or capacity acceptance",
+  "experiments": {
+    "nested_combined": {
+      "samples": [
+        {
+          "round": 1,
+          "baseline": {
+            "iterations": 5048,
+            "ns_per_op": 841336,
+            "bytes_per_op": 25333,
+            "allocations_per_op": 372,
+            "raw_sha256": "e74b7df0d63881b7e725c8b8dd36b42d6fb420b2caa9aff8ef0349d88870e271"
+          },
+          "combined": {
+            "iterations": 4102,
+            "ns_per_op": 1045820,
+            "bytes_per_op": 16796,
+            "allocations_per_op": 216,
+            "raw_sha256": "f5b6f274ca71438b84333c0104cdb3ce484b0ff3234aaaefa7bbf1b391ac387e"
+          }
+        },
+        {
+          "round": 2,
+          "baseline": {
+            "iterations": 1747,
+            "ns_per_op": 1958133,
+            "bytes_per_op": 25418,
+            "allocations_per_op": 372,
+            "raw_sha256": "3d82cd912fec08396c1b8284e6ed9d0606abfcd6e3b3cf5e738fae90d0c0e633"
+          },
+          "combined": {
+            "iterations": 1392,
+            "ns_per_op": 2600123,
+            "bytes_per_op": 16912,
+            "allocations_per_op": 216,
+            "raw_sha256": "cf7f80f4a0e954b373dc482e7c240b4dce1735035c3090b5121d6b76a5292aa5"
+          }
+        },
+        {
+          "round": 3,
+          "baseline": {
+            "iterations": 1888,
+            "ns_per_op": 1987419,
+            "bytes_per_op": 25427,
+            "allocations_per_op": 372,
+            "raw_sha256": "9c33013871d1fb6b608d0d811750480ec8fe168f9c7c1bcea5703f4b596cd748"
+          },
+          "combined": {
+            "iterations": 1406,
+            "ns_per_op": 2594534,
+            "bytes_per_op": 16967,
+            "allocations_per_op": 216,
+            "raw_sha256": "419ac8461570aa9847601a4b559896a8f186861b1a1a597bfdabb6b266b6a311"
+          }
+        },
+        {
+          "round": 4,
+          "baseline": {
+            "iterations": 1850,
+            "ns_per_op": 1963477,
+            "bytes_per_op": 25430,
+            "allocations_per_op": 372,
+            "raw_sha256": "533c0669e7bd9241e173b79622f3e0f92b3e0e540588d92d6edc444b898f172f"
+          },
+          "combined": {
+            "iterations": 1380,
+            "ns_per_op": 2576849,
+            "bytes_per_op": 16923,
+            "allocations_per_op": 216,
+            "raw_sha256": "32ea4241fa207e10ec5f25b520d25ac1dea657b597cab6a1a44791d682315122"
+          }
+        },
+        {
+          "round": 5,
+          "baseline": {
+            "iterations": 1819,
+            "ns_per_op": 2022412,
+            "bytes_per_op": 25449,
+            "allocations_per_op": 372,
+            "raw_sha256": "6fb83cbe5292b04d026fb3bed51fa294168f2e02823662fb5613f3bd6d750e83"
+          },
+          "combined": {
+            "iterations": 1354,
+            "ns_per_op": 2562595,
+            "bytes_per_op": 16919,
+            "allocations_per_op": 216,
+            "raw_sha256": "8e865f69b78ec3af044cc23a5282343524397c8e74e9d10ca2c07f051f981a3b"
+          }
+        },
+        {
+          "round": 6,
+          "baseline": {
+            "iterations": 1840,
+            "ns_per_op": 1953847,
+            "bytes_per_op": 25445,
+            "allocations_per_op": 372,
+            "raw_sha256": "caf1d88d76e94f4e3643d0ac8f882a7b90391737f049bd3436ed4f02dec91dfb"
+          },
+          "combined": {
+            "iterations": 1417,
+            "ns_per_op": 2543141,
+            "bytes_per_op": 16919,
+            "allocations_per_op": 216,
+            "raw_sha256": "10a196b19fb75813bc69d166913c2e11f29bed33f0ac5de1345ca56ab4630c80"
+          }
+        }
+      ],
+      "benchstat": "goos: linux\ngoarch: arm64\npkg: github.com/songfei1983/open-ads/dmp/internal/dmp/snapshot\n                                        \u2502 /tmp/openads-i9-combined-query/baseline.txt \u2502 /tmp/openads-i9-combined-query/combined.txt \u2502\n                                        \u2502                   sec/op                    \u2502        sec/op         vs base               \u2502\nResolveQueryParallelism/max_threads_0-4                                  1.961m \u00b1 57%           2.570m \u00b1 59%  +31.05% (p=0.041 n=6)\n\n                                        \u2502 /tmp/openads-i9-combined-query/baseline.txt \u2502 /tmp/openads-i9-combined-query/combined.txt \u2502\n                                        \u2502                    B/op                     \u2502         B/op          vs base               \u2502\nResolveQueryParallelism/max_threads_0-4                                  24.83Ki \u00b1 0%           16.52Ki \u00b1 1%  -33.46% (p=0.002 n=6)\n\n                                        \u2502 /tmp/openads-i9-combined-query/baseline.txt \u2502 /tmp/openads-i9-combined-query/combined.txt \u2502\n                                        \u2502                  allocs/op                  \u2502      allocs/op        vs base               \u2502\nResolveQueryParallelism/max_threads_0-4                                    372.0 \u00b1 0%             216.0 \u00b1 0%  -41.94% (p=0.002 n=6)\n",
+      "median_server_cpu_us_per_resolve_including_calibration": {
+        "baseline": 3398.4550141527707,
+        "combined": 4764.043290151774
+      },
+      "adopted": false,
+      "decision": "rejected: 31.05% slower, p=.041"
+    },
+    "aggregate_combined": {
+      "samples": [
+        {
+          "round": 1,
+          "baseline": {
+            "iterations": 4881,
+            "ns_per_op": 866381,
+            "bytes_per_op": 25413,
+            "allocations_per_op": 373,
+            "raw_sha256": "4640277b678fd41378641e64e23e706638a2b1c50ff9c38b9d218bb3464c4c5e"
+          },
+          "aggregate": {
+            "iterations": 3741,
+            "ns_per_op": 1565697,
+            "bytes_per_op": 16527,
+            "allocations_per_op": 216,
+            "raw_sha256": "65eadb5801f214115d36445398b31e91ae265adba3ddfc2a4e211a7672bcbfda"
+          }
+        },
+        {
+          "round": 2,
+          "baseline": {
+            "iterations": 1603,
+            "ns_per_op": 2191371,
+            "bytes_per_op": 25593,
+            "allocations_per_op": 373,
+            "raw_sha256": "9aef4b26269e087d3f26c74137c4d859b9202f0d2811f775211b5d8ec78989f4"
+          },
+          "aggregate": {
+            "iterations": 2262,
+            "ns_per_op": 2849967,
+            "bytes_per_op": 16662,
+            "allocations_per_op": 216,
+            "raw_sha256": "8cedbbe52eae5842fb9dfc889c8d538b5f3f6c3d4b2abb3040878102e00a06e8"
+          }
+        },
+        {
+          "round": 3,
+          "baseline": {
+            "iterations": 1636,
+            "ns_per_op": 2335989,
+            "bytes_per_op": 25721,
+            "allocations_per_op": 373,
+            "raw_sha256": "7214f10b0a54efeed8f50b4b487549ddbb42cb05a254705db7a01e3abb8db614"
+          },
+          "aggregate": {
+            "iterations": 1356,
+            "ns_per_op": 2815616,
+            "bytes_per_op": 16602,
+            "allocations_per_op": 216,
+            "raw_sha256": "7118b6fe7b4cd8e41e8ddf74825feb498596e9b76a8c8667320a582c3e36f9c8"
+          }
+        },
+        {
+          "round": 4,
+          "baseline": {
+            "iterations": 1564,
+            "ns_per_op": 2546588,
+            "bytes_per_op": 25827,
+            "allocations_per_op": 373,
+            "raw_sha256": "b77479fdd0b82e7cc716d7918ba0665b26116becdb84103abf5ea81dd6ba7898"
+          },
+          "aggregate": {
+            "iterations": 1287,
+            "ns_per_op": 2785880,
+            "bytes_per_op": 16570,
+            "allocations_per_op": 216,
+            "raw_sha256": "745436050529579aa6b37144bcfa5fcff9e07d9dc06ffcc9a8a63edcf37f692b"
+          }
+        },
+        {
+          "round": 5,
+          "baseline": {
+            "iterations": 1134,
+            "ns_per_op": 3276630,
+            "bytes_per_op": 26108,
+            "allocations_per_op": 373,
+            "raw_sha256": "0cca0eb9eb8eac2f9fe357b583e184c47c61db713baf31cacbad8604efca98a0"
+          },
+          "aggregate": {
+            "iterations": 878,
+            "ns_per_op": 3465795,
+            "bytes_per_op": 16771,
+            "allocations_per_op": 216,
+            "raw_sha256": "27a2906828651082ca270bbf94ea2f89eb1e5e96db90ed39b2c47b1000b3c666"
+          }
+        },
+        {
+          "round": 6,
+          "baseline": {
+            "iterations": 1573,
+            "ns_per_op": 2530234,
+            "bytes_per_op": 25891,
+            "allocations_per_op": 373,
+            "raw_sha256": "c8e4333df69d4a9cbd9ddc109f1dda30b92fca6637da86bb82382aebce7d8a21"
+          },
+          "aggregate": {
+            "iterations": 1183,
+            "ns_per_op": 3232467,
+            "bytes_per_op": 16763,
+            "allocations_per_op": 216,
+            "raw_sha256": "bc3915ebbfdd8df133ed7bac64cf8e802dbf2c459ca84a7e22b6aa592c436e06"
+          }
+        }
+      ],
+      "benchstat": "goos: linux\ngoarch: arm64\npkg: github.com/songfei1983/open-ads/dmp/internal/dmp/snapshot\n                                        \u2502 /tmp/openads-i9-combined-query/aggregate-r2/baseline.txt \u2502 /tmp/openads-i9-combined-query/aggregate-r2/aggregate.txt \u2502\n                                        \u2502                          sec/op                          \u2502                  sec/op                   vs base         \u2502\nResolveQueryParallelism/max_threads_0-4                                               2.433m \u00b1 64%                               2.833m \u00b1 45%  ~ (p=0.180 n=6)\n\n                                        \u2502 /tmp/openads-i9-combined-query/aggregate-r2/baseline.txt \u2502 /tmp/openads-i9-combined-query/aggregate-r2/aggregate.txt \u2502\n                                        \u2502                           B/op                           \u2502                B/op                 vs base               \u2502\nResolveQueryParallelism/max_threads_0-4                                               25.17Ki \u00b1 1%                         16.24Ki \u00b1 1%  -35.47% (p=0.002 n=6)\n\n                                        \u2502 /tmp/openads-i9-combined-query/aggregate-r2/baseline.txt \u2502 /tmp/openads-i9-combined-query/aggregate-r2/aggregate.txt \u2502\n                                        \u2502                        allocs/op                         \u2502             allocs/op               vs base               \u2502\nResolveQueryParallelism/max_threads_0-4                                                 373.0 \u00b1 0%                           216.0 \u00b1 0%  -42.09% (p=0.002 n=6)\n",
+      "median_server_cpu_us_per_resolve_including_calibration": {
+        "baseline": 4332.434273133236,
+        "aggregate": 5331.096031213303
+      },
+      "adopted": false,
+      "decision": "rejected: no significant latency benefit, p=.180"
+    },
+    "projection": {
+      "samples": [
+        {
+          "round": 1,
+          "baseline": {
+            "iterations": 1604,
+            "ns_per_op": 2200044,
+            "bytes_per_op": 25542,
+            "allocations_per_op": 373,
+            "raw_sha256": "723339608dcc97de1697f79df88a1dbfdd930d094e0c72872bd07561f710764e"
+          },
+          "projection": {
+            "iterations": 1772,
+            "ns_per_op": 1962414,
+            "bytes_per_op": 23928,
+            "allocations_per_op": 339,
+            "raw_sha256": "e62862ed75627bbe37fa32eac41a3089238f96ac23b8e212404d2c23834be3c6"
+          }
+        },
+        {
+          "round": 2,
+          "baseline": {
+            "iterations": 1794,
+            "ns_per_op": 2038585,
+            "bytes_per_op": 25395,
+            "allocations_per_op": 372,
+            "raw_sha256": "d0bae74239cbf4a221a0291e554fdb47e3ad2fd2e70f189ffc3c1a9c528ec354"
+          },
+          "projection": {
+            "iterations": 1816,
+            "ns_per_op": 1967519,
+            "bytes_per_op": 23939,
+            "allocations_per_op": 339,
+            "raw_sha256": "47a5040718fe63a3bc185e17c70be577518fa70b16cf51113abbf489d85042e6"
+          }
+        },
+        {
+          "round": 3,
+          "baseline": {
+            "iterations": 1795,
+            "ns_per_op": 2117105,
+            "bytes_per_op": 25565,
+            "allocations_per_op": 373,
+            "raw_sha256": "a1cafb2d599d534fa4df4cee37b1b46211e67a8c102435c17ac31e93fed05657"
+          },
+          "projection": {
+            "iterations": 1749,
+            "ns_per_op": 2204360,
+            "bytes_per_op": 24079,
+            "allocations_per_op": 339,
+            "raw_sha256": "2566f591016c4f34c38184174f1acb323517c039976e1a18869cf5c5fe76be02"
+          }
+        },
+        {
+          "round": 4,
+          "baseline": {
+            "iterations": 1698,
+            "ns_per_op": 2183565,
+            "bytes_per_op": 25537,
+            "allocations_per_op": 372,
+            "raw_sha256": "b11cfb346dcb4602f3598f2ce5e4077ce9afd91dde406a5a8b0ff2e1424304ed"
+          },
+          "projection": {
+            "iterations": 1742,
+            "ns_per_op": 2035050,
+            "bytes_per_op": 24051,
+            "allocations_per_op": 340,
+            "raw_sha256": "81bda5639649af0d3e7266caec2c61939e5056fba2b51e40d5d114b2f2943fd4"
+          }
+        },
+        {
+          "round": 5,
+          "baseline": {
+            "iterations": 1549,
+            "ns_per_op": 2170783,
+            "bytes_per_op": 25626,
+            "allocations_per_op": 373,
+            "raw_sha256": "fbb3cf5e215aa48470d534ccfc70e1429ff1c465f070bf4e988e2fbe62364853"
+          },
+          "projection": {
+            "iterations": 1617,
+            "ns_per_op": 2126128,
+            "bytes_per_op": 24269,
+            "allocations_per_op": 340,
+            "raw_sha256": "6401b876a9735dbe5a0d77fb32e41208052df912d2e7eba27dc174e1b6eaa4b6"
+          }
+        },
+        {
+          "round": 6,
+          "baseline": {
+            "iterations": 1687,
+            "ns_per_op": 2052008,
+            "bytes_per_op": 25560,
+            "allocations_per_op": 372,
+            "raw_sha256": "bb47d2ea6174d0313a132208730e812b8bd34b785eafc0415afc67a3965f6f93"
+          },
+          "projection": {
+            "iterations": 1920,
+            "ns_per_op": 1980572,
+            "bytes_per_op": 23957,
+            "allocations_per_op": 339,
+            "raw_sha256": "7454c452030d0059b052528a7ed0616e4697d46adaf10f0e78d18ce7adbf9871"
+          }
+        }
+      ],
+      "benchstat": "goos: linux\ngoarch: arm64\npkg: github.com/songfei1983/open-ads/dmp/internal/dmp/snapshot\n                                        \u2502 /tmp/openads-i9-combined-query/projection-r3/baseline.txt \u2502 /tmp/openads-i9-combined-query/projection-r3/projection.txt \u2502\n                                        \u2502                          sec/op                           \u2502                   sec/op                    vs base         \u2502\nResolveQueryParallelism/max_threads_0-4                                                 2.144m \u00b1 5%                                 2.008m \u00b1 10%  ~ (p=0.180 n=6)\n\n                                        \u2502 /tmp/openads-i9-combined-query/projection-r3/baseline.txt \u2502 /tmp/openads-i9-combined-query/projection-r3/projection.txt \u2502\n                                        \u2502                           B/op                            \u2502                 B/op                   vs base              \u2502\nResolveQueryParallelism/max_threads_0-4                                                24.95Ki \u00b1 1%                            23.44Ki \u00b1 1%  -6.05% (p=0.002 n=6)\n\n                                        \u2502 /tmp/openads-i9-combined-query/projection-r3/baseline.txt \u2502 /tmp/openads-i9-combined-query/projection-r3/projection.txt \u2502\n                                        \u2502                         allocs/op                         \u2502               allocs/op                vs base              \u2502\nResolveQueryParallelism/max_threads_0-4                                                  372.5 \u00b1 0%                              339.0 \u00b1 0%  -8.99% (p=0.002 n=6)\n",
+      "median_server_cpu_us_per_resolve_including_calibration": {
+        "baseline": 3699.880142478358,
+        "projection": 3365.4711900519314
+      },
+      "adopted": true,
+      "decision": "allocation improvement only; latency p=.180; native rate-limited validation pending"
+    },
+    "argmax": {
+      "samples": [
+        {
+          "round": 1,
+          "baseline": {
+            "iterations": 1741,
+            "ns_per_op": 2043234,
+            "bytes_per_op": 25414,
+            "allocations_per_op": 372,
+            "raw_sha256": "10b88dff68549c8e8f700588a5df2e3569497fdab2ebd6c9df997d97701cf7ae"
+          },
+          "argmax": {
+            "iterations": 1470,
+            "ns_per_op": 2339651,
+            "bytes_per_op": 23943,
+            "allocations_per_op": 334,
+            "raw_sha256": "8a3f78af43058a9c5195cf0f8e6f2171519894df13f2c65915e734565fff06a3"
+          }
+        },
+        {
+          "round": 2,
+          "baseline": {
+            "iterations": 1810,
+            "ns_per_op": 2167956,
+            "bytes_per_op": 25641,
+            "allocations_per_op": 373,
+            "raw_sha256": "8555936cc59cc444a8b6b82f7b725964096ea6a03774218ebf6382c3d622fa91"
+          },
+          "argmax": {
+            "iterations": 1592,
+            "ns_per_op": 2376494,
+            "bytes_per_op": 24014,
+            "allocations_per_op": 334,
+            "raw_sha256": "e500f9b05fe7c61a5bee92672e011309e74c8477458b150579a64eb4ff6bdbb9"
+          }
+        },
+        {
+          "round": 3,
+          "baseline": {
+            "iterations": 1770,
+            "ns_per_op": 2120263,
+            "bytes_per_op": 25582,
+            "allocations_per_op": 373,
+            "raw_sha256": "98208ebe6bdc4c1ef6195ce727c95195233ce87daaac1ca67defb6388fca37d3"
+          },
+          "argmax": {
+            "iterations": 1465,
+            "ns_per_op": 2436797,
+            "bytes_per_op": 24143,
+            "allocations_per_op": 334,
+            "raw_sha256": "7cf8ffc91ef615f2f992cefe60063890db35bd614d8f15ed09fff4e4ba1b4675"
+          }
+        },
+        {
+          "round": 4,
+          "baseline": {
+            "iterations": 1670,
+            "ns_per_op": 2021042,
+            "bytes_per_op": 25364,
+            "allocations_per_op": 372,
+            "raw_sha256": "7f60f8eb787d2b922a7fc3b5832863bd31214a67b241a4527472b10de46ef5cf"
+          },
+          "argmax": {
+            "iterations": 1634,
+            "ns_per_op": 2456600,
+            "bytes_per_op": 24024,
+            "allocations_per_op": 334,
+            "raw_sha256": "c5b5a71f2c80c19a231eccbe14f6e8247b483e702aa126af095fe79f2800659a"
+          }
+        },
+        {
+          "round": 5,
+          "baseline": {
+            "iterations": 1664,
+            "ns_per_op": 2027699,
+            "bytes_per_op": 25361,
+            "allocations_per_op": 372,
+            "raw_sha256": "c7b425535b54f730a4cf29664f1f3867d3c644d1f342a63a98e1ad86e823ba5f"
+          },
+          "argmax": {
+            "iterations": 1454,
+            "ns_per_op": 2416504,
+            "bytes_per_op": 24061,
+            "allocations_per_op": 334,
+            "raw_sha256": "f335a00b0ade1e1855c192e442096ad96196740127ae241c2468d5e858e05d87"
+          }
+        },
+        {
+          "round": 6,
+          "baseline": {
+            "iterations": 1663,
+            "ns_per_op": 2257123,
+            "bytes_per_op": 25649,
+            "allocations_per_op": 373,
+            "raw_sha256": "21f98091fca232bf8d24ad9c6155aae45f619c300b227270e18c5390c990c7bf"
+          },
+          "argmax": {
+            "iterations": 1545,
+            "ns_per_op": 2375442,
+            "bytes_per_op": 24022,
+            "allocations_per_op": 334,
+            "raw_sha256": "9ecda99b5931b2102c5fe5b7ddf121d7ec455843bd8dc9e61cd63f99b8cf2cee"
+          }
+        }
+      ],
+      "benchstat": "goos: linux\ngoarch: arm64\npkg: github.com/songfei1983/open-ads/dmp/internal/dmp/snapshot\n                                        \u2502 /tmp/openads-i9-combined-query/argmax-r4/baseline.txt \u2502 /tmp/openads-i9-combined-query/argmax-r4/argmax.txt \u2502\n                                        \u2502                        sec/op                         \u2502            sec/op             vs base               \u2502\nResolveQueryParallelism/max_threads_0-4                                             2.082m \u00b1 8%                    2.396m \u00b1 3%  +15.12% (p=0.002 n=6)\n\n                                        \u2502 /tmp/openads-i9-combined-query/argmax-r4/baseline.txt \u2502 /tmp/openads-i9-combined-query/argmax-r4/argmax.txt \u2502\n                                        \u2502                         B/op                          \u2502             B/op               vs base              \u2502\nResolveQueryParallelism/max_threads_0-4                                            24.90Ki \u00b1 1%                    23.46Ki \u00b1 0%  -5.78% (p=0.002 n=6)\n\n                                        \u2502 /tmp/openads-i9-combined-query/argmax-r4/baseline.txt \u2502 /tmp/openads-i9-combined-query/argmax-r4/argmax.txt \u2502\n                                        \u2502                       allocs/op                       \u2502          allocs/op            vs base               \u2502\nResolveQueryParallelism/max_threads_0-4                                              372.5 \u00b1 0%                     334.0 \u00b1 0%  -10.34% (p=0.002 n=6)\n",
+      "median_server_cpu_us_per_resolve_including_calibration": {
+        "baseline": 3588.596974595387,
+        "argmax": 4230.206270682508
+      },
+      "adopted": false,
+      "decision": "rejected: 15.12% slower, p=.002"
+    }
+  },
+  "release_approved": false
+}

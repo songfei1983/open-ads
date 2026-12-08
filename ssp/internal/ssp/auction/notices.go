@@ -2,6 +2,7 @@ package auction
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -66,12 +67,17 @@ func (e *Engine) observeNotice(ok bool, noticeID string, err error) {
 		e.Metrics.ObserveNotice(ok)
 	}
 	if !ok && e.Logger != nil {
-		// Never log the callback URL: it carries a reservation reference.
-		attributes := []any{"notice_id", noticeID}
-		if err != nil {
-			attributes = append(attributes, "error", err)
+		// http.Client errors embed the full URL, including its bearer reference.
+		kind := "http_status"
+		switch {
+		case errors.Is(err, context.DeadlineExceeded):
+			kind = "deadline_exceeded"
+		case errors.Is(err, context.Canceled):
+			kind = "canceled"
+		case err != nil:
+			kind = "transport"
 		}
-		e.Logger.Warn("DSP notice delivery failed", attributes...)
+		e.Logger.Warn("DSP notice delivery failed", "notice_id", noticeID, "error_class", kind)
 	}
 }
 

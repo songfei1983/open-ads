@@ -1,0 +1,127 @@
+name: Manual release acceptance
+run-name: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[diagnose-dmp]') && 'DMP latency diagnostic (not acceptance)' || 'Manual release acceptance' }}
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/iteration-9]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: manual-release-acceptance
+  cancel-in-progress: false
+
+jobs:
+  acceptance:
+    if: >-
+      github.event.repository.private == false &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' &&
+        (contains(github.event.head_commit.message, '[run-release-acceptance]') || contains(github.event.head_commit.message, '[diagnose-dmp]'))))
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      GOTOOLCHAIN: go1.27.4
+      GOENV: 'off'
+      GOFLAGS: ''
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ssp/go.mod
+          cache: false
+      - name: Verify native fresh runner and working space
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = aarch64
+          test -z "$(docker ps -aq)"
+          openssl x509 -in .github/evidence-recipient.pem -checkend 3600 -noout
+          available=$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
+          if [ "$available" -lt 20971520 ]; then
+            # This VM is disposable; these preinstalled SDKs are unused by Go.
+            for path in /usr/local/lib/android /usr/share/dotnet /opt/ghc; do
+              if [ -d "$path" ] && [ ! -L "$path" ]; then
+                sudo rm -rf --one-file-system -- "$path"
+              fi
+            done
+          fi
+          test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge 12582912
+          docker info --format 'native runner CPUs={{.NCPU}} memory_bytes={{.MemTotal}} architecture={{.Architecture}}'
+          df -Pk "$RUNNER_TEMP"
+      - name: Verify sandbox UID can back up private files
+        shell: bash
+        run: |
+          set -euo pipefail
+          task_probe=$(mktemp -d "$RUNNER_TEMP/uid-probe.XXXXXX")
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            --entrypoint sh -v "$task_probe:/probe" valkey/valkey:7.2-alpine \
+            -c 'mkdir -m 700 /probe/.tmp; echo fixture >/probe/asset; chmod 440 /probe/asset'
+          python3 - "$task_probe" <<'PY'
+          import os, shutil, sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          assert (root/'.tmp').stat().st_uid == os.getuid()
+          shutil.copytree(root, root.with_name(root.name+'-backup'))
+          assert (root/'asset').read_text() == 'fixture\n'
+          PY
+      - name: Run fixed candidate gate or DMP diagnostics
+        env:
+          DIAGNOSE_DMP: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[diagnose-dmp]') }}
+          POOL_EXPERIMENT: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[pool-experiment]') }}
+        run: |
+          umask 077
+          python3 deployments/scripts/capture-host-cpu.py --output "$RUNNER_TEMP/native-host-cpu.jsonl" &
+          sampler_pid=$!
+          finish_sampling() {
+            kill -TERM "$sampler_pid" 2>/dev/null || true
+            wait "$sampler_pid" || true
+            if [ -d "$RUNNER_TEMP/private-evidence" ]; then
+              mv "$RUNNER_TEMP/native-host-cpu.jsonl" "$RUNNER_TEMP/private-evidence/native-host-cpu.jsonl"
+            fi
+          }
+          trap finish_sampling EXIT
+          if [ "$DIAGNOSE_DMP" = true ]; then
+            extra=()
+            if [ "$POOL_EXPERIMENT" = true ]; then extra+=(--pool-experiment); fi
+            python3 deployments/scripts/diagnose-resolve.py \
+              --revision "$GITHUB_SHA" --arch arm64 \
+              --label "gha-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --output "$RUNNER_TEMP/private-evidence" "${extra[@]}"
+          else
+            python3 deployments/scripts/release-gate.py \
+              --revision "$GITHUB_SHA" \
+              --rollback-revision d054434e4d3b1160505c335302ed1fa32611c0ed \
+              --arch arm64 --label "gha-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+              --output "$RUNNER_TEMP/private-evidence" \
+              --sustained --acceptance-profile local-dev --component-latency-profile dmp-relaxed --rotate-certificates
+          fi
+      - name: Seal private evidence
+        id: seal
+        if: always() && hashFiles('.github/evidence-recipient.pem') != ''
+        run: |
+          if [ ! -f "$RUNNER_TEMP/private-evidence/report.json" ]; then
+            exit 1
+          fi
+          sudo python3 deployments/scripts/seal-release-evidence.py \
+            --root "$RUNNER_TEMP/private-evidence" \
+            --recipient .github/evidence-recipient.pem --revision "$GITHUB_SHA" \
+            --output "$RUNNER_TEMP/sealed-evidence"
+          sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/sealed-evidence" \
+            "$RUNNER_TEMP/sealed-evidence/evidence.cms" "$RUNNER_TEMP/sealed-evidence/inventory.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.seal.outcome == 'success'
+        with:
+          name: release-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/sealed-evidence/evidence.cms
+            ${{ runner.temp }}/sealed-evidence/inventory.json
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error

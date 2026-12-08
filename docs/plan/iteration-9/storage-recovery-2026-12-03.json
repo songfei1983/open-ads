@@ -1,0 +1,14 @@
+{
+  "status": "verified",
+  "archived_stopped_volumes": 7,
+  "total_archive_bytes": 6619001856,
+  "all_second_source_reads_match": true,
+  "private_manifest_sha256": "fff864e807af08a6de3a211c1adf55d9a74293deb37d948df3f4f5e09ba1aa4d",
+  "restored_members_verified": 279,
+  "file_content_and_metadata_match": true,
+  "restore_tool": "GNU tar --delay-directory-restore -xpf",
+  "docker_available_kib_after_archival": 10581392,
+  "current_r1_r2_original_volumes_retained": true,
+  "unrelated_volumes_changed": false,
+  "acceptance_passed": false
+}

@@ -26,6 +26,11 @@ PROVIDER='dmp-provider-01'
 SEGMENT='seg-tech-enthusiasts'
 
 
+def notice_url(service, concentrated=False):
+    if service not in ('dspa','dspb'):raise ValueError('invalid DSP role')
+    return 'https://'+('dspb' if concentrated else service)+':8081'
+
+
 def run(args, **options):
     return subprocess.check_output(args, **options)
 
@@ -46,8 +51,15 @@ def main():
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--image-tag',required=True)
     parser.add_argument('--release',type=Path,required=True)
+    parser.add_argument('--sustained',action='store_true',help='120s warmup and fixed 1800s/540000-operation shared window')
+    parser.add_argument('--acceptance-profile',choices=('strict','local-dev'),default='strict')
+    parser.add_argument('--rotate-certificates',action='store_true',help='exercise controlled CA/leaf rotation before independent recovery')
+    parser.add_argument('--concentrated-notices',action='store_true',help='diagnostic stress profile: route all notices to DSP B')
     args=parser.parse_args()
     if not re.fullmatch('[a-z0-9-]{1,25}',args.label):parser.error('invalid label')
+    if args.rotate_certificates:
+        help_text=run(['openssl','ca','-help'],stderr=subprocess.STDOUT,text=True)
+        if '-startdate' not in help_text or '-enddate' not in help_text:raise RuntimeError('OpenSSL explicit certificate validity options required')
     spec=importlib.util.spec_from_file_location('release_guard',REPO/'deployments/scripts/check-release.py')
     guard=importlib.util.module_from_spec(spec);spec.loader.exec_module(guard)
     manifest=guard.verify_release(args.release,'shared')
@@ -61,7 +73,7 @@ def main():
     base='openads-i8-shared-'+args.label
     config=json.loads(run(['docker','compose','-f',str(REPO/'deployments/docker-compose.yml'),'config','--format','json']))
     services=config['services']
-    credentials={key:secrets.token_hex(24) for key in ('root','ssp_db','dsp_db','ssp_cache','dsp_cache','dmp_cache','ch','ssp_admin','dsp_admin','dmp_admin','internal','ssp_internal')}
+    credentials={key:secrets.token_hex(24) for key in ('root','ssp_db','dsp_db','ssp_cache','dsp_cache','dmp_cache','cache_diagnostic','ch','ssp_admin','dsp_admin','dmp_admin','internal','ssp_internal')}
     credentials|={k:secrets.token_hex(32) for k in ('lease_key','token_key','hmac_key')}
     def openssl(*arguments):
         with (root/'certificate-generation.log').open('ab') as log:
@@ -83,6 +95,9 @@ def main():
     acl=root/'users.acl'
     commands=' +ping +get +set +del +mget +eval +hget +hset +hincrby +pexpire +pexpireat +exists +zadd +zrem +zcard +zremrangebyscore +zrangebyscore +time'
     acl.write_text('user default off\n'+''.join(f'user {s} on >{credentials[s+"_cache"]} ~{s}:*'+commands+(' +info' if s=='dsp' else '')+'\n' for s in ('ssp','dsp','dmp')))
+    with acl.open('a') as output:output.write(f'user diagnostic on >{credentials["cache_diagnostic"]} -@all +info +latency\n')
+    # The host parent stays 0700; only this read-only mount is visible to Valkey UID 999.
+    acl.chmod(0o444)
     compose={'services':{},'networks':{'mesh':{},'data':{'internal':True}},'volumes':{}}
     for name in ('mariadb','clickhouse','valkey'):
         service={key:services[name][key] for key in ('image','command','environment') if key in services[name]}
@@ -97,6 +112,7 @@ def main():
             service['volumes'].append(volume)
         if name=='mariadb':service['environment']|={'MYSQL_ROOT_PASSWORD':credentials['root'],'MYSQL_PASSWORD':secrets.token_hex(24)}
         if name=='clickhouse':service['environment']['CLICKHOUSE_PASSWORD']=credentials['ch']
+        if name=='valkey':service['command']+=['--latency-monitor-threshold','1']
         compose['services'][name]=service
     identities={
         'spiffe://sandbox/ssp':{'Caller':'ssp','Tenant':TENANT,'Scopes':['audiences:resolve']},
@@ -119,10 +135,11 @@ def main():
             'SSP_INTERNAL_TOKEN':credentials['ssp_internal'],'DMP_INTERNAL_TOKEN':credentials['internal'],
             'DSP_LEASE_TOKEN_KEY':credentials['lease_key'],'SSP_TOKEN_KEY':credentials['token_key'],'SSP_SUBJECT_HMAC_KEY':credentials['hmac_key'],
             'SSP_INTERNAL_URL':'https://ssp:8080','DSP_URL':'https://dspa:8081','DMP_URL':'https://dmp:8082',
-            'DSP_BASE_NOTICE_URL':'https://dspb:8081','DSP_SETTLEMENT_CACHE_EPOCH':base,
+            'DSP_SETTLEMENT_CACHE_EPOCH':base,
             'OPENADS_ASSET_STORE_ROOT':'/assets',
             'SSP_ADMIN_URL':'https://ssp:8080','DSP_ADMIN_URL':'https://dspa:8081','DMP_ADMIN_URL':'https://dmp:8082',
         }
+        if source=='dsp':env['DSP_BASE_NOTICE_URL']=notice_url(name,args.concentrated_notices)
         if source=='console':env['OPENADS_TLS_ALLOWED_PEERS']='spiffe://sandbox/operator'
         if source!='console':
             peers={'dmp':['ssp','operator','other'],'ssp':['operator','dspa','dspb'],'dsp':['operator','ssp','dspa','dspb']}[source]
@@ -140,17 +157,25 @@ def main():
         if source not in ('ssp','dsp'):mounts=[v for v in mounts if v['target']!='/assets']
         if name=='dmp':mounts.append({'type':'bind','source':str(root/'journal-volume'),'target':'/journal'})
         compose['services'][name]={'image':f'openads-i8-{source}:{args.image_tag}','networks':['mesh'] if source=='console' else ['mesh','data'],
+            'user':f'{os.getuid()}:{os.getgid()}',
             'environment':env,'ports':[f'127.0.0.1:{ports[name]}:{8083 if source=="console" else 8080 if source=="ssp" else 8082 if source=="dmp" else 8081}'],'volumes':mounts}
     composefile=root/'compose.json';composefile.write_text(json.dumps(compose,indent=2))
     dc=['docker','compose','-p',base,'-f',str(composefile)]
-    report={'revision':run(['git','rev-parse','HEAD'],cwd=REPO,text=True).strip(),'steps':[],'passed':False}
+    routing='concentrated-dspb' if args.concentrated_notices else 'per-instance'
+    report={'revision':manifest['revision'],'notice_routing':routing,'acceptance_profile':args.acceptance_profile,'steps':[],'passed':False}
     def record(step,**details):
         report['steps'].append({'step':step,'at':datetime.datetime.now(datetime.timezone.utc).isoformat(),**details})
         (root/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(step,flush=True)
     def container(service):return run(dc+['ps','-aq',service],text=True).strip()
     def dexec(service,*arguments,**options):return run(['docker','exec','-i',container(service),*arguments],**options)
-    def sql(query):return dexec('mariadb','sh','-c','MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -uroot -NB',input=query.encode()).decode().strip()
+    def sql(query,timeout=30):return dexec('mariadb','sh','-c','MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -uroot -NB',input=query.encode(),timeout=timeout).decode().strip()
     def ch(query,service='clickhouse',data=None):return dexec(service,'clickhouse-client','--query',query,**({'input':data} if data is not None else {}))
+    def diagnostic():
+        # Read the operator-only secret inside the container, never in argv/logs.
+        script='task_cache_diagnostic_secret=$(awk \'$1=="user" && $2=="diagnostic" {for(i=1;i<=NF;i++) if(substr($i,1,1)==">") print substr($i,2)}\' /etc/valkey/users.acl); export REDISCLI_AUTH="$task_cache_diagnostic_secret"; exec valkey-cli --user diagnostic --json "$@"'
+        def command(*args):return dexec('valkey','sh','-c',script,'sh',*args,timeout=5).decode()
+        return {'valkey_latency_events':json.loads(command('LATENCY','LATEST')),'valkey_info':command('INFO','all'),
+                'valkey_latency_history':{event:json.loads(command('LATENCY','HISTORY',event)) for event in ('command','expire-cycle','fork')}}
     contexts={}
     for name in ('operator','ssp','other','rogue'):
         ctx=ssl.create_default_context(cafile=str(ca/'ca.pem'));ctx.minimum_version=ssl.TLSVersion.TLSv1_3
@@ -173,11 +198,11 @@ def main():
         with urllib.request.urlopen(request,context=contexts['operator'],timeout=3) as response:lines=response.read().decode().splitlines()
         return {line.split()[0]:float(line.split()[1]) for line in lines if line and not line.startswith('#') and len(line.split())==2 and '_bucket{' not in line}
     def ready(service,path="/readyz"):
-
+        last_error=None
         for _ in range(100):
             try:api(service,path);return
-            except (OSError,RuntimeError):time.sleep(.3)
-        raise RuntimeError(service+' readiness deadline exceeded')
+            except (OSError,RuntimeError) as error:last_error=error;time.sleep(.3)
+        raise RuntimeError(service+' readiness deadline exceeded') from last_error
     def wait_data():
         for _ in range(120):
             try:
@@ -200,7 +225,7 @@ def main():
             subprocess.run(['bash',str(REPO/'ssp/scripts/filled-path.sh')],env=os.environ|{
                 'PATH':str(wrapper)+os.pathsep+os.environ['PATH'],'SSP_BASE_URL':'https://127.0.0.1:8080','DSP_BASE_URL':'https://127.0.0.1:8081',
                 'SSP_ADMIN_TOKEN':credentials['ssp_admin'],'DSP_ADMIN_TOKEN':credentials['dsp_admin'],
-                'SSP_DSP_BID_URL':'https://dspa:8081/openrtb2/bid','SSP_DSP_CALLBACK_HOST':'dspb',
+                'SSP_DSP_BID_URL':'https://dspa:8081/openrtb2/bid','SSP_DSP_CALLBACK_HOST':'dspb' if args.concentrated_notices else 'dspa',
                 'FILLED_PATH_FIXTURE_FILE':str(fixture),'FILLED_PATH_SITE_DOMAIN':base+'.test',
             },stdout=log,stderr=subprocess.STDOUT,check=True,timeout=150,cwd=REPO)
         for service in ('ssp','dspa','dspb'):ready(service)
@@ -208,7 +233,7 @@ def main():
             digest=dexec(service,'sha256sum','/'+source).decode().split()[0]
             assert digest==manifest['files']['bin/'+source]
         record('verified-immutable-runtime-identities',revision=manifest['revision'])
-        record('mutual-TLS-filled-path',sdk_billable=1,supply_billable=1,callback_instance='DSP B')
+        record('mutual-TLS-filled-path',sdk_billable=1,supply_billable=1,callback_instance='DSP B' if args.concentrated_notices else 'DSP A')
         for identity in ('none','rogue'):
             try:api('dmp','/healthz',identity=identity)
             except (ssl.SSLError,urllib.error.URLError,ConnectionError):pass
@@ -239,9 +264,11 @@ def main():
                 ip=inspect['NetworkSettings']['Networks'][base+'_data']['IPAddress']
                 assert subprocess.run(['docker','exec',probe,'nc','-z','-w','2',ip,str(port)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode!=0
         finally:run(['docker','rm','-f',probe])
-        for operation in [('GET','dsp:foreign'),('ACL','GETUSER','dsp'),('CONFIG','GET','*'),('FLUSHALL',)]:
+        for operation in [('GET','dsp:foreign'),('ACL','GETUSER','dsp'),('CONFIG','GET','*'),('LATENCY','LATEST'),('FLUSHALL',)]:
             result=dexec('valkey','valkey-cli','--no-auth-warning','--user','ssp','--pass',credentials['ssp_cache'],*operation).decode()
             assert 'NOPERM' in result
+        result=dexec('valkey','valkey-cli','--no-auth-warning','--user','dsp','--pass',credentials['dsp_cache'],'LATENCY','LATEST').decode()
+        assert 'NOPERM' in result
         record('storage-network-isolation',cross_domain_key_denied=True,ACL_admin_denied=True,config_admin_denied=True,flush_denied=True,credentials_scoped_per_service=True)
         fixture=json.loads(fixture.read_text())
         def bid(service):
@@ -282,50 +309,71 @@ def main():
                 'SSP_ADMIN_TOKEN':credentials['ssp_admin'],'DSP_ADMIN_TOKEN':credentials['dsp_admin'],
                 'SSP_DSP_BID_URL':'https://dspb:8081/openrtb2/bid','SSP_DSP_CALLBACK_HOST':'dspb',
                 'FILLED_PATH_FIXTURE_FILE':str(performance_fixture),'FILLED_PATH_SITE_DOMAIN':base+'-perf.test',
-                'FILLED_PATH_DAILY_BUDGET_MICROS':'1000000000','FILLED_PATH_LIFETIME_BUDGET_MICROS':'10000000000',
+                'FILLED_PATH_DAILY_BUDGET_MICROS':'10000000000','FILLED_PATH_LIFETIME_BUDGET_MICROS':'100000000000',
             },stdout=log,stderr=subprocess.STDOUT,check=True,timeout=150,cwd=REPO)
         fixture=json.loads(performance_fixture.read_text())
         for endpoint in api('ssp','/admin/v1/dsp-endpoints'):
             api('dspa','/admin/v1/ssp/creative-registry/sync',{'dsp_endpoint_id':endpoint['id']},expected=(200,))
+        for role in ('dspa','dspb'):
+            _,proof=bid(role)
+            assert proof['burl'].startswith(notice_url(role,args.concentrated_notices)+'/')
         # Keep the same 300 QPS release gate with native workload TLS.
         sender=root/'sdk-load'
         subprocess.run(['go','build','-o',str(sender),'./ssp/scripts/sdk-load'],cwd=REPO,check=True)
         tls_env=os.environ|{'OPENADS_TLS_CA_FILE':str(ca/'ca.pem'),
             'OPENADS_TLS_CERT_FILE':str(root/'certs/operator/cert.pem'),'OPENADS_TLS_KEY_FILE':str(root/'certs/operator/key.pem')}
-        warmup=run([str(sender),'-placement',fixture['placement'],'-origin',fixture['origin'],'-billable','-qps','300','-duration','5s'],env=tls_env)
-        (root/'TLS-warmup.json').write_bytes(warmup)
-        for _ in range(240):
-            if int(sql('SELECT COUNT(*) FROM ssp_db.ssp_billable_outbox WHERE published_at IS NULL;'))==0:break
-            time.sleep(.25)
-        time.sleep(1)
-        before_payable=int(sql("SELECT COUNT(*) FROM ssp_db.publisher_payable_ledger WHERE entry_type='billable';"))
-        before_spend=int(sql("SELECT COUNT(*) FROM dsp_db.advertiser_spend_ledger WHERE entry_type='billable';"))
-        before_metrics={svc:metrics(svc) for svc in ('ssp','dspa','dspb')}
-        raw=run([str(sender),'-placement',fixture['placement'],'-origin',fixture['origin'],'-billable','-qps','300','-duration','20s'],env=tls_env)
-        (root/'TLS-load.json').write_bytes(raw)
-        load=json.loads(raw)
-        for _ in range(240):
-            if int(sql('SELECT COUNT(*) FROM ssp_db.ssp_billable_outbox WHERE published_at IS NULL;'))==0:break
-            time.sleep(.25)
-        time.sleep(1)
-        after_metrics={svc:metrics(svc) for svc in ('ssp','dspa','dspb')}
-        metric_deltas={svc:{key:value-before_metrics[svc].get(key,0) for key,value in values.items()} for svc,values in after_metrics.items()}
+        spec=importlib.util.spec_from_file_location('shared_capacity',REPO/'deployments/scripts/shared-capacity.py')
+        capacity=importlib.util.module_from_spec(spec);spec.loader.exec_module(capacity)
+        duration=1800 if args.sustained else 20
+        summary=capacity.measure(root,manifest['revision'],fixture,sender,tls_env,
+            {service:container(service) for service in ('ssp','dspa','dspb','dmp','console','mariadb','valkey','clickhouse')},metrics,sql,duration,routing,diagnostic=diagnostic,profile=args.acceptance_profile)
+        observation=json.loads((root/'capacity-report.json').read_text())
+        metric_deltas={svc:{key:value-observation['metrics_before'][svc].get(key,0) for key,value in values.items()}
+                       for svc,values in observation['metrics_after'].items()}
         (root/'TLS-component-metrics.json').write_text(json.dumps(metric_deltas,indent=2)+'\n')
-        record('TLS-capacity-observation',outcomes=load['outcomes'],p99_ms=load['p99_ms'],components=metric_deltas)
-        assert load['target']==6000 and load['written_in_window']==6000 and load['not_sent']==0
-        assert load['outcomes']=={'accepted':6000} and not load['transport_errors'] and load['p99_ms']<=100
-        assert int(sql('SELECT COUNT(*) FROM ssp_db.ssp_billable_outbox WHERE published_at IS NULL;'))==0
-        assert int(sql("SELECT COUNT(*) FROM ssp_db.publisher_payable_ledger WHERE entry_type='billable';"))-before_payable==6000
-        assert int(sql("SELECT COUNT(*) FROM dsp_db.advertiser_spend_ledger WHERE entry_type='billable';"))-before_spend==6000
-        assert int(sql('SELECT COUNT(*) FROM dsp_db.budget_account WHERE spent_micros+leased_micros>budget_limit_micros;'))==0
-        for service in ('dspa','dspb'):
-            assert metric_deltas[service]['open_ads_dsp_decision_duration_seconds_count']==6000
-            assert metric_deltas[service]['open_ads_dsp_decision_errors_total']==0
-            assert metric_deltas[service]['open_ads_http_errors_total']==0
-        assert metric_deltas['ssp']['open_ads_ssp_dsp_calls_total']==12000
-        assert metric_deltas['ssp']['open_ads_ssp_dsp_errors_total']==0
-        assert metric_deltas['ssp']['open_ads_ssp_dsp_timeouts_total']==0
-        record('TLS-300-QPS-release-gate' ,actual_primary_writes=6000,accepted_impressions=6000,p95_ms=load['p95_ms'],p99_ms=load['p99_ms'],both_ledger_deltas=6000)
+        record('TLS-capacity-observation',outcomes=observation['load']['outcomes'],p99_ms=summary['operation_p99_ms'],components=metric_deltas)
+        record('TLS-300-QPS-release-gate',actual_primary_writes=summary['primary_writes'],accepted_impressions=summary['accepted_impressions'],
+               p95_ms=summary['operation_p95_ms'],p99_ms=summary['operation_p99_ms'],both_ledger_deltas=summary['both_ledger_deltas'],duration_seconds=duration)
+        if args.rotate_certificates:
+            spec=importlib.util.spec_from_file_location('certificate_rotation',REPO/'deployments/scripts/certificate-rotation.py')
+            rotation=importlib.util.module_from_spec(spec);spec.loader.exec_module(rotation)
+            previous_impression=None
+            def rotation_state(full=False):
+                return capacity.soak.database_snapshot(argparse.Namespace(sql=sql),fixture,TENANT,full=full)
+            def rotation_drain():
+                deadline=time.monotonic()+60
+                while True:
+                    state=rotation_state()
+                    assert not state['budget_errors'] and not state['underflow'] and not state['quarantined']
+                    if not state['pending']:return
+                    assert time.monotonic()<deadline
+                    time.sleep(.25)
+            def rotation_probe():
+                nonlocal previous_impression
+                rotation_drain();before=rotation_state(full=True)
+                duplicates=0
+                if previous_impression is not None:
+                    replay=api('ssp','/sdk/v1/impressions',previous_impression,expected=(200,))
+                    assert replay['status']=='duplicate';duplicates+=1
+                for no_fill in range(30):
+                    sdk=api('ssp','/sdk/v1/ad-requests',{'placement_id':fixture['placement'],'slot':{'id':'rotation','width':728,'height':90},
+                        'page':{'origin':fixture['origin'],'path':'/rotation'}},headers={'Origin':fixture['origin']})
+                    if sdk.get('status')=='filled':break
+                    assert sdk.get('status')=='no_fill' and sdk.get('diagnostics',{}).get('outcome')=='no_fill'
+                    time.sleep(.2)
+                else:raise RuntimeError('rotation filled-path readiness failed')
+                impression={'event_token':sdk['ad']['event_token'],'event_id':uuid.uuid4().hex,'occurred_at':datetime.datetime.now(datetime.timezone.utc).isoformat()}
+                assert api('ssp','/sdk/v1/impressions',impression,expected=(202,))['status']=='accepted'
+                assert api('ssp','/sdk/v1/impressions',impression,expected=(200,))['status']=='duplicate'
+                duplicates+=1;rotation_drain();after=rotation_state(full=True)
+                assert all(after[key]-before[key]==(fixture['amount_micros'] if key.endswith('micros') else 1)
+                           for key in ('payable_count','payable_micros','spend_count','spend_micros'))
+                assert not after['budget_spent_errors']
+                previous_impression=impression
+                return {'accepted':1,'duplicate':duplicates,'both_ledger_count_delta':1,'both_ledger_micros_delta':fixture['amount_micros'],
+                        'budget_errors':after['budget_errors'],'underflow':after['underflow'],'quarantined':after['quarantined'],'readiness_no_fill':no_fill}
+            result=rotation.exercise(root,manifest['revision'],dc,ports,contexts,api,ready,rotation_probe)
+            record('certificate-rotation',**result)
         # Seed two known members, then back up BEFORE accepting the revocation.
         for resource,body in [('namespaces',{'id':NAMESPACE,'display_name':'I8','hashing_algorithm':'hmac-sha256','subject_key_version':1,'retention_months':3}),
                 ('providers',{'id':PROVIDER,'display_name':'I8','namespace':NAMESPACE,'license_version':'sandbox-v1'}),
@@ -413,6 +461,13 @@ def main():
         record('recovery-fails-closed',rejected=negative)
         report['passed']=True
     finally:
+        try:
+            with (root/'services.log').open('wb') as log:
+                captured=subprocess.run(dc+['logs','--no-color','--timestamps'],stdout=log,stderr=subprocess.STDOUT,timeout=120)
+            report['service_logs_captured']=captured.returncode==0
+        except (OSError,subprocess.TimeoutExpired):
+            report['service_logs_captured']=False
+        if not report['service_logs_captured']:report['passed']=False
         (root/'report.json').write_text(json.dumps(report,indent=2)+'\n')
         subprocess.run(dc+['stop'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     if not report['passed']:raise SystemExit(1)

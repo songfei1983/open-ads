@@ -1,18 +1,118 @@
 package auction
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/snapshot"
 )
+
+type tracedTimeoutTransport struct{}
+
+func (tracedTimeoutTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	trace := httptrace.ContextClientTrace(r.Context())
+	trace.GotConn(httptrace.GotConnInfo{Reused: true})
+	trace.WroteRequest(httptrace.WroteRequestInfo{})
+	return nil, context.DeadlineExceeded
+}
+
+func TestBidderTimeoutRecordsTransportPhaseWithoutURL(t *testing.T) {
+	var output bytes.Buffer
+	engine := &Engine{Client: &http.Client{Transport: tracedTimeoutTransport{}}, Logger: slog.New(slog.NewJSONHandler(&output, nil))}
+	result := engine.callBidder(context.Background(), snapshot.DSPEndpoint{
+		ID: "safe-endpoint", BidURL: "https://dsp.test/bid?secret=private-token", TimeoutMS: 100,
+	}, []byte(`{}`), Request{AuctionID: "safe-request"}, time.Now().Add(time.Second))
+	if result.outcome != "timeout" {
+		t.Fatalf("got %q, want timeout", result.outcome)
+	}
+	text := output.String()
+	for _, forbidden := range []string{"private-token", "https://", "secret="} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("timeout log exposed %q", forbidden)
+		}
+	}
+	for _, required := range []string{`"connection_reused":true`, `"first_byte_ns":0`, `"written_ns":`, "safe-request", "safe-endpoint"} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("timeout log missing %q", required)
+		}
+	}
+}
+
+type bodyErrorTransport struct{ readErr error }
+
+type responseTransport struct{ payload string }
+
+func (t responseTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(t.payload))}, nil
+}
+
+func BenchmarkCallBidderDecode(b *testing.B) {
+	payload := `{"id":"auction","cur":"USD","seatbid":[{"bid":[{"id":"bid","impid":"1","price":4.200001,"crid":"creative","ext":{"reservation_ref":"` + strings.Repeat("a", 4096) + `"}}]}]}`
+	engine := &Engine{Client: &http.Client{Transport: responseTransport{payload: payload}}}
+	endpoint := snapshot.DSPEndpoint{BidURL: "https://dsp.test/bid", TimeoutMS: 100}
+	b.ReportAllocs()
+	for b.Loop() {
+		result := engine.callBidder(context.Background(), endpoint, []byte(`{}`), Request{}, time.Now().Add(time.Second))
+		if result.err != nil || result.response.SeatBid[0].Bid[0].Price.String() != "4.200001" {
+			b.Fatal("failed to preserve bid response price")
+		}
+	}
+}
+
+func TestBidderPreservesDecimalPrice(t *testing.T) {
+	for _, price := range []string{"4.200001", `"4.200001"`} {
+		engine := &Engine{Client: &http.Client{Transport: responseTransport{
+			payload: `{"id":"auction","seatbid":[{"bid":[{"price":` + price + `}]}]}`,
+		}}}
+		result := engine.callBidder(context.Background(), snapshot.DSPEndpoint{
+			BidURL: "https://dsp.test/bid", TimeoutMS: 100,
+		}, []byte(`{}`), Request{}, time.Now().Add(time.Second))
+		if result.err != nil || result.response.SeatBid[0].Bid[0].Price.String() != "4.200001" {
+			t.Fatalf("price %s did not retain precision: %v", price, result.err)
+		}
+	}
+}
+
+func (t bodyErrorTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(iotest.ErrReader(t.readErr))}, nil
+}
+
+func TestBidderClassifiesResponseBodyErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		readErr error
+		outcome string
+	}{
+		{name: "deadline", readErr: context.DeadlineExceeded, outcome: "timeout"},
+		{name: "truncated body", readErr: io.ErrUnexpectedEOF, outcome: "error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			engine := &Engine{Client: &http.Client{Transport: bodyErrorTransport{readErr: tc.readErr}}}
+			result := engine.callBidder(
+				context.Background(),
+				snapshot.DSPEndpoint{BidURL: "http://127.0.0.1/bid", TimeoutMS: 100},
+				[]byte(`{}`),
+				Request{},
+				time.Now().Add(time.Second),
+			)
+			if result.err == nil || result.outcome != tc.outcome {
+				t.Fatalf("response body error classified as %q, want %q", result.outcome, tc.outcome)
+			}
+		})
+	}
+}
 
 func TestBidderConsumesChunkedBodyAndReusesTLSConnection(t *testing.T) {
 	var connections atomic.Int32

@@ -1,0 +1,29 @@
+{
+  "candidate_revision": "d45943abb917f63d1bd3498977443d2029ed173d",
+  "acceptance_profile": "local-dev",
+  "status": "verified",
+  "all_8_stages_passed": true,
+  "all_29_capacity_checks_passed": true,
+  "capacity_check_count": 29,
+  "all_30_minutes_fully_accepted": true,
+  "sdk_and_impression_http_statuses_verified": true,
+  "both_ledger_counts_and_micros_verified": true,
+  "both_dsp_actual_decisions_verified": true,
+  "fanout_calls": 1080000,
+  "source_child_report_hashes_match": true,
+  "public_capacity_recomputed_matches": true,
+  "private_directory_mode": "0700",
+  "selected_private_file_mode": "0600",
+  "private_values_scanned": 24,
+  "public_private_value_matches": 0,
+  "owned_containers_and_networks_released": true,
+  "shared_data_volumes_retained": 3,
+  "private_gate_report_sha256": "86eabc34a8d871f5dce5ab03624918cacb53fa3afc41f2eee973ba225cc2b344",
+  "private_service_log_sha256": "f672954f1229809105b90338eae074b89f6ffc449b9bed985708bc6375819159",
+  "public_results_sha256": "86eabc34a8d871f5dce5ab03624918cacb53fa3afc41f2eee973ba225cc2b344",
+  "strict_capacity_accepted": false,
+  "release_approved": false,
+  "pending_milestones": [
+    "I9-04"
+  ]
+}

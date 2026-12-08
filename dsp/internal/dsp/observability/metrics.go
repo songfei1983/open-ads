@@ -2,6 +2,7 @@ package observability
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -53,6 +54,7 @@ func (m *budgetOperation) write(w http.ResponseWriter, operation string) {
 
 // Metrics contains low-cardinality HTTP service metrics.
 type Metrics struct {
+	databaseStats          atomic.Pointer[func() sql.DBStats]
 	requests               atomic.Uint64
 	errors                 atomic.Uint64
 	durationNanos          atomic.Uint64
@@ -71,6 +73,15 @@ type Metrics struct {
 	// snapshotLoadDurationNanos records total nanoseconds spent loading snapshots.
 	// Exported as open_ads_dsp_snapshot_load_duration_seconds_sum and count.
 	snapshotLoadDurationNanos atomic.Uint64
+}
+
+// SetDatabaseStats installs a safe pool snapshot reader without exposing a DSN.
+func (m *Metrics) SetDatabaseStats(read func() sql.DBStats) {
+	if read == nil {
+		m.databaseStats.Store(nil)
+		return
+	}
+	m.databaseStats.Store(&read)
 }
 
 // ObserveBudgetAvailability measures a Valkey balance lookup.
@@ -111,7 +122,7 @@ func (m *Metrics) ObserveDecision(candidate, noBid bool, err error, duration tim
 	}
 	if err != nil {
 		m.decisionErrors.Add(1)
-		if errors.Is(err, context.DeadlineExceeded) {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
 			m.decisionTimeouts.Add(1)
 		}
 	}
@@ -142,6 +153,18 @@ func (m *Metrics) SetSnapshotStaleness(staleness time.Duration) {
 // Handler exposes metrics in Prometheus text format.
 func (m *Metrics) Handler(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+	if read := m.databaseStats.Load(); read != nil {
+		stats := (*read)()
+		fmt.Fprintf(w, "open_ads_dsp_db_max_open_connections %d\n", stats.MaxOpenConnections)
+		fmt.Fprintf(w, "open_ads_dsp_db_open_connections %d\n", stats.OpenConnections)
+		fmt.Fprintf(w, "open_ads_dsp_db_in_use_connections %d\n", stats.InUse)
+		fmt.Fprintf(w, "open_ads_dsp_db_idle_connections %d\n", stats.Idle)
+		fmt.Fprintf(w, "open_ads_dsp_db_waits_total %d\n", stats.WaitCount)
+		fmt.Fprintf(w, "open_ads_dsp_db_wait_seconds_total %.9f\n", stats.WaitDuration.Seconds())
+		fmt.Fprintf(w, "open_ads_dsp_db_max_idle_closed_total %d\n", stats.MaxIdleClosed)
+		fmt.Fprintf(w, "open_ads_dsp_db_idle_time_closed_total %d\n", stats.MaxIdleTimeClosed)
+		fmt.Fprintf(w, "open_ads_dsp_db_lifetime_closed_total %d\n", stats.MaxLifetimeClosed)
+	}
 	var memory runtime.MemStats
 	runtime.ReadMemStats(&memory)
 	fmt.Fprintf(w, "open_ads_go_heap_alloc_bytes %d\n", memory.HeapAlloc)

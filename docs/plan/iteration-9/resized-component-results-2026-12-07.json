@@ -1,0 +1,144 @@
+{
+  "date": "2026-12-07",
+  "revision": "29b4f21381e06dac97d991483c4b6736d830e26e",
+  "component_windows_passed": true,
+  "full_gate_passed": false,
+  "scope": "12 component windows only; sustained shared window and rotation/recovery pending at this checkpoint",
+  "pending_milestones": [
+    "I9-03",
+    "I9-04"
+  ],
+  "component_latency_profile": "dmp-relaxed",
+  "scenarios": {
+    "sdk": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 2.704875,
+      "p99_ms": 3.886584,
+      "p95_limit_ms": 100,
+      "p99_limit_ms": 100,
+      "all_checks_passed": true
+    },
+    "bid": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 2.756917,
+      "p99_ms": 3.226458,
+      "p95_limit_ms": 100,
+      "p99_limit_ms": 100,
+      "all_checks_passed": true
+    },
+    "bid-no-match": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 1.708667,
+      "p99_ms": 2.41175,
+      "p95_limit_ms": 100,
+      "p99_limit_ms": 100,
+      "all_checks_passed": true
+    },
+    "resolve": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 3.757625,
+      "p99_ms": 4.998166,
+      "p95_limit_ms": 200,
+      "p99_limit_ms": 500,
+      "all_checks_passed": true
+    },
+    "resolve-hit": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 4.397834,
+      "p99_ms": 6.38925,
+      "p95_limit_ms": 200,
+      "p99_limit_ms": 500,
+      "all_checks_passed": true
+    },
+    "resolve-miss": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 4.18775,
+      "p99_ms": 5.579542,
+      "p95_limit_ms": 200,
+      "p99_limit_ms": 500,
+      "all_checks_passed": true
+    },
+    "resolve-revoked": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 2.123166,
+      "p99_ms": 2.750416,
+      "p95_limit_ms": 200,
+      "p99_limit_ms": 500,
+      "all_checks_passed": true
+    },
+    "outbox": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 3.547042,
+      "p99_ms": 5.397542,
+      "p95_limit_ms": 100,
+      "p99_limit_ms": 100,
+      "all_checks_passed": true
+    },
+    "impression": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 3.51375,
+      "p99_ms": 5.296417,
+      "p95_limit_ms": 100,
+      "p99_limit_ms": 100,
+      "all_checks_passed": true
+    },
+    "replay": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 4.069292,
+      "p99_ms": 6.084708,
+      "p95_limit_ms": 100,
+      "p99_limit_ms": 100,
+      "all_checks_passed": true
+    },
+    "settlement": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 4.138709,
+      "p99_ms": 5.1785,
+      "p95_limit_ms": 100,
+      "p99_limit_ms": 100,
+      "all_checks_passed": true
+    },
+    "fanout": {
+      "passed": true,
+      "written_in_window": 6000,
+      "p95_ms": 2.025542,
+      "p99_ms": 2.356875,
+      "p95_limit_ms": 100,
+      "p99_limit_ms": 100,
+      "all_checks_passed": true
+    }
+  },
+  "component_report_sha256": "b7c84fbdcf31d1c10d0810dc39568510bcef62fd8bc7c793e1dcac9ebeef8a87",
+  "settlement": {
+    "checks": {
+      "sent_target": true,
+      "written_target": true,
+      "no_transport_errors": true,
+      "no_unexpected_responses": true,
+      "expected_outcomes": true,
+      "load_cleanup_succeeded": true,
+      "component_p99": true,
+      "component_p95": true,
+      "ledger_reconciled": true
+    },
+    "outcomes": {
+      "settled": 6000
+    },
+    "http_status": {
+      "204": 6000
+    },
+    "database_waits_delta": 0.0,
+    "database_wait_seconds_delta": 0.0
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "revision": "5ea8661c618cb32c7851aa15adaee2c28b5ff270",
+  "status": "failed",
+  "failure_stage": "components: SDK",
+  "shared_soak_started": false,
+  "certificate_rotation_started": false,
+  "written_in_window": 6000,
+  "outcomes": {
+    "filled": 5933,
+    "no_fill": 67
+  },
+  "p95_ms": 6.792166,
+  "p99_ms": 215.998875,
+  "failed_checks": [
+    "p95_p99",
+    "component_p99",
+    "no_bidder_errors"
+  ],
+  "private_report_sha256": "05f01c4a4dccbb1c5847f6ec9e994e9b9243960bd1c7968ff8a74e61a4d449e3",
+  "release_approved": false
+}

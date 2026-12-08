@@ -1,0 +1,15 @@
+{
+  "date": "2026-12-04",
+  "private_evidence_persisted": true,
+  "file_count": 585,
+  "bytes": 263685233,
+  "private_inventory_sha256": "c2b05b634b40bd9ffaa5473cca63726b974062bed030d34ffb2e4bf02617c94c",
+  "source_and_destination_hashes_all_match": true,
+  "root_mode": "0700",
+  "decryption_private_key_uploaded": false,
+  "raw_docker_volumes_exported": false,
+  "missing_private_child_reports": [
+    "native-r2"
+  ],
+  "release_approved": false
+}
