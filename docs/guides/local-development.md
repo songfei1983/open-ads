@@ -1,0 +1,112 @@
+# 本地开发指南
+
+[返回项目首页](../../README.md) · [设计总览](../design/README.md) · [发布门禁](../plan/iteration-9/release-gate.md)
+
+本指南面向隔离 Sandbox。Compose 使用示例凭据与测试租户；业务事实、合成账务和身份数据应与生产环境隔离。服务配置与卷挂载以 [docker-compose.yml](../../deployments/docker-compose.yml) 为准。
+
+## 启动方式
+
+准备 Docker 与 Docker Compose，在仓库根目录执行：
+
+```sh
+docker compose -f deployments/docker-compose.yml up -d --build
+```
+
+控制台地址为 <http://127.0.0.1:8083>。Compose 中 SSP、DSP、DMP 使用带 Air 热重载的开发镜像；Console 提供独立的界面热重载。
+
+只启动数据服务：
+
+```sh
+docker compose -f deployments/docker-compose.yml up -d --wait mariadb valkey clickhouse
+```
+
+本机运行单个服务需要 Go 1.27.4+，并按相应服务配置数据库、Valkey、管理令牌等环境变量：
+
+```sh
+make run-ssp
+make run-dsp
+make run-dmp
+make -C console run
+```
+
+单独运行 Console 时，真实管理 API 代理需要配置对应的 `SSP_ADMIN_URL` / `SSP_ADMIN_TOKEN`、`DSP_ADMIN_URL` / `DSP_ADMIN_TOKEN`、`DMP_ADMIN_URL` / `DMP_ADMIN_TOKEN`。Compose 已提供沙箱服务间配置，管理令牌由 Console 服务端注入，不发送给浏览器。
+
+## 服务与端口
+
+以下端口默认仅绑定本机 `127.0.0.1`。
+
+| 服务 | 端口 | 用途 |
+| --- | --- | --- |
+| SSP | `8080` | SDK 广告请求、OpenRTB auction、管理 API、素材渲染 |
+| DSP | `8081` | 出价决策、管理 API、素材与通知端点 |
+| DMP | `8082` | 受众解析、快照管理与身份撤回 |
+| Console | `8083` | SSP / DSP / DMP 管理界面及测试门户 |
+| MariaDB | `3306` | 独立的 `ssp_db` 与 `dsp_db` |
+| Valkey | `6379` | 热状态与跨实例协调；`ssp:` / `dsp:` / `dmp:` ACL 隔离 |
+| ClickHouse | `9000` / `8123` | DMP 原生协议 / HTTP 接口 |
+
+## 投放与集成冒烟
+
+SDK 广告请求入口为 `POST /sdk/v1/ad-requests`。先准备并发布对应广告位、素材、DSP 配置及预算，再运行测试。既有演示场景使用 `728 × 90` banner 与 `publisher.test` 站点。
+
+SSP 控制面冒烟需要 `SSP_ADMIN_TOKEN`：
+
+```sh
+./ssp/scripts/integration.sh
+```
+
+完整投放冒烟需要 `SSP_ADMIN_TOKEN` 与 `DSP_ADMIN_TOKEN`，覆盖 filled → render → impression → click：
+
+```sh
+./ssp/scripts/filled-path.sh
+```
+
+当脚本在 Compose 网络中执行时，DSP 地址及回调主机使用：
+
+```sh
+SSP_DSP_BID_URL=http://dsp:8081/openrtb2/bid \
+SSP_DSP_CALLBACK_HOST=dsp \
+./ssp/scripts/filled-path.sh
+```
+
+外部脚本执行位置、服务可达性及令牌来源应与当前沙箱一致。测试会建立合成配置与账务；不要指向生产服务。
+
+## 账务运营入口
+
+SSP 应付与 DSP 消耗分别属于各自服务，查询和冲正不得跨库处理。
+
+| 服务 | 操作 | 接口 |
+| --- | --- | --- |
+| SSP | 查询 Outbox | `GET /admin/v1/billable-outbox` |
+| SSP | 处置 Outbox 事件 | `POST /admin/v1/billable-outbox/{event_id}:resolve` |
+| SSP | 查询应付账本 | `GET /admin/v1/publisher-payable` |
+| SSP | 冲正应付记录 | `POST /admin/v1/publisher-payable/{entry_id}:reversal` |
+| SSP | 审计 / 导出应付账本 | `GET /admin/v1/publisher-payable/audit` · `GET /admin/v1/publisher-payable/export` |
+| DSP | 查询消耗账本 | `GET /admin/v1/spend-ledger` |
+| DSP | 冲正消耗记录 | `POST /admin/v1/spend-ledger/{entry_id}/reversal` |
+| DSP | 审计消耗账本 | `GET /admin/v1/spend-ledger/audit` |
+
+账务接口支持独立的 `SSP_FINANCE_TOKEN` / `DSP_FINANCE_TOKEN`；未配置时回落到对应 admin token。操作前参阅 [运维手册](../plan/iteration-7/operations.md)。旧预算模式升级需要先停止旧版出价、排空在途通知与 Outbox，完整步骤见 [预算生命周期](../plan/iteration-7/budget-runtime-lifecycle-2026-11-29.md)。
+
+## 质量检查
+
+五个模块为 `identity`、`ssp`、`dsp`、`dmp`、`console`，各自维护 `go.mod`。模块要求 Go 1.27.4+，开发容器基于 `golang:1.27.4-alpine`。
+
+```sh
+make build
+make test
+make migration-check
+make vulnerability-check
+```
+
+`make test` 执行五模块 race 测试；需要真实数据库的测试仍须设置相应测试环境。`make vulnerability-check` 先校验模块，再扫描包含测试代码的依赖，需要安装与当前 Go 兼容的官方 `govulncheck`。发布前完整校验由 [统一门禁](../plan/iteration-9/release-gate.md) 组织执行。
+
+## 发布前手动验证
+
+先提交要验证的代码，再按手册使用固定候选、全新标签与仓库外的私有输出目录执行：
+
+- [统一发布门禁](../plan/iteration-9/release-gate.md)：可复现产物、镜像身份、升级回退、组件容量、持续窗口、证书轮换与独立恢复。
+- [组件压测手册](../plan/iteration-7/release-load.md)：每个逻辑场景的负载构成、实发量与正确性检查。
+- [I9 最终验收](../plan/iteration-9/docker-resized-acceptance-2026-12-08.md)：本机 `local-dev` / `dmp-relaxed` 的实际结果、环境与范围。
+
+30 分钟容量与恢复演练由发布前手动执行。既有验收只对应其固定候选与环境，不替代新版本验证。
