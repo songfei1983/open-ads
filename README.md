@@ -1,54 +1,114 @@
-# open-ads
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/assets/readme-hero-mobile.svg">
+  <img src="docs/assets/readme-hero.svg" alt="open-ads — From bid to balance. 连接 SSP、DSP 与 DMP 的广告投放 Sandbox。" width="1280">
+</picture>
 
-自研广告投放栈原型:SSP(供给)) → DSP(竞价+预算租约) → DMP(受众/隐私),配套专用数据面与控制台 UI。
+<h1 align="center">让每一次投放，<br>都有迹可循。</h1>
 
-## 服务与端口(本地 127.0.0.1)
+<p align="center">
+  用 Go 构建的广告投放 Sandbox。<br>
+  连接供给、竞价、受众与账务，验证从广告请求到曝光结算的完整链路。
+</p>
 
-| 服务 | 端口 | 说明 |
-|---|---|---|
-| SSP Client/API | `8080` | 广告请求、OpenRTB auction、管理 API、静态素材 renderer |
-| DSP | `8081` | 决策器、发布管理 API(`/admin/v1`)、render 端点 |
-| DMP | `8082` | 受众 resolve、身份撤回 |
-| Console | `8083` | 独立沙箱控制台(SSP/DSP/DMP live API,带 live-reload) |
-| MariaDB | `3306` | SSP(`ssp_db`)/ DSP(`dsp_db`) |
-| Valkey | `6379` | 租约/发布的跨实例协调,ACL 按 `ssp:` `dsp:` `dmp:` 前缀隔离 |
-| ClickHouse | `9000` / `8123` | DMP 事件面 |
+<p align="center">
+  <a href="https://github.com/songfei1983/open-ads/actions/workflows/go.yml"><img src="https://github.com/songfei1983/open-ads/actions/workflows/go.yml/badge.svg?branch=main" alt="主线 CI 状态"></a>
+  <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.27.4-f5a623?labelColor=35312b" alt="Go 1.27.4"></a>
+  <a href="docs/design/README.md"><img src="https://img.shields.io/badge/OpenRTB-2.6-f5a623?labelColor=35312b" alt="OpenRTB 2.6"></a>
+</p>
 
-凭据与卷:见 `deployments/docker-compose.yml`(沙箱明文,勿用于生产)。
+<p align="center">
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#系统能力">系统能力</a> ·
+  <a href="#当前验收">当前验收</a> ·
+  <a href="#文档导航">文档导航</a>
+</p>
 
-## 代码布局
+## 快速开始
 
-多模块仓库,每个服务独立 go.mod:
-
-```
-ssp/      供给平台(go run ./cmd/ssp)
-dsp/      需求平台 + 决策器 + 租约(lease/)+ 内容寻址素材库(assets/)
-dmp/      数据平台(ClickHouse migrations 见 dmp/migrations)
-console/  沙箱控制台 UI(console/web)
-deployments/  docker-compose + valkey ACL + mariadb init
-.github/workflows/go.yml  CI:fmt/vet/test(-race) + compose 集成冒烟
-```
-
-## 本地开发
+准备好 Docker 和 Docker Compose，克隆仓库并启动全部服务：
 
 ```sh
-docker compose -f deployments/docker-compose.yml up -d   # 数据面 + 服务( dev target 带 air 热重载)
-docker compose -f deployments/docker-compose.yml up -d --wait mariadb valkey clickhouse   # 仅数据面
-make -C console run        # 单独起控制台(默认 :8083)
+git clone https://github.com/songfei1983/open-ads.git
+cd open-ads
+docker compose -f deployments/docker-compose.yml up -d --build
 ```
 
-控制台 <http://127.0.0.1:8083>;投放冒烟:`POST /sdk/v1/ad-requests`(728x90 / `publisher.test`/`demo`)。
+打开 **[Sandbox 控制台 →](http://127.0.0.1:8083)**，进入 SSP、DSP 或 DMP 的管理界面。测试广告位、素材和发布配置可通过控制台及集成脚本准备。
 
-SSP 控制面冒烟(需要 `SSP_ADMIN_TOKEN`):`./ssp/scripts/integration.sh`。配信全链路冒烟(需要 `SSP_ADMIN_TOKEN` + `DSP_ADMIN_TOKEN`,覆盖 filled → render → impression → click):`./ssp/scripts/filled-path.sh`(compose 内运行需加 `SSP_DSP_BID_URL=http://dsp:8081/openrtb2/bid SSP_DSP_CALLBACK_HOST=dsp`)。Iteration 5 验收记录见 [docs/plan/iteration-5/baseline-decisions.md](docs/plan/iteration-5/baseline-decisions.md)，Iteration 6（唯一账务闭环、outbox 投递与冲正）见 [docs/plan/iteration-6/baseline-decisions.md](docs/plan/iteration-6/baseline-decisions.md)。账务运营接口：SSP `GET /admin/v1/billable-outbox`、`POST /admin/v1/billable-outbox/{event_id}:resolve`、`GET /admin/v1/publisher-payable`、`POST /admin/v1/publisher-payable/{entry_id}:reversal`；DSP `GET /admin/v1/spend-ledger`、`POST /admin/v1/spend-ledger/{entry_id}/reversal`；审计与导出：`GET /admin/v1/publisher-payable/audit`、`GET /admin/v1/publisher-payable/export`、`GET /admin/v1/spend-ledger/audit`。账务接口可用独立 `SSP_FINANCE_TOKEN`／`DSP_FINANCE_TOKEN` 授权（未配置时回落到 admin token）。
+本机单独运行 Go 服务、查看端口和执行投放冒烟，见 [本地开发指南](docs/guides/local-development.md)。
 
-Go 版本:模块统一要求 1.27.4+（包含标准库安全修复 GO-2026-6809、GO-2026-6859），容器构建使用 `golang:1.27.4-alpine`。发布前执行 `make vulnerability-check`，需安装与当前 Go 兼容的官方 govulncheck，扫描包含测试代码。
+> 本仓库面向隔离 Sandbox 与合成测试数据。Compose 中的示例凭据、演示账务与本机验收结果均限定于这一范围。
 
-## 当前迭代状态
+## 系统能力
 
-2026-11-29，Iteration 7 已完成本机 Sandbox 验收并合并到 `main`。十二项在线场景均通过 300 QPS、20 秒、窗口内客户端写入 6,000 次的验收，五模块真库 race、vet、迁移及合并后复核通过。用户作为唯一负责人确认测试结果、产品演示及本轮合并。
+一条投放链路，三个独立服务。每个服务拥有自己的模型、数据与发布边界。
 
-验收详情见 [最终报告](docs/plan/iteration-7/budget-final-acceptance-2026-11-29.md)，过程见 [开发与验收记录](docs/plan/iteration-7/baseline-decisions.md)，每次发布前手动执行 [压测手册](docs/plan/iteration-7/release-load.md)。升级须先停止旧版出价并排空旧模式在途通知，操作要求见 [预算生命周期](docs/plan/iteration-7/budget-runtime-lifecycle-2026-11-29.md)。验收范围限定本机测试租户与合成账务，共享部署及生产环境另行验收。
+| 服务 | 负责什么 |
+| --- | --- |
+| **[SSP](ssp/)**<br>供给与竞价 | 接入广告请求，编排多 DSP 竞价，托管素材渲染，记录曝光与发布方应付 |
+| **[DSP](dsp/)**<br>出价与预算 | 筛选广告候选，以预算租约控制出价风险，执行幂等结算并记录消耗 |
+| **[DMP](dmp/)**<br>受众与隐私 | 管理受众快照与解析，提供身份撤回、拒绝门禁及恢复能力 |
 
-2026-12-01，Iteration 8 的 I8-01 至 I8-04 已完成本机 Sandbox 验收，包含依赖安全、持续 300 QPS、可复现构建与恢复、双 DSP/mTLS/撤回增量恢复。已合并至 `main`（合并提交 `4823db4`），结果与手动复跑入口见 [本轮最终验收](docs/plan/iteration-8/final-acceptance.md)。
+**Console** 提供独立的 SSP / DSP / DMP 控制台与测试门户，支持本地界面热重载。浏览器通过服务端代理访问管理 API，管理令牌保留在 Console 进程中。
 
-2026-12-08，Iteration 9 已按批准的本机 `local-dev` / `dmp-relaxed` 档位完成。固定候选 `851f6a9` 的完整门禁8阶段通过：12组件各6000实写、300 QPS×30分钟共540000次主请求与曝光、双方账务一致，六阶段证书轮换及轮换后独立恢复通过；SDK P99 3.574ms、完整操作P99 16.681ms，Outbox最终为0。见[验收与复核](docs/plan/iteration-9/docker-resized-acceptance-2026-12-08.md)、[正式报告](docs/plan/iteration-9/docker-resized-results-2026-12-08.json)及[逐步记录](docs/plan/iteration-9/baseline-decisions.md)。历史失败保留，首次间歇故障唯一根因尚未确认；未追认strict档；已合并并推送至 `main`（`65a6a07`），[主线7项CI](https://github.com/songfei1983/open-ads/actions/runs/48068192045)成功，生产发布未批准。
+SSP 与 DSP 分别使用 MariaDB 的 `ssp_db`、`dsp_db` 保存业务事实；DMP 使用 ClickHouse。Valkey 承载热状态与跨实例协调，按应用划分 keyspace 和 ACL。服务交互与数据边界见 [系统架构](docs/design/HLD.md)。
+
+## 当前验收
+
+**Iteration 9 已完成并合并到 `main`。** 以下结果来自同一固定候选的一次完整验收：
+
+| 验证项 | 已归档结果 |
+| --- | --- |
+| 组件压测 | 12 项场景，每项 **300 QPS × 20 秒**、6,000 次窗口内实写 |
+| 共享持续压测 | **300 QPS × 30 分钟**，540,000 次主请求及曝光全部成功 |
+| 请求延迟 | SDK P99 **3.574 ms**；完整操作 P99 **16.681 ms** |
+| 账务与积压 | 双方账务各 540,000 条且金额一致；Outbox 最终待发 **0** |
+| 安全与恢复 | 六阶段证书轮换、旧 CA 退役、过期证书拒绝及轮换后独立恢复通过 |
+
+验收环境为本机 ARM64 Docker、8 CPU、约 7.72 GiB 内存，使用已批准的 `local-dev` / `dmp-relaxed` 档位；候选为 `851f6a9`。DMP 组件 P95/P99 上限为 200/500 ms，其余组件为 100/100 ms。上述结果不构成生产环境容量承诺。
+
+[查看完整验收 →](docs/plan/iteration-9/docker-resized-acceptance-2026-12-08.md) · [原始指标摘要](docs/plan/iteration-9/docker-resized-results-2026-12-08.json) · [合并与 CI 记录](docs/plan/iteration-9/main-merge-2026-12-08.json)
+
+## 文档导航
+
+| 你想做什么 | 从这里开始 |
+| --- | --- |
+| 启动服务、查看端口、跑通投放 | [本地开发指南](docs/guides/local-development.md) |
+| 理解领域、架构与设计契约 | [设计总览](docs/design/README.md) · [HLD](docs/design/HLD.md) · [LLD](docs/design/LLD.md) · [API 设计](docs/design/API.md) |
+| 执行完整发布前验证 | [统一手动发布门禁](docs/plan/iteration-9/release-gate.md) |
+| 单独验证组件容量 | [组件压测手册](docs/plan/iteration-7/release-load.md) |
+| 处理账务、Outbox 与升级恢复 | [运维手册](docs/plan/iteration-7/operations.md) · [预算生命周期](docs/plan/iteration-7/budget-runtime-lifecycle-2026-11-29.md) |
+| 回看开发过程与验收决策 | [实施计划](docs/plan/implementation-plan.md) · [I9 逐步记录](docs/plan/iteration-9/baseline-decisions.md) |
+
+## 参与开发
+
+五个 Go 模块独立维护 `go.mod`。本机开发使用 **Go 1.27.4+**；发布构建、校验工具与依赖安全要求见 [开发指南](docs/guides/local-development.md#质量检查)。
+
+```sh
+make build                  # 构建 SSP / DSP / DMP
+make test                   # 五模块测试，包含 race 检查
+make vulnerability-check    # 模块校验及漏洞扫描，包含测试代码
+```
+
+改动应同步更新相关文档，保留验证结果，并通过相应的测试与发布门禁。发布前手动执行容量与恢复验证，保持每一步可追溯。
+
+<details>
+<summary>查看代码布局与历史迭代</summary>
+
+```text
+ssp/           供给平台、竞价编排、素材渲染与应付账务
+dsp/           出价决策、预算租约、素材管理与消耗账务
+dmp/           受众解析、快照、撤回与 ClickHouse 迁移
+identity/      身份契约与工作负载 mTLS
+console/       Sandbox 控制台与测试门户
+deployments/   Compose、存储初始化与发布验证工具
+docs/          设计、开发计划、运维手册与验收证据
+```
+
+| 迭代 | 验收记录 |
+| --- | --- |
+| I7 · 预算与账务闭环 | [最终验收](docs/plan/iteration-7/budget-final-acceptance-2026-11-29.md) · [逐步记录](docs/plan/iteration-7/baseline-decisions.md) |
+| I8 · 稳定性与共享沙箱 | [最终验收](docs/plan/iteration-8/final-acceptance.md) |
+| I9 · 发布门禁与运维 | [最终验收](docs/plan/iteration-9/docker-resized-acceptance-2026-12-08.md) · [主线合并](docs/plan/iteration-9/main-merge-2026-12-08.json) |
+
+</details>
