@@ -186,7 +186,7 @@ Iteration 0 的退出条件是以下事项均有记录、有负责人和批准�
 
 **退出门槛：** 四项依次留证通过；沿用本机 Sandbox 范围和发布前手动执行习惯。
 
-2026-12-08状态：I9-01至I9-04均按批准的local-dev+dmp-relaxed范围完成。固定候选851f6a9的一次完整门禁8阶段通过，12组件、30分钟/540000实写与曝光、双DSP/双方账务、六阶段轮换及独立恢复均有证据；见[最终验收与复核](iteration-9/docker-resized-acceptance-2026-12-08.md)。历史失败保留且未拼接，strict/standard档未追认，未合并或批准生产发布。
+2026-12-08状态：I9-01至I9-04均按批准的local-dev+dmp-relaxed范围完成。固定候选851f6a9的一次完整门禁8阶段通过，12组件、30分钟/540000实写与曝光、双DSP/双方账务、六阶段轮换及独立恢复均有证据；见[最终验收与复核](iteration-9/docker-resized-acceptance-2026-12-08.md)。历史失败保留且未拼接，strict/standard档未追认；已合并并推送main（65a6a07），[主线7项CI](https://github.com/songfei1983/open-ads/actions/runs/48068192045)成功，生产发布未批准。
 
 ## 4. 跨服务依赖和并行工作
 

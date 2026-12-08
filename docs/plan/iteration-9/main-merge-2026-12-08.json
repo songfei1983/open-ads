@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-08",
+  "timezone": "Asia/Tokyo",
+  "user_accepted_final_validation": true,
+  "historical_failure_blocks_iteration_acceptance": false,
+  "user_authorized_merge_and_push": true,
+  "merge_commit": "65a6a07f94d5a9b5ebbd8fb04922677c7db8794c",
+  "parents": [
+    "2b1f74284cde5c6cc9d45db2b4dfec51bf642597",
+    "51890f8d514e263b1feee50b85b235ffa3311825"
+  ],
+  "merged_branch": "codex/iteration-9",
+  "validated_runtime_candidate": "851f6a9039c1f19a9dd1d30605b72d4500c79cb3",
+  "merge_tree_equals_branch_tip": true,
+  "runtime_and_gate_tools_unchanged_since_validation": true,
+  "main_pushed": true,
+  "merge_ci": {
+    "run_id": 48068192045,
+    "url": "https://github.com/songfei1983/open-ads/actions/runs/48068192045",
+    "jobs": {
+      "verify (identity)": "success",
+      "verify (ssp)": "success",
+      "verify (dsp)": "success",
+      "verify (dmp)": "success",
+      "verify (console)": "success",
+      "vulnerability": "success",
+      "integration": "success"
+    }
+  },
+  "capacity_reexecuted_after_merge": false,
+  "accepted_gate_set": "I9-02-dmp-relaxed+I9-03-local-dev+I9-04",
+  "production_release_approved": false,
+  "branch_deletion_requested": false
+}
