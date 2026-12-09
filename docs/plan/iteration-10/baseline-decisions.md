@@ -54,3 +54,5 @@ Console代理对SSP_FINANCE_TOKEN/DSP_FINANCE_TOKEN只在指定财务GET精确�
 首轮真实沙箱e2e-r1：DMP创建通过；SSP默认1.20 CPM被原生number整数step校验阻挡，未发送创建请求，DSP测试以时间序ID的8位前缀定位引发歧义。修复CPM步进为0.01、测试定位完整ID；SSP首次加载禁用创建以免打开空依赖表单。新增回归后27项浏览器及12项逻辑通过，原始报告`/tmp/openads-i10-ui-final`。首轮真实失败证据保留，新候选须重新构建并在全新卷验收；e3c61a9的7项CI已通过，尚不作为修正后最终版本证明。
 
 第二轮e2e-r2：SSP真实创建/发布和DSP真实创建/发布已通过，但正向曝光夹具错误地给未发布DMP快照的默认provider提交了合成consent，DMP按设计503，SSP安全返回no-fill；未修改门禁或关闭安全校验。将正向UI夹具明确配置为已有no_identity策略、不提交consent，本轮不扩展受众定向范围。DSP菜单断言大小写错误也已修正；这两项是验收夹具修正，运行代码未改，须完整重跑且不拼接前两轮结果。
+
+第三轮e2e-r3：DSP与DMP两个完整流程通过；SSP无广告的根因是后端会按字典序排序allowed_origins，“测试投放”取第一项导致把localhost当作页面站点，无法匹配已配置的DSP站点定向。修正为优先选择所属site Property域名对应的Origin，其他情况沿用可编辑的首项；新增链接回归及真实流程Origin断言，继续固定新提交、全新卷复验。前3轮均非最终通过，不删除失败记录。

@@ -55,6 +55,22 @@ python3 console/scripts/run-ui-tests.py --output /tmp/openads-ui-<全新标签>
 
 输出目录必须在仓库外且不存在。命令编译Console，执行纯逻辑测试，并在无外网、无宿主端口的固定浏览器容器中测试界面，完成后回收自身容器。API由测试替身提供，用于稳定重现输入、权限、版本冲突与重复提交，不等同于真实投放E2E。原始报告留在私有目录，不提交或上传。
 
+## 发布前真实服务 E2E
+
+先提交待测代码，再从仓库根目录执行；`<全新标签>`使用1至25位小写字母、数字或连字符。需要Go 1.27.4、Node/npm、Python 3.12+、Docker、curl，以及可下载工具链/npm/官方浏览器镜像的网络：
+
+```sh
+python3 console/scripts/run-e2e.py \
+  --revision HEAD --label <全新标签> \
+  --output /tmp/openads-e2e-<全新标签>
+```
+
+脚本从指定提交构建Linux发行物，启动全新MariaDB/Valkey/ClickHouse和SSP/DSP/DMP/Console；端口28080至28083必须空闲，仅绑定本机。数据服务不发布宿主端口。业务源码、Compose及其挂载配置必须与指定提交一致；不会测未经提交的运行代码。
+
+API先建立合成广告主、素材、供给链和namespace脚手架。三个真实浏览器流程分别执行：SSP界面创建广告位并发布→无身份真实曝光→双边账务各新增1条/4200微单位USD与Outbox投递完成；DSP界面新建/发布Campaign；DMP界面新建Provider/Segment。DSP与DMP的新增对象独立验证，不冒称本次新Campaign或Segment参与了该曝光。无API替身，不测试受众定向，也不扩展为共享mTLS部署或容量验收。
+
+退出码0且`summary.json`的`passed=true`才表示完整通过；失败使用全新标签重跑，不拼接不同运行结果。截图、原始响应及日志留在权限收紧的仓库外目录，公开仅使用挑选过的计数/hash摘要。脚本回收自身容器与网络，保留专属数据卷以便复核，不清理既有数据。CI执行Go/race、纯逻辑测试与依赖审计；真实浏览器E2E按上述命令在每次发布前手动执行。
+
 ## 只读财务查询
 
 SSP与DSP导航均有“只读账务查询”。可选的`SSP_FINANCE_TOKEN`/`DSP_FINANCE_TOKEN`仅由服务端用于指定财务GET路径；未配置时沿用admin授权。页面不提供冲正、付款或Outbox处置按钮，也不承诺最近记录等同全量对账。仅配置finance凭据时，指定财务查询可用，配置API与写操作仍不可借用该凭据。

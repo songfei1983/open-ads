@@ -46,6 +46,7 @@ test("SSP UI draft -> explicit publish -> real SDK impression -> both ledgers", 
   await picture(page, "02-placement-published");
   row = page.getByRole("row").filter({ hasText: name });
   await row.getByRole("link", { name: `测试投放 ${name}`, exact: true }).click();
+  await expect(page.getByLabel("页面 Origin", { exact: true })).toHaveValue(fixture.origin);
   await expect(page.getByLabel("真实 Placement ID", { exact: true })).toHaveValue(/^[0-9a-f]{32}$/);
   await page.getByLabel("SSP Sandbox 地址", { exact: true }).fill("http://127.0.0.1:8080");
   await expect(page.locator("#consent")).not.toBeChecked();

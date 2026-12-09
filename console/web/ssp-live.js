@@ -488,7 +488,14 @@ function actionCell(resource, item, extra) {
   if (resource === "placements") {
     const link = el("a", "button button-small", "测试投放");
     const query = new URLSearchParams({ placement: item.id, width: item.width, height: item.height });
-    if (Array.isArray(item.allowed_origins) && item.allowed_origins[0]) query.set("origin", item.allowed_origins[0]);
+    const origins = Array.isArray(item.allowed_origins) ? item.allowed_origins : [];
+    const property = state.properties.find(property => property.id === item.property_id);
+    // The backend sorts the allowlist; its first entry is not necessarily the site's Origin.
+    const origin = origins.find(origin => {
+      try { return property?.type === "site" && new URL(origin).hostname === property.external_id; }
+      catch { return false; }
+    }) || origins[0];
+    if (origin) query.set("origin", origin);
     link.href = `./index.html?${query}`;
     link.setAttribute("aria-label", `测试投放 ${item.name}`);
     actions.append(link);
