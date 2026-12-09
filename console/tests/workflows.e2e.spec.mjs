@@ -32,6 +32,7 @@ test("SSP UI draft -> explicit publish -> real SDK impression -> both ledgers", 
   await page.getByRole("button", { name: "新建 Placement", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("名称", { exact: true }).fill(name);
+  await dialog.getByLabel("隐私策略", { exact: true }).selectOption("no_identity");
   await dialog.getByLabel("允许的页面 Origin（逗号分隔）", { exact: true }).fill(`${fixture.origin}, http://127.0.0.1:8083, http://127.0.0.1:28083`);
   await picture(page, "01-placement-form");
   await dialog.getByRole("button", { name: "创建", exact: true }).click();
@@ -47,7 +48,7 @@ test("SSP UI draft -> explicit publish -> real SDK impression -> both ledgers", 
   await row.getByRole("link", { name: `测试投放 ${name}`, exact: true }).click();
   await expect(page.getByLabel("真实 Placement ID", { exact: true })).toHaveValue(/^[0-9a-f]{32}$/);
   await page.getByLabel("SSP Sandbox 地址", { exact: true }).fill("http://127.0.0.1:8080");
-  await page.locator("#consent").check();
+  await expect(page.locator("#consent")).not.toBeChecked();
   await page.getByRole("button", { name: /发送广告请求/ }).click();
   await expect(page.locator("#result-badge")).toContainText("真实API · 广告已填充");
   await page.locator("#render-frame").scrollIntoViewIfNeeded();
@@ -108,7 +109,7 @@ test("DSP UI creates and publishes a real campaign; all read menus render", asyn
   await picture(page, "07-dsp-campaign-published");
   for (const menu of ["dashboard", "line-items", "creatives", "budgets", "quarantine"]) {
     await page.goto(`/dsp.html#${menu}`);
-    await expect(page.locator(".manifest-chip")).toContainText("Manifest");
+    await expect(page.locator(".manifest-chip")).toContainText("manifest v");
     await expect(page.locator("#main-content")).not.toContainText("管理 API 未连接");
   }
   expect(errors).toEqual([]);
