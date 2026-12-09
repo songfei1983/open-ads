@@ -99,8 +99,8 @@ test("DSP UI creates and publishes a real campaign; all read menus render", asyn
   expect(response.status()).toBe(201);
   const campaign = await response.json();
   await expect(dialog).not.toBeVisible();
-  // Display names abbreviate IDs; match the row's actual data returned by the API.
-  const row = page.getByRole("row").filter({ hasText: campaign.id.slice(0, 8) });
+  // Time-ordered IDs can share their prefix; use the full ID shown in the row.
+  const row = page.getByRole("row").filter({ hasText: campaign.id });
   await expect(row).toHaveCount(1);
   await row.getByRole("button", { name: /^发布 / }).click();
   await dialog.getByRole("button", { name: "确认发布 v1", exact: true }).click();
@@ -108,8 +108,8 @@ test("DSP UI creates and publishes a real campaign; all read menus render", asyn
   await picture(page, "07-dsp-campaign-published");
   for (const menu of ["dashboard", "line-items", "creatives", "budgets", "quarantine"]) {
     await page.goto(`/dsp.html#${menu}`);
-    await expect(page.locator("#main-content")).toBeVisible();
-    await expect(page.locator("#main-content")).not.toContainText("HTTP 5");
+    await expect(page.locator(".manifest-chip")).toContainText("Manifest");
+    await expect(page.locator("#main-content")).not.toContainText("管理 API 未连接");
   }
   expect(errors).toEqual([]);
 });
@@ -138,8 +138,8 @@ test("DMP UI creates a real provider and segment; operational read menus render"
   await picture(page, "08-dmp-segment-created");
   for (const menu of ["overview", "snapshots", "revocations", "retention"]) {
     await page.goto(`/dmp.html#${menu}`);
-    await expect(page.locator("#main-content")).toBeVisible();
-    await expect(page.locator("#main-content")).not.toContainText("HTTP 5");
+    await expect(page.locator(".manifest-chip")).toContainText("发布快照");
+    await expect(page.locator("#main-content")).not.toContainText("DMP API 不可达");
   }
   expect(errors).toEqual([]);
 });

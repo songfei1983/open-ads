@@ -1,5 +1,35 @@
 import { test, expect } from "@playwright/test";
 
+for (const service of ["ssp", "dmp"]) {
+  test(`${service} waits for initial configuration before enabling create`, async ({ page }) => {
+    let finish;
+    const gate = new Promise(resolve => { finish = resolve; });
+    await page.route(`**/api/${service}/**`, async route => { await gate; await route.fulfill({ json: [] }); });
+    await page.goto(`/${service}.html#${service === "ssp" ? "placements" : "providers"}`);
+    await expect(page.locator("#main-content .button-primary:enabled")).toHaveCount(0);
+    finish();
+    await expect(page.getByRole("button", { name: /新建/ })).toBeEnabled();
+  });
+}
+
+test("SSP placement permits a fractional CPM and submits it in micro-units", async ({ page }) => {
+  let body;
+  await page.route("**/api/ssp/**", route => {
+    if (route.request().method() === "POST") {
+      body = route.request().postDataJSON();
+      return route.fulfill({ status: 400, json: { message: "测试已收到" } });
+    }
+    return route.fulfill({ json: [{ id: "fixture", name: "Fixture" }] });
+  });
+  await page.goto("/ssp.html#placements");
+  await page.getByRole("button", { name: "新建 Placement", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("名称", { exact: true }).fill("I10 fractional floor");
+  await dialog.getByRole("button", { name: "创建", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText("测试已收到");
+  expect(body.floor_cpm_micros).toBe(1_200_000);
+});
+
 test("SSP policy create opens the policy form and writes its API resource", async ({ page }) => {
   let path;
   await ssp(page, route => { path = new URL(route.request().url()).pathname; return route.fulfill({ status: 400, json: { message: "校验失败" } }); });

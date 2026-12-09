@@ -206,7 +206,11 @@ function pageHeader(key, actionLabel, action) {
   group.append(el("div", "eyebrow", `SSP / ${pages[key].eyebrow}`), el("h1", "", pages[key].title));
   section.append(group);
   const actions = el("div", "header-actions");
-  if (action) actions.append(makeButton(actionLabel, "button button-primary", action));
+  if (action) {
+    const create = makeButton(actionLabel, "button button-primary", action);
+    create.disabled = !state.connected;
+    actions.append(create);
+  }
   actions.append(makeButton("↻ 刷新", "button", () => loadAll()));
   section.append(actions);
   return section;
@@ -612,6 +616,7 @@ function openResourceDialog(resource, existing) {
     const width = numberInput("width", existing?.width ?? 728);
     const height = numberInput("height", existing?.height ?? 90);
     const floor = numberInput("floor", existing ? (existing.floor_cpm_micros / 1_000_000).toFixed(2) : "1.20");
+    floor.step = "0.01";
     const currency = textInput("currency", existing?.currency ?? "USD");
     const privacy = selectInput("privacy_policy", [["consent_required", "consent_required"], ["no_identity", "no_identity"]], existing?.privacy_policy ?? "consent_required");
     const origins = textInput("allowed_origins", originsText(existing?.allowed_origins), "https://publisher.test");

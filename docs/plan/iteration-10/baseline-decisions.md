@@ -50,3 +50,5 @@ Console代理对SSP_FINANCE_TOKEN/DSP_FINANCE_TOKEN只在指定财务GET精确�
 复审补充3项先失败的行为测试：SSP新建策略错误地使用页面key作为API资源名；DMP Provider/Segment创建失败时异常变量遮蔽错误节点。已最小修复，24项隔离浏览器与12项逻辑测试全部通过，npm audit为0漏洞。原始先失败报告保留在私有目录`/tmp/openads-i10-ui-final-review-red`，修复结果为`/tmp/openads-i10-ui-final-review-green`。
 
 新增真实E2E脚本：固定已提交版本构建，专属新建数据卷与容器，使用合成API脚手架后从界面创建/发布/投放并查询账务；原始日志、凭据相关响应和截图全部仓库外保存，结束仅回收自身容器/网络、保留数据卷。此时只是工具完成，真实E2E尚待执行；不能把替身24项写成真实链路通过。CI为Console增加Node24逻辑测试和依赖审计，setup-node使用核实的官方v7.2.0完整SHA，既有7个job结构不变。
+
+首轮真实沙箱e2e-r1：DMP创建通过；SSP默认1.20 CPM被原生number整数step校验阻挡，未发送创建请求，DSP测试以时间序ID的8位前缀定位引发歧义。修复CPM步进为0.01、测试定位完整ID；SSP首次加载禁用创建以免打开空依赖表单。新增回归后27项浏览器及12项逻辑通过，原始报告`/tmp/openads-i10-ui-final`。首轮真实失败证据保留，新候选须重新构建并在全新卷验收；e3c61a9的7项CI已通过，尚不作为修正后最终版本证明。

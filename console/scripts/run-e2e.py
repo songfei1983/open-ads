@@ -54,6 +54,8 @@ def main():
             raise RuntimeError('real service readiness deadline exceeded')
 
         try:
+            # Compose mounts these checkout files; require them to match the built candidate.
+            run(['git', '-c', 'core.fsmonitor=false', 'diff', '--exit-code', args.revision, '--', 'ssp', 'dsp', 'dmp', 'identity', 'deployments/docker-compose.yml', 'deployments/mariadb-init', 'deployments/valkey'])
             for suffix in ('mariadb', 'valkey', 'clickhouse', 'app', 'browser'):
                 if capture(['docker', 'ps', '-aq', '--filter', 'name=^/'+base+'-'+suffix+'$']).strip():
                     raise RuntimeError('sandbox container name already exists')
