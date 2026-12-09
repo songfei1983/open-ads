@@ -1,0 +1,42 @@
+{
+  "date": "2026-12-09",
+  "scope": "I10 console sandbox workflows",
+  "passed": true,
+  "runtime_revision": "074df097fdbcbb3a179207b4f0c320b617f982f3",
+  "ui_source_sha256": "2c486d9db7c7d1321eb50b5d32f9d5b5b9edf0162b7a896c030f1df1a6b324f2",
+  "release_archive_sha256": "14e55fff33843798f664f989403c080c4de5ec7a57b1af02f3769d4a43ccadd4",
+  "substitute_browser_tests": 30,
+  "node_unit_tests": 12,
+  "real_service_browser_tests": 3,
+  "real_api_substitutes": false,
+  "fixture_setup_via_api": true,
+  "privacy_policy": "no_identity",
+  "ssp_added_entries": 1,
+  "dsp_added_entries": 1,
+  "amount_micros_each": 4200,
+  "currency": "USD",
+  "outbox_delivered": true,
+  "screenshot_count": 9,
+  "screenshot_sha256": {
+    "01-placement-form.png": "18ce9d0bfcbaa27a32669438d917b80f740b99c0c508ef6e0049b29877dc86b6",
+    "02-placement-published.png": "d726dd44bd71be34d820c263de419c1d34936ca9de50edf89088bf3cce691925",
+    "03-real-filled.png": "f70d55e659e3476663a0ad883f8797014362594cc64455cc9faa185b570b0d79",
+    "04-mobile-portal.png": "bfb6ef7f689475cacc72fc1e377b0ba55f64fb4fc8ca9bc85c4aecfac4883174",
+    "05-ledger-payable.png": "4e4c77df6db20be85f679ebbf3306076502c8dce75334680f109ffaaed1eb527",
+    "05-ledger-spend.png": "b2fb892a557942e99bbffa9d2b886d74cdbdc7e94b9b46ad9833ea0843ee6a32",
+    "06-outbox-delivered.png": "105099a90a26615c64f5965d9a6ca7f4ab866d674a4d21c1a0cb7eae09fcb890",
+    "07-dsp-campaign-published.png": "6e961f4452137ee27857f1187035e3ff041e945f7ce9080fe59393eab65bf5ab",
+    "08-dmp-segment-created.png": "6480b510486748203c874e4765b5e04452cefacf8883a32b2d76be2a92649c4b"
+  },
+  "screenshots_visually_reviewed": true,
+  "finance_proxy_subcases": 18,
+  "production_release_approved": false,
+  "merged": false,
+  "ci": {
+    "run_id": 48300840174,
+    "runtime_revision": "074df097fdbcbb3a179207b4f0c320b617f982f3",
+    "conclusion": "success",
+    "successful_jobs": 7,
+    "url": "https://github.com/songfei1983/open-ads/actions/runs/48300840174"
+  }
+}
