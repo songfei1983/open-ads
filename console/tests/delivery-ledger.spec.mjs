@@ -29,6 +29,7 @@ test("Portal labels simulation and clears results when switching to real API", a
   await expect(page.locator("#copy-button")).toBeDisabled();
   await expect(page.getByLabel("真实 Placement ID", { exact: true })).toBeVisible();
   await expect(page.locator("#mode-note")).toContainText("真实API模式");
+  expect(await page.locator("#mode-indicator").evaluate(node => node.getBoundingClientRect().width)).toBeGreaterThan(40);
 });
 
 test("switching mode invalidates a late simulated response", async ({ page }) => {

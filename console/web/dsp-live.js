@@ -856,6 +856,7 @@ function toRFC3339(datetimeLocal) {
 // -- Publish confirmation -----------------------------------------------------
 
 function openPublishDialog(row) {
+  const resource = pages[currentPage].apiPath;
   const kind = pages[currentPage].apiPath === "campaigns" ? "Campaign" : pages[currentPage].apiPath === "line-items" ? "Line Item" : "Creative";
   const content = el("div", "dialog-form");
   const summary = el("ul", "publish-summary");
@@ -888,14 +889,14 @@ function openPublishDialog(row) {
     submit.disabled = true;
     submit.textContent = "发布中…";
     try {
-      const result = await apiFetch(`${pages[currentPage].apiPath}/${row.id}/publish`, {
+      const result = await apiFetch(`${resource}/${row.id}/publish`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ version: row.version }),
       });
       dialog.close();
       showToast(`已提交发布 · config_version ${shortHash(result.config_version)}`);
-      pollPublishOutcome(result.config_version);
+      pollPublishOutcome(result.config_version, resource, row.id);
     } catch (publishError) {
       submit.disabled = false;
       submit.textContent = `确认发布 v${row.version}`;
@@ -905,15 +906,21 @@ function openPublishDialog(row) {
   });
 }
 
-async function pollPublishOutcome(configVersion) {
+async function pollPublishOutcome(configVersion, resource, id) {
   for (let attempt = 0; attempt < 8; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 600 : 2000));
     try {
       const status = await refreshStatus();
+      const items = await apiFetch(resource);
+      const published = items.find(item => item.id === id);
       const chip = document.querySelector(".manifest-chip");
       if (chip) chip.replaceWith(buildManifestChip());
       const loaded = Number(status.loaded_snapshot_version);
-      if (status.outbox_pending_count === 0 && status.manifest_version > 0 && loaded >= status.manifest_version) {
+      if (published?.config_version === configVersion && published.publish_status === "published" &&
+          status.outbox_pending_count === 0 && status.manifest_version > 0 && loaded >= status.manifest_version) {
+        await refreshAll();
+        renderShell();
+        renderPage();
         showToast(`发布已确认：bidder 已加载 manifest v${status.manifest_version}`);
         return;
       }
@@ -922,7 +929,7 @@ async function pollPublishOutcome(configVersion) {
   if (state.status?.outbox_pending_count > 0) {
     showToast(`config ${shortHash(configVersion)} 仍在扇出（outbox 重试中），可稍后刷新确认`);
   } else {
-    showToast(`manifest v${state.status?.manifest_version ?? "?"} 已发布，bidder 实例尚未加载快照，可稍后刷新确认`);
+    showToast("本次配置发布或 bidder 加载尚未确认，请刷新核对，勿重复发布");
   }
 }
 

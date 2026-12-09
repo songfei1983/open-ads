@@ -427,7 +427,7 @@ async function waitForPublish(resource, id, version, configVersion) {
   }
   await loadAll();
   showToast(!state.connected ? "发布已提交，但刷新失败；请恢复连接后核对状态" : loadedCount
-    ? `配置已发布 · v${version} · 已观测 ${loadedCount} 个实例加载至本次版本`
+    ? `草稿 v${version} 发布已确认 · 已观测 ${loadedCount} 个实例加载至本次版本`
     : "发布已提交，实例同步尚未确认；请查看配置发布与实例状态，勿重复发布");
 }
 

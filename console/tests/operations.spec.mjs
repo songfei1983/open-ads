@@ -1,5 +1,28 @@
 import { test, expect } from "@playwright/test";
 
+for (const current of [false, true]) {
+  test(`DSP publication requires this resource's config and refreshes its row (${current})`, async ({ page }) => {
+    let submitted = false;
+    await page.route("**/api/dsp/**", route => {
+      const request = route.request(), resource = new URL(request.url()).pathname.split("/").at(-1);
+      if (request.method() === "POST") { submitted = true; return route.fulfill({ status: 202, json: { config_version: "new-config" } }); }
+      if (resource === "status") return route.fulfill({ json: { manifest_version: 2, loaded_snapshot_version: "2", outbox_pending_count: 0 } });
+      if (resource === "campaigns") return route.fulfill({ json: [{ id: "campaign-fixture", status: "active", version: 1, publish_status: submitted && current ? "published" : "draft", config_version: submitted && current ? "new-config" : "old-config" }] });
+      return route.fulfill({ json: [] });
+    });
+    await page.goto("/dsp.html#campaigns");
+    await page.getByRole("button", { name: /^发布 / }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "确认发布 v1", exact: true }).click();
+    if (current) {
+      await expect(page.locator("#console-toast")).toContainText("发布已确认");
+      await expect(page.getByRole("row").filter({ hasText: "campaign-fixture" })).toContainText("已发布");
+    } else {
+      await expect(page.locator("#console-toast")).toContainText("本次配置发布或 bidder 加载尚未确认", { timeout: 17_000 });
+      await expect(page.getByRole("row").filter({ hasText: "campaign-fixture" })).toContainText("草稿");
+    }
+  });
+}
+
 for (const service of ["ssp", "dmp"]) {
   test(`${service} waits for initial configuration before enabling create`, async ({ page }) => {
     let finish;

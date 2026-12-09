@@ -107,6 +107,7 @@ test("DSP UI creates and publishes a real campaign; all read menus render", asyn
   await row.getByRole("button", { name: /^发布 / }).click();
   await dialog.getByRole("button", { name: "确认发布 v1", exact: true }).click();
   await expect(page.locator("#console-toast")).toContainText("发布已确认", { timeout: 20_000 });
+  await expect(row).toContainText("已发布");
   await picture(page, "07-dsp-campaign-published");
   for (const menu of ["dashboard", "line-items", "creatives", "budgets", "quarantine"]) {
     await page.goto(`/dsp.html#${menu}`);

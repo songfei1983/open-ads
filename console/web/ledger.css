@@ -10,7 +10,7 @@
 .ledger-controls .button { min-height: 38px; font-size: 14px; }
 .ledger-table { overflow-x: auto; margin-top: 16px; background: #fff; }
 .ledger-table table { width: 100%; border-collapse: collapse; font-size: 14px; }
-.ledger-table th, .ledger-table td { text-align: left; border: 1px solid var(--line); padding: 12px; }
+.ledger-table th, .ledger-table td { text-align: left; border: 1px solid var(--line); padding: 12px; font-size: 14px; color: var(--ink); }
 .ledger-table th { background: #edf5ef; white-space: nowrap; }
 .ledger-table code { font-size: 12px; overflow-wrap: anywhere; display: block; max-width: 34ch; min-width: 16ch; }
 .ledger-error { color: #993f31; margin: 16px 0; }
