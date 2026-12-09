@@ -1,62 +1,76 @@
-# Open Ads Sandbox Portal 原型
+# Open Ads Sandbox Console
 
-这是一个无依赖的静态交互原型，用于评审 Test Portal 的广告请求流程和 SSP、DSP、DMP 服务控制台。所有控制台默认使用演示数据；创建、发布、校验、撤回和复核操作仅在当前页面的内存中模拟，不会调用真实服务或产生真实账务。
+Console是独立的Go HTTP服务，提供测试门户、三个真实服务控制台及管理API代理。管理令牌保留在Console进程中，由服务端注入上游请求；浏览器不直接连接数据库或Valkey。
 
-## 独立服务
+## 数据来源
 
-Console 是 open-ads 栈的独立服务（无第三方依赖的静态 UI 服务器），对 `web/` 目录做指纹监控并自动向浏览器推送刷新（live reload，约 1.5 秒）。
+| 页面 | 模式与数据 |
+| --- | --- |
+| `index.html` | 默认模拟；“连接API”模式输入已发布Placement ID与SSP地址后明确发送真实请求 |
+| `ssp.html` | SSP真实管理API：供给配置、版本化发布、配置Outbox、实例状态 |
+| `dsp.html` | DSP真实管理API：活动、Line Item、素材、预算/租约与隔离记录 |
+| `dmp.html` | DMP真实API：Provider、Segment、快照导入/发布、撤回与保留维护 |
+| `ledger.html` | SSP应付/计费Outbox与DSP消耗只读查询，可按当前结果中的事件引用筛选 |
 
-### 本地 Go 服务（推荐）
+三个服务控制台遇到API不可用时显示错误，不回退成演示数据。旧`web/console.js`为历史原型，不是当前HTML入口加载的实现。当前能力及I10补齐范围见[能力矩阵](../docs/plan/iteration-10/capability-matrix.md)。
 
-```sh
-make run        # go run . 默认 127.0.0.1:8083
-make test
-```
+## 启动
 
-### Docker（compose 已内置）
-
-```sh
-docker compose up -d console   # http://127.0.0.1:8083
-```
-
-### 仅静态预览（无 live reload）
-
-### Python
+以下命令从仓库根目录执行：
 
 ```sh
-make run
+docker compose -f deployments/docker-compose.yml up -d --build
 ```
 
-也可以不使用 Make：
+打开 <http://127.0.0.1:8083>。Compose已经配置沙箱服务地址及管理令牌。
+
+只在本机启动Console需Go 1.27.4+：
+
+```sh
+make -C console run
+make -C console test
+```
+
+真实管理代理需要成对配置`SSP_ADMIN_URL`/`SSP_ADMIN_TOKEN`、`DSP_ADMIN_URL`/`DSP_ADMIN_TOKEN`、`DMP_ADMIN_URL`/`DMP_ADMIN_TOKEN`。服务配置、端口、集成冒烟和令牌边界见[本地开发指南](../docs/guides/local-development.md)。共享Sandbox另要求工作负载mTLS，不将本机HTTP入口当作共享部署配置。
+
+## 界面预览
+
+Console监测`web/`变更，并向Portal首页注入约1.5秒间隔的版本检查；其他控制台脚本以no-store响应，修改后刷新页面。
+
+仅预览静态界面时可以运行：
 
 ```sh
 python3 -m http.server 4173 --bind 127.0.0.1 --directory console/web
 ```
 
-### Docker
+静态服务器没有`/api/*`代理：Portal模拟可用，真实控制台会显示连接失败。直接打开file URL还可能被浏览器限制模块脚本。沙箱只使用合成身份与测试租户，不构成生产投放或真实付款能力。
 
-需要本机已安装并启动 Docker：
+## 界面行为回归
+
+新增的Node/Playwright依赖仅用于开发测试，不进入Console运行镜像。需要本机Go、Node/npm、Python和Docker：
 
 ```sh
-make docker
+python3 console/scripts/run-ui-tests.py --output /tmp/openads-ui-<全新标签>
 ```
 
-该目标会构建本地镜像并以前台方式运行容器，容器退出后自动移除。也可以分开执行 `make docker-build` 和 `make docker-run`。默认地址为 <http://localhost:8083>；使用 `make run PORT=8083` 或 `make docker PORT=8083` 修改端口，使用 `IMAGE=your-image:tag` 修改镜像名。
+输出目录必须在仓库外且不存在。命令编译Console，执行纯逻辑测试，并在无外网、无宿主端口的固定浏览器容器中测试界面，完成后回收自身容器。API由测试替身提供，用于稳定重现输入、权限、版本冲突与重复提交，不等同于真实投放E2E。原始报告留在私有目录，不提交或上传。
 
-也可直接打开 `index.html`；部分浏览器会限制 `file:` 页面使用模块脚本。
+## 发布前真实服务 E2E
 
-## 服务控制台原型
+先提交待测代码，再从仓库根目录执行；`<全新标签>`使用1至25位小写字母、数字或连字符。需要Go 1.27.4、Node/npm、Python 3.12+、Docker、curl，以及可下载工具链/npm/官方浏览器镜像的网络：
 
-- [SSP 供给平台](http://localhost:8083/ssp.html)：Publisher、Placement、Supply、DSP endpoints、配置发布。
-- [DSP 投放平台](http://localhost:8083/dsp.html)：Campaign、Line Item、Creative、预算与账本、账务隔离。
-- [DMP 受众平台](http://localhost:8083/dmp.html)：Data Provider、Segments、Membership Snapshots、撤回与隐私门禁。
+```sh
+python3 console/scripts/run-e2e.py \
+  --revision HEAD --label <全新标签> \
+  --output /tmp/openads-e2e-<全新标签>
+```
 
-Portal 顶栏的“服务控制台”入口进入 SSP；控制台侧栏可以切换 SSP/DSP/DMP。
+脚本从指定提交构建Linux发行物，启动全新MariaDB/Valkey/ClickHouse和SSP/DSP/DMP/Console；端口28080至28083必须空闲，仅绑定本机。数据服务不发布宿主端口。业务源码、Compose及其挂载配置必须与指定提交一致；不会测未经提交的运行代码。
 
-## 交互
+API先建立合成广告主、素材、供给链和namespace脚手架。三个真实浏览器流程分别执行：SSP界面创建广告位并发布→无身份真实曝光→双边账务各新增1条/4200微单位USD与Outbox投递完成；DSP界面新建/发布Campaign；DMP界面新建Provider/Segment。DSP与DMP的新增对象独立验证，不冒称本次新Campaign或Segment参与了该曝光。无API替身，不测试受众定向，也不扩展为共享mTLS部署或容量验收。
 
-- **模拟响应**：选择 filled、no-fill 或服务错误场景，观察原型状态与诊断。
-- **连接 API**：输入 SSP Sandbox base URL，向其 `/sdk/v1/ad-requests` 发送请求。要求 Sandbox 服务允许该静态页面的 Origin 发起 CORS 请求；连接失败会显示安全提示。
-- 诊断摘要省略 render/click/event token，不显示用户标识或完整 OpenRTB payload。
+退出码0且`summary.json`的`passed=true`才表示完整通过；失败使用全新标签重跑，不拼接不同运行结果。截图、原始响应及日志留在权限收紧的仓库外目录，公开仅使用挑选过的计数/hash摘要。脚本回收自身容器与网络，保留专属数据卷以便复核，不清理既有数据。CI执行Go/race、纯逻辑测试与依赖审计；真实浏览器E2E按上述命令在每次发布前手动执行。
 
-该原型不是生产 SDK 或已接通的广告服务，不包含管理端配置、真实身份数据或真实结算能力。
+## 只读财务查询
+
+SSP与DSP导航均有“只读账务查询”。可选的`SSP_FINANCE_TOKEN`/`DSP_FINANCE_TOKEN`仅由服务端用于指定财务GET路径；未配置时沿用admin授权。页面不提供冲正、付款或Outbox处置按钮，也不承诺最近记录等同全量对账。仅配置finance凭据时，指定财务查询可用，配置API与写操作仍不可借用该凭据。

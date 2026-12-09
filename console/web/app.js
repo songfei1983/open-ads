@@ -21,9 +21,27 @@ let mode = "simulate";
 let lastRequestSummary;
 let activeController;
 let toastTimer;
+let requestGeneration = 0;
+
+function clearResult() {
+  lastRequestSummary = undefined;
+  diagnosticsEmpty.classList.remove("hidden");
+  diagnosticsContent.classList.add("hidden");
+  copyButton.disabled = true;
+  document.querySelector("#render-frame").removeAttribute("src");
+  document.querySelector("#render-frame").classList.add("hidden");
+  document.querySelector("#ad-frame").classList.remove("hidden");
+  setView(emptyState, "等待请求", "idle");
+}
 
 function setMode(nextMode) {
+  requestGeneration++;
+  activeController?.abort();
+  activeController = undefined;
+  sendButton.disabled = false;
   mode = nextMode;
+  document.querySelector("#mode-indicator").textContent = mode === "live" ? "真实API模式" : "模拟响应模式";
+  clearResult();
   for (const button of modeButtons) {
     const selected = button.dataset.mode === mode;
     button.classList.toggle("selected", selected);
@@ -31,6 +49,11 @@ function setMode(nextMode) {
   }
   endpointField.classList.toggle("hidden", mode !== "live");
   document.querySelector("#scenario").disabled = mode !== "simulate";
+  document.querySelector("#demo-placement-field").classList.toggle("hidden", mode === "live");
+  document.querySelector("#live-placement-field").classList.toggle("hidden", mode !== "live");
+  document.querySelector("#mode-note").textContent = mode === "live"
+    ? "真实API模式：请求和曝光可能产生合成账务；切换或清空预览不撤销已发生的曝光。"
+    : "模拟模式：不请求真实服务，不产生账务。";
 }
 
 function setView(view, statusText, badgeClass) {
@@ -80,10 +103,12 @@ function readForm() {
     throw new Error("页面路径必须以 / 开头，且不能包含 query 或 fragment。");
   }
 
+  const placementId = mode === "live" ? document.querySelector("#live-placement").value.trim() : placementSelect.value;
+  if (mode === "live" && !/^[0-9a-f]{32}$/.test(placementId)) throw new Error("请输入已发布广告位的32位小写十六进制Placement ID。");
   return {
     request_id: newRequestId(),
-    placement_id: placementSelect.value,
-    slot: { id: selectedPlacement().dataset.slot, width, height },
+    placement_id: placementId,
+    slot: { id: mode === "live" ? "portal-live" : selectedPlacement().dataset.slot, width, height },
     page: { origin: origin.origin, path }
   };
 }
@@ -156,8 +181,9 @@ function validateEndpoint(value) {
 
 async function requestLive(payload) {
   const endpoint = validateEndpoint(endpointInput.value.trim());
-  activeController = new AbortController();
-  const timeout = window.setTimeout(() => activeController.abort(), 1000);
+  const controller = new AbortController();
+  activeController = controller;
+  const timeout = window.setTimeout(() => controller.abort(), 1000);
   const startedAt = performance.now();
   try {
     const response = await fetch(endpoint, {
@@ -165,7 +191,7 @@ async function requestLive(payload) {
       mode: "cors",
       credentials: "omit",
       cache: "no-store",
-      signal: activeController.signal,
+      signal: controller.signal,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         request_id: payload.request_id,
@@ -211,13 +237,14 @@ async function requestLive(payload) {
     throw error;
   } finally {
     window.clearTimeout(timeout);
-    activeController = undefined;
+    if (activeController === controller) activeController = undefined;
   }
 }
 
 function renderDiagnostics(payload, result) {
   const response = responseSummary(result.response);
   lastRequestSummary = {
+    mode,
     request_id: payload.request_id,
     outcome: result.status,
     http_status: result.httpStatus,
@@ -265,9 +292,9 @@ function showResult(payload, result) {
       mockFrame.style.maxWidth = `${payload.slot.width}px`;
       mockFrame.style.minHeight = `${Math.min(payload.slot.height, 250)}px`;
     }
-    setView(adPreview, "广告已填充", "filled");
+    setView(adPreview, `${mode === "live" ? "真实API" : "模拟"} · 广告已填充`, "filled");
   } else if (result.status === "no_fill") {
-    setView(noFillState, "无广告", "no-fill");
+    setView(noFillState, `${mode === "live" ? "真实API" : "模拟"} · 无广告`, "no-fill");
   } else {
     document.querySelector("#error-title").textContent = "请求未能完成";
     document.querySelector("#error-message").textContent = "请检查配置和 Sandbox 服务状态后重试。";
@@ -282,7 +309,8 @@ function showError(message) {
 }
 
 async function submitRequest() {
-  if (activeController) activeController.abort();
+  if (sendButton.disabled) return;
+  const generation = ++requestGeneration;
   let payload;
   try {
     payload = readForm();
@@ -296,8 +324,10 @@ async function submitRequest() {
   document.querySelector("#size-label").textContent = `${payload.slot.width} × ${payload.slot.height} px`;
   try {
     const result = mode === "simulate" ? await requestMock(payload) : await requestLive(payload);
+    if (generation !== requestGeneration) return;
     showResult(payload, result);
   } catch (error) {
+    if (generation !== requestGeneration) return;
     const result = error.result;
     if (result) {
       showResult(payload, { ...result, status: "error" });
@@ -309,7 +339,7 @@ async function submitRequest() {
       lastRequestSummary = undefined;
     }
   } finally {
-    sendButton.disabled = false;
+    if (generation === requestGeneration) sendButton.disabled = false;
   }
 }
 
@@ -329,7 +359,7 @@ async function copyText(text) {
   }
 }
 
-modeButtons.forEach((button) => button.addEventListener("click", () => setMode(button.dataset.mode)));
+modeButtons.forEach((button) => button.addEventListener("click", () => { if (mode !== button.dataset.mode) setMode(button.dataset.mode); }));
 placementSelect.addEventListener("change", updateDimensionsFromPlacement);
 widthInput.addEventListener("input", () => {
   document.querySelector("#size-label").textContent = `${widthInput.value || "—"} × ${heightInput.value || "—"} px`;
@@ -380,3 +410,15 @@ document.addEventListener("keydown", (event) => {
 });
 
 updateDimensionsFromPlacement();
+
+// Links from a Placement prefill public configuration only; sending remains explicit.
+const initial = new URLSearchParams(location.search);
+if (initial.has("placement")) {
+  document.querySelector("#live-placement").value = initial.get("placement");
+  for (const key of ["width", "height"]) {
+    const value = Number(initial.get(key));
+    if (Number.isInteger(value) && value > 0 && value <= 10000) document.querySelector(`#${key}`).value = value;
+  }
+  if (initial.has("origin")) document.querySelector("#origin").value = initial.get("origin");
+  setMode("live");
+}

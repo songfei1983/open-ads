@@ -172,8 +172,15 @@ func newDSPAdminProxy(tlsOptions ...*tls.Config) http.Handler {
 	}
 	proxy.Transport = transport
 
+	financeToken := strings.TrimSpace(os.Getenv("DSP_FINANCE_TOKEN"))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if token == "" {
+		upstreamPath := strings.TrimPrefix(r.URL.Path, "/api/dsp")
+		credential := token
+		// Financial credentials are only selected for these exact read endpoints.
+		if financeToken != "" && r.Method == http.MethodGet && (upstreamPath == "/admin/v1/spend-ledger" || upstreamPath == "/admin/v1/spend-ledger/audit") {
+			credential = financeToken
+		}
+		if credential == "" {
 			writeAPIError(w, http.StatusServiceUnavailable, "dsp_admin_unconfigured", "DSP 管理 API token 未配置（DSP_ADMIN_TOKEN）")
 			return
 		}
@@ -191,7 +198,7 @@ func newDSPAdminProxy(tlsOptions ...*tls.Config) http.Handler {
 			return
 		}
 		request.Host = upstream.Host
-		request.Header.Set("Authorization", "Bearer "+token)
+		request.Header.Set("Authorization", "Bearer "+credential)
 		request.Header.Del("Cookie")
 		proxy.ServeHTTP(w, request)
 	})
@@ -308,8 +315,15 @@ func newSSPAdminProxy(tlsOptions ...*tls.Config) http.Handler {
 		MaxIdleConnsPerHost: 4,
 		IdleConnTimeout:     30 * time.Second,
 	}
+	financeToken := strings.TrimSpace(os.Getenv("SSP_FINANCE_TOKEN"))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if token == "" {
+		upstreamPath := strings.TrimPrefix(r.URL.Path, "/api/ssp")
+		credential := token
+		// Financial credentials are only selected for these exact read endpoints.
+		if financeToken != "" && r.Method == http.MethodGet && (upstreamPath == "/admin/v1/publisher-payable" || upstreamPath == "/admin/v1/billable-outbox") {
+			credential = financeToken
+		}
+		if credential == "" {
 			writeAPIError(w, http.StatusServiceUnavailable, "ssp_admin_unconfigured", "SSP 管理 API token 未配置（SSP_ADMIN_TOKEN）")
 			return
 		}
@@ -317,7 +331,6 @@ func newSSPAdminProxy(tlsOptions ...*tls.Config) http.Handler {
 			writeAPIError(w, http.StatusMethodNotAllowed, "invalid_request", "console 仅转发 GET/POST/PUT 到 SSP 管理 API")
 			return
 		}
-		upstreamPath := strings.TrimPrefix(r.URL.Path, "/api/ssp")
 		if !strings.HasPrefix(upstreamPath, "/admin/v1/") {
 			writeAPIError(w, http.StatusNotFound, "not_found", "仅 /admin/v1/* 可通过代理访问")
 			return
@@ -327,7 +340,7 @@ func newSSPAdminProxy(tlsOptions ...*tls.Config) http.Handler {
 		request := r.Clone(ctx)
 		request.URL.Path = upstreamPath
 		request.Host = upstream.Host
-		request.Header.Set("Authorization", "Bearer "+token)
+		request.Header.Set("Authorization", "Bearer "+credential)
 		request.Header.Del("Cookie")
 		proxy.ServeHTTP(w, request)
 	})

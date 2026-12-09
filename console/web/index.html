@@ -31,7 +31,7 @@
           <p>发送 sandbox 请求，预览广告响应并检查脱敏诊断信息。</p>
         </div>
         <div class="heading-meta">
-          <span class="live-indicator"><span></span>系统模拟器就绪</span>
+          <span class="live-indicator"><span></span><span id="mode-indicator">模拟响应模式</span></span>
           <span class="api-version">SSP Client API <b>v1</b></span>
         </div>
       </section>
@@ -54,6 +54,7 @@
                 <button type="button" class="segment selected" data-mode="simulate" aria-pressed="true">模拟响应</button>
                 <button type="button" class="segment" data-mode="live" aria-pressed="false">连接 API</button>
               </div>
+              <p id="mode-note" class="field-hint" role="status">模拟模式：不请求真实服务，不产生账务。</p>
               <div id="endpoint-field" class="field hidden">
                 <label class="field-label" for="endpoint">SSP Sandbox 地址</label>
                 <input id="endpoint" name="endpoint" type="url" inputmode="url" placeholder="https://ssp.test.example" autocomplete="url">
@@ -63,13 +64,18 @@
 
             <fieldset>
               <legend>广告位</legend>
-              <div class="field">
-                <label class="field-label" for="placement">Placement</label>
+              <div id="demo-placement-field" class="field">
+                <label class="field-label" for="placement">演示 Placement</label>
                 <select id="placement" name="placement">
                   <option value="plc_demo_leaderboard" data-width="728" data-height="90" data-slot="leaderboard">Demo · Leaderboard</option>
                   <option value="plc_demo_rectangle" data-width="300" data-height="250" data-slot="content-rectangle">Demo · Content Rectangle</option>
                   <option value="plc_demo_mobile" data-width="320" data-height="50" data-slot="mobile-banner">Demo · Mobile Banner</option>
                 </select>
+              </div>
+              <div id="live-placement-field" class="field hidden">
+                <label class="field-label" for="live-placement">真实 Placement ID</label>
+                <input id="live-placement" name="live-placement" autocomplete="off" spellcheck="false" placeholder="已发布广告位的32位小写十六进制ID">
+                <span class="field-hint">可从SSP广告位的“测试投放”入口带入；尺寸和页面Origin需匹配已发布配置。</span>
               </div>
               <div class="field-row">
                 <div class="field">

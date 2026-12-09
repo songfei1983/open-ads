@@ -1,3 +1,5 @@
+import { readAPIResponse, associateLabels, hasLoadedVersion } from "./operation-feedback.js";
+
 // SSP live console. Every value comes from the SSP management API through the
 // console proxy (/api/ssp/*); the browser never sees the admin bearer token.
 const API = "/api/ssp";
@@ -107,15 +109,7 @@ async function apiFetch(path, options = {}) {
   } catch {
     throw Object.assign(new Error("SSP 服务不可达（console 代理失败）"), { code: "ssp_unreachable" });
   }
-  let body = null;
-  try { body = await response.clone().json(); } catch { /* non-JSON */ }
-  if (!response.ok) {
-    throw Object.assign(new Error(body?.message || body?.code || `SSP HTTP ${response.status}`), {
-      code: body?.code || `http_${response.status}`,
-      status: response.status,
-    });
-  }
-  return body;
+  return readAPIResponse(response, "SSP");
 }
 
 function handleError(error) {
@@ -161,6 +155,9 @@ function renderShell() {
     anchor.append(el("span", "nav-icon", pages[key].icon), el("span", "", pages[key].label));
     nav.append(anchor);
   }
+  const ledgerLink = el("a", "nav-link", "只读账务查询");
+  ledgerLink.href = "./ledger.html?view=payable";
+  nav.append(ledgerLink);
   sidebar.append(nav, el("div", "sidebar-spacer"), el("div", "sidebar-separator"));
 
   const switcher = el("div", "service-switch");
@@ -180,7 +177,7 @@ function renderShell() {
   const chip = el("span", "env-chip manifest-chip");
   chip.append(el("i"), document.createTextNode(state.connected
     ? `已发布 ${state.placements.filter((p) => p.published_version > 0).length} 个广告位 · 待发布 ${state.pending.length}`
-    : "SSP API · 加载中"));
+    : state.error ? "SSP API · 未连接" : "SSP API · 加载中"));
   const env = el("span", "env-chip");
   env.append(el("i"), document.createTextNode("测试环境"));
   const user = el("div", "user-chip");
@@ -209,7 +206,11 @@ function pageHeader(key, actionLabel, action) {
   group.append(el("div", "eyebrow", `SSP / ${pages[key].eyebrow}`), el("h1", "", pages[key].title));
   section.append(group);
   const actions = el("div", "header-actions");
-  if (action) actions.append(makeButton(actionLabel, "button button-primary", action));
+  if (action) {
+    const create = makeButton(actionLabel, "button button-primary", action);
+    create.disabled = !state.connected;
+    actions.append(create);
+  }
   actions.append(makeButton("↻ 刷新", "button", () => loadAll()));
   section.append(actions);
   return section;
@@ -289,6 +290,7 @@ function openDialog(title, description, content) {
   dialog.append(head, content);
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
   dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+  associateLabels(dialog);
   document.body.append(dialog);
   dialog.showModal();
   close.focus();
@@ -332,7 +334,7 @@ function selectInput(name, options, value) {
     option.value = optionValue;
     select.append(option);
   }
-  select.value = value ?? options[0][0];
+  select.value = value ?? options[0]?.[0] ?? "";
   return select;
 }
 
@@ -381,39 +383,53 @@ async function loadAll() {
   render();
 }
 
-async function publish(resource, item) {
-  try {
-    const result = await apiFetch(`/admin/v1/${resource}/${item.id}:publish`, {
-      method: "POST",
-      body: JSON.stringify({ version: item.version, reason: "console" }),
-    });
-    showToast(`已进入发布队列 · config ${result.config_version}`);
-    await waitForPublish(resource, item.id, item.version);
-  } catch (error) {
-    handleError(error);
-  }
+function publish(resource, item) {
+  const content = el("div");
+  content.append(note("发布版本", `确认将 ${item.name || resource} 的草稿 v${item.version} 提交发布。创建或保存草稿不会自动生效。`));
+  const error = formError();
+  const actions = el("div", "dialog-actions");
+  const submit = makeButton(`确认发布 v${item.version}`, "button button-primary", async () => {
+    if (submit.disabled) return;
+    submit.disabled = true;
+    submit.textContent = "提交中…";
+    try {
+      const result = await apiFetch(`/admin/v1/${resource}/${item.id}:publish`, {
+        method: "POST", body: JSON.stringify({ version: item.version, reason: "console" }),
+      });
+      dialog.close();
+      showToast("发布已提交，正在核对实例加载版本…");
+      await waitForPublish(resource, item.id, item.version, result.config_version);
+    } catch (failure) {
+      submit.disabled = false;
+      submit.textContent = `确认发布 v${item.version}`;
+      showFormError(error, failure.message);
+    }
+  });
+  actions.append(makeButton("取消", "button", () => dialog.close()), submit);
+  content.append(error, actions);
+  const dialog = openDialog("发布配置", "发布入队后仍需核对实例加载结果；发生版本冲突时关闭窗口并刷新后重试。", content);
 }
 
-async function waitForPublish(resource, id, version) {
+async function waitForPublish(resource, id, version, configVersion) {
+  let loadedCount = 0;
   for (let attempt = 0; attempt < 15; attempt += 1) {
     await new Promise((resolve) => window.setTimeout(resolve, 400));
     try {
       const items = await apiFetch(`/admin/v1/${resource}`);
       const latest = (items || []).find((candidate) => candidate.id === id);
       const instances = await apiFetch("/admin/v1/runtime/instances");
-      const synced = (instances || []).filter((instance) => instance.ready && !instance.stale);
-      if (latest && latest.published_version >= version && synced.length > 0) {
-        showToast(`配置已发布 · v${latest.published_version} · ${synced.length} 个实例已同步`);
+      const loaded = (instances || []).filter((instance) => hasLoadedVersion(instance, configVersion));
+      if (latest && latest.published_version >= version && loaded.length > 0) {
+        loadedCount = loaded.length;
         break;
       }
-    } catch {
-      break;
-    }
+    } catch { break; }
   }
   await loadAll();
+  showToast(!state.connected ? "发布已提交，但刷新失败；请恢复连接后核对状态" : loadedCount
+    ? `草稿 v${version} 发布已确认 · 已观测 ${loadedCount} 个实例加载至本次版本`
+    : "发布已提交，实例同步尚未确认；请查看配置发布与实例状态，勿重复发布");
 }
-
-// -- overview ----------------------------------------------------------------
 
 function renderOverview(main) {
   main.append(pageHeader("overview"));
@@ -469,6 +485,21 @@ function actionCell(resource, item, extra) {
   );
   publishButton.disabled = item.published_version === item.version;
   actions.append(publishButton);
+  if (resource === "placements") {
+    const link = el("a", "button button-small", "测试投放");
+    const query = new URLSearchParams({ placement: item.id, width: item.width, height: item.height });
+    const origins = Array.isArray(item.allowed_origins) ? item.allowed_origins : [];
+    const property = state.properties.find(property => property.id === item.property_id);
+    // The backend sorts the allowlist; its first entry is not necessarily the site's Origin.
+    const origin = origins.find(origin => {
+      try { return property?.type === "site" && new URL(origin).hostname === property.external_id; }
+      catch { return false; }
+    }) || origins[0];
+    if (origin) query.set("origin", origin);
+    link.href = `./index.html?${query}`;
+    link.setAttribute("aria-label", `测试投放 ${item.name}`);
+    actions.append(link);
+  }
   return nodeCell(actions);
 }
 
@@ -538,7 +569,7 @@ function renderResourcePage(main, resource) {
     },
   };
   const definition = definitions[resource];
-  main.append(pageHeader(resource, definition.create, () => openResourceDialog(resource, null)));
+  main.append(pageHeader(resource, definition.create, () => openResourceDialog(resource === "policies" ? "auction-policies" : resource, null)));
   main.append(note(definition.title, definition.description));
   main.append(tableCard(definition.title, `${definition.rows().length} 条记录`, definition.columns, definition.rows()));
 }
@@ -592,6 +623,7 @@ function openResourceDialog(resource, existing) {
     const width = numberInput("width", existing?.width ?? 728);
     const height = numberInput("height", existing?.height ?? 90);
     const floor = numberInput("floor", existing ? (existing.floor_cpm_micros / 1_000_000).toFixed(2) : "1.20");
+    floor.step = "0.01";
     const currency = textInput("currency", existing?.currency ?? "USD");
     const privacy = selectInput("privacy_policy", [["consent_required", "consent_required"], ["no_identity", "no_identity"]], existing?.privacy_policy ?? "consent_required");
     const origins = textInput("allowed_origins", originsText(existing?.allowed_origins), "https://publisher.test");
@@ -642,6 +674,7 @@ function openResourceDialog(resource, existing) {
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (submit.disabled) return;
     submit.disabled = true;
     try {
       const payload = payloadBuilder();
@@ -655,9 +688,9 @@ function openResourceDialog(resource, existing) {
       }
       dialog.close();
       await loadAll();
-    } catch (error) {
+    } catch (failure) {
       submit.disabled = false;
-      showFormError(error, error.message);
+      showFormError(error, failure.message);
     }
   });
 }

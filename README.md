@@ -55,6 +55,8 @@ SSP 与 DSP 分别使用 MariaDB 的 `ssp_db`、`dsp_db` 保存业务事实；DM
 
 ## 当前验收
 
+**Iteration 10 已完成并合并到 `main`。** 控制台已补齐操作反馈、真实广告位测试和只读账务查询；30项界面回归、12项逻辑测试及3项真实服务E2E通过。[查看I10验收与发布前复跑 →](docs/plan/iteration-10/acceptance-2026-12-09.md)
+
 **Iteration 9 已完成并合并到 `main`。** 以下结果来自同一固定候选的一次完整验收：
 
 | 验证项 | 已归档结果 |
@@ -76,6 +78,7 @@ SSP 与 DSP 分别使用 MariaDB 的 `ssp_db`、`dsp_db` 保存业务事实；DM
 | 启动服务、查看端口、跑通投放 | [本地开发指南](docs/guides/local-development.md) |
 | 理解领域、架构与设计契约 | [设计总览](docs/design/README.md) · [HLD](docs/design/HLD.md) · [LLD](docs/design/LLD.md) · [API 设计](docs/design/API.md) |
 | 执行完整发布前验证 | [统一手动发布门禁](docs/plan/iteration-9/release-gate.md) |
+| 执行控制台真实服务验收 | [界面回归与E2E指南](console/README.md#发布前真实服务-e2e) · [I10验收](docs/plan/iteration-10/acceptance-2026-12-09.md) |
 | 单独验证组件容量 | [组件压测手册](docs/plan/iteration-7/release-load.md) |
 | 处理账务、Outbox 与升级恢复 | [运维手册](docs/plan/iteration-7/operations.md) · [预算生命周期](docs/plan/iteration-7/budget-runtime-lifecycle-2026-11-29.md) |
 | 回看开发过程与验收决策 | [实施计划](docs/plan/implementation-plan.md) · [I9 逐步记录](docs/plan/iteration-9/baseline-decisions.md) |
@@ -110,5 +113,6 @@ docs/          设计、开发计划、运维手册与验收证据
 | I7 · 预算与账务闭环 | [最终验收](docs/plan/iteration-7/budget-final-acceptance-2026-11-29.md) · [逐步记录](docs/plan/iteration-7/baseline-decisions.md) |
 | I8 · 稳定性与共享沙箱 | [最终验收](docs/plan/iteration-8/final-acceptance.md) |
 | I9 · 发布门禁与运维 | [最终验收](docs/plan/iteration-9/docker-resized-acceptance-2026-12-08.md) · [主线合并](docs/plan/iteration-9/main-merge-2026-12-08.json) |
+| I10 · 控制台产品化 | [逐步记录](docs/plan/iteration-10/baseline-decisions.md) · [最终验收](docs/plan/iteration-10/acceptance-2026-12-09.md) |
 
 </details>

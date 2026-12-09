@@ -1,0 +1,19 @@
+{
+  "passed": true,
+  "api_substitutes": true,
+  "real_service_acceptance": false,
+  "image": "mcr.microsoft.com/playwright@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f",
+  "browser_tests": 21,
+  "unit_tests": 12,
+  "source_sha256": "cdf4be2bb3303c12c1c0ab50039e8f2f8bf0e67d613dad9c2cb35b25dc566f21",
+  "schema_version": 1,
+  "date": "2026-12-09",
+  "scope": "I10-03 browser behavior with API substitutes, plus real Console Go proxy tests",
+  "console_race_and_vet_passed": true,
+  "finance_proxy_cases": 18,
+  "finance_token_only_exact_get_paths": true,
+  "financial_writes_use_existing_admin_path": true,
+  "tokens_not_exposed_to_browser": true,
+  "real_service_e2e_pending": true,
+  "raw_report_sha256": "da0cf5903e59c7049c036f6d013725a7ad758c0f54b641909a7e3e8f9ad16c53"
+}

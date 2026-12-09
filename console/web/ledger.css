@@ -1,0 +1,17 @@
+.ledger-view { margin: 0 auto; max-width: 1280px; padding: 28px; }
+.ledger-nav { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 24px; }
+.ledger-nav a { color: var(--green); font-size: 14px; }
+.ledger-nav a[aria-current="page"] { font-weight: 700; text-decoration-thickness: 2px; }
+.ledger-view h1 { margin-bottom: 14px; }
+.ledger-view p { font-size: 14px; line-height: 1.65; }
+.ledger-controls { display: flex; flex-wrap: wrap; gap: 14px; margin: 24px 0; align-items: end; }
+.ledger-controls label { display: grid; gap: 7px; font-size: 14px; }
+.ledger-controls input, .ledger-controls select { padding: 8px; border: 1px solid var(--line); border-radius: 5px; font-size: 16px; }
+.ledger-controls .button { min-height: 38px; font-size: 14px; }
+.ledger-table { overflow-x: auto; margin-top: 16px; background: #fff; }
+.ledger-table table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.ledger-table th, .ledger-table td { text-align: left; border: 1px solid var(--line); padding: 12px; font-size: 14px; color: var(--ink); }
+.ledger-table th { background: #edf5ef; white-space: nowrap; }
+.ledger-table code { font-size: 12px; overflow-wrap: anywhere; display: block; max-width: 34ch; min-width: 16ch; }
+.ledger-error { color: #993f31; margin: 16px 0; }
+@media(max-width:600px) { .ledger-view { padding: 20px; } .ledger-controls { display: grid; } }

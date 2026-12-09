@@ -1,0 +1,148 @@
+import { test, expect } from "@playwright/test";
+import fs from "node:fs";
+import path from "node:path";
+
+// This suite never fulfills API requests: all business responses are real.
+const fixture = process.env.CONSOLE_REAL_FIXTURE ? JSON.parse(fs.readFileSync(process.env.CONSOLE_REAL_FIXTURE, "utf8")) : null;
+const evidence = process.env.CONSOLE_E2E_OUTPUT;
+const picture = (page, name) => page.screenshot({ path: path.join(evidence, `${name}.png`), fullPage: true });
+
+test.beforeEach(async ({ context }) => {
+  await context.route("**/*", route => {
+    const url = new URL(route.request().url());
+    return ["127.0.0.1", "localhost"].includes(url.hostname) ? route.continue() : route.abort();
+  });
+});
+
+async function records(request, source) {
+  const response = await request.get(`/api/${source}/admin/v1/${source === "ssp" ? "publisher-payable" : "spend-ledger"}?limit=200`);
+  expect(response.ok()).toBeTruthy();
+  const body = await response.json();
+  expect(Array.isArray(body)).toBeTruthy();
+  return body;
+}
+
+test("SSP UI draft -> explicit publish -> real SDK impression -> both ledgers", async ({ page, request }) => {
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const beforeSSP = await records(request, "ssp");
+  const beforeDSP = await records(request, "dsp");
+  const name = `I10 UI Leaderboard ${fixture.label}`;
+  await page.goto("/ssp.html#placements");
+  await page.getByRole("button", { name: "新建 Placement", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("名称", { exact: true }).fill(name);
+  await dialog.getByLabel("隐私策略", { exact: true }).selectOption("no_identity");
+  await dialog.getByLabel("允许的页面 Origin（逗号分隔）", { exact: true }).fill(`${fixture.origin}, http://127.0.0.1:8083, http://127.0.0.1:28083`);
+  await picture(page, "01-placement-form");
+  await dialog.getByRole("button", { name: "创建", exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  let row = page.getByRole("row").filter({ hasText: name });
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: "发布", exact: true }).click();
+  await expect(dialog).toContainText("草稿 v1");
+  await dialog.getByRole("button", { name: "确认发布 v1", exact: true }).click();
+  await expect(page.locator("#console-toast")).toContainText("加载至本次版本", { timeout: 20_000 });
+  await picture(page, "02-placement-published");
+  row = page.getByRole("row").filter({ hasText: name });
+  await row.getByRole("link", { name: `测试投放 ${name}`, exact: true }).click();
+  await expect(page.getByLabel("页面 Origin", { exact: true })).toHaveValue(fixture.origin);
+  await expect(page.getByLabel("真实 Placement ID", { exact: true })).toHaveValue(/^[0-9a-f]{32}$/);
+  await page.getByLabel("SSP Sandbox 地址", { exact: true }).fill("http://127.0.0.1:8080");
+  await expect(page.locator("#consent")).not.toBeChecked();
+  await page.getByRole("button", { name: /发送广告请求/ }).click();
+  await expect(page.locator("#result-badge")).toContainText("真实API · 广告已填充");
+  await page.locator("#render-frame").scrollIntoViewIfNeeded();
+  await expect.poll(async () => (await records(request, "ssp")).length, { timeout: 20_000 }).toBe(beforeSSP.length + 1);
+  await expect.poll(async () => (await records(request, "dsp")).length, { timeout: 20_000 }).toBe(beforeDSP.length + 1);
+  const afterSSP = await records(request, "ssp");
+  const afterDSP = await records(request, "dsp");
+  const added = (before, after) => after.filter(row => !before.some(old => old.entry_id === row.entry_id));
+  const ssp = added(beforeSSP, afterSSP), dsp = added(beforeDSP, afterDSP);
+  expect(ssp).toHaveLength(1); expect(dsp).toHaveLength(1);
+  expect(ssp[0].amount_micros).toBe(4200); expect(dsp[0].amount_micros).toBe(4200);
+  expect(ssp[0].currency).toBe("USD"); expect(dsp[0].currency).toBe("USD");
+  await picture(page, "03-real-filled");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await picture(page, "04-mobile-portal");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  for (const [view, entry] of [["payable", ssp[0]], ["spend", dsp[0]]]) {
+    await page.goto(`/ledger.html?view=${view}`);
+    await expect(page.getByRole("table")).toContainText(entry.source_event_id || entry.source_event_key);
+    await expect(page.getByRole("table")).toContainText("4200");
+    await picture(page, `05-ledger-${view}`);
+  }
+  await expect.poll(async () => {
+    const response = await request.get("/api/ssp/admin/v1/billable-outbox?limit=200");
+    expect(response.ok()).toBeTruthy();
+    const rows = await response.json();
+    return rows.length > 0 && rows.every(row => row.status === "delivered");
+  }, { timeout: 30_000 }).toBeTruthy();
+  await page.goto("/ledger.html?view=outbox");
+  await expect(page.getByRole("table")).toContainText("delivered");
+  await picture(page, "06-outbox-delivered");
+  fs.writeFileSync(path.join(evidence, "ledger-check.json"), JSON.stringify({ ssp_added: ssp.length, dsp_added: dsp.length, amount_micros: 4200, currency: "USD", outbox_delivered: true }));
+  expect(errors).toEqual([]);
+});
+
+test("DSP UI creates and publishes a real campaign; all read menus render", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.goto("/dsp.html#campaigns");
+  await page.getByRole("button", { name: /新建 Campaign/ }).click();
+  const dialog = page.getByRole("dialog");
+  const options = await dialog.getByLabel("Advertiser", { exact: true }).locator("option").evaluateAll(nodes => nodes.map(node => node.value).filter(Boolean));
+  expect(options.length).toBeGreaterThan(0);
+  await dialog.getByLabel("Advertiser", { exact: true }).selectOption(options[0]);
+  const created = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/dsp/admin/v1/campaigns");
+  await dialog.getByRole("button", { name: "创建 Campaign", exact: true }).click();
+  const response = await created;
+  expect(response.status()).toBe(201);
+  const campaign = await response.json();
+  await expect(dialog).not.toBeVisible();
+  // Time-ordered IDs can share their prefix; use the full ID shown in the row.
+  const row = page.getByRole("row").filter({ hasText: campaign.id });
+  await expect(row).toHaveCount(1);
+  await row.getByRole("button", { name: /^发布 / }).click();
+  await dialog.getByRole("button", { name: "确认发布 v1", exact: true }).click();
+  await expect(page.locator("#console-toast")).toContainText("发布已确认", { timeout: 20_000 });
+  await expect(row).toContainText("已发布");
+  await picture(page, "07-dsp-campaign-published");
+  for (const menu of ["dashboard", "line-items", "creatives", "budgets", "quarantine"]) {
+    await page.goto(`/dsp.html#${menu}`);
+    await expect(page.locator(".manifest-chip")).toContainText("manifest v");
+    await expect(page.locator("#main-content")).not.toContainText("管理 API 未连接");
+  }
+  expect(errors).toEqual([]);
+});
+
+test("DMP UI creates a real provider and segment; operational read menus render", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const provider = `i10-provider-${fixture.label}`, segment = `i10-segment-${fixture.label}`;
+  await page.goto("/dmp.html#providers");
+  await page.getByRole("button", { name: /新建/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Provider ID", { exact: true }).fill(provider);
+  await dialog.getByLabel("显示名", { exact: true }).fill("I10 Browser Provider");
+  await dialog.getByLabel("Namespace", { exact: true }).selectOption(fixture.namespace);
+  await dialog.getByRole("button", { name: "创建 Provider", exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByRole("table")).toContainText(provider);
+  await page.goto("/dmp.html#segments");
+  await page.getByRole("button", { name: /新建/ }).click();
+  await dialog.getByLabel("Segment ID", { exact: true }).fill(segment);
+  await dialog.getByLabel("名称", { exact: true }).fill("I10 Browser Segment");
+  await dialog.getByLabel("Provider", { exact: true }).selectOption(provider);
+  await dialog.getByRole("button", { name: "创建 Segment", exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByRole("table")).toContainText(segment);
+  await picture(page, "08-dmp-segment-created");
+  for (const menu of ["overview", "snapshots", "revocations", "retention"]) {
+    await page.goto(`/dmp.html#${menu}`);
+    await expect(page.locator(".manifest-chip")).toContainText("发布快照");
+    await expect(page.locator("#main-content")).not.toContainText("DMP API 不可达");
+  }
+  expect(errors).toEqual([]);
+});

@@ -36,6 +36,18 @@ jobs:
         run: go vet ./...
       - name: Test
         run: go test -race -count=1 ./...
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.service == 'console'
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+      - name: Verify console logic and development dependencies
+        if: matrix.service == 'console'
+        run: |
+          npm ci --ignore-scripts --no-fund
+          npm test
+          npm audit --audit-level=high
 
   integration:
     runs-on: ubuntu-latest

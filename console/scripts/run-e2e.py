@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""Build a committed candidate and exercise the console against fresh real services."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import tarfile
+import time
+import urllib.request
+
+from importlib.util import module_from_spec, spec_from_file_location
+
+REPO = Path(__file__).resolve().parents[2]
+spec = spec_from_file_location('ui_runner', Path(__file__).with_name('run-ui-tests.py'))
+ui = module_from_spec(spec)
+spec.loader.exec_module(ui)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--label', required=True)
+    parser.add_argument('--revision', default='HEAD')
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    root = args.output.resolve()
+    if not re.fullmatch('[a-z0-9-]{1,25}', args.label) or root.is_relative_to(REPO):
+        parser.error('use a new short sandbox label and private output outside the repository')
+    os.umask(0o077)
+    root.mkdir(mode=0o700, parents=True, exist_ok=False)
+    base = 'openads-i10-' + args.label
+    env = {k: os.environ[k] for k in ('PATH', 'HOME', 'TMPDIR', 'GOCACHE', 'GOMODCACHE', 'GOPATH', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG') if k in os.environ}
+    env.update(GOTOOLCHAIN='go1.27.4', GOWORK='off', GOENV='off', GOFLAGS='', PYTHONDONTWRITEBYTECODE='1')
+    report = {'passed': False, 'api_substitutes': False, 'fixture_setup_via_api': True}
+    owned = []
+    network_owned = False
+    compose = ['docker', 'compose', '-p', base, '-f', str(REPO/'deployments/docker-compose.yml')]
+    with (root/'execution.log').open('wb') as log:
+        def run(command, **kwargs):
+            return subprocess.run([str(x) for x in command], cwd=REPO, env=env, stdout=log, stderr=log, check=True, timeout=600, **kwargs)
+
+        def capture(command):
+            return subprocess.check_output(command, cwd=REPO, env=env, stderr=log, timeout=60)
+
+        def wait(command):
+            for _ in range(120):
+                if subprocess.run(command, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10).returncode == 0:
+                    return
+                time.sleep(.5)
+            raise RuntimeError('real service readiness deadline exceeded')
+
+        try:
+            # Compose mounts these checkout files; require them to match the built candidate.
+            run(['git', '-c', 'core.fsmonitor=false', 'diff', '--exit-code', args.revision, '--', 'ssp', 'dsp', 'dmp', 'identity', 'deployments/docker-compose.yml', 'deployments/mariadb-init', 'deployments/valkey'])
+            for suffix in ('mariadb', 'valkey', 'clickhouse', 'app', 'browser'):
+                if capture(['docker', 'ps', '-aq', '--filter', 'name=^/'+base+'-'+suffix+'$']).strip():
+                    raise RuntimeError('sandbox container name already exists')
+            for kind in ('ps', 'volume ls', 'network ls'):
+                flags = ['-aq'] if kind == 'ps' else ['-q']
+                if capture(['docker', *kind.split(), *flags, '--filter', 'label=com.docker.compose.project='+base]).strip():
+                    raise RuntimeError('sandbox label already owns resources; choose a new label')
+            for port in (28080, 28081, 28082, 28083):
+                with socket.socket() as probe:
+                    probe.bind(('127.0.0.1', port))
+            architecture = capture(['docker', 'info', '--format', '{{.Architecture}}']).decode().strip()
+            arch = {'aarch64': 'arm64', 'arm64': 'arm64', 'x86_64': 'amd64', 'amd64': 'amd64'}[architecture]
+            run([sys.executable, REPO/'deployments/scripts/build-release.py', '--revision', args.revision, '--arch', arch, '--output', root/'build'])
+            manifest = json.loads((root/'build/manifest.json').read_text())
+            report['revision'] = manifest['revision']
+            release = root/'release'
+            release.mkdir()
+            with tarfile.open(root/'build/release.tar.gz') as archive:
+                archive.extractall(release, filter='data')
+            config = json.loads(capture(compose+['config', '--format', 'json']))['services']
+            # Fresh synthetic credentials; no developer/production tokens are inherited.
+            import secrets
+            tokens = {s.upper()+'_ADMIN_TOKEN': secrets.token_hex(24) for s in ('ssp', 'dsp', 'dmp')}
+            tokens.update({s.upper()+'_FINANCE_TOKEN': secrets.token_hex(24) for s in ('ssp', 'dsp')})
+            for service in ('mariadb', 'valkey', 'clickhouse'):
+                name = base+'-'+service
+                owned.append(name)
+                network_owned = True
+                run(compose+['run', '-d', '--no-deps', '--name', name, service])
+            wait(['docker', 'exec', base+'-mariadb', 'sh', '-c', 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb -uroot -NBe "SELECT COUNT(*) FROM dsp_db.tenant"'])
+            wait(['docker', 'exec', base+'-clickhouse', 'clickhouse-client', '--query', 'SELECT COUNT(*) FROM dmp.dmp_snapshot_import'])
+            app = base+'-app'
+            (root/'assets').mkdir()
+            owned.append(app)
+            ports = [arg for port in range(8080, 8084) for arg in ('-p', f'127.0.0.1:{port+20000}:{port}')]
+            run(['docker', 'run', '--rm', '-d', '--name', app, '--user', f'{os.getuid()}:{os.getgid()}', '--network', base+'_default', '-v', str(root)+':/probe', *ports,
+                 '--entrypoint', '/bin/sh', 'valkey/valkey:7.2-alpine', '-c', 'sleep 7200'])
+            for service in ('dmp', 'dsp', 'ssp', 'console'):
+                settings = config[service]['environment'] | tokens | {
+                    'SSP_DB_HOST': base+'-mariadb', 'DSP_DB_HOST': base+'-mariadb',
+                    'CLICKHOUSE_ADDR': base+'-clickhouse:9000', 'VALKEY_ADDR': base+'-valkey:6379', 'DSP_VALKEY_ADDR': base+'-valkey:6379',
+                    'DSP_URL': 'http://127.0.0.1:8081', 'DMP_URL': 'http://127.0.0.1:8082',
+                    'DSP_BASE_NOTICE_URL': 'http://127.0.0.1:8081', 'SSP_INTERNAL_URL': 'http://127.0.0.1:8080',
+                    'OPENADS_ASSET_STORE_ROOT': '/probe/assets', 'DSP_SETTLEMENT_CACHE_EPOCH': base,
+                    'SSP_ADMIN_URL': 'http://127.0.0.1:8080', 'DSP_ADMIN_URL': 'http://127.0.0.1:8081', 'DMP_ADMIN_URL': 'http://127.0.0.1:8082',
+                    'CONSOLE_WEB_DIR': '/probe/release/console-web', 'CONSOLE_PORT': '8083'}
+                flags = [arg for key, value in settings.items() for arg in ('-e', f'{key}={value}')]
+                run(['docker', 'exec', '-d', *flags, app, '/bin/sh', '-c', f'/probe/release/bin/{service} >/probe/{service}.log 2>&1'])
+            for port in range(28080, 28084):
+                wait(['curl', '-fsS', f'http://127.0.0.1:{port}/healthz'])
+            fixture = root/'fixture.json'
+            seed_env = env | tokens | {'SSP_BASE_URL': 'http://127.0.0.1:28080', 'DSP_BASE_URL': 'http://127.0.0.1:28081',
+                'SSP_DSP_BID_URL': 'http://127.0.0.1:8081/openrtb2/bid', 'SSP_DSP_CALLBACK_HOST': '127.0.0.1',
+                'FILLED_PATH_FIXTURE_FILE': str(fixture), 'FILLED_PATH_SITE_DOMAIN': base+'.test',
+                'FILLED_PATH_DAILY_BUDGET_MICROS': '10000000000', 'FILLED_PATH_LIFETIME_BUDGET_MICROS': '100000000000'}
+            subprocess.run(['bash', str(REPO/'ssp/scripts/filled-path.sh')], cwd=REPO, env=seed_env, stdout=log, stderr=log, check=True, timeout=180)
+            namespace = 'i10-browser-namespace'
+            request = urllib.request.Request('http://127.0.0.1:28082/admin/v1/namespaces', data=json.dumps({'id': namespace, 'display_name': 'Browser fixture', 'hashing_algorithm': 'hmac-sha256', 'subject_key_version': 1, 'retention_months': 3}).encode(), headers={'Authorization': 'Bearer '+tokens['DMP_ADMIN_TOKEN'], 'Content-Type': 'application/json'})
+            with urllib.request.urlopen(request, timeout=10) as response:
+                assert response.status == 201
+            fixture.write_text(json.dumps(json.loads(fixture.read_text()) | {'namespace': namespace, 'label': args.label})+'\n')
+            run(['npm', '--prefix', 'console', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'])
+            run(['docker', 'pull', ui.IMAGE])
+            browser = base+'-browser'
+            owned.append(browser)
+            (root/'browser').mkdir()
+            run(['docker', 'run', '--rm', '--init', '--name', browser, '--network', 'container:'+app, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--shm-size', '512m', '--user', f'{os.getuid()}:{os.getgid()}',
+                 '-v', str(REPO/'console')+':/work:ro', '-v', str(root)+':/evidence', '-w', '/work', '-e', 'CONSOLE_REAL_FIXTURE=/evidence/fixture.json', '-e', 'CONSOLE_E2E_OUTPUT=/evidence/browser', ui.IMAGE, 'npx', 'playwright', 'test'])
+            stats = json.loads((root/'browser/ui-report.json').read_text())['stats']
+            assert stats['expected'] == 3 and stats['unexpected'] == stats['flaky'] == stats['skipped'] == 0
+            workflow = json.loads((root/'browser/ledger-check.json').read_text())
+            assert workflow == {'ssp_added': 1, 'dsp_added': 1, 'amount_micros': 4200, 'currency': 'USD', 'outbox_delivered': True}
+            # Browser code comes from the immutable release, not the mutable checkout.
+            for relative, expected in manifest['files'].items():
+                if relative.startswith('console-web/'):
+                    assert hashlib.sha256((release/relative).read_bytes()).hexdigest() == expected
+            pictures = sorted((root/'browser').glob('*.png'))
+            assert len(pictures) >= 6
+            report.update(passed=True, browser_tests=3, ledger=workflow, screenshot_sha256={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in pictures}, image=ui.IMAGE)
+        finally:
+            for name in reversed(owned):
+                with (root/(name+'.container.log')).open('wb') as diagnostic:
+                    subprocess.run(['docker', 'logs', name], env=env, stdout=diagnostic, stderr=subprocess.STDOUT, timeout=30)
+                subprocess.run(['docker', 'rm', '-f', name], env=env, stdout=log, stderr=log, timeout=30)
+            if network_owned:
+                subprocess.run(['docker', 'network', 'rm', base+'_default'], env=env, stdout=log, stderr=log, timeout=30)
+            (root/'summary.json').write_text(json.dumps(report, indent=2)+'\n')
+    print(json.dumps(report))
+
+
+if __name__ == '__main__':
+    main()
