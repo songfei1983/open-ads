@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-09",
+  "timezone": "Asia/Tokyo",
+  "user_authorized_merge_push_and_branch_cleanup": true,
+  "merge_commit": "393da80316f0951bc266a7efdd89b218f896b9d1",
+  "parents": [
+    "ab4581368e2540f7c4df42dcf93851505f37c344",
+    "22d5ce77a046c07c76de5eaf5549df5ad10e551d"
+  ],
+  "merged_branch": "codex/iteration-10",
+  "validated_runtime_candidate": "074df097fdbcbb3a179207b4f0c320b617f982f3",
+  "main_pushed": true,
+  "runtime_and_test_tools_unchanged_since_validation": true,
+  "merge_metadata_changes_documentation_only": true,
+  "merge_ci": {
+    "run_id": 48324497992,
+    "url": "https://github.com/songfei1983/open-ads/actions/runs/48324497992",
+    "jobs": {
+      "integration": "success",
+      "vulnerability": "success",
+      "verify (dsp)": "success",
+      "verify (console)": "success",
+      "verify (dmp)": "success",
+      "verify (identity)": "success",
+      "verify (ssp)": "success"
+    }
+  },
+  "deleted_local_branches": {
+    "codex/iteration-10": "22d5ce77a046c07c76de5eaf5549df5ad10e551d",
+    "codex/iteration-7": "6a3a8f547205541477be8730e7f4a6713a11be13",
+    "codex/iteration-8": "c60c0aa95bf4e439750a9dab1ebe736f2bc920d8",
+    "codex/iteration-9": "51890f8d514e263b1feee50b85b235ffa3311825",
+    "codex/readme-refresh": "90e0ffbc649f7ae257d4ed17274ec55b3da82e3c"
+  },
+  "deleted_remote_branches": {
+    "codex/iteration-10": "22d5ce77a046c07c76de5eaf5549df5ad10e551d",
+    "codex/iteration-8": "c60c0aa95bf4e439750a9dab1ebe736f2bc920d8",
+    "codex/iteration-9": "51890f8d514e263b1feee50b85b235ffa3311825",
+    "codex/readme-refresh": "90e0ffbc649f7ae257d4ed17274ec55b3da82e3c",
+    "dependabot/github_actions/github-actions-all-d65b627120": "d443c8f16966727a65da37117d0892a89190a591"
+  },
+  "remaining_local_branches": [
+    "main"
+  ],
+  "remaining_remote_branches": [
+    "main"
+  ],
+  "remote_deletion_atomic": true,
+  "remote_deletion_checked_expected_sha": true,
+  "unmerged_dependabot_archive": {
+    "commit": "d443c8f16966727a65da37117d0892a89190a591",
+    "tag": "archive/dependabot-actions-20261209-d443c8f",
+    "local_verified": true,
+    "remote_verified": true,
+    "changes_merged_into_main": false
+  },
+  "capacity_reexecuted_after_merge": false,
+  "production_release_approved": false
+}

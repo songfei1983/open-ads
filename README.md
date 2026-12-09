@@ -113,6 +113,6 @@ docs/          设计、开发计划、运维手册与验收证据
 | I7 · 预算与账务闭环 | [最终验收](docs/plan/iteration-7/budget-final-acceptance-2026-11-29.md) · [逐步记录](docs/plan/iteration-7/baseline-decisions.md) |
 | I8 · 稳定性与共享沙箱 | [最终验收](docs/plan/iteration-8/final-acceptance.md) |
 | I9 · 发布门禁与运维 | [最终验收](docs/plan/iteration-9/docker-resized-acceptance-2026-12-08.md) · [主线合并](docs/plan/iteration-9/main-merge-2026-12-08.json) |
-| I10 · 控制台产品化 | [逐步记录](docs/plan/iteration-10/baseline-decisions.md) · [最终验收](docs/plan/iteration-10/acceptance-2026-12-09.md) |
+| I10 · 控制台产品化 | [逐步记录](docs/plan/iteration-10/baseline-decisions.md) · [最终验收](docs/plan/iteration-10/acceptance-2026-12-09.md) · [主线合并](docs/plan/iteration-10/main-merge-2026-12-09.json) |
 
 </details>

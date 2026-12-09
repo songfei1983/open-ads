@@ -70,3 +70,7 @@ Console代理对SSP_FINANCE_TOKEN/DSP_FINANCE_TOKEN只在指定财务GET精确�
 负责人确认I10完成后明确要求“合并，推送，扫除本地和远程的分支”。已重新fetch核对：main仍为ab45813，I10分支22d5ce7的[七项CI](https://github.com/songfei1983/open-ads/actions/runs/48301533734)全部通过，工作区干净且只有当前工作树。采用保留历史的no-ff合并，同步README与计划状态；运行代码保持已验收候选不变。
 
 本地I7/I8/I9/I10及README分支均被合并结果包含，可使用安全删除。远程另有一条未合并的Dependabot工作分支，包含独立依赖改动；先以`archive/dependabot-actions-20261209-d443c8f`标签保留d443c8f16966727a65da37117d0892a89190a591，再按清理授权删除分支，未将其未经审查的改动混入main。待主线CI成功后执行清理，记录精确提交和恢复入口；生产发布不在本次授权中。
+
+合并提交393da80316f0951bc266a7efdd89b218f896b9d1已推送main，[主线七项CI](https://github.com/songfei1983/open-ads/actions/runs/48324497992)全部通过。随后按精确SHA租约原子删除5个远程工作分支，并用`git branch -d`安全删除5个已合并的本地分支，fetch/prune后本地和远程均只剩main（origin/HEAD为默认分支别名）。Dependabot的归档标签在本地、远程都已核对；需要恢复时可运行`git switch -c restore/dependabot-actions archive/dependabot-actions-20261209-d443c8f`，未合并改动没有丢失。
+
+精确父提交、删除清单、归档与CI结果见[主线合并和清理记录](main-merge-2026-12-09.json)。合并与收尾只更新文档，运行代码和测试工具与已验收074df09一致，没有重新执行30分钟容量测试，也未发布生产。
