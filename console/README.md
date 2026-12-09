@@ -6,10 +6,11 @@ Console是独立的Go HTTP服务，提供测试门户、三个真实服务控制
 
 | 页面 | 模式与数据 |
 | --- | --- |
-| `index.html` | 默认模拟filled/no-fill/error；选择“连接API”才向SSP发出真实SDK请求 |
+| `index.html` | 默认模拟；“连接API”模式输入已发布Placement ID与SSP地址后明确发送真实请求 |
 | `ssp.html` | SSP真实管理API：供给配置、版本化发布、配置Outbox、实例状态 |
 | `dsp.html` | DSP真实管理API：活动、Line Item、素材、预算/租约与隔离记录 |
 | `dmp.html` | DMP真实API：Provider、Segment、快照导入/发布、撤回与保留维护 |
+| `ledger.html` | SSP应付/计费Outbox与DSP消耗只读查询，可按当前结果中的事件引用筛选 |
 
 三个服务控制台遇到API不可用时显示错误，不回退成演示数据。旧`web/console.js`为历史原型，不是当前HTML入口加载的实现。当前能力及I10补齐范围见[能力矩阵](../docs/plan/iteration-10/capability-matrix.md)。
 
@@ -53,3 +54,7 @@ python3 console/scripts/run-ui-tests.py --output /tmp/openads-ui-<全新标签>
 ```
 
 输出目录必须在仓库外且不存在。命令编译Console，执行纯逻辑测试，并在无外网、无宿主端口的固定浏览器容器中测试界面，完成后回收自身容器。API由测试替身提供，用于稳定重现输入、权限、版本冲突与重复提交，不等同于真实投放E2E。原始报告留在私有目录，不提交或上传。
+
+## 只读财务查询
+
+SSP与DSP导航均有“只读账务查询”。可选的`SSP_FINANCE_TOKEN`/`DSP_FINANCE_TOKEN`仅由服务端用于指定财务GET路径；未配置时沿用admin授权。页面不提供冲正、付款或Outbox处置按钮，也不承诺最近记录等同全量对账。仅配置finance凭据时，指定财务查询可用，配置API与写操作仍不可借用该凭据。

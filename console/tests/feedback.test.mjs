@@ -25,3 +25,11 @@ test("instance confirmation requires this publish version, readiness and exact i
   assert.equal(hasLoadedVersion({ ready: true, stale: false, observed_version: "9007199254740992" }, "9007199254740993"), false);
   for (const instance of [{ ready: false, observed_version: "3" }, { ready: true, stale: true, observed_version: "3" }, { ready: true, observed_version: "invalid" }]) assert.equal(hasLoadedVersion(instance, "3"), false);
 });
+
+test("ledger micro-units never round an unsafe integer into an apparently exact value", async () => {
+  const { formatMicrosExact } = await import("../web/operation-feedback.js");
+  assert.equal(formatMicrosExact(4200), "4200");
+  assert.equal(formatMicrosExact(-4200), "-4200");
+  assert.equal(formatMicrosExact(Number.MAX_SAFE_INTEGER), "9007199254740991");
+  for (const value of [Number.MAX_SAFE_INTEGER + 1, 1.5, null, "4200"]) assert.match(formatMicrosExact(value), /超出浏览器精确显示范围/);
+});

@@ -33,3 +33,7 @@ export function hasLoadedVersion(instance, target) {
     return false;
   }
 }
+
+export function formatMicrosExact(value) {
+  return Number.isSafeInteger(value) ? String(value) : "超出浏览器精确显示范围，请核查服务端账务记录";
+}

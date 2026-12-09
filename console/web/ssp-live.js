@@ -155,6 +155,9 @@ function renderShell() {
     anchor.append(el("span", "nav-icon", pages[key].icon), el("span", "", pages[key].label));
     nav.append(anchor);
   }
+  const ledgerLink = el("a", "nav-link", "只读账务查询");
+  ledgerLink.href = "./ledger.html?view=payable";
+  nav.append(ledgerLink);
   sidebar.append(nav, el("div", "sidebar-spacer"), el("div", "sidebar-separator"));
 
   const switcher = el("div", "service-switch");
@@ -478,6 +481,14 @@ function actionCell(resource, item, extra) {
   );
   publishButton.disabled = item.published_version === item.version;
   actions.append(publishButton);
+  if (resource === "placements") {
+    const link = el("a", "button button-small", "测试投放");
+    const query = new URLSearchParams({ placement: item.id, width: item.width, height: item.height });
+    if (Array.isArray(item.allowed_origins) && item.allowed_origins[0]) query.set("origin", item.allowed_origins[0]);
+    link.href = `./index.html?${query}`;
+    link.setAttribute("aria-label", `测试投放 ${item.name}`);
+    actions.append(link);
+  }
   return nodeCell(actions);
 }
 
