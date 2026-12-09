@@ -558,7 +558,7 @@ function renderResourcePage(main, resource) {
     },
   };
   const definition = definitions[resource];
-  main.append(pageHeader(resource, definition.create, () => openResourceDialog(resource, null)));
+  main.append(pageHeader(resource, definition.create, () => openResourceDialog(resource === "policies" ? "auction-policies" : resource, null)));
   main.append(note(definition.title, definition.description));
   main.append(tableCard(definition.title, `${definition.rows().length} 条记录`, definition.columns, definition.rows()));
 }

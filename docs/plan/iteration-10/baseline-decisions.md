@@ -44,3 +44,9 @@ Portal新增真实Placement ID，与演示下拉框分开；SSP广告位“测�
 新增只读账务页，查询SSP应付、billable Outbox和DSP消耗，限定最近25/50/100/200条并只对当前结果筛选；不把局部数量当全量对账。金额超出浏览器精确整数范围时明确拒绝精确显示。查询失败清除旧数据，显示权限/上游错误，不编造0余额或账务记录。
 
 Console代理对SSP_FINANCE_TOKEN/DSP_FINANCE_TOKEN只在指定财务GET精确路径选择，其他请求保持原admin逻辑；finance-only不能借其写入或访问配置。先跑新增Go测试确认旧实现失败，再完成18个边界子用例；全Console非缓存race/vet通过。12项逻辑、21项隔离浏览器测试通过，结果见[摘要](delivery-ledger-results-2026-12-09.json)；仍不是真服务E2E，下一步使用真实MariaDB/Valkey/ClickHouse。
+
+## 第5步 · I10-04复审补漏与真实E2E程序化
+
+复审补充3项先失败的行为测试：SSP新建策略错误地使用页面key作为API资源名；DMP Provider/Segment创建失败时异常变量遮蔽错误节点。已最小修复，24项隔离浏览器与12项逻辑测试全部通过，npm audit为0漏洞。原始先失败报告保留在私有目录`/tmp/openads-i10-ui-final-review-red`，修复结果为`/tmp/openads-i10-ui-final-review-green`。
+
+新增真实E2E脚本：固定已提交版本构建，专属新建数据卷与容器，使用合成API脚手架后从界面创建/发布/投放并查询账务；原始日志、凭据相关响应和截图全部仓库外保存，结束仅回收自身容器/网络、保留数据卷。此时只是工具完成，真实E2E尚待执行；不能把替身24项写成真实链路通过。CI为Console增加Node24逻辑测试和依赖审计，setup-node使用核实的官方v7.2.0完整SHA，既有7个job结构不变。

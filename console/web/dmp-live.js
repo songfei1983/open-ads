@@ -443,9 +443,9 @@ function openProviderDialog(existing) {
       }
       dialog.close();
       await loadAndRender(true);
-    } catch (error) {
+    } catch (failure) {
       submit.disabled = false;
-      showFormError(error, error.message);
+      showFormError(error, failure.message);
     }
   });
 }
@@ -494,9 +494,9 @@ function openSegmentDialog(existing) {
       }
       dialog.close();
       await loadAndRender(true);
-    } catch (error) {
+    } catch (failure) {
       submit.disabled = false;
-      showFormError(error, error.message);
+      showFormError(error, failure.message);
     }
   });
 }

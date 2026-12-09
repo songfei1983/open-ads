@@ -1,5 +1,33 @@
 import { test, expect } from "@playwright/test";
 
+test("SSP policy create opens the policy form and writes its API resource", async ({ page }) => {
+  let path;
+  await ssp(page, route => { path = new URL(route.request().url()).pathname; return route.fulfill({ status: 400, json: { message: "校验失败" } }); });
+  await page.goto("/ssp.html#policies");
+  await page.getByRole("button", { name: "新建策略", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("名称", { exact: true }).fill("I10 policy");
+  await dialog.getByRole("button", { name: /创建/ }).click();
+  await expect(dialog.getByRole("alert")).toContainText("HTTP 400");
+  expect(path).toBe("/api/ssp/admin/v1/auction-policies");
+});
+
+for (const [resource, label] of [["providers", "Provider ID"], ["segments", "Segment ID"]]) {
+  test(`DMP ${resource} rejected create retains visible error and editable form`, async ({ page }) => {
+    await page.route("**/api/dmp/**", route => {
+      if (route.request().method() === "POST") return route.fulfill({ status: 409, json: { message: "版本已变化" } });
+      return route.fulfill({ json: [] });
+    });
+    await page.goto(`/dmp.html#${resource}`);
+    await page.getByRole("button", { name: /新建/ }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel(label, { exact: true }).fill("i10-fixture");
+    await dialog.getByRole("button", { name: /创建/ }).click();
+    await expect(dialog.getByRole("alert")).toContainText("HTTP 409");
+    await expect(dialog.getByRole("button", { name: /创建/ })).toBeEnabled();
+  });
+}
+
 // These are UI behavior tests with API substitutes, not real-service acceptance.
 test.beforeEach(async ({ page }) => {
   await page.route("https://fonts.googleapis.com/**", route => route.abort());
