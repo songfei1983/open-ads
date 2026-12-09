@@ -188,6 +188,10 @@ Iteration 0 的退出条件是以下事项均有记录、有负责人和批准�
 
 2026-12-08状态：I9-01至I9-04均按批准的local-dev+dmp-relaxed范围完成。固定候选851f6a9的一次完整门禁8阶段通过，12组件、30分钟/540000实写与曝光、双DSP/双方账务、六阶段轮换及独立恢复均有证据；见[最终验收与复核](iteration-9/docker-resized-acceptance-2026-12-08.md)。历史失败保留且未拼接，strict/standard档未追认；已合并并推送main（65a6a07），[主线7项CI](https://github.com/songfei1983/open-ads/actions/runs/48068192045)成功，生产发布未批准。
 
+### Iteration 10 — 控制台产品化与使用体验
+
+2026-12-09启动，负责人已确认继续。基线ab45813，分支`codex/iteration-10`。按能力/真实状态核对、操作与错误反馈、投放及只读账务链路、可重复浏览器E2E四项推进，具体任务与验收见[I10记录](iteration-10/baseline-decisions.md)。仍限定Sandbox，不新增投放策略或生产发布范围。
+
 ## 4. 跨服务依赖和并行工作
 
 | 工作流 | 主要内容 | 依赖 |
