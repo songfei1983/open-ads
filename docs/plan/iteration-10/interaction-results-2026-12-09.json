@@ -1,0 +1,22 @@
+{
+  "passed": true,
+  "api_substitutes": true,
+  "real_service_acceptance": false,
+  "image": "mcr.microsoft.com/playwright@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f",
+  "browser_tests": 13,
+  "unit_tests": 11,
+  "source_sha256": "36bb7f10ab8cf0748c875e6f5ccad253522451eff5a666f5439f2da42002053b",
+  "schema_version": 1,
+  "date": "2026-12-09",
+  "scope": "I10-02 UI behavior with API substitutes; not real-service E2E",
+  "raw_report_sha256": "89950de0ea6d9efd256e21868058fc7098993ce43f1bd72883e028f2f358aa6d",
+  "baseline_failure": "SSP create HTTP 400 did not expose an alert; reproduced before fix",
+  "review": [
+    "DOM label association fixed",
+    "pending writes reject a second submit",
+    "SSP publish confirms explicit draft version",
+    "old observed config cannot confirm a newer publish",
+    "malformed successful response is not treated as saved"
+  ],
+  "runtime_business_code_changed": false
+}

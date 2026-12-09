@@ -1,3 +1,5 @@
+import { readAPIResponse, associateLabels } from "./operation-feedback.js";
+
 // DMP live console. Every value on this page comes from the DMP API through the
 // console proxy (/api/dmp/*, admin token injected server side). The browser
 // never sees a credential, a subject token of a real person, or raw identity.
@@ -110,15 +112,7 @@ async function apiFetch(path, options = {}) {
   } catch {
     throw Object.assign(new Error("DMP 服务不可达（console 代理失败）"), { code: "dmp_unreachable" });
   }
-  let body = null;
-  try { body = await response.clone().json(); } catch { /* non-JSON */ }
-  if (!response.ok) {
-    throw Object.assign(new Error(body?.message || body?.code || `DMP HTTP ${response.status}`), {
-      code: body?.code || `http_${response.status}`,
-      status: response.status,
-    });
-  }
-  return body;
+  return readAPIResponse(response, "DMP");
 }
 
 function handleError(error) {
@@ -182,7 +176,7 @@ function renderShell() {
   const topActions = el("div", "topbar-actions");
   const chip = el("span", "env-chip manifest-chip");
   chip.append(el("i"), document.createTextNode(
-    state.connected ? `发布快照 ${state.publishedCount} 个 · 待处理撤回 ${state.pendingRevocations}` : "DMP API · 加载中"));
+    state.connected ? `发布快照 ${state.publishedCount} 个 · 待处理撤回 ${state.pendingRevocations}` : state.error ? "DMP API · 未连接" : "DMP API · 加载中"));
   const env = el("span", "env-chip");
   env.append(el("i"), document.createTextNode("测试环境"));
   const user = el("div", "user-chip");
@@ -360,6 +354,7 @@ function openDialog(title, description, content) {
   dialog.append(head, content);
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
   dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+  associateLabels(dialog);
   document.body.append(dialog);
   dialog.showModal();
   close.focus();
@@ -388,7 +383,7 @@ function selectInput(name, options, value) {
     option.value = optionValue;
     select.append(option);
   }
-  select.value = value ?? options[0][0];
+  select.value = value ?? options[0]?.[0] ?? "";
   return select;
 }
 
@@ -428,6 +423,7 @@ function openProviderDialog(existing) {
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (submit.disabled) return;
     submit.disabled = true;
     try {
       const payload = {
@@ -478,6 +474,7 @@ function openSegmentDialog(existing) {
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (submit.disabled) return;
     submit.disabled = true;
     try {
       const payload = {
@@ -569,6 +566,7 @@ function confirmPublish(snapshot) {
   const dialog = openDialog("确认发布快照", "发布会立即影响在线受众解析。", content);
   actions.append(makeButton("取消", "button", () => dialog.close()));
   const submit = makeButton("确认发布", "button button-primary", async () => {
+    if (submit.disabled) return;
     submit.disabled = true;
     try {
       await apiFetch(`/internal/v1/snapshots/${snapshot.snapshot_id}/publish`, { method: "POST" });
@@ -591,6 +589,7 @@ function confirmDelete(snapshot) {
   const dialog = openDialog("删除快照", `${snapshot.snapshot_id} · ${snapshot.stored_rows} 行`, content);
   actions.append(makeButton("取消", "button", () => dialog.close()));
   const submit = makeButton("确认删除", "button button-danger", async () => {
+    if (submit.disabled) return;
     submit.disabled = true;
     try {
       const result = await apiFetch(`/internal/v1/snapshots/${snapshot.snapshot_id}/delete`, { method: "POST" });
@@ -662,6 +661,7 @@ function openImportDialog() {
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (submit.disabled) return;
     submit.disabled = true;
     submit.textContent = "导入中…";
     try {
@@ -761,6 +761,7 @@ function openRevokeDialog() {
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (submit.disabled) return;
     submit.disabled = true;
     try {
       const token = tokenInput.value.trim().toLowerCase();

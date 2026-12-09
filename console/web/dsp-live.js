@@ -1,3 +1,5 @@
+import { readAPIResponse, associateLabels } from "./operation-feedback.js";
+
 // dsp-live.js drives the DSP operations console against the real DSP admin
 // API. Every page reads and writes through /api/dsp/admin/v1/* — the console
 // service proxies these calls and injects the management token server side,
@@ -61,15 +63,7 @@ async function apiFetch(path, options = {}) {
     failure.code = "dsp_admin_unreachable";
     throw failure;
   }
-  let body = null;
-  try { body = await response.clone().json(); } catch { /* non-JSON body */ }
-  if (!response.ok) {
-    const failure = new Error(body?.message || `管理 API HTTP ${response.status}`);
-    failure.code = body?.code || `http_${response.status}`;
-    failure.status = response.status;
-    throw failure;
-  }
-  return body;
+  return readAPIResponse(response, "DSP");
 }
 
 function handleApiError(error) {
@@ -309,6 +303,7 @@ function renderPage() {
   if (currentPage === "line-items") actions.append(makeButton("＋ 新建 Line Item", "button button-primary", () => openLineItemDialog()));
   if (currentPage === "creatives") actions.append(makeButton("＋ 上传 Creative", "button button-primary", () => openCreativeDialog()));
   actions.append(makeButton("↻ 刷新", "button", () => loadAndRender(true)));
+  for (const button of actions.querySelectorAll(".button-primary")) button.disabled = !state.connected;
   header.append(actions);
   main.append(header);
 
@@ -823,6 +818,7 @@ function openDialog(title, description, content) {
   dialog.addEventListener("click", (event) => {
     if (event.target === dialog) dialog.close();
   });
+  associateLabels(dialog);
   document.body.append(dialog);
   dialog.showModal();
   close.focus();
@@ -885,6 +881,7 @@ function openPublishDialog(row) {
   content.append(error, actions);
   const dialog = openDialog(`发布 ${kind}`, "发布是版本化但不可逆的审计操作；重复发布会生成新的 config_version。", content);
   submit.addEventListener("click", async () => {
+    if (submit.disabled) return;
     submit.disabled = true;
     submit.textContent = "发布中…";
     try {
@@ -1002,6 +999,7 @@ function openCampaignDialog(existing) {
   const dialog = openDialog(existing ? "编辑 Campaign" : "新建 Campaign", "Campaign 管理 API 校验时间窗与状态；编辑按乐观锁提交当前版本。", form);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (submit.disabled) return;
     const payload = { status: statusSelect.value };
     const startsAt = toRFC3339(startInput.value);
     if (!startsAt) return showFormError(error, startInput, "starts_at 无效");
@@ -1066,6 +1064,7 @@ function openAdvertiserDialog(select) {
   const dialog = openDialog("新建 Advertiser", "Advertiser 仅承载状态与默认币种；管理 API 按当前租户分配 32 位 ID。", form);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (submit.disabled) return;
     submit.disabled = true;
     try {
       const created = await apiFetch("advertisers", {
@@ -1254,6 +1253,7 @@ function openLineItemDialog(existing) {
   const dialog = openDialog(existing ? "编辑 Line Item" : "新建 Line Item", "Bid、预算与 targeting 全部经 DSP 管理 API 校验；乐观锁以 version 冲突告警。", form);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (submit.disabled) return;
     const sizes = [...sizeList.querySelectorAll("input:checked")].map((box) => {
       const [w, h] = box.value.split("x");
       return { w: Number(w), h: Number(h) };
@@ -1360,6 +1360,7 @@ function openCreativeDialog(existing) {
   const dialog = openDialog(existing ? "编辑 Creative" : "上传 Creative", "文件先经 /admin/v1/creative-assets 校验入库，再登记 Creative 草稿；发布时服务端复核 hash。", form);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (submit.disabled) return;
     submit.disabled = true;
     submit.textContent = "处理中…";
     const file = fileInput.files[0] ?? null;
@@ -1440,6 +1441,7 @@ function openResolveDialog(row) {
   content.append(actions);
   const dialog = openDialog("处置账务隔离记录", "确认后该记录从 open 列表移除；处置属于审计操作。", content);
   submit.addEventListener("click", async () => {
+    if (submit.disabled) return;
     submit.disabled = true;
     submit.textContent = "处置中…";
     try {

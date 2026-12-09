@@ -27,3 +27,8 @@ tiny*.png
 
 # Console binary built by `go build`/`make -C console`
 console/console
+
+# Console browser test tooling (reports belong in a private output directory)
+console/node_modules/
+console/test-results/
+console/playwright-report/

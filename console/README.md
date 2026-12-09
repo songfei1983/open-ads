@@ -43,3 +43,13 @@ python3 -m http.server 4173 --bind 127.0.0.1 --directory console/web
 ```
 
 静态服务器没有`/api/*`代理：Portal模拟可用，真实控制台会显示连接失败。直接打开file URL还可能被浏览器限制模块脚本。沙箱只使用合成身份与测试租户，不构成生产投放或真实付款能力。
+
+## 界面行为回归
+
+新增的Node/Playwright依赖仅用于开发测试，不进入Console运行镜像。需要本机Go、Node/npm、Python和Docker：
+
+```sh
+python3 console/scripts/run-ui-tests.py --output /tmp/openads-ui-<全新标签>
+```
+
+输出目录必须在仓库外且不存在。命令编译Console，执行纯逻辑测试，并在无外网、无宿主端口的固定浏览器容器中测试界面，完成后回收自身容器。API由测试替身提供，用于稳定重现输入、权限、版本冲突与重复提交，不等同于真实投放E2E。原始报告留在私有目录，不提交或上传。
