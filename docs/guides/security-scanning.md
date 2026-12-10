@@ -1,6 +1,6 @@
 # 安全扫描与结果上报
 
-2026-12-10从main的a863100开始恢复CodeQL、Scorecard与Trivy，工作分支`codex/security-scanning`。本次仅修改扫描配置与文档，不修改投放、结算或镜像运行代码；不自动关闭历史告警，不修改仓库安全开关、默认CodeQL设置或主线保护规则。
+2026-12-10从main的a863100开始恢复CodeQL、Scorecard与Trivy，工作分支`codex/security-scanning`。本次修改扫描配置、文档及验证中发现的集成夹具时序问题，不修改投放、结算或镜像运行代码；不自动关闭历史告警，不修改仓库安全开关、默认CodeQL设置或主线保护规则。
 
 ## 历史配置评估
 
@@ -86,5 +86,13 @@ gh workflow run trivy.yml --ref main
 18条CodeQL结果是待复核发现：Go包括路径处理3条、配置整数转换1条和日志注入13条；JavaScript为1条客户端请求伪造。需要沿真实调用链核对路径约束、结构化JSON日志转义、配置输入边界与代理白名单；尚未判定哪些可利用或属于规则误报，未批量dismiss或关闭规则。
 
 同一轮PR上下文的CodeQL报告为0条，push分支的完整报告为18条；两者是不同分析上下文，PR为0不能用来宣称已有发现已修复。Scorecard的PR本地模式返回7条实践检查结果，完整仓库元数据仍需main运行确认。
+
+### 2026-12-11 · 集成夹具时序回归
+
+50f89b3的push七项Go CI通过，但[PR集成检查](https://github.com/songfei1983/open-ads/actions/runs/48573795446)在SSP供给鉴权步骤退出22。失败日志显示六项资源已提交发布，readyz却只加载到v2；原脚本看到任意旧快照ready就发起正向请求，此时本轮Supply凭据尚不在快照中，服务正确返回401。
+
+新增确定性HTTP替身回归，先复现旧脚本在v2退出22，再修改`ssp/scripts/integration.sh`读取本次最后publish返回的config_version，在30秒边界内等待ready快照至少加载该版本。发布响应使用每次运行独立的临时目录，避免并发串用`/tmp/ssp-publish.json`。错误凭据必须401、正确凭据成功、错误Origin必须403的原断言均保留且各执行一次，没有重试业务鉴权请求或放宽断言；仅改变进入测试的前置条件。
+
+针对性回归已由失败变为通过，并纳入现有发布工具unittest发现范围。该替身只验证夹具等待逻辑，真实服务验证仍由后续push/PR的Go integration执行；不能把替身通过记成真实供给链验收。最终执行状态以草稿PR检查为准，初次失败记录保留。
 
 依据：[CodeQL构建方式](https://docs.github.com/en/code-security/reference/code-scanning/codeql/build-options-for-compiled-languages)、[Scorecard官方Action](https://github.com/ossf/scorecard-action)、[Trivy Action及SARIF行为](https://github.com/aquasecurity/trivy-action)。

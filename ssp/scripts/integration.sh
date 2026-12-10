@@ -10,6 +10,8 @@ SUPPLY_KEY="${SSP_SUPPLY_KEY:-supply-secret-value-0123456789}"
 DSP_URL="${SSP_DSP_BID_URL:-http://127.0.0.1:8081/openrtb2/bid}"
 
 auth=(-H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json")
+workdir="$(mktemp -d)"
+trap 'rm -rf "$workdir"' EXIT
 
 json_field() {
   python3 -c 'import json,sys; print(json.load(sys.stdin).get(sys.argv[1],""))' "$1"
@@ -34,10 +36,10 @@ create() {
 publish() {
   local resource="$1" id="$2" version="${3:-1}"
   local code
-  code="$(curl -s -o /tmp/ssp-publish.json -w '%{http_code}' -X POST \
+  code="$(curl -s -o "$workdir/publish.json" -w '%{http_code}' -X POST \
     "$BASE/admin/v1/$resource/$id/publish" "${auth[@]}" -d "{\"version\":$version}")"
   if [ "$code" != "202" ]; then
-    echo "publish $resource/$id failed: $code $(cat /tmp/ssp-publish.json)" >&2
+    echo "publish $resource/$id failed: $code $(cat "$workdir/publish.json")" >&2
     return 1
   fi
 }
@@ -65,10 +67,26 @@ publish supply-endpoints "$supply"
 publish dsp-endpoints "$dsp"
 
 echo "==> waiting for the published manifest"
-wait_for "$BASE/readyz" 200 30
-ready="$(curl --fail --silent "$BASE/readyz")"
+target_version="$(json_field config_version < "$workdir/publish.json")"
+[[ "$target_version" =~ ^[0-9]+$ ]] || { echo 'publish did not return a config version' >&2; exit 1; }
+loaded=false
+for _ in $(seq 1 30); do
+  ready="$(curl --fail --silent "$BASE/readyz" || true)"
+  # Readiness may refer to an earlier snapshot while this run's events are queued.
+  if python3 -c 'import json,sys
+try:
+    body=json.load(sys.stdin)
+    loaded=body.get("status")=="ready" and int(body.get("config_version", "0"))>=int(sys.argv[1])
+except (ValueError, TypeError):
+    loaded=False
+sys.exit(0 if loaded else 1)' "$target_version" <<< "$ready"; then
+    loaded=true
+    break
+  fi
+  sleep 1
+done
+[ "$loaded" = true ] || { echo "timeout waiting for manifest v$target_version" >&2; exit 1; }
 echo "$ready"
-echo "$ready" | grep -q '"status":"ready"'
 
 echo "==> supply ingress"
 supply_body="{\"id\":\"ci-supply-1\",\"imp\":[{\"id\":\"1\",\"tagid\":\"$placement\",\"banner\":{\"w\":728,\"h\":90}}],\"site\":{\"domain\":\"publisher.test\",\"page\":\"https://publisher.test/demo\"},\"tmax\":120,\"cur\":[\"USD\"]}"

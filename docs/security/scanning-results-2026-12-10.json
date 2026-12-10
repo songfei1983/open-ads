@@ -54,5 +54,17 @@
   "default_codeql_setup_changed": false,
   "historical_alerts_dismissed": false,
   "merged_to_main": false,
-  "release_approved": false
+  "release_approved": false,
+  "integration_fixture_fix": {
+    "date": "2026-12-11",
+    "initial_failed_pr_run": 48573795446,
+    "initial_failed_job": 149248683583,
+    "root_cause": "readyz was at config v2 before this run's six publications loaded",
+    "deterministic_regression_red_exit_code": 22,
+    "deterministic_regression_passed_after_fix": true,
+    "business_authentication_assertions_unchanged": true,
+    "waits_for_publish_config_version": true,
+    "tooling_unit_tests_passed": 45,
+    "real_service_revalidation": "latest PR checks"
+  }
 }
