@@ -101,6 +101,17 @@ gh workflow run trivy.yml --ref main
 
 保留HIGH/CRITICAL、未修复漏洞也阻塞、退出码1及失败后SARIF上传策略。固定包版本使修补意图可审查，但APK仓库仍由上游维护；若精确版本退库，构建应失败并重新评审版本，不能宣称整个镜像供应链完全可复现。
 
-本轮复验计划：四镜像实际构建与漏洞复扫；PR运行四个AMD64镜像任务；本机ARM64镜像使用Console E2E的新`--runtime-image-prefix`模式执行三个真实浏览器流程。该模式核对提交标签、二进制及静态资源hash，再按不可变image ID启动四个runtime镜像；仅原始发行物模式通过不能证明修补后的系统包可运行。结果待本轮实际执行后补充。
+复验提交`5508094473da8ea25a4205677b93506f90747c7f`，对应PR合成提交`9b3aa7d3dee55f4469ee4b123fbf12067103a50f`：
+
+| 检查 | 实测结果 |
+| --- | --- |
+| PR四镜像AMD64 | [Trivy六个job全部成功](https://github.com/songfei1983/open-ads/actions/runs/48579570599)，四个真实runtime镜像均0条HIGH/CRITICAL，四份SARIF均上报成功；没有跳过镜像任务 |
+| 本机四镜像ARM64 | 从该提交git archive构建，五个包版本均符合修补值；Trivy v0.77.0四次严格复扫均退出0，HIGH/CRITICAL均0 |
+| 实际runtime浏览器E2E | 三个真实浏览器流程全部通过，无失败、flaky或跳过，留存9张截图；曝光链SSP/DSP双边账务各新增1条、各4200微单位USD，Outbox delivered |
+| 原有检查 | [PR七项Go CI](https://github.com/songfei1983/open-ads/actions/runs/48579570452)、[CodeQL四语言](https://github.com/songfei1983/open-ads/actions/runs/48579570377)、[Scorecard扫描与上报](https://github.com/songfei1983/open-ads/actions/runs/48579570427)全部成功；actionlint与45项发布工具测试成功 |
+
+本机使用Console E2E的新`--runtime-image-prefix`模式，先核对提交标签、四个Go二进制及Console静态资源hash与同提交发行物一致，再按不可变image ID启动修补后的四个runtime镜像。截图抽查了真实曝光、应付账本、Outbox、Campaign发布及Segment创建；自己的容器和网络已回收，专属数据卷保留。该验证覆盖实际镜像运行，不能扩展为默认非root USER、受众定向、mTLS共享部署或容量验收。
+
+四镜像漏洞门禁现已通过，未忽略CVE或放宽退出条件。完整分支CodeQL仍为17条Go及1条JavaScript待复核，配置扫描仍有4条DS-0002，Scorecard的PR本地模式仍有7项实践发现；不能把扫描执行成功解释为所有安全问题已解决。main尚未合并，默认分支旧报告未更新。新结果、镜像ID及hash见[镜像修补复验摘要](../security/image-remediation-2026-12-11.json)，首次失败记录仍保留。
 
 依据：[CodeQL构建方式](https://docs.github.com/en/code-security/reference/code-scanning/codeql/build-options-for-compiled-languages)、[Scorecard官方Action](https://github.com/ossf/scorecard-action)、[Trivy Action及SARIF行为](https://github.com/aquasecurity/trivy-action)、[Alpine APK使用说明](https://docs.alpinelinux.org/user-handbook/0.1a/Working/apk.html)、[PR事件SARIF上报权限](https://docs.github.com/en/code-security/reference/code-scanning/troubleshoot-analysis-errors/resource-not-accessible)。
