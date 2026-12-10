@@ -78,6 +78,7 @@ SSP 与 DSP 分别使用 MariaDB 的 `ssp_db`、`dsp_db` 保存业务事实；DM
 | 启动服务、查看端口、跑通投放 | [本地开发指南](docs/guides/local-development.md) |
 | 理解领域、架构与设计契约 | [设计总览](docs/design/README.md) · [HLD](docs/design/HLD.md) · [LLD](docs/design/LLD.md) · [API 设计](docs/design/API.md) |
 | 执行完整发布前验证 | [统一手动发布门禁](docs/plan/iteration-9/release-gate.md) |
+| 查看安全扫描配置与发现 | [CodeQL / Scorecard / Trivy](docs/guides/security-scanning.md) |
 | 执行控制台真实服务验收 | [界面回归与E2E指南](console/README.md#发布前真实服务-e2e) · [I10验收](docs/plan/iteration-10/acceptance-2026-12-09.md) |
 | 单独验证组件容量 | [组件压测手册](docs/plan/iteration-7/release-load.md) |
 | 处理账务、Outbox 与升级恢复 | [运维手册](docs/plan/iteration-7/operations.md) · [预算生命周期](docs/plan/iteration-7/budget-runtime-lifecycle-2026-11-29.md) |

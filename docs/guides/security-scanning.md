@@ -14,6 +14,8 @@
 
 保留已有govulncheck，它对五模块执行可达路径漏洞检查；Trivy补充依赖清单、镜像内Go二进制及系统包检查，两者判定范围不同。旧Scorecard不把启发式评分当作已确认漏洞；新配置也不要求单维护者通过无必要的流程追求满分。
 
+Trivy依赖任务额外设置include-dev-deps，覆盖在CI中实际执行的Console/Playwright开发测试依赖；首次实测确认工具默认会省略这部分，因此显式纳入。
+
 ## 工作流与触发
 
 | 工作流 | 自动触发 | 手动执行 |
@@ -55,6 +57,34 @@ gh workflow run trivy.yml --ref main
 
 ## 验证记录
 
-本地actionlint v1.7.12已检查三份工作流。待记录当前分支实际CodeQL四语言、Scorecard PR本地模式、Trivy依赖/配置与四个runtime镜像的执行和SARIF上传结果；扫描发现与工具运行状态分别记录。原始报告留在仓库外，公开文档只保留计数、版本和运行链接。
+首个真实扫描提交3b6a5bbfe5bc72ca64767058f0d3caa0898deaeb：
+
+| 检查 | 实测与证据 |
+| --- | --- |
+| 静态校验 | actionlint v1.7.12成功；官方版本和Action完整SHA已核对 |
+| 原有Go CI | [五模块race/vet、真实库集成与漏洞扫描共7项成功](https://github.com/songfei1983/open-ads/actions/runs/48572265738) |
+| CodeQL四语言 | [全部构建/分析/上报成功](https://github.com/songfei1983/open-ads/actions/runs/48572266138)，Go返回17条、JavaScript1条、Python/Actions0条 |
+| Scorecard | [PR本地模式扫描和SARIF上传成功](https://github.com/songfei1983/open-ads/actions/runs/48572350467)，不把job成功写成所有安全实践通过 |
+| Trivy依赖 | [CI扫描成功且HIGH/CRITICAL为0](https://github.com/songfei1983/open-ads/actions/runs/48572265837)，之后本地显式包含dev/test依赖复扫仍为0 |
+| Trivy配置 | 本地与CI均发现4份Dockerfile缺少默认非root USER（DS-0002），报告成功；这是report-only结果，实际部署还需结合容器启动时的user设置评估 |
+| Trivy四镜像 | 真实runtime构建全部成功，每镜像7条HIGH包/CVE命中，scan步骤按策略失败、四份SARIF上传全部成功。不是扫描器启动失败，也未更改退出码隐藏发现 |
+
+之后只补充依赖扫描的dev/test覆盖及本页记录；最新配置执行状态见[草稿PR #43](https://github.com/songfei1983/open-ads/pull/43)。当前尚未合并main，默认分支旧告警未关闭。公开数据见[本次结果摘要](../security/scanning-results-2026-12-10.json)；原始日志/SARIF和校验工具保留在仓库外`/tmp/openads-security-20261210-r1`及`/tmp/openads-security-tools`。
+
+### 新发现的处理边界
+
+四个镜像使用同一固定Alpine运行基镜像，7条包级命中对应以下3个不同CVE（四镜像合计28条包级命中，不能说成28种漏洞）：
+
+| CVE | 受影响包及已安装版本 | 扫描数据库给出的修复版本 |
+| --- | --- | --- |
+| CVE-2026-140044 | busybox、busybox-binsh、ssl_client：1.37.0-r31 | 1.37.0-r32 |
+| CVE-2026-107494 | libcrypto3、libssl3：3.5.9-r0 | 3.5.10-r0 |
+| CVE-2026-124709 | libcrypto3、libssl3：3.5.9-r0 | 3.5.9-r2（3.5.10同时覆盖两项修复） |
+
+处置方案是独立更新runtime基础镜像的固定摘要，确认包含已修复包，再重建四镜像、复扫与相应发布验证。本次没有改变固定基镜像或业务运行代码；发布镜像漏洞门禁目前未通过，不能标记为安全准出。
+
+18条CodeQL结果是待复核发现：Go包括路径处理3条、配置整数转换1条和日志注入13条；JavaScript为1条客户端请求伪造。需要沿真实调用链核对路径约束、结构化JSON日志转义、配置输入边界与代理白名单；尚未判定哪些可利用或属于规则误报，未批量dismiss或关闭规则。
+
+同一轮PR上下文的CodeQL报告为0条，push分支的完整报告为18条；两者是不同分析上下文，PR为0不能用来宣称已有发现已修复。Scorecard的PR本地模式返回7条实践检查结果，完整仓库元数据仍需main运行确认。
 
 依据：[CodeQL构建方式](https://docs.github.com/en/code-security/reference/code-scanning/codeql/build-options-for-compiled-languages)、[Scorecard官方Action](https://github.com/ossf/scorecard-action)、[Trivy Action及SARIF行为](https://github.com/aquasecurity/trivy-action)。

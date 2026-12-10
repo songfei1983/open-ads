@@ -1,0 +1,58 @@
+{
+  "date": "2026-12-10",
+  "baseline_main": "a86310038cb9766e80a5239645da725d6a3d5798",
+  "initial_scanned_revision": "3b6a5bbfe5bc72ca64767058f0d3caa0898deaeb",
+  "branch": "codex/security-scanning",
+  "draft_pr": "https://github.com/songfei1983/open-ads/pull/43",
+  "historical_scanned_revision": "4d0728dfba57e71ac579279449a0be1a6e9a1466",
+  "workflow_sha256": {
+    "codeql.yml": "f25fee42df6afa38e799f9e70e2cf504027ea167fb19f03d9b29fd1897c184d6",
+    "scorecard.yml": "b99e88ff4cbe35d0b5cf400760028bd0266d55a2bd503ebb544a6f618a469309",
+    "trivy.yml": "0cf133ce294d7f47c34c8f648b3bcf151e8edd9209414eac0c16ad02d656fee7"
+  },
+  "actionlint_version": "1.7.12",
+  "actionlint_passed": true,
+  "codeql_action_version": "4.39.6",
+  "scorecard_action_version": "2.6.0",
+  "trivy_action_version": "0.36.0",
+  "trivy_engine_version": "0.77.0",
+  "initial_real_runs": {
+    "go": 48572265738,
+    "codeql_push": 48572266138,
+    "trivy_push": 48572265837,
+    "scorecard_pr": 48572350467,
+    "codeql_pr": 48572350417,
+    "trivy_pr": 48572350545
+  },
+  "go_ci_successful_jobs": 7,
+  "codeql_push_successful_languages": 4,
+  "codeql_push_results": {
+    "go": 17,
+    "javascript-typescript": 1,
+    "python": 0,
+    "actions": 0
+  },
+  "codeql_findings_triaged_as_exploitable": false,
+  "scorecard_pr_scan_and_upload_succeeded": true,
+  "scorecard_pr_local_findings": 7,
+  "trivy_dependency_high_critical": 0,
+  "trivy_local_including_dev_dependencies_high_critical": 0,
+  "trivy_configuration_results": 4,
+  "trivy_configuration_rule": "DS-0002",
+  "trivy_configuration_report_only": true,
+  "runtime_images_built": 4,
+  "runtime_image_high_package_findings_each": 7,
+  "runtime_image_distinct_cves": [
+    "CVE-2026-140044",
+    "CVE-2026-107494",
+    "CVE-2026-124709"
+  ],
+  "runtime_image_gate": "failed_on_high_findings",
+  "runtime_image_sarif_uploads_succeeded": 4,
+  "runtime_code_or_dockerfiles_changed": false,
+  "go_module_dependencies_changed": false,
+  "default_codeql_setup_changed": false,
+  "historical_alerts_dismissed": false,
+  "merged_to_main": false,
+  "release_approved": false
+}
