@@ -71,6 +71,17 @@ API先建立合成广告主、素材、供给链和namespace脚手架。三个�
 
 退出码0且`summary.json`的`passed=true`才表示完整通过；失败使用全新标签重跑，不拼接不同运行结果。截图、原始响应及日志留在权限收紧的仓库外目录，公开仅使用挑选过的计数/hash摘要。脚本回收自身容器与网络，保留专属数据卷以便复核，不清理既有数据。CI执行Go/race、纯逻辑测试与依赖审计；真实浏览器E2E按上述命令在每次发布前手动执行。
 
+若修改Dockerfile或运行系统包，可添加`--runtime-image-prefix openads-security`测试实际runtime镜像。先从固定提交的`git archive`源码构建四个镜像，使用宿主Docker原生架构（arm64或amd64）；每个服务的构建参数如下：
+
+```sh
+docker build --platform linux/<架构> --target runtime \
+  --build-arg TARGETARCH=<架构> --build-arg VCS_REF=<完整提交SHA> \
+  -f <归档源码目录>/<服务>/Dockerfile \
+  -t openads-security-<服务>:<提交SHA前12位> <归档源码目录>
+```
+
+服务分别为ssp、dsp、dmp、console。随后用同一提交运行E2E并添加该参数。脚本要求镜像的提交标签、架构、四个Go二进制及Console静态文件hash均与该提交的发行物一致，然后锁定image ID运行；不会重新构建或接受其他提交的镜像。四个服务仍使用隔离网络及合成数据，实际在各自runtime镜像中以宿主UID/GID运行。此模式额外在`summary.json`记录四个image ID，其他浏览器与账务断言不变；不等同于验证镜像默认USER或生产部署安全。
+
 ## 只读财务查询
 
 SSP与DSP导航均有“只读账务查询”。可选的`SSP_FINANCE_TOKEN`/`DSP_FINANCE_TOKEN`仅由服务端用于指定财务GET路径；未配置时沿用admin授权。页面不提供冲正、付款或Outbox处置按钮，也不承诺最近记录等同全量对账。仅配置finance凭据时，指定财务查询可用，配置API与写操作仍不可借用该凭据。

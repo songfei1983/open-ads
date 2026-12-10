@@ -2,7 +2,7 @@ name: Trivy Security Scan
 
 on:
   push:
-    branches: [main, 'codex/**']
+    branches: [main]
   pull_request:
     branches: [main]
   schedule:
@@ -84,7 +84,6 @@ jobs:
 
   images:
     name: Runtime image (${{ matrix.service }})
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

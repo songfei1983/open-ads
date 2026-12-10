@@ -1,6 +1,6 @@
 # 安全扫描与结果上报
 
-2026-12-10从main的a863100开始恢复CodeQL、Scorecard与Trivy，工作分支`codex/security-scanning`。本次修改扫描配置、文档及验证中发现的集成夹具时序问题，不修改投放、结算或镜像运行代码；不自动关闭历史告警，不修改仓库安全开关、默认CodeQL设置或主线保护规则。
+2026-12-10从main的a863100开始恢复CodeQL、Scorecard与Trivy，工作分支`codex/security-scanning`。本轮恢复扫描、修复验证中发现的集成夹具时序问题，并于12月11日修补扫描发现的运行镜像系统包漏洞；不自动关闭历史告警，不修改仓库安全开关、默认CodeQL设置或主线保护规则。
 
 ## 历史配置评估
 
@@ -22,9 +22,9 @@ Trivy依赖任务额外设置include-dev-deps，覆盖在CI中实际执行的Con
 | --- | --- | --- |
 | `.github/workflows/codeql.yml` | main/codex分支push、目标main的PR、每周一 | workflow_dispatch |
 | `.github/workflows/scorecard.yml` | main push、目标main的PR、分支保护变更、每周一 | workflow_dispatch |
-| `.github/workflows/trivy.yml` | main/codex分支push、目标main的PR、每周一 | workflow_dispatch |
+| `.github/workflows/trivy.yml` | main push、目标main的PR、每周一 | workflow_dispatch |
 
-Trivy的四镜像任务不在pull_request事件运行；main、开发分支push及手动/定期运行均扫描。这样PR不构建不可信镜像，开发分支仍可验证真实构建。镜像只在一次性Runner本地构建，不推送仓库或触发部署。镜像任务显式选择runtime，避免扫到默认dev阶段或历史API镜像。
+Trivy的四镜像任务在PR、main push及手动/定期运行中均执行。开发分支push不再重复触发Trivy，避免PR显示跳过镜像任务却仍被同一提交的push失败阻塞。使用普通pull_request事件及一次性Runner，不使用pull_request_target或额外Secrets；镜像仅本地构建，不推送仓库或触发部署。镜像任务显式选择runtime，避免扫到默认dev阶段或历史API镜像。
 
 CodeQL使用security-extended查询；Go在初始化分析后，使用GOWORK=off逐个构建identity、SSP、DSP、DMP、Console。清空式`go build -a`确保提取器观察实际编译；不在根目录假定存在go.mod。其他三类语言使用none构建模式。既有Go CI额外运行固定版本actionlint检查三份工作流。
 
@@ -69,7 +69,7 @@ gh workflow run trivy.yml --ref main
 | Trivy配置 | 本地与CI均发现4份Dockerfile缺少默认非root USER（DS-0002），报告成功；这是report-only结果，实际部署还需结合容器启动时的user设置评估 |
 | Trivy四镜像 | 真实runtime构建全部成功，每镜像7条HIGH包/CVE命中，scan步骤按策略失败、四份SARIF上传全部成功。不是扫描器启动失败，也未更改退出码隐藏发现 |
 
-之后只补充依赖扫描的dev/test覆盖及本页记录；最新配置执行状态见[草稿PR #43](https://github.com/songfei1983/open-ads/pull/43)。当前尚未合并main，默认分支旧告警未关闭。公开数据见[本次结果摘要](../security/scanning-results-2026-12-10.json)；原始日志/SARIF和校验工具保留在仓库外`/tmp/openads-security-20261210-r1`及`/tmp/openads-security-tools`。
+上述为首次运行记录，后续修复与复验见下文及[草稿PR #43](https://github.com/songfei1983/open-ads/pull/43)。当前尚未合并main，默认分支旧告警未关闭。首次公开数据见[结果摘要](../security/scanning-results-2026-12-10.json)；原始日志/SARIF和校验工具保留在仓库外`/tmp/openads-security-20261210-r1`及`/tmp/openads-security-tools`。
 
 ### 新发现的处理边界
 
@@ -81,7 +81,7 @@ gh workflow run trivy.yml --ref main
 | CVE-2026-107494 | libcrypto3、libssl3：3.5.9-r0 | 3.5.10-r0 |
 | CVE-2026-124709 | libcrypto3、libssl3：3.5.9-r0 | 3.5.9-r2（3.5.10同时覆盖两项修复） |
 
-处置方案是独立更新runtime基础镜像的固定摘要，确认包含已修复包，再重建四镜像、复扫与相应发布验证。本次没有改变固定基镜像或业务运行代码；发布镜像漏洞门禁目前未通过，不能标记为安全准出。
+截至首次扫描，四个镜像的漏洞门禁未通过。12月11日按下述方式修补；保留首次失败记录，不用PR事件原先跳过镜像任务的成功状态代替复验。
 
 18条CodeQL结果是待复核发现：Go包括路径处理3条、配置整数转换1条和日志注入13条；JavaScript为1条客户端请求伪造。需要沿真实调用链核对路径约束、结构化JSON日志转义、配置输入边界与代理白名单；尚未判定哪些可利用或属于规则误报，未批量dismiss或关闭规则。
 
@@ -95,4 +95,12 @@ gh workflow run trivy.yml --ref main
 
 针对性回归已由失败变为通过，并纳入现有发布工具unittest发现范围。该替身只验证夹具等待逻辑，真实服务验证仍由后续push/PR的Go integration执行；不能把替身通过记成真实供给链验收。最终执行状态以草稿PR检查为准，初次失败记录保留。
 
-依据：[CodeQL构建方式](https://docs.github.com/en/code-security/reference/code-scanning/codeql/build-options-for-compiled-languages)、[Scorecard官方Action](https://github.com/ossf/scorecard-action)、[Trivy Action及SARIF行为](https://github.com/aquasecurity/trivy-action)。
+### 2026-12-11 · 运行镜像修补
+
+核对Docker Hub时，Alpine 3.24分支最新3.24.4仍为原摘要，没有包含修复的新镜像可直接替换。同一稳定分支的官方APK仓库已经提供修复，故四个runtime阶段在原固定基镜像上显式安装五个精确版本：busybox、busybox-binsh、ssl_client为1.37.0-r32，libcrypto3、libssl3为3.5.10-r0。已核对aarch64与x86_64仓库及[Alpine安全数据库](https://secdb.alpinelinux.org/v3.24/main.json)，不混用edge仓库。
+
+保留HIGH/CRITICAL、未修复漏洞也阻塞、退出码1及失败后SARIF上传策略。固定包版本使修补意图可审查，但APK仓库仍由上游维护；若精确版本退库，构建应失败并重新评审版本，不能宣称整个镜像供应链完全可复现。
+
+本轮复验计划：四镜像实际构建与漏洞复扫；PR运行四个AMD64镜像任务；本机ARM64镜像使用Console E2E的新`--runtime-image-prefix`模式执行三个真实浏览器流程。该模式核对提交标签、二进制及静态资源hash，再按不可变image ID启动四个runtime镜像；仅原始发行物模式通过不能证明修补后的系统包可运行。结果待本轮实际执行后补充。
+
+依据：[CodeQL构建方式](https://docs.github.com/en/code-security/reference/code-scanning/codeql/build-options-for-compiled-languages)、[Scorecard官方Action](https://github.com/ossf/scorecard-action)、[Trivy Action及SARIF行为](https://github.com/aquasecurity/trivy-action)、[Alpine APK使用说明](https://docs.alpinelinux.org/user-handbook/0.1a/Working/apk.html)、[PR事件SARIF上报权限](https://docs.github.com/en/code-security/reference/code-scanning/troubleshoot-analysis-errors/resource-not-accessible)。

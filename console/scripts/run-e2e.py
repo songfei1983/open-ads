@@ -26,10 +26,13 @@ def main():
     parser.add_argument('--label', required=True)
     parser.add_argument('--revision', default='HEAD')
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--runtime-image-prefix', help='test local PREFIX-service:<revision first 12 chars> runtime images')
     args = parser.parse_args()
     root = args.output.resolve()
     if not re.fullmatch('[a-z0-9-]{1,25}', args.label) or root.is_relative_to(REPO):
         parser.error('use a new short sandbox label and private output outside the repository')
+    if args.runtime_image_prefix and not re.fullmatch('[a-z0-9][a-z0-9_.-]{0,50}', args.runtime_image_prefix):
+        parser.error('runtime image prefix must be a local image name prefix')
     os.umask(0o077)
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
     base = 'openads-i10-' + args.label
@@ -56,7 +59,7 @@ def main():
         try:
             # Compose mounts these checkout files; require them to match the built candidate.
             run(['git', '-c', 'core.fsmonitor=false', 'diff', '--exit-code', args.revision, '--', 'ssp', 'dsp', 'dmp', 'identity', 'deployments/docker-compose.yml', 'deployments/mariadb-init', 'deployments/valkey'])
-            for suffix in ('mariadb', 'valkey', 'clickhouse', 'app', 'browser'):
+            for suffix in ('mariadb', 'valkey', 'clickhouse', 'app', 'browser', 'app-ssp', 'app-dsp', 'app-dmp', 'app-console'):
                 if capture(['docker', 'ps', '-aq', '--filter', 'name=^/'+base+'-'+suffix+'$']).strip():
                     raise RuntimeError('sandbox container name already exists')
             for kind in ('ps', 'volume ls', 'network ls'):
@@ -75,6 +78,20 @@ def main():
             release.mkdir()
             with tarfile.open(root/'build/release.tar.gz') as archive:
                 archive.extractall(release, filter='data')
+            runtime_images = {}
+            if args.runtime_image_prefix:
+                for service in ('ssp', 'dsp', 'dmp', 'console'):
+                    tag = f'{args.runtime_image_prefix}-{service}:{manifest["revision"][:12]}'
+                    info = json.loads(capture(['docker', 'image', 'inspect', tag]))[0]
+                    assert info['Os'] == 'linux' and info['Architecture'] == arch
+                    assert info['Config']['Labels']['org.opencontainers.image.revision'] == manifest['revision']
+                    digest = capture(['docker', 'run', '--rm', '--network', 'none', '--entrypoint', 'sha256sum', info['Id'], '/'+service]).decode().split()[0]
+                    assert digest == manifest['files']['bin/'+service], 'runtime binary differs from the fixed release'
+                    runtime_images[service] = info['Id']
+                web = [(p.replace('console-web/', '/app/web/', 1), digest) for p, digest in manifest['files'].items() if p.startswith('console-web/')]
+                hashes = capture(['docker', 'run', '--rm', '--network', 'none', '--entrypoint', 'sha256sum', runtime_images['console'], *[p for p, _ in web]]).decode().splitlines()
+                assert [line.split()[0] for line in hashes] == [digest for _, digest in web], 'runtime web files differ from the fixed release'
+                report['runtime_images'] = runtime_images
             config = json.loads(capture(compose+['config', '--format', 'json']))['services']
             # Fresh synthetic credentials; no developer/production tokens are inherited.
             import secrets
@@ -103,7 +120,15 @@ def main():
                     'SSP_ADMIN_URL': 'http://127.0.0.1:8080', 'DSP_ADMIN_URL': 'http://127.0.0.1:8081', 'DMP_ADMIN_URL': 'http://127.0.0.1:8082',
                     'CONSOLE_WEB_DIR': '/probe/release/console-web', 'CONSOLE_PORT': '8083'}
                 flags = [arg for key, value in settings.items() for arg in ('-e', f'{key}={value}')]
-                run(['docker', 'exec', '-d', *flags, app, '/bin/sh', '-c', f'/probe/release/bin/{service} >/probe/{service}.log 2>&1'])
+                if runtime_images:
+                    if service == 'console':
+                        flags += ['-e', 'CONSOLE_WEB_DIR=/app/web']
+                    name = app+'-'+service
+                    owned.append(name)
+                    run(['docker', 'run', '--rm', '-d', '--name', name, '--user', f'{os.getuid()}:{os.getgid()}',
+                         '--network', 'container:'+app, '-v', str(root)+':/probe', *flags, runtime_images[service]])
+                else:
+                    run(['docker', 'exec', '-d', *flags, app, '/bin/sh', '-c', f'/probe/release/bin/{service} >/probe/{service}.log 2>&1'])
             for port in range(28080, 28084):
                 wait(['curl', '-fsS', f'http://127.0.0.1:{port}/healthz'])
             fixture = root/'fixture.json'
