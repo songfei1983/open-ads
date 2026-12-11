@@ -247,7 +247,7 @@ class ReleaseGateTests(unittest.TestCase):
                 path = stage / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('fixture')
-            manifest = {'revision': 'a' * 40, 'tree': 'b' * 40, 'target': 'linux/arm64', 'toolchain': 'go1.27.4',
+            manifest = {'revision': 'a' * 40, 'tree': 'b' * 40, 'target': 'linux/arm64', 'toolchain': 'go1.27.5',
                         'capabilities': sorted(guard.SHARED_CAPABILITIES),
                         'files': {name: builder.sha(stage / name) for name in files}}
 
@@ -260,6 +260,12 @@ class ReleaseGateTests(unittest.TestCase):
 
             pack()
             gate.validate_release(guard, root, 'a' * 40, 'b' * 40, 'arm64')
+            manifest['toolchain'] = 'go1.27.4'
+            pack()
+            with self.assertRaises(RuntimeError):
+                gate.validate_release(guard, root, 'a' * 40, 'b' * 40, 'arm64')
+            manifest['toolchain'] = 'go1.27.5'
+            pack()
             for revision, tree, arch in [('c' * 40, 'b' * 40, 'arm64'), ('a' * 40, 'c' * 40, 'arm64'), ('a' * 40, 'b' * 40, 'amd64')]:
                 with self.subTest(revision=revision, tree=tree, arch=arch), self.assertRaises(RuntimeError):
                     gate.validate_release(guard, root, revision, tree, arch)

@@ -20,7 +20,7 @@ docker compose -f deployments/docker-compose.yml up -d --build
 docker compose -f deployments/docker-compose.yml up -d --wait mariadb valkey clickhouse
 ```
 
-本机运行单个服务需要 Go 1.27.4+，并按相应服务配置数据库、Valkey、管理令牌等环境变量：
+本机运行单个服务需要 Go 1.27.5+，并按相应服务配置数据库、Valkey、管理令牌等环境变量：
 
 ```sh
 make run-ssp
@@ -90,7 +90,7 @@ SSP 应付与 DSP 消耗分别属于各自服务，查询和冲正不得跨库�
 
 ## 质量检查
 
-五个模块为 `identity`、`ssp`、`dsp`、`dmp`、`console`，各自维护 `go.mod`。模块要求 Go 1.27.4+，开发容器基于 `golang:1.27.4-alpine`。
+五个模块为 `identity`、`ssp`、`dsp`、`dmp`、`console`，各自维护 `go.mod`。模块要求 Go 1.27.5+，开发容器基于 `golang:1.27.5-alpine`。
 
 ```sh
 make build

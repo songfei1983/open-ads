@@ -37,7 +37,7 @@ def main():
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
     base = 'openads-i10-' + args.label
     env = {k: os.environ[k] for k in ('PATH', 'HOME', 'TMPDIR', 'GOCACHE', 'GOMODCACHE', 'GOPATH', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG') if k in os.environ}
-    env.update(GOTOOLCHAIN='go1.27.4', GOWORK='off', GOENV='off', GOFLAGS='', PYTHONDONTWRITEBYTECODE='1')
+    env.update(GOTOOLCHAIN='go1.27.5', GOWORK='off', GOENV='off', GOFLAGS='', PYTHONDONTWRITEBYTECODE='1')
     report = {'passed': False, 'api_substitutes': False, 'fixture_setup_via_api': True}
     owned = []
     network_owned = False

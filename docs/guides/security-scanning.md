@@ -8,7 +8,7 @@
 
 | 工具 | 不再适用之处 | 当前配置 |
 | --- | --- | --- |
-| CodeQL | 默认仅Go；自动构建无法明确保证五模块覆盖；忽略整个deployments目录；顶层授予security-events写权限 | 固定Go、JavaScript/TypeScript、Python、Actions四种语言；Go1.27.4手工构建五模块；不排除部署/恢复脚本；上报权限限定分析job |
+| CodeQL | 默认仅Go；自动构建无法明确保证五模块覆盖；忽略整个deployments目录；顶层授予security-events写权限 | 固定Go、JavaScript/TypeScript、Python、Actions四种语言；Go1.27.5手工构建五模块；不排除部署/恢复脚本；上报权限限定分析job |
 | Scorecard | 顶层read-all；即使不向OpenSSF发布仍授予OIDC写权限；可选发布增加不必要的行为 | 仓库内容只读，限定元数据读取和SARIF上报；不授予OIDC，不要求PAT，不向OpenSSF发布；使用官方支持的main/PR事件 |
 | Trivy | 根目录无go.mod却执行go mod download；Go1.26落后；镜像引用已移除的cmd/api/Dockerfile；配置检查只有文本工件 | 直接读取各模块依赖清单；四个真实Dockerfile以根目录为context构建runtime目标；源码/配置/镜像分别上传SARIF |
 
@@ -115,3 +115,11 @@ gh workflow run trivy.yml --ref main
 四镜像漏洞门禁现已通过，未忽略CVE或放宽退出条件。完整分支CodeQL仍为17条Go及1条JavaScript待复核，配置扫描仍有4条DS-0002，Scorecard的PR本地模式仍有7项实践发现；不能把扫描执行成功解释为所有安全问题已解决。main尚未合并，默认分支旧报告未更新。新结果、镜像ID及hash见[镜像修补复验摘要](../security/image-remediation-2026-12-11.json)，首次失败记录仍保留。
 
 依据：[CodeQL构建方式](https://docs.github.com/en/code-security/reference/code-scanning/codeql/build-options-for-compiled-languages)、[Scorecard官方Action](https://github.com/ossf/scorecard-action)、[Trivy Action及SARIF行为](https://github.com/aquasecurity/trivy-action)、[Alpine APK使用说明](https://docs.alpinelinux.org/user-handbook/0.1a/Working/apk.html)、[PR事件SARIF上报权限](https://docs.github.com/en/code-security/reference/code-scanning/troubleshoot-analysis-errors/resource-not-accessible)。
+
+### 2026-12-12 · Go 1.27.5工具链升级
+
+PR #43合并后的main为`b0587dc7e4e35d3bd7311118b901932ed5fa203a`。[Go门禁](https://github.com/songfei1983/open-ads/actions/runs/48809189742)的五模块race和真实库集成成功，govulncheck却在identity模块发现GO-2026-7052、GO-2026-7051、GO-2026-7049、GO-2026-7038四项标准库可达漏洞，按策略失败并提前停止。不能推断后四模块也只受这四项影响。官方数据库均给出Go 1.27.5修复版本；[补丁发布说明](https://go.dev/doc/devel/release#go1.27.5)列有HTTP、JSON等安全修补。
+
+本机Go已升级不代表CI和镜像会自动使用同一版本。本轮同步五个go.mod、go.work、七处Docker构建/dev阶段、CodeQL/手动发布CI、发行物构建和校验、诊断及Console验证脚本。官方`golang:1.27.5-alpine`多架构摘要固定为`sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1`，包含AMD64与ARM64。上轮Alpine系统包修补和严格扫描标准保留，不新增依赖或修改业务代码。
+
+发布门禁继续要求精确工具链身份，候选及兼容回滚源码均用本轮工具链重新编译；新增对Go 1.27.4历史产物的拒绝回归。已有I8/I9结果、原始manifest和hash保留，不用替换版本字符串伪造新验收。复验将覆盖五模块源码漏洞/校验和、race/vet、工具回归、Linux发行物重复构建与二进制扫描、四镜像构建/扫描及实际runtime浏览器E2E。30分钟容量和完整升级恢复门禁仍是发布前对固定候选手动执行的独立验收，不因补丁升级自动准出。实际结果待执行后补充。

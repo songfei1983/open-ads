@@ -24,7 +24,7 @@ def main():
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     name = 'openads-i10-ui-' + secrets.token_hex(6)
     env = {k: os.environ[k] for k in ('PATH', 'HOME', 'TMPDIR', 'GOCACHE', 'GOMODCACHE', 'GOPATH', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG') if k in os.environ}
-    env.update(GOTOOLCHAIN='go1.27.4', GOWORK='off', GOENV='off', GOFLAGS='')
+    env.update(GOTOOLCHAIN='go1.27.5', GOWORK='off', GOENV='off', GOFLAGS='')
     report = {'passed': False, 'api_substitutes': True, 'real_service_acceptance': False, 'image': IMAGE}
     owned = False
     with (output/'execution.log').open('wb') as log:

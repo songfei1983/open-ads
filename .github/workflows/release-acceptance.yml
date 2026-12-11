@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     env:
-      GOTOOLCHAIN: go1.27.4
+      GOTOOLCHAIN: go1.27.5
       GOENV: 'off'
       GOFLAGS: ''
       PYTHONDONTWRITEBYTECODE: '1'
