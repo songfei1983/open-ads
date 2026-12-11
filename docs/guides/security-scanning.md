@@ -122,10 +122,27 @@ PR #43合并后的main为`b0587dc7e4e35d3bd7311118b901932ed5fa203a`。[Go门禁]
 
 本机Go已升级不代表CI和镜像会自动使用同一版本。本轮同步五个go.mod、go.work、七处Docker构建/dev阶段、CodeQL/手动发布CI、发行物构建和校验、诊断及Console验证脚本。官方`golang:1.27.5-alpine`多架构摘要固定为`sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1`，包含AMD64与ARM64。上轮Alpine系统包修补和严格扫描标准保留，不新增依赖或修改业务代码。
 
-发布门禁继续要求精确工具链身份，候选及兼容回滚源码均用本轮工具链重新编译；新增对Go 1.27.4历史产物的拒绝回归。已有I8/I9结果、原始manifest和hash保留，不用替换版本字符串伪造新验收。复验将覆盖五模块源码漏洞/校验和、race/vet、工具回归、Linux发行物重复构建与二进制扫描、四镜像构建/扫描及实际runtime浏览器E2E。30分钟容量和完整升级恢复门禁仍是发布前对固定候选手动执行的独立验收，不因补丁升级自动准出。实际结果待执行后补充。
+发布门禁继续要求精确工具链身份，候选及兼容回滚源码均用本轮工具链重新编译；新增对Go 1.27.4历史产物的拒绝回归。已有I8/I9结果、原始manifest和hash保留，不用替换版本字符串伪造新验收。复验覆盖五模块源码漏洞/校验和、race/vet、工具回归、Linux发行物重复构建与二进制扫描、四镜像构建/扫描及实际runtime浏览器E2E，结果见下表。30分钟容量和完整升级恢复门禁仍是发布前对固定候选手动执行的独立验收，本轮未重新执行，不因补丁升级自动准出。
 
 #### 同轮集成夹具纠正
 
 升级提交`c78ad3f`的PR检查全部成功，但[push集成](https://github.com/songfei1983/open-ads/actions/runs/48811797268)等待Manifest v2超时。追溯SQLStore.Publish发现，响应config_version是各资源从1递增到2的聚合版本；PublishPending的Manifest版本则按Outbox批次递增，两者不可比较。六项发布合成一批时合法Manifest可为v1；多批时旧ready v2又可能尚未含本轮全部资源。12月11日按版本大小比较的夹具修正及当时递增1至6的替身没有正确模拟此契约，不能继续当作可靠屏障。
 
 新回归按真实接口给每项资源返回v2，分别模拟全部合批Manifest v1及旧ready v2/随后v3。旧脚本在单批场景确定性超过15秒测试边界，原失败日志保留。新脚本在原30次等待边界内确认pending和failed配置Outbox均为空，再记录成功配置刷新计数，要求同一SSP实例发生后续成功刷新且ready，才执行原401/正向成功/403鉴权断言。不得仅删版本比较退回任意ready，也不重试业务鉴权请求。仅修正集成夹具和回归，不改Go服务或发布协议。
+
+#### 最终运行候选复验
+
+固定提交`4fa277ae8bf91fd46a32efa44e95fd31eb50f68d`，PR合成提交`afc4d7a0575498b08b3275d5e4a5c685f0ffbbbe`。后续若仅提交本页及结果摘要，仍须核对最终head检查；不得用早期PR绿灯掩盖push失败。
+
+| 检查 | 实测结果与证据 |
+| --- | --- |
+| 五模块源码与真实集成 | [push七项Go CI](https://github.com/songfei1983/open-ads/actions/runs/48813463005)、[PR七项Go CI](https://github.com/songfei1983/open-ads/actions/runs/48813478943)均全部成功；五模块含测试govulncheck与校验和、race/vet通过；SSP供给鉴权及真实数据库集成通过 |
+| 本机回归 | 五模块原生vet/race通过；46项发布工具测试通过，含旧工具链拒绝、单批Manifest及旧ready快照；actionlint及bash语法检查成功 |
+| Linux发行物 | 两个独立目录的ARM64归档SHA-256均为`897e367ed2f2643c741cad5faae066b2f7d9a65972c40c874c1c2200e80b5910`；四二进制实测go1.27.5，二进制漏洞扫描均通过 |
+| 四运行镜像 | [PR Trivy六项成功](https://github.com/songfei1983/open-ads/actions/runs/48813479525)，四AMD64镜像各0条HIGH/CRITICAL且SARIF上传成功；本机四ARM64镜像同样通过，五个Alpine修补包实际版本均保留 |
+| 实际runtime E2E | 三项真实浏览器流程全部通过，9张截图；无API替身；SSP/DSP账务各新增1条、各4200微单位USD，Outbox delivered；二进制及静态文件hash均匹配该提交发行物 |
+| 安全分析执行 | [push四语言CodeQL](https://github.com/songfei1983/open-ads/actions/runs/48813463279)、[PR CodeQL](https://github.com/songfei1983/open-ads/actions/runs/48813479283)、[Scorecard](https://github.com/songfei1983/open-ads/actions/runs/48813479421)全部成功 |
+
+实际Go 1.27.4历史归档已被当前门禁拒绝；兼容回滚源码`d054434`用Go 1.27.5重建后通过真实manifest校验，此项不等同于完整回滚/恢复演练。完整分支CodeQL仍为17条Go和1条JavaScript待复核；配置扫描4条DS-0002、Scorecard PR本地7项实践发现仍保留。未关闭历史告警或作生产发布批准。
+
+源码/镜像/归档hash、分析ID、失败留证及范围见[Go升级结果摘要](../security/go-toolchain-upgrade-2026-12-12.json)。原始运行证据留在仓库外`/tmp/openads-go1275-20261212-r1`、`/tmp/openads-go1275-20261212-r2`和`/tmp/openads-go1275-e2e-20261212-r2`。本轮容器与网络已回收，专属数据卷保留；未清理其他任务的资源。仓库权限、Secrets、Environment及main保护规则沿用前述设置，没有新增管理权限或人工审批要求。
