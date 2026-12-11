@@ -1,0 +1,158 @@
+{
+  "date": "2026-12-11",
+  "branch": "codex/security-scanning",
+  "pr": "https://github.com/songfei1983/open-ads/pull/43",
+  "verified_source_revision": "5508094473da8ea25a4205677b93506f90747c7f",
+  "verified_pr_merge_revision": "9b3aa7d3dee55f4469ee4b123fbf12067103a50f",
+  "previous_failed_run": 48575427065,
+  "original_results": "scanning-results-2026-12-10.json",
+  "root_cause": "Pinned Alpine base predates available BusyBox and OpenSSL fixes; actual image builds succeeded but strict vulnerability scans failed.",
+  "base_image": "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+  "patched_packages": {
+    "busybox": "1.37.0-r32",
+    "busybox-binsh": "1.37.0-r32",
+    "ssl_client": "1.37.0-r32",
+    "libcrypto3": "3.5.10-r0",
+    "libssl3": "3.5.10-r0"
+  },
+  "fixed_cves": [
+    "CVE-2026-140044",
+    "CVE-2026-107494",
+    "CVE-2026-124709"
+  ],
+  "strict_gate": {
+    "severity": [
+      "HIGH",
+      "CRITICAL"
+    ],
+    "ignore_unfixed": false,
+    "exit_code_on_findings": 1,
+    "sarif_upload_on_scan_failure": true,
+    "cve_suppressions_added": false
+  },
+  "trivy_events": {
+    "push_branches": [
+      "main"
+    ],
+    "pull_request_base": [
+      "main"
+    ],
+    "all_runtime_images_run_in_pr": true,
+    "schedule_and_manual": true,
+    "pull_request_target": false
+  },
+  "images": {
+    "ssp": {
+      "arm64_image_id": "sha256:4ea858ca8913527b8c4a2b8faaae7a3ce3cae8fd64088cc10c3a98033007aac1",
+      "arm64_high_critical": 0,
+      "arm64_scan_exit_code": 0,
+      "amd64_analysis_id": 2366404906,
+      "amd64_high_critical": 0,
+      "amd64_upload_succeeded": true,
+      "sarif_sha256": "53552607f7f77b440816a120c3c1d2a1af129bb0e50d6a0322f7d9b24173fce6"
+    },
+    "dsp": {
+      "arm64_image_id": "sha256:7ec0ced0548d09083acde9e3a5a095b6eff0ed9f0311124c3a24cc7eff01718d",
+      "arm64_high_critical": 0,
+      "arm64_scan_exit_code": 0,
+      "amd64_analysis_id": 2366404469,
+      "amd64_high_critical": 0,
+      "amd64_upload_succeeded": true,
+      "sarif_sha256": "50f49cca7b4a3ba56293574edf2db2e6507ed8b9afbeddae756a11fa81adb3d2"
+    },
+    "dmp": {
+      "arm64_image_id": "sha256:a9e4ca57e15fce6d7bed089914c2fa3f1dd26fbfb2b6f30312873ca4832e61f8",
+      "arm64_high_critical": 0,
+      "arm64_scan_exit_code": 0,
+      "amd64_analysis_id": 2366403185,
+      "amd64_high_critical": 0,
+      "amd64_upload_succeeded": true,
+      "sarif_sha256": "82bbabf58b202ab9e3d4cc0f235b9de0fc0d41a7f4d6ce0c2ee070448d29428d"
+    },
+    "console": {
+      "arm64_image_id": "sha256:41acee88ccbed324248a7539fcbb052300d99eb84c52bd6027936b855d213960",
+      "arm64_high_critical": 0,
+      "arm64_scan_exit_code": 0,
+      "amd64_analysis_id": 2366404520,
+      "amd64_high_critical": 0,
+      "amd64_upload_succeeded": true,
+      "sarif_sha256": "65862c851540b5af49a5eaa8b4eb64f1eca7f9af6c7aa04fd9f0b26dbeb04646"
+    }
+  },
+  "ci_runs": {
+    "trivy_pr": 48579570599,
+    "go_pr": 48579570452,
+    "codeql_pr": 48579570377,
+    "scorecard_pr": 48579570427,
+    "go_push": 48579548949,
+    "codeql_push": 48579548984
+  },
+  "pr_successful_jobs": {
+    "trivy": 6,
+    "go": 7,
+    "codeql": 4,
+    "scorecard": 1
+  },
+  "actionlint_passed": true,
+  "tooling_unit_tests_passed": 45,
+  "e2e": {
+    "passed": true,
+    "target": "linux/arm64",
+    "mode": "actual_runtime_images",
+    "binary_and_web_hashes_match_release": true,
+    "api_substitutes": false,
+    "browser_tests": 3,
+    "failed_flaky_skipped": 0,
+    "ledger": {
+      "ssp_added": 1,
+      "dsp_added": 1,
+      "amount_micros": 4200,
+      "currency": "USD",
+      "outbox_delivered": true
+    },
+    "screenshots": 9,
+    "screenshot_sha256": {
+      "01-placement-form.png": "c8b31827879434bace45db020fd421908311283e891ea6250e36ccec53832201",
+      "02-placement-published.png": "1e1f0264d7593547f04acbb048f96c810547778f1398d7c48f7b2ae2e5196436",
+      "03-real-filled.png": "fdbba8b2cf480e7ab1fd85d81c9ecfcd56cd1f9faed1c00f214f94f4117b526f",
+      "04-mobile-portal.png": "eb52ff898d803e7eee8ef29e20850ddb8bcc75bbcb9eb0c54b0374333fa55e4e",
+      "05-ledger-payable.png": "d03af647feb025c34448828b7551d33e07c49f2221728f3bcb88a671d8b50d13",
+      "05-ledger-spend.png": "3c64b346472e6357ab96362fbbb23e4c9cd5771e5073855a66f320dd4a58c70d",
+      "06-outbox-delivered.png": "b2159ce53456fe6cf44421764223f1e88f5028f92e107ce288276b4cdb545585",
+      "07-dsp-campaign-published.png": "ad117c93a49b38eb38eb4b6c3f2e41212cc45bb9f6ef029f3f2bc0514b9c4d1e",
+      "08-dmp-segment-created.png": "e00b94235ceda5a12e8b2eaabc0d271202eeb6b7bf902d9262d9a5f75c8a7fbc"
+    },
+    "summary_sha256": "91d35714bde119d748f721d8ea0b6a5ebb5541f49db1686a2f4a8d06766e87a3",
+    "containers_and_network_cleaned": true,
+    "own_data_volumes_preserved": true
+  },
+  "verified_file_sha256": {
+    ".github/workflows/trivy.yml": "a2cff00f1fdfaec5ad0067d128422adee41dd106a37431bcec2a25921d821885",
+    "console/scripts/run-e2e.py": "5ccd8818231c822ab441f677c4938d20d4a9bc4b5a36c41a4e4b93c8cb5ad8e9",
+    "ssp/Dockerfile": "96305d39d94ce426b59f21fb68f076c6baf78c373cb3617e4c40e4feaa3fc7aa",
+    "dsp/Dockerfile": "5caafc6993240f2bbf7c1e7cc572cf12659fa7ef6cf801120d7fc7671bd018df",
+    "dmp/Dockerfile": "1f084715c3566278dd2ec42c35c30578edf5887b36f41e55741b79c887e5bfc6",
+    "console/Dockerfile": "af0408af77e24242fc01875e0c79921d45874b00e2f4fce8a256b81101e47bd9"
+  },
+  "remaining": {
+    "codeql_full_branch": {
+      "go": 17,
+      "javascript-typescript": 1,
+      "python": 0,
+      "actions": 0
+    },
+    "codeql_findings_triaged": false,
+    "trivy_configuration_report_only": 4,
+    "configuration_rule": "DS-0002",
+    "default_nonroot_user_fixed": false,
+    "scorecard_pr_local_findings": 7,
+    "main_analysis_refreshed": false,
+    "historical_alerts_dismissed": false
+  },
+  "merged_to_main": false,
+  "release_approved": false,
+  "private_evidence_dirs": [
+    "/tmp/openads-security-images-20261211-r1",
+    "/tmp/openads-security-e2e-images-r1"
+  ]
+}
