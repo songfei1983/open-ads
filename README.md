@@ -81,6 +81,7 @@ SSP 与 DSP 分别使用 MariaDB 的 `ssp_db`、`dsp_db` 保存业务事实；DM
 | 查看安全扫描配置与发现 | [CodeQL / Scorecard / Trivy](docs/guides/security-scanning.md) |
 | 执行控制台真实服务验收 | [界面回归与E2E指南](console/README.md#发布前真实服务-e2e) · [I10验收](docs/plan/iteration-10/acceptance-2026-12-09.md) |
 | 单独验证组件容量 | [组件压测手册](docs/plan/iteration-7/release-load.md) |
+| 评估 PostgreSQL 统一存储 | [可行性测试方案](docs/plan/postgresql-feasibility.md) |
 | 处理账务、Outbox 与升级恢复 | [运维手册](docs/plan/iteration-7/operations.md) · [预算生命周期](docs/plan/iteration-7/budget-runtime-lifecycle-2026-11-29.md) |
 | 回看开发过程与验收决策 | [实施计划](docs/plan/implementation-plan.md) · [I9 逐步记录](docs/plan/iteration-9/baseline-decisions.md) |
 
