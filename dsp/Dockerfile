@@ -16,7 +16,13 @@ RUN apk add --no-cache --upgrade \
 ARG VCS_REF
 LABEL org.opencontainers.image.revision=$VCS_REF
 COPY --from=builder /dsp /dsp
+# Only DSP writes the asset store; SSP shares GID 10001 for immutable reads.
+# A fresh named volume inherits this directory's ownership from the image.
+RUN mkdir -p /var/openads/assets/dsp-write \
+    && chown 10001:10001 /var/openads/assets/dsp-write \
+    && chmod 0750 /var/openads/assets/dsp-write
 EXPOSE 8081
+USER 10001:10001
 ENTRYPOINT ["/dsp"]
 
 # Air is a development dependency only.

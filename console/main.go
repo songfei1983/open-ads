@@ -363,14 +363,32 @@ func (h *staticHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if rel == "" || strings.HasSuffix(rel, "/") {
 		rel += "index.html"
 	}
+	// Root confines both traversal and symlinks, including their resolution races.
+	root, err := os.OpenRoot(h.webDir)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer root.Close()
+	file, err := root.Open(filepath.FromSlash(rel))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
 	if !strings.HasSuffix(rel, "index.html") {
 		// The console is a sandbox: never let browsers pin stale scripts.
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		http.ServeFile(w, r, filepath.Join(h.webDir, filepath.FromSlash(rel)))
+		http.ServeContent(w, r, info.Name(), info.ModTime(), file)
 		return
 	}
-	raw, err := os.ReadFile(filepath.Join(h.webDir, filepath.FromSlash(rel)))
+	raw, err := io.ReadAll(file)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -378,7 +396,11 @@ func (h *staticHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	upper := strings.ToUpper(string(raw))
 	pos := strings.LastIndex(upper, "</BODY>")
 	if pos < 0 {
-		http.ServeFile(w, r, filepath.Join(h.webDir, filepath.FromSlash(rel)))
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeContent(w, r, info.Name(), info.ModTime(), file)
 		return
 	}
 	watcher := fmt.Sprintf(revisionScript, revisionInterval.Milliseconds())

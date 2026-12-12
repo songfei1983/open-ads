@@ -20,4 +20,6 @@ COPY console/web /app/web
 ENV CONSOLE_WEB_DIR=/app/web
 WORKDIR /app
 EXPOSE 8083
+# Static UI files and the executable stay root-owned and read-only to the service.
+USER 10004:10004
 ENTRYPOINT ["/console"]

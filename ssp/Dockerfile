@@ -17,6 +17,8 @@ ARG VCS_REF
 LABEL org.opencontainers.image.revision=$VCS_REF
 COPY --from=builder /ssp /ssp
 EXPOSE 8080
+# DSP-owned assets are group-readable; deployments still mount them read-only.
+USER 10002:10001
 ENTRYPOINT ["/ssp"]
 
 # Air is a development dependency only.

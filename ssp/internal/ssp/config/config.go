@@ -115,9 +115,10 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	tokenKeyVersion, err := getEnvInt("SSP_TOKEN_KEY_VERSION", 1)
-	if err != nil {
-		return nil, err
+	// The encrypted token wire format stores a nonzero, one-byte key version.
+	tokenKeyVersion, err := strconv.ParseUint(getEnv("SSP_TOKEN_KEY_VERSION", "1"), 10, 8)
+	if err != nil || tokenKeyVersion == 0 {
+		return nil, fmt.Errorf("SSP_TOKEN_KEY_VERSION must be between 1 and 255")
 	}
 	renderTokenTTL, err := getEnvInt("SSP_RENDER_TOKEN_TTL_SECONDS", 300)
 	if err != nil {

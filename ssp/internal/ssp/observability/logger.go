@@ -27,6 +27,8 @@ func RequestIDFromContext(ctx context.Context) string {
 }
 
 // NewLogger initializes a JSON structured logger.
+// Security: JSONHandler escapes untrusted string/error attributes (including
+// CR/LF and control characters); keep request logs on this encoding boundary.
 func NewLogger(serviceName, levelStr string) *slog.Logger {
 	var level slog.Level
 	switch strings.ToUpper(levelStr) {
