@@ -1,0 +1,46 @@
+# Storage only. Use a fresh Compose project for each candidate run.
+name: openads-postgres-feasibility
+
+services:
+  postgres:
+    image: postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_bootstrap_password
+    secrets:
+      - postgres_bootstrap_password
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      # The temporary init server accepts only Unix socket connections.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  clickhouse:
+    extends:
+      file: docker-compose.yml
+      service: clickhouse
+    profiles: [b]
+    container_name: !reset null
+    ports: !reset []
+
+  valkey:
+    extends:
+      file: docker-compose.yml
+      service: valkey
+    profiles: [b, c]
+    container_name: !reset null
+    ports: !reset []
+
+networks:
+  default:
+    internal: true
+
+volumes:
+  postgres_data:
+  clickhouse_data:
+
+secrets:
+  postgres_bootstrap_password:
+    file: ${OPENADS_PG_BOOTSTRAP_PASSWORD_FILE:?set a private sandbox password file}

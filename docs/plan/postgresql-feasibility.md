@@ -1,8 +1,8 @@
 # PostgreSQL 可行性测试方案
 
-2026-12-12 · 方案已建立，实验待实施。工作分支为 `codex/postgresql-feasibility`，对照源码起点为 `main` 的 `50d4df5abe69f9d0e625760d71d987bd50b02a42`。历史验收用于确定门槛，性能对照须在本次环境重跑。[历史验收及原始指标](iteration-9/docker-resized-acceptance-2026-12-08.md)
+2026-12-12 · PG-01 已启动。工作分支为 `codex/postgresql-feasibility`，对照源码起点为 `main` 的 `50d4df5abe69f9d0e625760d71d987bd50b02a42`。历史验收用于确定门槛，性能对照在本次环境重跑。[历史验收及原始指标](iteration-9/docker-resized-acceptance-2026-12-08.md) · [PG-01 实测记录](postgresql-feasibility-pg01.md)
 
-目标是验证能否把 `open-ads` 的外部数据服务从三个减少到两个，进而评估单 PostgreSQL。以独立沙箱运行真实服务和合成数据，保留现有 SDK、OpenRTB、管理 API、账务及隐私行为。当前交付是实验方案，尚无迁移或压测结果。
+目标是验证能否把 `open-ads` 的外部数据服务从三个减少到两个，进而评估单 PostgreSQL。以独立沙箱运行真实服务和合成数据，保留现有 SDK、OpenRTB、管理 API、账务及隐私行为。
 
 ## 对照配置与实施顺序
 
@@ -75,4 +75,4 @@ PG-T07 是本方案新增的并行测试，沿用同样的投放、尾延迟、�
 
 任一候选出现账务、隐私或恢复失败即判该候选未通过，保留最近通过的配置作为对照。
 
-首个实现项为 PG-01。该项完成时应有一份可复现的 A 基线报告和候选沙箱入口；每完成一项，在本页追加提交、报告链接和复审结论。发布准出另按正式门禁执行。
+首个实现项为 PG-01。[对照沙箱操作](postgresql-feasibility-sandbox.md)记录 A 的短窗与持续窗口入口，以及 B、C、D 的存储启动方式。每完成一项，在本页追加提交、报告链接和复审结论。发布准出另按正式门禁执行。
