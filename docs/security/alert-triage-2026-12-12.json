@@ -6,7 +6,7 @@
   "verified_false_positives": 17,
   "owner_choice_pending": 1,
   "scan_rules_suppressed": false,
-  "github_state_changes_pending": true,
+  "github_state_changes_pending": false,
   "license_choice_pending": true,
   "items": [
     {
@@ -46,7 +46,7 @@
       "rule": "js/client-side-request-forgery",
       "decision": "false_positive",
       "source": "console/web/ssp-live.js",
-      "dismissal_comment": "False positive after tracing both location.hash flows. Page names are selected from the local pages allowlist; forged URLs and path fragments fall back to overview. API is the literal same-origin /api/ssp prefix; no admin bearer is present in the browser and credentials are omitted. The real-module VM regression verifies initial navigation/hash changes, malicious URLs, traversal and prototype keys with no off-origin request. Own-key membership is also hardened with Object.hasOwn; server proxies retain fixed configured upstreams."
+      "dismissal_comment": "误报：location.hash仅选择本地页面白名单；请求固定同源/api/ssp，浏览器无adminBearer且credentials=omit，代理上游固定。真实模块对恶意URL、路径、原型键和hashchange回归通过。已加Object.hasOwn边界。证据：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
     },
     {
       "alert": 103,
@@ -59,21 +59,21 @@
       "rule": "PinnedDependenciesID",
       "decision": "false_positive",
       "source": "ssp/scripts/filled-path.sh",
-      "dismissal_comment": "False positive: curl reads application JSON from SSP /admin/v1/publisher-payable, not executable software or a dependency. A fixed, checked-in Python -c program uses json.load(sys.stdin); response data is never eval/exec/import/shell code. Positive, missing, duplicate, wrong-amount and inert-code-string fixtures passed; the original one payable row and exact micro-unit amount assertion is retained. There is no downloaded program whose digest could be pinned."
+      "dismissal_comment": "误报：curl读取SSP应付账本API JSON，固定仓库内Python -c程序只json.load(sys.stdin)，不执行响应内容，也未下载软件依赖。缺失/重复/错金额/恶意代码字符串回归通过，原业务断言保留。证据：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
     },
     {
       "alert": 105,
       "rule": "PinnedDependenciesID",
       "decision": "false_positive",
       "source": "ssp/scripts/filled-path.sh",
-      "dismissal_comment": "False positive: curl reads application JSON from SSP /admin/v1/billable-outbox, not executable software or a dependency. A fixed, checked-in Python -c program uses json.load(sys.stdin); response data is never eval/exec/import/shell code. Positive, missing, duplicate, wrong-amount and inert-code-string fixtures passed; the original delivered outbox for this auction assertion is retained. There is no downloaded program whose digest could be pinned."
+      "dismissal_comment": "误报：curl读取SSP计费OutboxAPI JSON，固定仓库内Python -c程序只json.load(sys.stdin)，不执行响应内容，也未下载软件依赖。缺失/重复/错金额/恶意代码字符串回归通过，原业务断言保留。证据：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
     },
     {
       "alert": 106,
       "rule": "PinnedDependenciesID",
       "decision": "false_positive",
       "source": "ssp/scripts/filled-path.sh",
-      "dismissal_comment": "False positive: curl reads application JSON from DSP /admin/v1/spend-ledger, not executable software or a dependency. A fixed, checked-in Python -c program uses json.load(sys.stdin); response data is never eval/exec/import/shell code. Positive, missing, duplicate, wrong-amount and inert-code-string fixtures passed; the original one spend row and exact micro-unit amount assertion is retained. There is no downloaded program whose digest could be pinned."
+      "dismissal_comment": "误报：curl读取DSP消耗账本API JSON，固定仓库内Python -c程序只json.load(sys.stdin)，不执行响应内容，也未下载软件依赖。缺失/重复/错金额/恶意代码字符串回归通过，原业务断言保留。证据：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
     },
     {
       "alert": 107,
@@ -118,7 +118,7 @@
       "wiring": "dmp/cmd/dmp/main.go:43,60 → adapter/http/server.go:134 and registerRoutes:213–235 (Logger: s.logger for both internalapi and control)",
       "encoding": "dmp/internal/dmp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
       "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
-      "dismissal_comment": "False positive verified for dmp/internal/dmp/adapter/http/server.go:349. The production main wires observability.NewLogger -> slog.NewJSONHandler(os.Stdout) into this sink; no production text/raw handler is reachable. JSON string/error/context values encode CR/LF, quotes and control bytes and cannot forge another record or top-level field. The production-factory + HTTP regression TestProductionJSONLogsKeepUntrustedValuesInOneRecord passed with CR/LF, fake JSON and ESC payloads. This relies on retaining the JSON encoding boundary; it does not assert PII is safe to log."
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
     },
     {
       "alert": 113,
@@ -128,7 +128,7 @@
       "wiring": "dmp/cmd/dmp/main.go:43,60 → adapter/http/server.go:134 and registerRoutes:213–235 (Logger: s.logger for both internalapi and control)",
       "encoding": "dmp/internal/dmp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
       "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
-      "dismissal_comment": "False positive verified for dmp/internal/dmp/control/handler.go:421. The production main wires observability.NewLogger -> slog.NewJSONHandler(os.Stdout) into this sink; no production text/raw handler is reachable. JSON string/error/context values encode CR/LF, quotes and control bytes and cannot forge another record or top-level field. The production-factory + HTTP regression TestProductionJSONLogsKeepUntrustedValuesInOneRecord passed with CR/LF, fake JSON and ESC payloads. This relies on retaining the JSON encoding boundary; it does not assert PII is safe to log."
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
     },
     {
       "alert": 114,
@@ -138,7 +138,7 @@
       "wiring": "dmp/cmd/dmp/main.go:43,60 → adapter/http/server.go:134 and registerRoutes:213–235 (Logger: s.logger for both internalapi and control)",
       "encoding": "dmp/internal/dmp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
       "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
-      "dismissal_comment": "False positive verified for dmp/internal/dmp/control/handler.go:422. The production main wires observability.NewLogger -> slog.NewJSONHandler(os.Stdout) into this sink; no production text/raw handler is reachable. JSON string/error/context values encode CR/LF, quotes and control bytes and cannot forge another record or top-level field. The production-factory + HTTP regression TestProductionJSONLogsKeepUntrustedValuesInOneRecord passed with CR/LF, fake JSON and ESC payloads. This relies on retaining the JSON encoding boundary; it does not assert PII is safe to log."
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
     },
     {
       "alert": 115,
@@ -148,7 +148,7 @@
       "wiring": "dmp/cmd/dmp/main.go:43,60 → adapter/http/server.go:134 and registerRoutes:213–235 (Logger: s.logger for both internalapi and control)",
       "encoding": "dmp/internal/dmp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
       "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
-      "dismissal_comment": "False positive verified for dmp/internal/dmp/control/handler.go:427. The production main wires observability.NewLogger -> slog.NewJSONHandler(os.Stdout) into this sink; no production text/raw handler is reachable. JSON string/error/context values encode CR/LF, quotes and control bytes and cannot forge another record or top-level field. The production-factory + HTTP regression TestProductionJSONLogsKeepUntrustedValuesInOneRecord passed with CR/LF, fake JSON and ESC payloads. This relies on retaining the JSON encoding boundary; it does not assert PII is safe to log."
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
     },
     {
       "alert": 116,
@@ -158,7 +158,7 @@
       "wiring": "dmp/cmd/dmp/main.go:43,60 → adapter/http/server.go:134 and registerRoutes:213–235 (Logger: s.logger for both internalapi and control)",
       "encoding": "dmp/internal/dmp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
       "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
-      "dismissal_comment": "False positive verified for dmp/internal/dmp/control/handler.go:428. The production main wires observability.NewLogger -> slog.NewJSONHandler(os.Stdout) into this sink; no production text/raw handler is reachable. JSON string/error/context values encode CR/LF, quotes and control bytes and cannot forge another record or top-level field. The production-factory + HTTP regression TestProductionJSONLogsKeepUntrustedValuesInOneRecord passed with CR/LF, fake JSON and ESC payloads. This relies on retaining the JSON encoding boundary; it does not assert PII is safe to log."
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
     },
     {
       "alert": 117,
@@ -168,7 +168,7 @@
       "wiring": "dmp/cmd/dmp/main.go:43,60 → adapter/http/server.go:134 and registerRoutes:213–235 (Logger: s.logger for both internalapi and control)",
       "encoding": "dmp/internal/dmp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
       "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
-      "dismissal_comment": "False positive verified for dmp/internal/dmp/internalapi/handler.go:816. The production main wires observability.NewLogger -> slog.NewJSONHandler(os.Stdout) into this sink; no production text/raw handler is reachable. JSON string/error/context values encode CR/LF, quotes and control bytes and cannot forge another record or top-level field. The production-factory + HTTP regression TestProductionJSONLogsKeepUntrustedValuesInOneRecord passed with CR/LF, fake JSON and ESC payloads. This relies on retaining the JSON encoding boundary; it does not assert PII is safe to log."
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
     },
     {
       "alert": 118,
@@ -178,7 +178,7 @@
       "wiring": "dmp/cmd/dmp/main.go:43,60 → adapter/http/server.go:134 and registerRoutes:213–235 (Logger: s.logger for both internalapi and control)",
       "encoding": "dmp/internal/dmp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
       "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
-      "dismissal_comment": "False positive verified for dmp/internal/dmp/internalapi/handler.go:820. The production main wires observability.NewLogger -> slog.NewJSONHandler(os.Stdout) into this sink; no production text/raw handler is reachable. JSON string/error/context values encode CR/LF, quotes and control bytes and cannot forge another record or top-level field. The production-factory + HTTP regression TestProductionJSONLogsKeepUntrustedValuesInOneRecord passed with CR/LF, fake JSON and ESC payloads. This relies on retaining the JSON encoding boundary; it does not assert PII is safe to log."
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
     },
     {
       "alert": 119,
@@ -188,7 +188,7 @@
       "wiring": "dmp/cmd/dmp/main.go:43,60 → adapter/http/server.go:134 and registerRoutes:213–235 (Logger: s.logger for both internalapi and control)",
       "encoding": "dmp/internal/dmp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
       "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
-      "dismissal_comment": "False positive verified for dmp/internal/dmp/internalapi/handler.go:820. The production main wires observability.NewLogger -> slog.NewJSONHandler(os.Stdout) into this sink; no production text/raw handler is reachable. JSON string/error/context values encode CR/LF, quotes and control bytes and cannot forge another record or top-level field. The production-factory + HTTP regression TestProductionJSONLogsKeepUntrustedValuesInOneRecord passed with CR/LF, fake JSON and ESC payloads. This relies on retaining the JSON encoding boundary; it does not assert PII is safe to log."
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
     },
     {
       "alert": 120,
@@ -198,7 +198,7 @@
       "wiring": "dsp/cmd/dsp/main.go:41,47 → adapter/http/server.go:52 (logger stored on Server)",
       "encoding": "dsp/internal/dsp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
       "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
-      "dismissal_comment": "False positive verified for dsp/internal/dsp/adapter/http/server.go:661. The production main wires observability.NewLogger -> slog.NewJSONHandler(os.Stdout) into this sink; no production text/raw handler is reachable. JSON string/error/context values encode CR/LF, quotes and control bytes and cannot forge another record or top-level field. The production-factory + HTTP regression TestProductionJSONLogsKeepUntrustedValuesInOneRecord passed with CR/LF, fake JSON and ESC payloads. This relies on retaining the JSON encoding boundary; it does not assert PII is safe to log."
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
     },
     {
       "alert": 121,
@@ -208,7 +208,7 @@
       "wiring": "ssp/cmd/ssp/main.go:45,51 → adapter/http/server.go:48–59 (logger stored on Server and passed to auction.NewEngine)",
       "encoding": "ssp/internal/ssp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
       "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
-      "dismissal_comment": "False positive verified for ssp/internal/ssp/adapter/http/server.go:394. The production main wires observability.NewLogger -> slog.NewJSONHandler(os.Stdout) into this sink; no production text/raw handler is reachable. JSON string/error/context values encode CR/LF, quotes and control bytes and cannot forge another record or top-level field. The production-factory + HTTP regression TestProductionJSONLogsKeepUntrustedValuesInOneRecord passed with CR/LF, fake JSON and ESC payloads. This relies on retaining the JSON encoding boundary; it does not assert PII is safe to log."
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
     },
     {
       "alert": 122,
@@ -218,7 +218,7 @@
       "wiring": "ssp/cmd/ssp/main.go:45,51 → adapter/http/server.go:48–59 (logger stored on Server and passed to auction.NewEngine)",
       "encoding": "ssp/internal/ssp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
       "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
-      "dismissal_comment": "False positive verified for ssp/internal/ssp/adapter/http/server.go:418. The production main wires observability.NewLogger -> slog.NewJSONHandler(os.Stdout) into this sink; no production text/raw handler is reachable. JSON string/error/context values encode CR/LF, quotes and control bytes and cannot forge another record or top-level field. The production-factory + HTTP regression TestProductionJSONLogsKeepUntrustedValuesInOneRecord passed with CR/LF, fake JSON and ESC payloads. This relies on retaining the JSON encoding boundary; it does not assert PII is safe to log."
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
     },
     {
       "alert": 123,
@@ -228,7 +228,7 @@
       "wiring": "ssp/cmd/ssp/main.go:45,51 → adapter/http/server.go:48–59 (logger stored on Server and passed to auction.NewEngine)",
       "encoding": "ssp/internal/ssp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
       "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
-      "dismissal_comment": "False positive verified for ssp/internal/ssp/adapter/http/server.go:592. The production main wires observability.NewLogger -> slog.NewJSONHandler(os.Stdout) into this sink; no production text/raw handler is reachable. JSON string/error/context values encode CR/LF, quotes and control bytes and cannot forge another record or top-level field. The production-factory + HTTP regression TestProductionJSONLogsKeepUntrustedValuesInOneRecord passed with CR/LF, fake JSON and ESC payloads. This relies on retaining the JSON encoding boundary; it does not assert PII is safe to log."
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
     },
     {
       "alert": 124,
@@ -238,7 +238,9 @@
       "wiring": "ssp/cmd/ssp/main.go:45,51 → adapter/http/server.go:48–59 (logger stored on Server and passed to auction.NewEngine)",
       "encoding": "ssp/internal/ssp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
       "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
-      "dismissal_comment": "False positive verified for ssp/internal/ssp/adapter/http/server.go:652. The production main wires observability.NewLogger -> slog.NewJSONHandler(os.Stdout) into this sink; no production text/raw handler is reachable. JSON string/error/context values encode CR/LF, quotes and control bytes and cannot forge another record or top-level field. The production-factory + HTTP regression TestProductionJSONLogsKeepUntrustedValuesInOneRecord passed with CR/LF, fake JSON and ESC payloads. This relies on retaining the JSON encoding boundary; it does not assert PII is safe to log."
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
     }
-  ]
+  ],
+  "false_positives_dismissed_with_comment": 17,
+  "real_findings_waiting_main_scan": 9
 }

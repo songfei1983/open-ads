@@ -1,0 +1,133 @@
+{
+  "date": "2026-12-12",
+  "pr": "https://github.com/songfei1983/open-ads/pull/45",
+  "baseline": "76b9d2f416c580208eb6a7d822228b511f08ca9f",
+  "verified_source_revision": "e80d3bf04613897fb58f66b4a53fce877670005c",
+  "initial_open_alerts": 27,
+  "candidate_true_fixes": [
+    69,
+    70,
+    71,
+    72,
+    107,
+    108,
+    109,
+    110,
+    111
+  ],
+  "confirmed_false_positive_dismissals": [
+    101,
+    104,
+    105,
+    106,
+    112,
+    113,
+    114,
+    115,
+    116,
+    117,
+    118,
+    119,
+    120,
+    121,
+    122,
+    123,
+    124
+  ],
+  "every_false_positive_has_reason_and_comment": true,
+  "owner_choice_pending": [
+    103
+  ],
+  "license_not_chosen_or_added": true,
+  "local_tests": {
+    "modules_fmt_vet_race": 5,
+    "source_and_tests_vulnerability_modules": 5,
+    "tooling_tests": 49,
+    "node_tests": 13,
+    "api_substitute_browser_tests": 30,
+    "fuzz_targets": 3,
+    "fuzz_mutations": 597464,
+    "actionlint_passed": true
+  },
+  "actual_runtime_images": {
+    "ssp": {
+      "id": "sha256:8f421e6d5fa418db30a85222abc0938be5218c5db4d8d90c8cb3c3b9c4e2eeb6",
+      "default_user": "10002:10001",
+      "high_critical": 0
+    },
+    "dsp": {
+      "id": "sha256:680bfd977c46e58b345b1877b4e77989432f1d081be843f7314bc4b4c1619633",
+      "default_user": "10001:10001",
+      "high_critical": 0
+    },
+    "dmp": {
+      "id": "sha256:25f2c5ca7573be1c65cf3a7cfadc3f491395e1de9b1693dcf1014619cbc0011d",
+      "default_user": "10003:10003",
+      "high_critical": 0
+    },
+    "console": {
+      "id": "sha256:8d45dc49bcfc9518522f619f10062ed0697ab5d261144148f6a796c674d732af",
+      "default_user": "10004:10004",
+      "high_critical": 0
+    }
+  },
+  "binary_scans": {
+    "ssp": {
+      "binary_scan_exit_code": 0,
+      "sha256": "37d8b9944d41122ea97ddf065e07b6863e114c2dfe1911f6a11d73d4d64f1d6c"
+    },
+    "dsp": {
+      "binary_scan_exit_code": 0,
+      "sha256": "1f259ed0677693f0e5c1c41b299a8dcb0daa7712b7ab977355ce72f41d8b2db6"
+    },
+    "dmp": {
+      "binary_scan_exit_code": 0,
+      "sha256": "c500e784fef2eadd735609ebdee48571d92809ebdd3c30a27be2102b8d0cf4ab"
+    },
+    "console": {
+      "binary_scan_exit_code": 0,
+      "sha256": "e6b45185b40a7124b0ed5d7b9bf0203a27524ab5132349e81a8a74c27e1b26c6"
+    }
+  },
+  "e2e": {
+    "passed": true,
+    "api_substitutes": false,
+    "browser_tests": 3,
+    "ledger": {
+      "ssp_added": 1,
+      "dsp_added": 1,
+      "amount_micros": 4200,
+      "currency": "USD",
+      "outbox_delivered": true
+    },
+    "screenshots": 9,
+    "summary_sha256": "133811cd78b76b51102f440e94089587044f5a0d1a64b6161d046e15d9d64d11"
+  },
+  "remote_scans": {
+    "codeql_go_remaining_raw_findings": 13,
+    "codeql_js_remaining_raw_findings": 1,
+    "remaining_codeql_findings_have_verified_false_positive_dismissals": true,
+    "trivy_config_medium_high_critical": 0,
+    "runtime_image_high_critical_each": 0,
+    "scorecard_no_fuzz_finding_absent": true
+  },
+  "ci_runs": {
+    "go_pr": 48936615753,
+    "go_push": 48936534776,
+    "codeql_pr": 48936615925,
+    "codeql_push": 48936534702,
+    "trivy_pr": 48936615986,
+    "scorecard_pr": 48936615874
+  },
+  "all_six_ci_runs_succeeded": true,
+  "existing_volumes_changed": false,
+  "default_user_validation": "runtime-user-2026-12-12.md",
+  "full_capacity_and_recovery_rerun": false,
+  "production_release_approved": false,
+  "github_real_fixes_waiting_default_branch_merge": true,
+  "private_evidence_dirs": [
+    "/tmp/openads-alert-remediation-20261212-r1",
+    "/tmp/openads-alert-remediation-20261212-r2",
+    "/tmp/openads-alert-remediation-e2e-20261212-r2"
+  ]
+}

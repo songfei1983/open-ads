@@ -47,3 +47,11 @@
 本地证据位于仓库外`/tmp/openads-alert-remediation-20261212-r1`。三项fuzz合计597464次变异通过；无外网固定浏览器的30项UI行为及13项Node回归通过。路径和整数边界先复现失败再修正，日志和JSON消费者使用正反例证明边界。候选仍需固定提交的五模块race/vet、49项发布工具回归、源码/二进制漏洞检查、两架构四镜像及真实服务E2E/CI复验。
 
 运行镜像使用非root默认用户；开发dev目标保留原bind mount/Air行为，不冒称开发容器已满足runtime准出。现有root-owned素材卷需要按运行用户说明做有边界迁移，本轮没有修改既有卷。真问题应由main修补后重扫自动标记fixed；误报使用GitHub原生dismissal comment保存逐条证据后标记false positive，不批量无理由关闭。没有将30分钟容量或完整恢复演练记为本轮已执行。
+
+## 固定候选执行记录
+
+源码提交`e80d3bf04613897fb58f66b4a53fce877670005c`已通过push/PR全部六套工作流：五模块race/vet及源码漏洞、真实库集成、三个独立fuzz、四语言CodeQL、四AMD64镜像、配置扫描和Scorecard。四ARM64真实runtime镜像均验证默认非root及严格漏洞扫描为0；三个真实浏览器流程通过，双边账务各新增1条、各4200微单位USD，Outbox delivered。完整固定浏览器UI行为30项及Node13项、发布工具49项回归通过。四个实际E2E发行二进制的govulncheck也通过。
+
+CodeQL完整分支原17条Go降为13条日志误报，JavaScript仍1条已证明误报；4条路径/整数真问题已不再报告。Trivy配置MEDIUM/HIGH/CRITICAL由4变0；Scorecard的FuzzingID已不再报告。17条误报已使用GitHub原生dismissal comment写入逐条依据后关闭，并逐条GET回读确认状态、理由和comment一致。GitHub comment上限为280字符，完整证据保留在本页、逐条JSON及PR #45，关闭理由附引用。没有关闭规则、删分析记录或把修补中的真问题标成误报。
+
+[结构化执行结果](alert-remediation-results-2026-12-12.json)保留源码与镜像身份、CI run ID和状态范围。该记录为合并前时点：真实9项仍需默认分支合并后重扫自动fixed，许可证#103仍等待所有者选择。最终合并与默认分支回读在PR描述留痕，不改写本轮原始证据。
