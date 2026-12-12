@@ -91,7 +91,7 @@ def component_summary(report, revision, profile='standard'):
 def validate_release(guard, directory, revision, tree, arch):
     manifest = guard.verify_release(directory, 'shared')
     require(manifest['revision'] == revision and manifest['tree'] == tree)
-    require(manifest['target'] == 'linux/' + arch and manifest['toolchain'] == 'go1.27.4')
+    require(manifest['target'] == 'linux/' + arch and manifest['toolchain'] == 'go1.27.5')
     required = {*(f'bin/{service}' for service in SERVICES), 'console-web/index.html', 'RUNBOOK.md'}
     require(required <= manifest['files'].keys())
     for service in ('ssp', 'dsp', 'dmp'):
@@ -279,8 +279,8 @@ def execute(args, gate):
                               '--old', root / 'rollback', '--new', root / 'candidate-a', '--label', args.label, '--output', output],
                              source, [('openads-i8-release-' + args.label + suffix, source / 'deployments/docker-compose.yml') for suffix in ('', '-restore')])
         report = read_report(output / 'report.json')
-        require(report['artifacts']['new'] == identities['candidate'] | {'toolchain': 'go1.27.4'})
-        require(report['artifacts']['old'] == identities['rollback'] | {'toolchain': 'go1.27.4'})
+        require(report['artifacts']['new'] == identities['candidate'] | {'toolchain': 'go1.27.5'})
+        require(report['artifacts']['old'] == identities['rollback'] | {'toolchain': 'go1.27.5'})
         required = {'quiescent-backup', 'compatible-application-rollback', 'clickhouse-restored-facts-match', 'fresh-volume-restore-with-source-offline'}
         require(required <= {s['step'] for s in report['steps']})
         return {'report_sha256': sha(output / 'report.json'), 'upgrade_rollback_and_offline_restore': True}
@@ -368,7 +368,7 @@ def main():
     allowed = ('PATH', 'HOME', 'TMPDIR', 'GOCACHE', 'GOMODCACHE', 'GOPATH', 'DOCKER_HOST',
                'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY')
     environment = {key: os.environ[key] for key in allowed if key in os.environ}
-    environment.update(GOTOOLCHAIN='go1.27.4', GOENV='off', GOFLAGS='', PYTHONDONTWRITEBYTECODE='1')
+    environment.update(GOTOOLCHAIN='go1.27.5', GOENV='off', GOFLAGS='', PYTHONDONTWRITEBYTECODE='1')
     gate = Gate(args.output, environment)
     gate.report['acceptance_profile'] = args.acceptance_profile
     gate.report['component_latency_profile'] = args.component_latency_profile

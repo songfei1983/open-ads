@@ -67,7 +67,7 @@ def main():
     allowed=('PATH','HOME','TMPDIR','GOCACHE','GOMODCACHE','GOPATH','DOCKER_HOST','DOCKER_CONTEXT','DOCKER_CONFIG',
              'SSL_CERT_FILE','SSL_CERT_DIR','HTTP_PROXY','HTTPS_PROXY','NO_PROXY')
     environment={key:os.environ[key]for key in allowed if key in os.environ}
-    environment.update(GOTOOLCHAIN='go1.27.4',GOENV='off',GOFLAGS='',PYTHONDONTWRITEBYTECODE='1')
+    environment.update(GOTOOLCHAIN='go1.27.5',GOENV='off',GOFLAGS='',PYTHONDONTWRITEBYTECODE='1')
     base='openads-i9-components-'+args.label;process=None;started=False
     try:
         if platform.system()!='Linux':raise RuntimeError('resource diagnostic requires native Linux')

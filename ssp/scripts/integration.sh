@@ -67,25 +67,36 @@ publish supply-endpoints "$supply"
 publish dsp-endpoints "$dsp"
 
 echo "==> waiting for the published manifest"
-target_version="$(json_field config_version < "$workdir/publish.json")"
-[[ "$target_version" =~ ^[0-9]+$ ]] || { echo 'publish did not return a config version' >&2; exit 1; }
+sync_before=""
 loaded=false
 for _ in $(seq 1 30); do
-  ready="$(curl --fail --silent "$BASE/readyz" || true)"
-  # Readiness may refer to an earlier snapshot while this run's events are queued.
-  if python3 -c 'import json,sys
+  if [ -z "$sync_before" ]; then
+    curl --fail --silent "$BASE/admin/v1/config-outbox?status=pending&limit=200" "${auth[@]}" > "$workdir/pending.json"
+    curl --fail --silent "$BASE/admin/v1/config-outbox?status=failed&limit=200" "${auth[@]}" > "$workdir/failed.json"
+    if python3 -c 'import json,sys; sys.exit(0 if all(json.load(open(p))==[] for p in sys.argv[1:]) else 1)' "$workdir/pending.json" "$workdir/failed.json"; then
+      sync_before="$(curl --fail --silent "$BASE/metrics" | awk '$1 == "open_ads_ssp_config_syncs_total" {print $2}')"
+      [[ "$sync_before" =~ ^[0-9]+$ ]] || { echo 'missing SSP successful refresh counter' >&2; exit 1; }
+    fi
+  fi
+  # Resource versions and manifest batch versions are independent. Require a
+  # successful refresh after delivery, so an earlier ready snapshot cannot pass.
+  if [ -n "$sync_before" ]; then
+    sync_after="$(curl --fail --silent "$BASE/metrics" | awk '$1 == "open_ads_ssp_config_syncs_total" {print $2}')"
+    ready="$(curl --fail --silent "$BASE/readyz" || true)"
+    if python3 -c 'import json,sys
 try:
     body=json.load(sys.stdin)
-    loaded=body.get("status")=="ready" and int(body.get("config_version", "0"))>=int(sys.argv[1])
+    loaded=body.get("status")=="ready" and int(sys.argv[2])>int(sys.argv[1])
 except (ValueError, TypeError):
     loaded=False
-sys.exit(0 if loaded else 1)' "$target_version" <<< "$ready"; then
-    loaded=true
-    break
+sys.exit(0 if loaded else 1)' "$sync_before" "$sync_after" <<< "$ready"; then
+      loaded=true
+      break
+    fi
   fi
   sleep 1
 done
-[ "$loaded" = true ] || { echo "timeout waiting for manifest v$target_version" >&2; exit 1; }
+[ "$loaded" = true ] || { echo 'timeout waiting for config outbox delivery and a subsequent ready refresh' >&2; exit 1; }
 echo "$ready"
 
 echo "==> supply ingress"

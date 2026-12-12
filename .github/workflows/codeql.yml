@@ -46,7 +46,7 @@ jobs:
       - name: Build all five Go modules under the extractor
         if: matrix.language == 'go'
         env:
-          GOTOOLCHAIN: go1.27.4
+          GOTOOLCHAIN: go1.27.5
           GOWORK: 'off'
         run: |
           for service in identity ssp dsp dmp console; do

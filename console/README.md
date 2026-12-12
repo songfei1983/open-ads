@@ -24,7 +24,7 @@ docker compose -f deployments/docker-compose.yml up -d --build
 
 打开 <http://127.0.0.1:8083>。Compose已经配置沙箱服务地址及管理令牌。
 
-只在本机启动Console需Go 1.27.4+：
+只在本机启动Console需Go 1.27.5+：
 
 ```sh
 make -C console run
@@ -57,7 +57,7 @@ python3 console/scripts/run-ui-tests.py --output /tmp/openads-ui-<全新标签>
 
 ## 发布前真实服务 E2E
 
-先提交待测代码，再从仓库根目录执行；`<全新标签>`使用1至25位小写字母、数字或连字符。需要Go 1.27.4、Node/npm、Python 3.12+、Docker、curl，以及可下载工具链/npm/官方浏览器镜像的网络：
+先提交待测代码，再从仓库根目录执行；`<全新标签>`使用1至25位小写字母、数字或连字符。需要Go 1.27.5、Node/npm、Python 3.12+、Docker、curl，以及可下载工具链/npm/官方浏览器镜像的网络：
 
 ```sh
 python3 console/scripts/run-e2e.py \

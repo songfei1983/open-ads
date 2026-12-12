@@ -1,0 +1,215 @@
+{
+  "date": "2026-12-12",
+  "branch": "codex/go-1.27.5",
+  "draft_pr": "https://github.com/songfei1983/open-ads/pull/44",
+  "baseline_main": "b0587dc7e4e35d3bd7311118b901932ed5fa203a",
+  "verified_source_revision": "4fa277ae8bf91fd46a32efa44e95fd31eb50f68d",
+  "verified_pr_merge_revision": "afc4d7a0575498b08b3275d5e4a5c685f0ffbbbe",
+  "toolchain": "go1.27.5",
+  "builder_image": "golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1",
+  "builder_platforms": [
+    "linux/amd64",
+    "linux/arm64"
+  ],
+  "native_builder_version_verified": true,
+  "baseline_vulnerability_run": 48809189742,
+  "baseline_reachable_stdlib_ids": [
+    "GO-2026-7052",
+    "GO-2026-7051",
+    "GO-2026-7049",
+    "GO-2026-7038"
+  ],
+  "all_five_modules_linux_source_and_tests_scan_passed": true,
+  "all_five_modules_checksums_passed": true,
+  "all_five_modules_native_vet_race_passed": true,
+  "govulncheck_version": "v1.10.0",
+  "third_party_dependency_versions_changed": false,
+  "go_sum_changed": false,
+  "go_business_code_changed": false,
+  "tooling_tests_passed": 46,
+  "actionlint_passed": true,
+  "release": {
+    "revision": "4fa277ae8bf91fd46a32efa44e95fd31eb50f68d",
+    "target": "linux/arm64",
+    "toolchain": "go1.27.5",
+    "archive_sha256": "897e367ed2f2643c741cad5faae066b2f7d9a65972c40c874c1c2200e80b5910",
+    "independent_builds": 2,
+    "matched": true
+  },
+  "binary_scans": {
+    "ssp": {
+      "toolchain": "go1.27.5",
+      "binary_scan_exit_code": 0
+    },
+    "dsp": {
+      "toolchain": "go1.27.5",
+      "binary_scan_exit_code": 0
+    },
+    "dmp": {
+      "toolchain": "go1.27.5",
+      "binary_scan_exit_code": 0
+    },
+    "console": {
+      "toolchain": "go1.27.5",
+      "binary_scan_exit_code": 0
+    }
+  },
+  "rollback_source_rebuilt": {
+    "revision": "d054434e4d3b1160505c335302ed1fa32611c0ed",
+    "toolchain": "go1.27.5",
+    "manifest_validation_passed": true,
+    "full_recovery_drill_rerun": false
+  },
+  "actual_go1274_archive_rejected": true,
+  "images": {
+    "ssp": {
+      "arm64_image_id": "sha256:c9a259fddc891da7ba49b101a0f308b734c383f23a70d6ef2380dfec7f19be49",
+      "arm64_high_critical": 0,
+      "amd64_high_critical": 0,
+      "amd64_sarif_analysis_id": 2376314080,
+      "strict_scan_exit_code": 0,
+      "patched_os_packages": {
+        "busybox": "1.37.0-r32",
+        "busybox-binsh": "1.37.0-r32",
+        "libcrypto3": "3.5.10-r0",
+        "libssl3": "3.5.10-r0",
+        "ssl_client": "1.37.0-r32"
+      }
+    },
+    "dsp": {
+      "arm64_image_id": "sha256:d5fc940f750b385627a506356fdd116da4ecaebc1de488d3e90d90fa74acb776",
+      "arm64_high_critical": 0,
+      "amd64_high_critical": 0,
+      "amd64_sarif_analysis_id": 2376314524,
+      "strict_scan_exit_code": 0,
+      "patched_os_packages": {
+        "busybox": "1.37.0-r32",
+        "busybox-binsh": "1.37.0-r32",
+        "libcrypto3": "3.5.10-r0",
+        "libssl3": "3.5.10-r0",
+        "ssl_client": "1.37.0-r32"
+      }
+    },
+    "dmp": {
+      "arm64_image_id": "sha256:8de496b81f3cfd7bcb28c220291949c4691cebe3ce3fb07dfe7a151fc789702a",
+      "arm64_high_critical": 0,
+      "amd64_high_critical": 0,
+      "amd64_sarif_analysis_id": 2376314840,
+      "strict_scan_exit_code": 0,
+      "patched_os_packages": {
+        "busybox": "1.37.0-r32",
+        "busybox-binsh": "1.37.0-r32",
+        "libcrypto3": "3.5.10-r0",
+        "libssl3": "3.5.10-r0",
+        "ssl_client": "1.37.0-r32"
+      }
+    },
+    "console": {
+      "arm64_image_id": "sha256:9d85e18f107713b9d024d3d42269579a8636a714a7bbb647c280d3644cd1d0cd",
+      "arm64_high_critical": 0,
+      "amd64_high_critical": 0,
+      "amd64_sarif_analysis_id": 2376313780,
+      "strict_scan_exit_code": 0,
+      "patched_os_packages": {
+        "busybox": "1.37.0-r32",
+        "busybox-binsh": "1.37.0-r32",
+        "libcrypto3": "3.5.10-r0",
+        "libssl3": "3.5.10-r0",
+        "ssl_client": "1.37.0-r32"
+      }
+    }
+  },
+  "e2e": {
+    "passed": true,
+    "mode": "actual_runtime_images",
+    "binary_and_web_hashes_match_release": true,
+    "api_substitutes": false,
+    "browser_tests": 3,
+    "failed_flaky_skipped": 0,
+    "ledger": {
+      "ssp_added": 1,
+      "dsp_added": 1,
+      "amount_micros": 4200,
+      "currency": "USD",
+      "outbox_delivered": true
+    },
+    "screenshots": 9,
+    "summary_sha256": "2e78bf40034357a14624090026e15eccb244fad9beecc3014d795066f6f44e66",
+    "screenshot_sha256": {
+      "01-placement-form.png": "80c469aaa8ef0bb25327dc809852d88135bd89d5a42bd9cc7f095cca486f9db2",
+      "02-placement-published.png": "87488941ecd56dead68c5b8137bda6d11af5923a451d3e1bafd58bfe10058028",
+      "03-real-filled.png": "167f9fc8593d7833b608de99b04e1ee5875f224c914afec518597b6287abc0e2",
+      "04-mobile-portal.png": "ffaa86de152f1a1b1e801d65b99de9512c6d2fff46e056ee697717118ee1d8be",
+      "05-ledger-payable.png": "9e8e35f1a064ffe6b67515f6304439d4cc492844df615b8c22482789a03a74c0",
+      "05-ledger-spend.png": "f5bf9f45663779ed3aed3270218ea21aba2b630eb37e354c398011dc6e16e347",
+      "06-outbox-delivered.png": "2b6c9fb623af9f61391fd83ee889d46274c0f30cacd31b66f6acedbcf8b3f3e1",
+      "07-dsp-campaign-published.png": "399061659c8c87d49c174d33ce928f67e03f78cad83e287b50f022e7900c3198",
+      "08-dmp-segment-created.png": "462f985fbd89848581d1867277d4fd850c99c6590b4e2109fe8a778a64029930"
+    },
+    "own_containers_network_cleaned": true,
+    "own_data_volumes_preserved": true
+  },
+  "ci_runs": {
+    "go_push": 48813463005,
+    "go_pr": 48813478943,
+    "codeql_push": 48813463279,
+    "codeql_pr": 48813479283,
+    "trivy_pr": 48813479525,
+    "scorecard_pr": 48813479421
+  },
+  "all_six_ci_runs_successful": true,
+  "fixture_correction": {
+    "initial_failed_push_run": 48811797268,
+    "initial_failed_job": 150076822021,
+    "aggregate_config_version": 2,
+    "manifest_version_is_independent_batch_counter": true,
+    "regression_old_script_single_batch_timed_out_seconds": 15,
+    "old_snapshot_and_single_batch_regressions_passed": true,
+    "waits_for_pending_and_failed_outbox_empty": true,
+    "requires_successful_refresh_after_drain": true,
+    "wait_attempts": 30,
+    "business_auth_assertions_not_retried": true
+  },
+  "remaining_findings": {
+    "codeql_full_branch": {
+      "/language:go": 17,
+      "/language:python": 0,
+      "/language:javascript-typescript": 1,
+      "/language:actions": 0
+    },
+    "trivy_config_report_only": 4,
+    "scorecard_pr_local": 7,
+    "historical_alerts_dismissed": false
+  },
+  "verified_active_file_sha256": {
+    ".github/workflows/codeql.yml": "8e210c4a73c010517b2d2458b4be53a0ddda3a0ef10f18e276d99e7ff740cdab",
+    ".github/workflows/release-acceptance.yml": "2a52cdd441894a94dfe879cd683a2b7f14ec87ceaa710dda1a3cfa9e28a4b945",
+    "console/Dockerfile": "e2a4130ea61c336af90b091f1983df459d36ce5ca28fe3a9a5a560a7bafc797d",
+    "console/go.mod": "85fa94d83d467d929d6f7b844459fd020557db1cb6e8a6ec5d76e46043cad2ac",
+    "console/scripts/run-e2e.py": "021aa7a4711f3b048db38689e3a4eb0b1171a466e669a1e6aec1bcfbf4f510fb",
+    "console/scripts/run-ui-tests.py": "5b23b0cd4cc595d090b8b411d175da2cbbb1fa00b862a3862698f6fb37aeebef",
+    "deployments/scripts/build-release.py": "95338c73ad8e6821824fd209f5cd0e698387bd9c8cc698021641ccb924607a37",
+    "deployments/scripts/diagnose-resolve.py": "4ce775fd2fc8a767b3dae1b4bff25ee7b34b28d1a6f799dc36dbf039d0380460",
+    "deployments/scripts/release-gate.py": "8b146c3ca0c5a6eef3a90c1a58000b8697660c03a8895b49cabf9de397ca7527",
+    "deployments/scripts/test_release_gate.py": "e3310dd248a6cf90bae0fd6e39af5f14310f316d47726d701bba1beefd5a717c",
+    "deployments/scripts/test_ssp_smoke_readiness.py": "0699afe0169215d22e7568d6248250b30aff695eff03e40f61faf2180e417259",
+    "dmp/Dockerfile": "c5bbe3757fa5c9cc396b24c1373fdc0d32385b47d4bb6b95bc77bbd397ee07ff",
+    "dmp/go.mod": "ebf64febcaba7a4978baa67ea1fd841c0defd9cdf118888b409ba8496909ad62",
+    "dsp/Dockerfile": "3589540acfd605df6a70ff433ceb359ed620290b3eaf3db0dec798dacf0432f1",
+    "dsp/go.mod": "4a4503dfaab23995764efd105bd362f6edd8a185d6522b6ecd3664ba192f7fc6",
+    "go.work": "57d1da740782afa7deec59520ee849f90c6d3cba5ccbaa9a5a2917f81b846fc4",
+    "identity/go.mod": "8401e883dc65ea095aada66bc3ef9bbf6b093caca3fabaadab0acd6e651ff7a7",
+    "ssp/Dockerfile": "ca8b5b7dc823dddaf64effac455d1f28b9f3058c65511b934d495d3faa703966",
+    "ssp/go.mod": "93886344bbbd5ae3faf01ef9a1d5a7648d4046131d8efccf703cb0aef765601f",
+    "ssp/scripts/integration.sh": "b9273a90f4657a978f66a098dac9b80a262d1a9d1236e66f2791383105ff6fcc"
+  },
+  "historical_acceptance_records_rewritten": false,
+  "capacity_30minute_and_full_recovery_rerun": false,
+  "merged_to_main": false,
+  "production_release_approved": false,
+  "private_evidence_dirs": [
+    "/tmp/openads-go1275-20261212-r1",
+    "/tmp/openads-go1275-20261212-r2",
+    "/tmp/openads-go1275-e2e-20261212-r2"
+  ]
+}

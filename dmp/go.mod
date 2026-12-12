@@ -1,6 +1,6 @@
 module github.com/songfei1983/open-ads/dmp
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/ClickHouse/clickhouse-go/v2 v2.50.0

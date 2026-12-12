@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/songfei1983/open-ads/actions/workflows/go.yml"><img src="https://github.com/songfei1983/open-ads/actions/workflows/go.yml/badge.svg?branch=main" alt="主线 CI 状态"></a>
-  <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.27.4-f5a623?labelColor=35312b" alt="Go 1.27.4"></a>
+  <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.27.5-f5a623?labelColor=35312b" alt="Go 1.27.5"></a>
   <a href="docs/design/README.md"><img src="https://img.shields.io/badge/OpenRTB-2.6-f5a623?labelColor=35312b" alt="OpenRTB 2.6"></a>
 </p>
 
@@ -86,7 +86,7 @@ SSP 与 DSP 分别使用 MariaDB 的 `ssp_db`、`dsp_db` 保存业务事实；DM
 
 ## 参与开发
 
-五个 Go 模块独立维护 `go.mod`。本机开发使用 **Go 1.27.4+**；发布构建、校验工具与依赖安全要求见 [开发指南](docs/guides/local-development.md#质量检查)。
+五个 Go 模块独立维护 `go.mod`。本机开发使用 **Go 1.27.5+**；发布构建、校验工具与依赖安全要求见 [开发指南](docs/guides/local-development.md#质量检查)。
 
 ```sh
 make build                  # 构建 SSP / DSP / DMP

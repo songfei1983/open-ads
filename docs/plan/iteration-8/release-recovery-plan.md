@@ -4,7 +4,7 @@
 
 ## 构建与身份
 
-- 从明确 Git revision 导出干净源码，以 Go 1.27.4 编译四应用，固定 linux/amd64 或 linux/arm64，使用 trimpath 和固定构建参数。附 revision、tree、工具链、目标及二进制 SHA-256 的 manifest。
+- 从明确 Git revision 导出干净源码，以 Go 1.27.5 编译四应用，固定 linux/amd64 或 linux/arm64，使用 trimpath 和固定构建参数。附 revision、tree、工具链、目标及二进制 SHA-256 的 manifest。
 - 打包包含应用、Console 静态文件、既有迁移与操作说明的版本产物。固定 tar 排序、权限、uid/gid、mtime 与 gzip 时间，独立目录重复构建应得到相同 SHA-256；不把一次编译成功等同于可复现。
 - 实际构建四个运行镜像，记录基础镜像、平台、镜像 ID 与 revision 标签。检查 DSP 以整个 cmd/dsp 包编译，避免遗漏 budget_leases.go；检查 DMP 的本地 identity replace 在依赖下载阶段可用。开发 Air 与生产构建分开。
 - Go 升级和二进制扫描沿用 I8-01 门禁。镜像基础发行版版本与支持状态在实现时核对，不以历史 Alpine 3.18 作为新发布默认。

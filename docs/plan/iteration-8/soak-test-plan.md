@@ -35,7 +35,7 @@ SSP、DSP、发压器与数据服务的容器、CPU/内存限制、宿主资源�
 在仓库根目录执行以下命令，使用一个未使用过的标签。它建立独立新卷和 Linux 容器，先执行 20 秒冒烟，再执行 2 分钟预热与 30 分钟正式窗口，最后停止自身容器。不会自动从 CI 或定时器运行。原始报告在 `/tmp/open-ads-i8-soak-<标签>-<UTC日期>/`，fixture/令牌留在自动清理的临时目录，不能把原始带签名响应归档。
 
 ```sh
-GOTOOLCHAIN=go1.27.4 PYTHONDONTWRITEBYTECODE=1 \
+GOTOOLCHAIN=go1.27.5 PYTHONDONTWRITEBYTECODE=1 \
   python3 deployments/scripts/soak-sandbox.py release-check-01
 ```
 

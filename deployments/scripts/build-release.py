@@ -12,7 +12,7 @@ import tarfile
 import tempfile
 
 SERVICES = ('ssp', 'dsp', 'dmp', 'console')
-TOOLCHAIN = 'go1.27.4'
+TOOLCHAIN = 'go1.27.5'
 
 
 def sha(path):
