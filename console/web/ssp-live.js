@@ -33,7 +33,7 @@ const state = {
   error: "",
 };
 
-let currentPage = pages[location.hash.slice(1)] ? location.hash.slice(1) : "overview";
+let currentPage = Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : "overview";
 let toastTimer = 0;
 const toastState = { message: "" };
 
@@ -100,6 +100,7 @@ function statusPill(status) {
 async function apiFetch(path, options = {}) {
   let response;
   try {
+    // Security: API is a fixed same-origin prefix; page names use an own-key allowlist.
     response = await fetch(`${API}${path}`, {
       cache: "no-store",
       credentials: "omit",
@@ -786,7 +787,7 @@ function render() {
 }
 
 window.addEventListener("hashchange", () => {
-  currentPage = pages[location.hash.slice(1)] ? location.hash.slice(1) : "overview";
+  currentPage = Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : "overview";
   render();
 });
 

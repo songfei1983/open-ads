@@ -1,0 +1,246 @@
+{
+  "date": "2026-12-12",
+  "baseline": "76b9d2f416c580208eb6a7d822228b511f08ca9f",
+  "initial_open_alerts": 27,
+  "candidate_fixes": 9,
+  "verified_false_positives": 17,
+  "owner_choice_pending": 1,
+  "scan_rules_suppressed": false,
+  "github_state_changes_pending": false,
+  "license_choice_pending": true,
+  "items": [
+    {
+      "alert": 69,
+      "rule": "DS-0002",
+      "decision": "fix_in_candidate",
+      "service": "console",
+      "change": "Explicit nonroot runtime USER, dedicated identities and bounded DSP/SSP asset permissions; dev target unchanged.",
+      "evidence": "runtime-user-2026-12-12.md"
+    },
+    {
+      "alert": 70,
+      "rule": "DS-0002",
+      "decision": "fix_in_candidate",
+      "service": "dmp",
+      "change": "Explicit nonroot runtime USER, dedicated identities and bounded DSP/SSP asset permissions; dev target unchanged.",
+      "evidence": "runtime-user-2026-12-12.md"
+    },
+    {
+      "alert": 71,
+      "rule": "DS-0002",
+      "decision": "fix_in_candidate",
+      "service": "dsp",
+      "change": "Explicit nonroot runtime USER, dedicated identities and bounded DSP/SSP asset permissions; dev target unchanged.",
+      "evidence": "runtime-user-2026-12-12.md"
+    },
+    {
+      "alert": 72,
+      "rule": "DS-0002",
+      "decision": "fix_in_candidate",
+      "service": "ssp",
+      "change": "Explicit nonroot runtime USER, dedicated identities and bounded DSP/SSP asset permissions; dev target unchanged.",
+      "evidence": "runtime-user-2026-12-12.md"
+    },
+    {
+      "alert": 101,
+      "rule": "js/client-side-request-forgery",
+      "decision": "false_positive",
+      "source": "console/web/ssp-live.js",
+      "dismissal_comment": "误报：location.hash仅选择本地页面白名单；请求固定同源/api/ssp，浏览器无adminBearer且credentials=omit，代理上游固定。真实模块对恶意URL、路径、原型键和hashchange回归通过。已加Object.hasOwn边界。证据：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
+    },
+    {
+      "alert": 103,
+      "rule": "LicenseID",
+      "decision": "awaiting_owner_license_choice",
+      "change": "No project license exists. MIT/Apache-2.0/retain-current-state choice requested; do not dismiss a true missing-license finding as false positive."
+    },
+    {
+      "alert": 104,
+      "rule": "PinnedDependenciesID",
+      "decision": "false_positive",
+      "source": "ssp/scripts/filled-path.sh",
+      "dismissal_comment": "误报：curl读取SSP应付账本API JSON，固定仓库内Python -c程序只json.load(sys.stdin)，不执行响应内容，也未下载软件依赖。缺失/重复/错金额/恶意代码字符串回归通过，原业务断言保留。证据：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
+    },
+    {
+      "alert": 105,
+      "rule": "PinnedDependenciesID",
+      "decision": "false_positive",
+      "source": "ssp/scripts/filled-path.sh",
+      "dismissal_comment": "误报：curl读取SSP计费OutboxAPI JSON，固定仓库内Python -c程序只json.load(sys.stdin)，不执行响应内容，也未下载软件依赖。缺失/重复/错金额/恶意代码字符串回归通过，原业务断言保留。证据：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
+    },
+    {
+      "alert": 106,
+      "rule": "PinnedDependenciesID",
+      "decision": "false_positive",
+      "source": "ssp/scripts/filled-path.sh",
+      "dismissal_comment": "误报：curl读取DSP消耗账本API JSON，固定仓库内Python -c程序只json.load(sys.stdin)，不执行响应内容，也未下载软件依赖。缺失/重复/错金额/恶意代码字符串回归通过，原业务断言保留。证据：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
+    },
+    {
+      "alert": 107,
+      "rule": "FuzzingID",
+      "decision": "fix_in_candidate",
+      "change": "Three real Go fuzz targets on identity privacy and authenticated SSP event tokens; three independent CI mutation runs, 10 seconds each.",
+      "local_mutation_executions": 597464
+    },
+    {
+      "alert": 108,
+      "rule": "go/path-injection",
+      "decision": "fix_in_candidate",
+      "change": "Confine all static reads to os.OpenRoot and Root.Open; serve the opened file handle, including symlink resolution and index watcher reads.",
+      "regression": "TestStaticFilesCannotEscapeWebRoot"
+    },
+    {
+      "alert": 109,
+      "rule": "go/path-injection",
+      "decision": "fix_in_candidate",
+      "change": "Confine all static reads to os.OpenRoot and Root.Open; serve the opened file handle, including symlink resolution and index watcher reads.",
+      "regression": "TestStaticFilesCannotEscapeWebRoot"
+    },
+    {
+      "alert": 110,
+      "rule": "go/path-injection",
+      "decision": "fix_in_candidate",
+      "change": "Confine all static reads to os.OpenRoot and Root.Open; serve the opened file handle, including symlink resolution and index watcher reads.",
+      "regression": "TestStaticFilesCannotEscapeWebRoot"
+    },
+    {
+      "alert": 111,
+      "rule": "go/incorrect-integer-conversion",
+      "decision": "fix_in_candidate",
+      "change": "ParseUint(bitSize=8), reject zero, matching actual token wire versions 1..255; no negative or uint32 wraparound.",
+      "regression": "TestTokenKeyVersionBounds"
+    },
+    {
+      "alert": 112,
+      "rule": "go/log-injection",
+      "decision": "false_positive",
+      "source": "HTTP request URL.Path flows directly to access-log path.",
+      "wiring": "dmp/cmd/dmp/main.go:43,60 → adapter/http/server.go:134 and registerRoutes:213–235 (Logger: s.logger for both internalapi and control)",
+      "encoding": "dmp/internal/dmp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
+      "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
+    },
+    {
+      "alert": 113,
+      "rule": "go/log-injection",
+      "decision": "false_positive",
+      "source": "Admin request path resource ID (update) or decoded JSON ID (create) flows through respond/fail to resource_id.",
+      "wiring": "dmp/cmd/dmp/main.go:43,60 → adapter/http/server.go:134 and registerRoutes:213–235 (Logger: s.logger for both internalapi and control)",
+      "encoding": "dmp/internal/dmp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
+      "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
+    },
+    {
+      "alert": 114,
+      "rule": "go/log-injection",
+      "decision": "false_positive",
+      "source": "Admin update/create input influences store errors passed via respond/fail to slog.Any(error).",
+      "wiring": "dmp/cmd/dmp/main.go:43,60 → adapter/http/server.go:134 and registerRoutes:213–235 (Logger: s.logger for both internalapi and control)",
+      "encoding": "dmp/internal/dmp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
+      "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
+    },
+    {
+      "alert": 115,
+      "rule": "go/log-injection",
+      "decision": "false_positive",
+      "source": "HTTP request URL.Path flows to default control-plane error log path.",
+      "wiring": "dmp/cmd/dmp/main.go:43,60 → adapter/http/server.go:134 and registerRoutes:213–235 (Logger: s.logger for both internalapi and control)",
+      "encoding": "dmp/internal/dmp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
+      "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
+    },
+    {
+      "alert": 116,
+      "rule": "go/log-injection",
+      "decision": "false_positive",
+      "source": "Admin update/create input influences store errors passed via respond/fail to slog.Any(error).",
+      "wiring": "dmp/cmd/dmp/main.go:43,60 → adapter/http/server.go:134 and registerRoutes:213–235 (Logger: s.logger for both internalapi and control)",
+      "encoding": "dmp/internal/dmp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
+      "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
+    },
+    {
+      "alert": 117,
+      "rule": "go/log-injection",
+      "decision": "false_positive",
+      "source": "Snapshot JSON input influences snapshot service error passed through createSnapshot/appendRows to fail; SARIF examples include ErrInvalidImport errors handled before this branch. Conservatively reviewed arbitrary error encoding at the sink.",
+      "wiring": "dmp/cmd/dmp/main.go:43,60 → adapter/http/server.go:134 and registerRoutes:213–235 (Logger: s.logger for both internalapi and control)",
+      "encoding": "dmp/internal/dmp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
+      "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
+    },
+    {
+      "alert": 118,
+      "rule": "go/log-injection",
+      "decision": "false_positive",
+      "source": "HTTP request URL.Path flows to default internal-API failure path.",
+      "wiring": "dmp/cmd/dmp/main.go:43,60 → adapter/http/server.go:134 and registerRoutes:213–235 (Logger: s.logger for both internalapi and control)",
+      "encoding": "dmp/internal/dmp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
+      "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
+    },
+    {
+      "alert": 119,
+      "rule": "go/log-injection",
+      "decision": "false_positive",
+      "source": "Snapshot JSON input influences service error passed to default internal-API fail branch. The JSON encoding boundary is safe even for an attacker-controlled error string.",
+      "wiring": "dmp/cmd/dmp/main.go:43,60 → adapter/http/server.go:134 and registerRoutes:213–235 (Logger: s.logger for both internalapi and control)",
+      "encoding": "dmp/internal/dmp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
+      "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
+    },
+    {
+      "alert": 120,
+      "rule": "go/log-injection",
+      "decision": "false_positive",
+      "source": "HTTP request URL.Path flows directly to access-log path.",
+      "wiring": "dsp/cmd/dsp/main.go:41,47 → adapter/http/server.go:52 (logger stored on Server)",
+      "encoding": "dsp/internal/dsp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
+      "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
+    },
+    {
+      "alert": 121,
+      "rule": "go/log-injection",
+      "decision": "false_positive",
+      "source": "SDK JSON request_id may override context request ID after ValidateUUID32; validation trims whitespace but caller preserves original, so safety depends on JSON encoding, not this validation.",
+      "wiring": "ssp/cmd/ssp/main.go:45,51 → adapter/http/server.go:48–59 (logger stored on Server and passed to auction.NewEngine)",
+      "encoding": "ssp/internal/ssp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
+      "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
+    },
+    {
+      "alert": 122,
+      "rule": "go/log-injection",
+      "decision": "false_positive",
+      "source": "Same SDK JSON request_id flows to token-mint failure request_id attribute.",
+      "wiring": "ssp/cmd/ssp/main.go:45,51 → adapter/http/server.go:48–59 (logger stored on Server and passed to auction.NewEngine)",
+      "encoding": "ssp/internal/ssp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
+      "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
+    },
+    {
+      "alert": 123,
+      "rule": "go/log-injection",
+      "decision": "false_positive",
+      "source": "Same SDK JSON request_id flows through logAuction to request_id attribute.",
+      "wiring": "ssp/cmd/ssp/main.go:45,51 → adapter/http/server.go:48–59 (logger stored on Server and passed to auction.NewEngine)",
+      "encoding": "ssp/internal/ssp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
+      "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
+    },
+    {
+      "alert": 124,
+      "rule": "go/log-injection",
+      "decision": "false_positive",
+      "source": "HTTP request URL.Path flows through safeRoute; non-token routes preserve input and reach structured route attribute.",
+      "wiring": "ssp/cmd/ssp/main.go:45,51 → adapter/http/server.go:48–59 (logger stored on Server and passed to auction.NewEngine)",
+      "encoding": "ssp/internal/ssp/observability/logger.go:45 → slog.NewJSONHandler(os.Stdout); no ReplaceAttr/custom handler",
+      "regression": "TestProductionJSONLogsKeepUntrustedValuesInOneRecord",
+      "dismissal_comment": "误报：生产NewLogger固定使用slog.JSONHandler；本条path/ID/error/context输入均被JSON转义。真实logger工厂+HTTP回归验证CR/LF、伪JSON、ESC不能新增记录或顶层字段，无生产raw/TextHandler。逐条调用链及测试：https://github.com/songfei1983/open-ads/pull/45（e80d3bf）。"
+    }
+  ],
+  "false_positives_dismissed_with_comment": 17,
+  "real_findings_waiting_main_scan": 9
+}

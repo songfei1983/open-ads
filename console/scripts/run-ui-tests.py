@@ -35,7 +35,8 @@ def main():
             arch = {'aarch64': 'arm64', 'arm64': 'arm64', 'x86_64': 'amd64', 'amd64': 'amd64'}[architecture]
             run(['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'])
             with (output/'unit-tests.tap').open('wb') as unit_log:
-                subprocess.run(['node', '--test', '--test-reporter=tap', 'tests/feedback.test.mjs'], cwd=REPO/'console', env=env, stdout=unit_log, stderr=log, check=True, timeout=60)
+                tests = sorted((REPO/'console/tests').glob('*.test.mjs'))
+                subprocess.run(['node', '--test', '--test-reporter=tap', *tests], cwd=REPO/'console', env=env, stdout=unit_log, stderr=log, check=True, timeout=60)
             unit_text = (output/'unit-tests.tap').read_text()
             unit_count = int(re.search(r'^# tests (\d+)$', unit_text, re.M)[1])
             assert unit_count > 0 and re.search(r'^# fail 0$', unit_text, re.M)

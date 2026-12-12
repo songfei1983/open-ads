@@ -49,6 +49,43 @@ jobs:
           npm test
           npm audit --audit-level=high
 
+  fuzz:
+    name: Fuzz ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GOWORK: "off"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: identity
+            package: .
+            target: FuzzPolicyValidate
+          - service: ssp
+            package: ./internal/ssp/token
+            target: FuzzTokenRoundTripAndAuthentication
+          - service: ssp
+            package: ./internal/ssp/token
+            target: FuzzTokenOpen
+    defaults:
+      run:
+        working-directory: ${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ matrix.service }}/go.mod
+          cache: true
+          cache-dependency-path: |
+            ${{ matrix.service }}/go.mod
+            ${{ matrix.service }}/go.sum
+      - name: Fuzz untrusted identity and bearer token boundaries
+        env:
+          FUZZ_PACKAGE: ${{ matrix.package }}
+          FUZZ_TARGET: ${{ matrix.target }}
+        run: go test "$FUZZ_PACKAGE" -run='^$' -fuzz="^${FUZZ_TARGET}$" -fuzztime=10s -parallel=2 -timeout=2m
+
   integration:
     runs-on: ubuntu-latest
     steps:
@@ -82,7 +119,7 @@ jobs:
           for table in dmp_membership_snapshot dmp_snapshot_publication dmp_segment_definition_version \
             dmp_identity_revocation dmp_identity_revocation_status dmp_event \
             dmp_namespace_version dmp_provider_version dmp_control_audit; do
-            echo "$tables" | grep -qx "$table" || { echo "missing table: $table"; exit 1; }
+            grep -qx "$table" <<< "$tables" || { echo "missing table: $table"; exit 1; }
           done
       - name: Verify DMP with ClickHouse and Valkey
         env:

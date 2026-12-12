@@ -17,6 +17,7 @@ ARG VCS_REF
 LABEL org.opencontainers.image.revision=$VCS_REF
 COPY --from=builder /dmp /dmp
 EXPOSE 8082
+USER 10003:10003
 ENTRYPOINT ["/dmp"]
 
 # Air is a development dependency only.
