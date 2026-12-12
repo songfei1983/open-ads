@@ -1,6 +1,6 @@
 # PG-01 基线实测记录
 
-短窗与候选存储启动检查通过。首次持续窗口失败，已在新沙箱启动复跑。当前对照以 `50d4df5abe69f9d0e625760d71d987bd50b02a42` 为源码，使用 Go 1.27.5、ARM64 Docker、8 CPU、约 7.72 GiB 内存，以及 `local-dev` / `dmp-relaxed`。可复跑命令见[沙箱操作](postgresql-feasibility-sandbox.md)。
+短窗与候选存储启动检查通过，两次持续窗口均失败。PG-01 的持续基线待解决，PG-02 尚未进入。当前对照以 `50d4df5abe69f9d0e625760d71d987bd50b02a42` 为源码，使用 Go 1.27.5、ARM64 Docker、8 CPU、约 7.72 GiB 内存，以及 `local-dev` / `dmp-relaxed`。可复跑命令见[沙箱操作](postgresql-feasibility-sandbox.md)。
 
 ## A · 短窗
 
@@ -39,7 +39,24 @@
 
 失败时两台 DSP 的 SQL 连接等待同步上升。故障现场可见 `budget_lease` 和 `budget_account` 行锁等待，服务日志记录通知超时与 win 事务取消。这些证据把排查范围缩小到预算行与结算路径的争用，仍待确定触发锁等待升高的原因。此前 Outbox 采样峰值 261 条，最后一份完整采样待发 252 条，均在既有积压门槛内。
 
-复跑使用 `pg01-a-soak-retry`，仅重跑共享持续阶段，复用已验证的短窗发行物及四个运行镜像。首次持续窗口与短窗使用同一归档、二进制哈希，以及相同的镜像配置和 RootFS 层。两次独立构建的镜像 ID 分别留在各自报告中。门槛、负载和拓扑继续沿用 A。
+## A · 共享持续复跑仍未通过
+
+`pg01-a-soak-retry` 仅重跑共享持续阶段，复用已验证的短窗发行物及四个运行镜像。首次持续窗口与短窗使用同一归档、二进制哈希，以及相同的镜像配置和 RootFS 层。两次独立构建的镜像 ID 分别留在各自报告中。门槛、负载和拓扑继续沿用 A。
+
+| 指标 | 首次持续窗口 | 持续复跑 |
+| --- | ---: | ---: |
+| 预热实发 | 36,000 | 36,000 |
+| 最后完整采样时刻 | 830 秒 | 1,690 秒 |
+| SSP 通知失败增量 | 320 | 1,346 |
+| DSP A/B HTTP 错误增量 | 102 / 97 | 427 / 423 |
+| Outbox 采样峰值 | 261 | 311 |
+| Outbox 最老待发采样峰值 | 0 秒 | 0 秒 |
+
+两次触发分别发生在日本时间 12 月 12 日 23:42:18 和 12 月 13 日 00:14:49。复跑同样提前中止，正式发压器未产出完整统计，最终账务和排空未达到验收阶段。容器和网络已回收，保留实验数据卷、日志及数据库现场。
+
+对两次触发所在分钟的日志分类，DSP 写入 win 通知分别有 103/104 和 446/456 条错误发生在 `BeginTx`，其余为写入事件阶段的取消。同一时段两台 DSP 的连接池等待突增，两份 InnoDB 现场都出现 `budget_lease` 行锁。源码中的结算事务对租约及预算账户持行锁。当前可确认的是结算行争用与连接池排队伴随通知超时，触发争用骤升的事务和条件仍需定位。[DSP 结算和通知事务](../../dsp/internal/dsp/lease/sql_allocator.go)
+
+下一轮诊断先分开测 SQL 连接获取、租约行锁等待和事务持锁时间。用同样的聚合请求速率，对照集中到单个预算与分散到多个预算两种夹具，保留对照报告；诊断结束后仍以原夹具及门槛复验完整持续窗口。PG-02 以可审核的 A 对照为起点。
 
 ## 报告与证据
 
@@ -55,3 +72,6 @@
 | `sustained/report.json` | `e109cf014f4ce69875fc5f51439a626c9070590d786c61e47876626b7161cb91` |
 | `sustained/shared/capacity-report.json` | `8086da7e515d9055fe86a8ab6b46ded1d2b53964c4a641ebf5dd55731a5e5116` |
 | `sustained/shared/database-diagnostic.bin` | `eff751493e453d8df251de7faecf9bda5232ee0e92dfeaf0932e23841aab3694` |
+| `shared-retry/report.json` | `041da0d0f30ca911b10d4a7bc9d72772b687dec920d7ad7b80c8f87d60a6511c` |
+| `shared-retry/capacity-report.json` | `88d0c05e2c1611ea156154f2c5f7c6397b40f864917e4e0f810b4a543dadd34b` |
+| `shared-retry/database-diagnostic.bin` | `08bc5b283546d50ce3c693e8337e426d223ddb736963a9988e7bdfdc53057b2f` |

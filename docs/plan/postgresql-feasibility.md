@@ -1,6 +1,6 @@
 # PostgreSQL 可行性测试方案
 
-2026-12-12 · PG-01 已启动。工作分支为 `codex/postgresql-feasibility`，对照源码起点为 `main` 的 `50d4df5abe69f9d0e625760d71d987bd50b02a42`。历史验收用于确定门槛，性能对照在本次环境重跑。[历史验收及原始指标](iteration-9/docker-resized-acceptance-2026-12-08.md) · [PG-01 实测记录](postgresql-feasibility-pg01.md)
+2026-12-13 · PG-01 短窗及候选存储启动通过，持续基线仍待解决。工作分支为 `codex/postgresql-feasibility`，对照源码起点为 `main` 的 `50d4df5abe69f9d0e625760d71d987bd50b02a42`。历史验收用于确定门槛，性能对照在本次环境重跑。[历史验收及原始指标](iteration-9/docker-resized-acceptance-2026-12-08.md) · [PG-01 实测记录](postgresql-feasibility-pg01.md)
 
 目标是验证能否把 `open-ads` 的外部数据服务从三个减少到两个，进而评估单 PostgreSQL。以独立沙箱运行真实服务和合成数据，保留现有 SDK、OpenRTB、管理 API、账务及隐私行为。
 
