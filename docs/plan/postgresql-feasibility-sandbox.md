@@ -48,3 +48,25 @@ docker compose -f deployments/postgresql-feasibility.compose.yml \
 ```
 
 候选启动检查的通过条件是所选存储健康、PostgreSQL 可执行真实查询和卷按项目隔离。候选数据卷由 `down` 保留，按实验记录处理。切换 profile 时选新项目名及新密码文件。对比旧组件时沿用 A 的镜像身份；完整候选跑测还需注入对应版本的应用和迁移脚本。
+
+## PostgreSQL 19.0 版本对照
+
+PostgreSQL 19 已于 2026-11-19 正式发布。18.7 是已有启动参考，19.0 作为同一测试矩阵的独立候选。优先验证 `pg_stat_lock`、执行计划中的 I/O、WAL 统计与业务测试的关联。需要插入或取回既有记录的场景可单独验证 `ON CONFLICT DO SELECT`，账务重放仍须核对业务键和金额。[PostgreSQL 19 发布说明](https://www.postgresql.org/docs/19/release-19.html)
+
+使用上节生成的私有密码文件，改用新的实验项目名，将 [19.0 覆盖配置](../../deployments/postgresql19-feasibility.compose.yml) 放在原文件后面。`b`、`c`、`d` 的服务组合与上节一致，19.0 将数据库挂载在该项目的 `postgres19_data` 卷。若需要从旧主版本迁入数据，另用官方支持的导出导入等路径演练。[主版本迁移说明](https://www.postgresql.org/docs/19/release-19.html#RELEASE-19-MIGRATION)
+
+```sh
+pg19_project="openads-pg19-d-$(date -u +%m%d%H%M%S)"
+docker compose -f deployments/postgresql-feasibility.compose.yml \
+  -f deployments/postgresql19-feasibility.compose.yml \
+  -p "$pg19_project" --profile d up -d --wait
+docker compose -f deployments/postgresql-feasibility.compose.yml \
+  -f deployments/postgresql19-feasibility.compose.yml \
+  -p "$pg19_project" --profile d exec -T postgres \
+  psql -U postgres -d postgres -v ON_ERROR_STOP=1 -Atc 'SHOW server_version_num;'
+docker compose -f deployments/postgresql-feasibility.compose.yml \
+  -f deployments/postgresql19-feasibility.compose.yml \
+  -p "$pg19_project" --profile d down
+```
+
+预期版本号为 `190000`。继续用同一资源和合成数据对照延迟、账务及恢复。A 的现有架构持续基线另见[实测记录](postgresql-feasibility-pg01.md)。

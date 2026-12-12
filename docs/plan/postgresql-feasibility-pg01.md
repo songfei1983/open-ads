@@ -58,6 +58,12 @@
 
 下一轮诊断先分开测 SQL 连接获取、租约行锁等待和事务持锁时间。用同样的聚合请求速率，对照集中到单个预算与分散到多个预算两种夹具，保留对照报告；诊断结束后仍以原夹具及门槛复验完整持续窗口。PG-02 以可审核的 A 对照为起点。
 
+## PostgreSQL 19.0 · 版本对照冒烟
+
+2026-12-13 在 ARM64 Docker 上使用官方 `19.0-bookworm` 固定镜像，分别启动 B、C、D。三组实际服务器版本号均为 `190000`，服务健康，使用专属 `postgres19_data` 卷。D 中重复键插入通过 `ON CONFLICT DO SELECT RETURNING` 取回原值，带 `IO` 和 `WAL` 的 `EXPLAIN ANALYZE` 可执行。三组均确认存在 `pg_stat_lock`，这只验证诊断入口可用。
+
+首次 D 检查的 SQL 返回原值，终端输出同时带 `INSERT 0 1`，导致脚本的单值比较失败。修正 `psql` 输出选项后，以新项目完成三组测试。结果仅覆盖候选存储及 SQL 冒烟，A 的持续基线状态沿用上面的实测结果。[版本对照命令](postgresql-feasibility-sandbox.md#postgresql-190-版本对照)
+
 ## 报告与证据
 
 原始报告、镜像身份及专属候选日志在私有目录 `/tmp/openads-pg01-20261212.fh2pTS9c`。以下 SHA-256 对应本次证据。
@@ -75,3 +81,5 @@
 | `shared-retry/report.json` | `041da0d0f30ca911b10d4a7bc9d72772b687dec920d7ad7b80c8f87d60a6511c` |
 | `shared-retry/capacity-report.json` | `88d0c05e2c1611ea156154f2c5f7c6397b40f864917e4e0f810b4a543dadd34b` |
 | `shared-retry/database-diagnostic.bin` | `08bc5b283546d50ce3c693e8337e426d223ddb736963a9988e7bdfdc53057b2f` |
+
+19.0 冒烟原始结果位于私有目录 `/tmp/openads-pg19-20261213-619cq36t/results.json`，SHA-256 为 `03d2eca24e25cdff7b665d186c9b9070b9a00645eb003a6f2aef09a0bf7f8bc6`。

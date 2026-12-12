@@ -1,0 +1,11 @@
+# Apply after postgresql-feasibility.compose.yml in a fresh Compose project.
+name: openads-postgres19-feasibility
+
+services:
+  postgres:
+    image: postgres:19.0-bookworm@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241
+    volumes:
+      - postgres19_data:/var/lib/postgresql
+
+volumes:
+  postgres19_data:
