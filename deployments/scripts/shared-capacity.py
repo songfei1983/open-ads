@@ -262,7 +262,9 @@ def capture_database_diagnostic(root, sql):
 
 def measure(root, revision, fixture, sender, environment, containers, metrics, sql, duration, routing, diagnostic=None, profile='strict'):
     require(profile in PROFILES)
-    report = {'revision': revision, 'duration_seconds': duration, 'warmup_seconds': 120 if duration == 1800 else 5,
+    require(duration in (20, 600, 1800))
+    sustained = duration in (600, 1800)
+    report = {'revision': revision, 'duration_seconds': duration, 'warmup_seconds': 120 if sustained else 5,
               'amount_micros': fixture['amount_micros'], 'passed': False, 'phase': 'preparing',
               'samples': [], 'sample_errors': [], 'started_at': stamp(), 'notice_routing': routing, 'acceptance_profile':profile}
     engine = 'postgres' if 'postgres' in containers else 'mariadb'
@@ -383,7 +385,7 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
                           'docker_memory_bytes': int(subprocess.check_output(['docker', 'info', '--format', '{{.MemTotal}}'], text=True, timeout=10))}
         report['database_disk_before'] = database_disk(containers[engine], engine)
         # Working reserve for this fixture, not a claim about production storage capacity.
-        report['required_database_disk_bytes'] = (8 if duration == 1800 else 1)*DISK_FLOOR_BYTES
+        report['required_database_disk_bytes'] = (8 if sustained else 1)*DISK_FLOOR_BYTES
         save()
         require(report['database_disk_before']['available_bytes'] >= report['required_database_disk_bytes'])
         if diagnostic is not None:report['diagnostic_before'] = diagnostic()
@@ -404,7 +406,7 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
         else:
             warmup_checks['outcomes'] = (not warmup['transport_errors'] and warmup['outcomes'].get('accepted', 0) > 0
                                         and set(warmup['outcomes']) <= {'accepted', 'no_fill'})
-        if profile == 'local-dev' or duration == 1800:
+        if profile == 'local-dev' or sustained:
             last = warmup['billable']['minutes'][-1]
             minimum = 99 if profile == 'local-dev' else 100
             warmup_checks['last_minute'] = (last['sdk']['count'] > 0 and last['sdk']['p99_ms'] <= 100

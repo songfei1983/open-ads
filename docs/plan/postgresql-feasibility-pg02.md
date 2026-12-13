@@ -44,6 +44,6 @@ A、B 均无本次环境下合格的持续窗口。保留 A，B 仅限实验。�
 
 在仓库根目录执行 `python3 -B deployments/experiments/postgresql/application_tests.py`，使用一次性容器与随机回环端口。SSP ledger 与 DSP lease 共 40 个顶层测试通过，含并发发送、回收、冲正与隔离写入故障。pgstore、ssp、dsp 各自关闭工作区运行 vet 和 race 通过，共享脚本 17 个测试通过。
 
-使用对应版本的 build-release.py 归档和四个 runtime 镜像，执行 shared-sandbox.py，指定 --release、--image-tag、唯一 --label 和新 --output，追加 --acceptance-profile local-dev --postgres。持续组再加 --sustained。用 deployments/experiments/postgresql/summarize.py 传入各输出目录生成脱敏摘要。保留原始报告哈希，禁止提交含口令的 compose.json。
+使用对应版本的 build-release.py 归档和四个 runtime 镜像，执行 shared-sandbox.py，指定 --release、--image-tag、唯一 --label 和新 --output，追加 --acceptance-profile local-dev --postgres。历史版本持续组使用 `--sustained`。当前版本日常对比使用 `--sustained`（10 分钟），复验本报告的 30 分钟窗口使用 `--sustained 30`。用 deployments/experiments/postgresql/summarize.py 传入各输出目录生成脱敏摘要。保留原始报告哈希，禁止提交含口令的 compose.json。
 
 本轮独立 SQL 迁移夹具与实际服务空库启动均有记录。已有业务数据全量迁移、PostgreSQL 恢复与切回、完整组件矩阵仍待验收。共享沙箱的 DMP 恢复不能替代 PostgreSQL 恢复。

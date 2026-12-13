@@ -92,7 +92,7 @@ class SharedCapacityTests(unittest.TestCase):
                     'operation': {'p99_ms': 4}, 'outcomes': {'accepted': min(60, duration-i*60)*300},
                     'stage_outcomes':{'impression':{'accepted':min(60,duration-i*60)*300}},'stage_transport_errors':{}}
                    for i in range((duration+59)//60)]
-        return {'passed': True, 'revision': 'a'*40, 'notice_routing':'per-instance', 'duration_seconds': duration, 'warmup_seconds': 120 if duration == 1800 else 5,
+        return {'passed': True, 'revision': 'a'*40, 'notice_routing':'per-instance', 'duration_seconds': duration, 'warmup_seconds': 120 if duration in (600, 1800) else 5,
                 'amount_micros': 4200, 'baseline': state,
                 'final': state | {'payable_count': target, 'spend_count': target, 'payable_micros': target*4200, 'spend_micros': target*4200},
                 'samples': [{'elapsed_seconds': t, 'database': copy.deepcopy(state), 'metrics': metrics,
@@ -184,14 +184,19 @@ class SharedCapacityTests(unittest.TestCase):
         self.assertFalse(capacity.checks(report,4200)['both_bidders'])
 
     def test_continuous_window_preserves_errors_and_finishes_before_rejection(self):
-        base=self.report(1800);warmup=self.report(120)['load'];calls={role:0 for role in capacity.APPLICATIONS}
+        for duration in (600, 1800):
+            with self.subTest(duration=duration):
+                self.run_continuous_failure(duration)
+
+    def run_continuous_failure(self, duration):
+        base=self.report(duration);warmup=self.report(120)['load'];calls={role:0 for role in capacity.APPLICATIONS}
         state=copy.deepcopy(base['baseline']);state['budget_accounts']=[{'limit':10**10,'spent':0,'leased':0}]
         def metrics(role):
             calls[role]+=1;value=copy.deepcopy(base['metrics_before'][role])
             if calls[role] >= 4:
                 value = copy.deepcopy(base['metrics_after'][role])
                 if role == 'ssp':
-                    value['open_ads_ssp_notices_failed_total'] = 1 if calls[role] < 100 else 2
+                    value['open_ads_ssp_notices_failed_total'] = 1 if calls[role] < 50 else 2
                 if role == 'dspa':
                     value['open_ads_http_errors_total'] = 1
             return value
@@ -215,7 +220,7 @@ class SharedCapacityTests(unittest.TestCase):
             def wait(self, timeout):
                 if not self.warmup and not self.completed:
                     clock[0] += timeout
-                    if clock[0] < 1800:
+                    if clock[0] < duration:
                         raise capacity.subprocess.TimeoutExpired('loader', timeout)
                     state.update(base['final'])
                 self.completed = True
@@ -232,14 +237,16 @@ class SharedCapacityTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'final checks failed'):
                     capacity.measure(root, 'a'*40, {'amount_micros':4200, 'placement':'a'*32,
                         'line_item':'b'*32, 'origin':'https://synthetic.test'}, root/'unused', {},
-                        dict(zip(capacity.ROLES, capacity.ROLES)), metrics, sql, 1800, 'per-instance',
+                        dict(zip(capacity.ROLES, capacity.ROLES)), metrics, sql, duration, 'per-instance',
                         diagnostic=lambda: {'safe':'cache'})
             report = json.loads((root/'capacity-report.json').read_text())
             self.assertTrue(report['window_completed'])
             self.assertFalse(report['passed'])
             self.assertTrue(report['checks']['spend_reconciled'])
             self.assertIn('all_notices_delivered', report['failed_checks'])
-            self.assertEqual(len(report['samples']), 180)
+            self.assertEqual(len(report['samples']), duration // 10)
+            self.assertEqual(report['warmup_seconds'], 120)
+            self.assertEqual(report['load']['written_in_window'], duration * 300)
             self.assertEqual(report['sample_errors'], [])
             key = 'open_ads_ssp_notices_failed_total'
             self.assertEqual(report['error_metrics']['ssp'][key], 1)
@@ -264,7 +271,7 @@ class SharedCapacityTests(unittest.TestCase):
             self.assertTrue(all(capacity.checks(report, 4200).values()))
 
     def test_short_and_formal_counts_are_distinct_and_summary_is_safe(self):
-        for duration, target in ((20, 6000), (1800, 540000)):
+        for duration, target in ((20, 6000), (600, 180000), (1800, 540000)):
             with self.subTest(duration=duration):
                 report = self.report(duration)
                 report['credential'] = 'private-token'
