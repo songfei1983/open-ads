@@ -75,7 +75,7 @@ func State(err error) string {
 }
 
 var templates sync.Map
-var value = regexp.MustCompile(`VALUES\(([a-z_]+)\)`)
+var value = regexp.MustCompile(`VALUES\(([a-z_][a-z_0-9]*)\)`)
 var targets = map[string]string{
 	"tenant":                          "tenant_id",
 	"dsp_config_manifest_clock":       "tenant_id",

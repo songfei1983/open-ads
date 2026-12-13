@@ -56,10 +56,16 @@ def main():
     parser.add_argument('--rotate-certificates',action='store_true',help='exercise controlled CA/leaf rotation before independent recovery')
     parser.add_argument('--mariadb-redo-mib',type=int,choices=(96,1024),help='override InnoDB redo size in the disposable sandbox')
     parser.add_argument('--mariadb-buffer-mib',type=int,choices=(128,1024),help='override only the MariaDB buffer pool for comparison')
+    parser.add_argument('--postgres',action='store_true',help='B: use isolated PostgreSQL for SSP and DSP')
     parser.add_argument('--smooth-outbox',action='store_true',help='poll the SSP billable outbox every 20 ms when idle')
     parser.add_argument('--isolate-win-pool',action='store_true',help='opt in to DSP 12+4 connections')
     parser.add_argument('--concentrated-notices',action='store_true',help='diagnostic stress profile: route all notices to DSP B')
     args=parser.parse_args()
+    db_service='postgres' if args.postgres else 'mariadb'
+    if args.postgres:
+        import postgres_sandbox as pg
+        if args.mariadb_buffer_mib or args.mariadb_redo_mib:
+            parser.error('MariaDB tuning cannot be combined with PostgreSQL')
     if not re.fullmatch('[a-z0-9-]{1,25}',args.label):parser.error('invalid label')
     if args.rotate_certificates:
         help_text=run(['openssl','ca','-help'],stderr=subprocess.STDOUT,text=True)
@@ -104,6 +110,10 @@ def main():
     acl.chmod(0o444)
     compose={'services':{},'networks':{'mesh':{},'data':{'internal':True}},'volumes':{}}
     for name in ('mariadb','clickhouse','valkey'):
+        if name=='mariadb' and args.postgres:
+            compose['services']['postgres']=pg.service(credentials)
+            compose['volumes']['postgres-data']={}
+            continue
         service={key:services[name][key] for key in ('image','command','environment') if key in services[name]}
         service['networks']=['data']
         service['volumes']=[]
@@ -164,6 +174,10 @@ def main():
         if source=='dmp':allowed|={'DMP_MTLS_IDENTITIES','DMP_REVOCATION_JOURNAL_DIR'}
         if source in ('ssp','dsp'):allowed.add('OPENADS_ASSET_STORE_ROOT')
         env={key:value for key,value in env.items() if key in allowed}
+        if args.postgres and source in ('ssp','dsp'):
+            env.update(OPENADS_EXPERIMENT_DB='postgres')
+            env[source.upper()+'_DB_HOST']='postgres'
+            env[source.upper()+'_DB_PORT']='5432'
         if source=='ssp':assert 'DSP_DB_PASSWORD' not in env and 'DMP_ADMIN_TOKEN' not in env and 'DSP_LEASE_TOKEN_KEY' not in env
         if source=='dsp':assert env['DSP_VALKEY_PASSWORD']==credentials['dsp_cache'] and 'CLICKHOUSE_PASSWORD' not in env and 'SSP_TOKEN_KEY' not in env
         mounts=[{'type':'bind','source':str(root/'certs'/identity),'target':'/tls','read_only':True},
@@ -176,13 +190,15 @@ def main():
     composefile=root/'compose.json';composefile.write_text(json.dumps(compose,indent=2))
     dc=['docker','compose','-p',base,'-f',str(composefile)]
     routing='concentrated-dspb' if args.concentrated_notices else 'per-instance'
-    report={'smooth_outbox':args.smooth_outbox,'isolate_win_pool':args.isolate_win_pool,'revision':manifest['revision'],'notice_routing':routing,'acceptance_profile':args.acceptance_profile,'steps':[],'passed':False}
+    report={'database_engine':db_service,'smooth_outbox':args.smooth_outbox,'isolate_win_pool':args.isolate_win_pool,'revision':manifest['revision'],'notice_routing':routing,'acceptance_profile':args.acceptance_profile,'steps':[],'passed':False}
     def record(step,**details):
         report['steps'].append({'step':step,'at':datetime.datetime.now(datetime.timezone.utc).isoformat(),**details})
         (root/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(step,flush=True)
     def container(service):return run(dc+['ps','-aq',service],text=True).strip()
     def dexec(service,*arguments,**options):return run(['docker','exec','-i',container(service),*arguments],**options)
-    def sql(query,timeout=30):return dexec('mariadb','sh','-c','MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -uroot -NB',input=query.encode(),timeout=timeout).decode().strip()
+    def sql(query,timeout=30):
+        if args.postgres:return pg.observe(dexec,query,timeout)
+        return dexec('mariadb','sh','-c','MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -uroot -NB',input=query.encode(),timeout=timeout).decode().strip()
     def ch(query,service='clickhouse',data=None):return dexec(service,'clickhouse-client','--query',query,**({'input':data} if data is not None else {}))
     def diagnostic():
         # Read the operator-only secret inside the container, never in argv/logs.
@@ -224,16 +240,20 @@ def main():
             except subprocess.CalledProcessError:time.sleep(.5)
         raise RuntimeError('data readiness deadline exceeded')
     try:
-        run(dc+['up','-d','mariadb','clickhouse','valkey'])
+        run(dc+['up','-d',db_service,'clickhouse','valkey'])
+        if args.postgres:pg.initialize(dexec,credentials)
         wait_data()
-        actual_buffer=int(sql("SELECT @@innodb_buffer_pool_size;"))
-        if args.mariadb_buffer_mib and actual_buffer!=args.mariadb_buffer_mib*1024*1024:
-            raise RuntimeError('MariaDB buffer pool override not applied')
-        report['mariadb_buffer_bytes']=actual_buffer
-        redo,flush=map(int,sql('SELECT @@innodb_log_file_size,@@innodb_flush_log_at_trx_commit;').split())
-        if args.mariadb_redo_mib and (redo!=args.mariadb_redo_mib*1024*1024 or flush!=1):
-            raise RuntimeError('unexpected redo log or durability configuration')
-        report.update(mariadb_redo_bytes=redo,innodb_flush_log_at_trx_commit=flush)
+        if args.postgres:
+            report['postgres_version']=pg.psql(dexec,'postgres','SHOW server_version;')
+        else:
+            actual_buffer=int(sql("SELECT @@innodb_buffer_pool_size;"))
+            if args.mariadb_buffer_mib and actual_buffer!=args.mariadb_buffer_mib*1024*1024:
+                raise RuntimeError('MariaDB buffer pool override not applied')
+            report['mariadb_buffer_bytes']=actual_buffer
+            redo,flush=map(int,sql('SELECT @@innodb_log_file_size,@@innodb_flush_log_at_trx_commit;').split())
+            if args.mariadb_redo_mib and (redo!=args.mariadb_redo_mib*1024*1024 or flush!=1):
+                raise RuntimeError('unexpected redo log or durability configuration')
+            report.update(mariadb_redo_bytes=redo,innodb_flush_log_at_trx_commit=flush)
         run(dc+['run','--rm','--no-deps','dmp','--initialize-revocation-journal'])
         run(dc+['up','-d','--no-deps','ssp','dspa','dspb','dmp','console'])
         # SSP needs its first manifest before readyz; fixture waits healthz first.
@@ -280,7 +300,7 @@ def main():
         run(['docker','run','-d','--name',probe,'--network',base+'_mesh','--entrypoint','/bin/sh','alpine:3.24.4','-c','sleep 1200'])
         try:
             assert subprocess.run(['docker','exec',probe,'wget','-q','-T','3','-O','/dev/null','http://console:8083/api/dmp/admin/v1/namespaces'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode!=0
-            for service,port in [('mariadb',3306),('clickhouse',9000),('valkey',6379)]:
+            for service,port in [(db_service,5432 if args.postgres else 3306),('clickhouse',9000),('valkey',6379)]:
                 inspect=json.loads(run(['docker','inspect',container(service)]))[0]
                 assert not inspect['HostConfig']['PortBindings']
                 ip=inspect['NetworkSettings']['Networks'][base+'_data']['IPAddress']
@@ -348,7 +368,7 @@ def main():
         capacity=importlib.util.module_from_spec(spec);spec.loader.exec_module(capacity)
         duration=1800 if args.sustained else 20
         summary=capacity.measure(root,manifest['revision'],fixture,sender,tls_env,
-            {service:container(service) for service in ('ssp','dspa','dspb','dmp','console','mariadb','valkey','clickhouse')},metrics,sql,duration,routing,diagnostic=diagnostic,profile=args.acceptance_profile)
+            {service:container(service) for service in ('ssp','dspa','dspb','dmp','console',db_service,'valkey','clickhouse')},metrics,sql,duration,routing,diagnostic=diagnostic,profile=args.acceptance_profile)
         observation=json.loads((root/'capacity-report.json').read_text())
         metric_deltas={svc:{key:value-observation['metrics_before'][svc].get(key,0) for key,value in values.items()}
                        for svc,values in observation['metrics_after'].items()}

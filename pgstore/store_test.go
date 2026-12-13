@@ -7,6 +7,7 @@ import (
 
 func TestTemplates(t *testing.T) {
 	for q, fragment := range map[string]string{
+		"INSERT INTO dsp_endpoint_creative_whitelist (asset_sha256) VALUES (?) ON DUPLICATE KEY UPDATE asset_sha256 = VALUES(asset_sha256)": "asset_sha256 = EXCLUDED.asset_sha256",
 		"SELECT '?', ?, ?": "SELECT '?', $1, $2",
 		"INSERT INTO tenant (tenant_id,display_name) VALUES (?,?) ON DUPLICATE KEY UPDATE display_name = VALUES(display_name)":                    "ON CONFLICT (tenant_id) DO UPDATE SET display_name = EXCLUDED.display_name",
 		"INSERT INTO ssp_billable_outbox (event_id) VALUES (?) ON DUPLICATE KEY UPDATE event_id = event_id":                                       "ON CONFLICT (tenant_id,source_event_key) DO NOTHING",

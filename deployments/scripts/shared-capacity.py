@@ -36,8 +36,12 @@ def stamp():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
-def database_disk(container):
-    raw = subprocess.check_output(['docker', 'exec', container, 'df', '-Pk', '/var/lib/mysql'], text=True, timeout=8)
+def roles(report):
+    return tuple(report.get('database_engine','mariadb') if r=='mariadb' else r for r in ROLES)
+
+
+def database_disk(container, engine='mariadb'):
+    raw = subprocess.check_output(['docker', 'exec', container, 'df', '-Pk', '/var/lib/postgresql' if engine=='postgres' else '/var/lib/mysql'], text=True, timeout=8)
     rows = raw.splitlines()
     require(len(rows) == 2)
     values = rows[1].split()
@@ -139,7 +143,7 @@ def checks(report, amount):
         'memory_boundary': all(c['memory_percent'] < 95 for s in samples for c in s['containers'].values()),
         'disk_headroom': all(s['database_disk']['available_bytes'] >= DISK_FLOOR_BYTES for s in samples),
         'stable_containers': report['containers_before'] == report['containers_after'] and all(v['running'] and not v['oom_killed'] for v in report['containers_after'].values()),
-        'all_containers_sampled': set(report['containers_before']) == set(ROLES) and all(set(s['containers']) == set(ROLES) for s in samples),
+        'all_containers_sampled': set(report['containers_before']) == set(roles(report)) and all(set(s['containers']) == set(roles(report)) for s in samples),
         'drain_deadline': report['drain_seconds'] <= 60,
         'both_bidders': all(report['metrics_after'][svc]['open_ads_dsp_decision_duration_seconds_count'] - report['metrics_before'][svc]['open_ads_dsp_decision_duration_seconds_count'] == target for svc in ('dspa', 'dspb')),
         'real_fanout': report['metrics_after']['ssp']['open_ads_ssp_dsp_calls_total'] - report['metrics_before']['ssp']['open_ads_ssp_dsp_calls_total'] == 2 * target,
@@ -218,7 +222,7 @@ def public_summary(report):
                            'sdk_p99_ms': float(m['sdk']['p99_ms']), 'operation_p99_ms': float(m['operation']['p99_ms'])} for m in load['billable']['minutes']],
               'loader': {'peak_rss_bytes': max(s['loader']['rss_bytes'] for s in samples if s['loader'] is not None),
                          'max_cpu_percent': max(s['loader']['cpu_percent'] for s in samples if s['loader'] is not None)}}
-    for role in ROLES:
+    for role in roles(report):
         values = [s['containers'][role] for s in samples]
         first = [s['containers'][role] for s in samples if s['elapsed_seconds'] < min(300, report['duration_seconds']/2)]
         last = [s['containers'][role] for s in samples if s['elapsed_seconds'] >= max(report['duration_seconds']-300, report['duration_seconds']/2)]
@@ -235,7 +239,7 @@ def public_summary(report):
             'last': samples[-1]['metrics'][role]['open_ads_dsp_db_'+key],
             'max': max(s['metrics'][role]['open_ads_dsp_db_'+key] for s in samples)} for key in POOL_KEYS}
     result['database_status'] = {key: {'first': int(samples[0]['database']['db_status'][key]), 'last': int(samples[-1]['database']['db_status'][key])}
-                                 for key in ('THREADS_CONNECTED', 'THREADS_RUNNING', 'INNODB_ROW_LOCK_WAITS', 'INNODB_ROW_LOCK_TIME')}
+                                 for key in (('PG_CONNECTIONS','PG_ACTIVE','PG_LOCK_WAITERS') if report.get('database_engine')=='postgres' else ('THREADS_CONNECTED', 'THREADS_RUNNING', 'INNODB_ROW_LOCK_WAITS', 'INNODB_ROW_LOCK_TIME'))}
     return result
 
 
@@ -258,6 +262,8 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
     report = {'revision': revision, 'duration_seconds': duration, 'warmup_seconds': 120 if duration == 1800 else 5,
               'amount_micros': fixture['amount_micros'], 'passed': False, 'phase': 'preparing',
               'samples': [], 'sample_errors': [], 'started_at': stamp(), 'notice_routing': routing, 'acceptance_profile':profile}
+    engine = 'postgres' if 'postgres' in containers else 'mariadb'
+    report['database_engine'] = engine
     path = root / 'capacity-report.json'
 
     def save():
@@ -324,7 +330,7 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
                             raise RuntimeError('component zero-error acceptance already failed')
                         resources = observe('containers', lambda: observe_container_stats(root, containers))
                         state = observe('database', snapshot)
-                        disk = observe('database_disk', lambda: database_disk(containers['mariadb']))
+                        disk = observe('database_disk', lambda: database_disk(containers[engine], engine))
                         loader = None
                         if process.poll() is None:
                             observation = subprocess.run(['ps', '-p', str(process.pid), '-o', 'pcpu=,rss='], capture_output=True, text=True, timeout=2)
@@ -368,7 +374,7 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
         report['host'] = {'loader_system': platform.system(), 'loader_architecture': platform.machine(),
                           'docker_cpus': int(subprocess.check_output(['docker', 'info', '--format', '{{.NCPU}}'], text=True, timeout=10)),
                           'docker_memory_bytes': int(subprocess.check_output(['docker', 'info', '--format', '{{.MemTotal}}'], text=True, timeout=10))}
-        report['database_disk_before'] = database_disk(containers['mariadb'])
+        report['database_disk_before'] = database_disk(containers[engine], engine)
         # Working reserve for this fixture, not a claim about production storage capacity.
         report['required_database_disk_bytes'] = (8 if duration == 1800 else 1)*DISK_FLOOR_BYTES
         save()
