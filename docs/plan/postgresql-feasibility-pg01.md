@@ -87,3 +87,5 @@
 19.0 冒烟原始结果位于私有目录 `/tmp/openads-pg19-20261213-619cq36t/results.json`，SHA-256 为 `03d2eca24e25cdff7b665d186c9b9070b9a00645eb003a6f2aef09a0bf7f8bc6`。
 
 [PG-01C 连接池隔离对照](postgresql-feasibility-pool.md)
+
+[PG-01D 热点预算调优](postgresql-feasibility-tuning.md)

@@ -36,8 +36,8 @@ func statements(driver string) queries {
 		return queries{
 			"SELECT consumed FROM poc_lease WHERE id=$1 FOR UPDATE",
 			"SELECT spent FROM poc_account WHERE id=$1 FOR UPDATE",
-			"UPDATE poc_lease SET consumed=consumed+$1 WHERE id=$2",
-			"UPDATE poc_account SET spent=spent+$1 WHERE id=$2",
+			"UPDATE poc_lease SET consumed=consumed+$1 WHERE id=$2 AND consumed<=cap-4200",
+			"UPDATE poc_account SET spent=spent+$1 WHERE id=$2 AND spent<=cap-4200",
 			"INSERT INTO poc_settlement (id, amount) VALUES ($1, $2)",
 			"INSERT INTO poc_win (id) VALUES ($1)",
 		}
@@ -45,8 +45,8 @@ func statements(driver string) queries {
 	return queries{
 		"SELECT consumed FROM poc_lease WHERE id=? FOR UPDATE",
 		"SELECT spent FROM poc_account WHERE id=? FOR UPDATE",
-		"UPDATE poc_lease SET consumed=consumed+? WHERE id=?",
-		"UPDATE poc_account SET spent=spent+? WHERE id=?",
+		"UPDATE poc_lease SET consumed=consumed+? WHERE id=? AND consumed<=cap-4200",
+		"UPDATE poc_account SET spent=spent+? WHERE id=? AND spent<=cap-4200",
 		"INSERT INTO poc_settlement (id, amount) VALUES (?, ?)",
 		"INSERT INTO poc_win (id) VALUES (?)",
 	}
@@ -60,7 +60,7 @@ type observation struct {
 	lag, pool, lease, account, held, total time.Duration
 }
 
-func operation(db *sql.DB, q queries, kind string, id, key, leaseKey int, target time.Time) (out observation) {
+func operation(db *sql.DB, q queries, atomic bool, kind string, id, key, leaseKey int, target time.Time) (out observation) {
 	start := time.Now()
 	out.kind, out.id, out.started, out.lag = kind, id, start, start.Sub(target)
 	defer func() { out.total = time.Since(start) }()
@@ -82,29 +82,14 @@ func operation(db *sql.DB, q queries, kind string, id, key, leaseKey int, target
 	}
 	defer tx.Rollback()
 	if kind == "settlement" {
-		var value int64
-		out.stage = "lease_lock"
-		lockStart := time.Now()
-		out.err = tx.QueryRowContext(ctx, q.lockLease, leaseKey).Scan(&value)
-		out.lease = time.Since(lockStart)
+		out.lease, out.stage, out.err = debit(ctx, tx, atomic, "lease", q.lockLease, q.updateLease, leaseKey)
 		if out.err != nil {
 			return
 		}
 		held := time.Now()
 		defer func() { out.held = time.Since(held) }()
-		out.stage = "lease_update"
-		if _, out.err = tx.ExecContext(ctx, q.updateLease, amount, leaseKey); out.err != nil {
-			return
-		}
-		out.stage = "account_lock"
-		lockStart = time.Now()
-		out.err = tx.QueryRowContext(ctx, q.lockAccount, key).Scan(&value)
-		out.account = time.Since(lockStart)
+		out.account, out.stage, out.err = debit(ctx, tx, atomic, "account", q.lockAccount, q.updateAccount, key)
 		if out.err != nil {
-			return
-		}
-		out.stage = "account_update"
-		if _, out.err = tx.ExecContext(ctx, q.updateAccount, amount, key); out.err != nil {
 			return
 		}
 		out.stage = "ledger"
@@ -121,7 +106,29 @@ func operation(db *sql.DB, q queries, kind string, id, key, leaseKey int, target
 	return
 }
 
-func setup(db *sql.DB, driver string) error {
+var exhausted = errors.New("no matching budget")
+
+func debit(ctx context.Context, tx *sql.Tx, atomic bool, name, lock, update string, key int) (time.Duration, string, error) {
+	start := time.Now()
+	if !atomic {
+		var value int64
+		if err := tx.QueryRowContext(ctx, lock, key).Scan(&value); err != nil {
+			return time.Since(start), name + "_lock", err
+		}
+	}
+	result, err := tx.ExecContext(ctx, update, amount, key)
+	elapsed := time.Since(start)
+	if err == nil {
+		var n int64
+		n, err = result.RowsAffected()
+		if err == nil && n != 1 {
+			err = exhausted
+		}
+	}
+	return elapsed, name + "_update", err
+}
+
+func setup(db *sql.DB, driver string, shards, target int) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	extra := ""
@@ -129,8 +136,8 @@ func setup(db *sql.DB, driver string) error {
 		extra = " ENGINE=InnoDB"
 	}
 	for _, ddl := range []string{
-		"CREATE TABLE poc_account (id int PRIMARY KEY, spent bigint NOT NULL)",
-		"CREATE TABLE poc_lease (id int PRIMARY KEY, consumed bigint NOT NULL)",
+		"CREATE TABLE poc_account (id int PRIMARY KEY, spent bigint NOT NULL, cap bigint NOT NULL)",
+		"CREATE TABLE poc_lease (id int PRIMARY KEY, consumed bigint NOT NULL, cap bigint NOT NULL)",
 		"CREATE TABLE poc_settlement (id int PRIMARY KEY, amount bigint NOT NULL)",
 		"CREATE TABLE poc_win (id int PRIMARY KEY)",
 	} {
@@ -141,10 +148,14 @@ func setup(db *sql.DB, driver string) error {
 	for _, row := range []struct {
 		table string
 		count int
-	}{{"poc_account", accountCount}, {"poc_lease", accountCount * 2}} {
+	}{{"poc_account", accountCount}, {"poc_lease", accountCount * 2 * shards}} {
 		values := make([]string, row.count)
 		for i := range values {
-			values[i] = fmt.Sprintf("(%d,0)", i)
+			cap := target * amount
+			if row.table == "poc_lease" {
+				cap = ((target + 2*shards - 1) / (2 * shards)) * amount
+			}
+			values[i] = fmt.Sprintf("(%d,0,%d)", i, cap)
 		}
 		if _, err := db.ExecContext(ctx, "INSERT INTO "+row.table+" VALUES "+strings.Join(values, ",")); err != nil {
 			return err
@@ -169,7 +180,7 @@ func prewarm(db *sql.DB) error {
 	return nil
 }
 
-func inject(db *sql.DB, q queries, at time.Time, hold time.Duration) error {
+func inject(db *sql.DB, q queries, at time.Time, hold time.Duration, account bool) error {
 	if hold == 0 {
 		return nil
 	}
@@ -181,10 +192,14 @@ func inject(db *sql.DB, q queries, at time.Time, hold time.Duration) error {
 		return err
 	}
 	defer tx.Rollback()
-	// Block both DSPs on the two lease rows belonging to the first account.
-	for key := range 2 {
+	// Hold either the shared account or shard zero of each DSP.
+	lock, count := q.lockLease, 2
+	if account {
+		lock, count = q.lockAccount, 1
+	}
+	for key := range count {
 		var value int64
-		if err := tx.QueryRowContext(ctx, q.lockLease, key).Scan(&value); err != nil {
+		if err := tx.QueryRowContext(ctx, lock, key).Scan(&value); err != nil {
 			return err
 		}
 	}
@@ -280,7 +295,13 @@ func main() {
 	accounts := flag.Int("accounts", 1, "number of active accounts")
 	hold := flag.Duration("hold", 0, "inject a hold on account zero's leases at half window")
 	reserved := flag.Int("win-conns", 0, "connections reserved per DSP for wins (0 shares the pool)")
+	atomic := flag.Bool("atomic", false, "omit locking reads")
+	shards := flag.Int("shards", 1, "leases per instance per account")
+	accountHold := flag.Bool("account-hold", false, "hold account instead of leases")
 	flag.Parse()
+	if *shards != 1 && *shards != 4 {
+		log.Fatal("invalid shards")
+	}
 	if *reserved < 0 || *reserved >= connections {
 		log.Fatal("invalid win connection reservation")
 	}
@@ -303,7 +324,7 @@ func main() {
 	admin := open(1)
 	defer admin.Close()
 
-	if err := setup(admin, *driver); err != nil {
+	if err := setup(admin, *driver, *shards, *duration*rate); err != nil {
 		log.Fatal("fixture initialization failed")
 	}
 	size := connections - *reserved
@@ -324,14 +345,17 @@ func main() {
 	target := *duration * rate
 	result := make(chan observation, 2*target)
 	injected := make(chan error, 1)
-	go func() { injected <- inject(admin, q, start.Add(time.Duration(*duration)*time.Second/2), *hold) }()
+	go func() {
+		injected <- inject(admin, q, start.Add(time.Duration(*duration)*time.Second/2), *hold, *accountHold)
+	}()
 	for id := range target {
 		at := start.Add(time.Duration(id) * time.Second / rate)
 		time.Sleep(time.Until(at))
 		dsp := id % 2
 		key := (id / 2) % *accounts
-		go func() { result <- operation(pools[dsp], q, "settlement", id, key, key*2+dsp, at) }()
-		go func() { result <- operation(winPools[dsp], q, "win", id, key, key*2+dsp, at) }()
+		leaseKey := (key**shards+(id/(2**accounts))%*shards)*2 + dsp
+		go func() { result <- operation(pools[dsp], q, *atomic, "settlement", id, key, leaseKey, at) }()
+		go func() { result <- operation(winPools[dsp], q, *atomic, "win", id, key, leaseKey, at) }()
 	}
 	groups := map[string][]observation{}
 	for range 2 * target {
@@ -374,11 +398,62 @@ func main() {
 		stat := db.Stats()
 		waits = append(waits, map[string]any{"role": role, "instance": i % 2, "limit": stat.MaxOpenConnections, "count": stat.WaitCount, "total_ms": float64(stat.WaitDuration) / float64(time.Millisecond)})
 	}
-	output := map[string]any{"driver": *driver, "seconds": *duration, "rate_pairs": rate, "accounts": *accounts, "win_reserved": *reserved, "pool_size": connections, "hold_ms": hold.Milliseconds(),
+	if err := checkLimits(admin, pools[0], q, *atomic); err != nil {
+		log.Fatal(err)
+	}
+	output := map[string]any{"atomic": *atomic, "shards": *shards, "guards_passed": true, "account_hold": *accountHold, "driver": *driver, "seconds": *duration, "rate_pairs": rate, "accounts": *accounts, "win_reserved": *reserved, "pool_size": connections, "hold_ms": hold.Milliseconds(),
 		"settlement": s, "win": w, "pool_waits": waits, "settled_rows": settlements, "win_rows": wins, "spend_micros": spend,
 		"ledger_consistent":       spend == amount*settlements && spend == accountSpend && spend == leaseSpend,
 		"row_identity_consistent": settlementMatches && winMatches}
 	if err := json.NewEncoder(os.Stdout).Encode(output); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// Negative IDs isolate post-window probes from measured rows.
+func checkLimits(admin, db *sql.DB, q queries, atomic bool) error {
+	for _, stmt := range []string{
+		"INSERT INTO poc_account VALUES (-1,0,8400)",
+		"INSERT INTO poc_lease VALUES (-1,0,12600),(-2,0,0)",
+	} {
+		if _, err := admin.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	run := func(id, lease int) observation {
+		return operation(db, q, atomic, "settlement", id, -1, lease, time.Now())
+	}
+	if out := run(-1, -2); out.err != exhausted || out.stage != "lease_update" {
+		return errors.New("lease guard failed")
+	}
+	if run(-1, -1).err != nil {
+		return errors.New("initial debit failed")
+	}
+	if out := run(-1, -1); out.err == nil || out.stage != "ledger" {
+		return errors.New("duplicate guard failed")
+	}
+	results := make(chan observation, 2)
+	for _, id := range []int{-2, -3} {
+		go func() { results <- run(id, -1) }()
+	}
+	successes := 0
+	for range 2 {
+		out := <-results
+		if out.err == nil {
+			successes++
+		} else if out.err != exhausted || out.stage != "account_update" {
+			return errors.New("account guard failed")
+		}
+	}
+	var ok bool
+	err := admin.QueryRow(`SELECT
+ (SELECT COUNT(*) FROM poc_settlement WHERE id<0)=2 AND
+ (SELECT spent FROM poc_account WHERE id=-1)=8400 AND
+ (SELECT consumed FROM poc_lease WHERE id=-1)=8400 AND
+ NOT EXISTS(SELECT 1 FROM poc_account WHERE spent>cap) AND
+ NOT EXISTS(SELECT 1 FROM poc_lease WHERE consumed>cap)`).Scan(&ok)
+	if err != nil || !ok || successes != 1 {
+		return errors.New("guard reconciliation failed")
+	}
+	return nil
 }

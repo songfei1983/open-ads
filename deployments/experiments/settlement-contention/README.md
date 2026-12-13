@@ -35,3 +35,19 @@ python3 run.py --binary "$pg_experiment/settlement-contention" \
 ```
 
 `win_reserved` 为每实例通知专用连接数，0 表示共用。`pool_waits` 记录池的角色、实例、上限及等待。共享池等待次数包含两类操作，不能单独归因给通知。按 `attempts - success` 比较客户端失败，按 `success / seconds` 计算窗口内发起请求的成功速率。脚本退出成功仅说明调度和对账检查通过，业务失败需另查。
+
+## PG-01D 热点预算对照
+
+在构建步骤之后执行。仅加 `--tuning` 时固定每实例 12 个结算连接和 4 个通知连接。与 `--pool-comparison` 互斥。
+
+```sh
+python3 run.py --binary "$pg_experiment/settlement-contention" \
+  --output "$pg_experiment/tuning" --tuning --case hot --case hot_hold --case account_hold
+```
+
+每个账户在每个实例分配 1 或 4 份租约，按实例内该账户的请求序号轮转。账户上限为窗口目标请求数乘以单价，租约上限按份数向上取整。所有方案在一个 READ COMMITTED 事务中依次更新租约、账户、账本，按照剩余额度判断是否可写，并要求影响行数为 1。默认额外先读并锁定每行，`atomic=true` 省去两次读取。锁注入有两种方式。
+
+- `hot_hold` 同时锁每个实例的第 0 份租约。单份覆盖所有请求，四份约覆盖四分之一。
+- `account_hold` 锁住所有租约共享的账户行 400 ms，仅显式指定时执行。
+
+从 PG-01D 起，lease_query 和 account_query 包含更新及可选的锁定读取，lease_held 从租约更新返回起算，不能直接与旧版阶段耗时比较。窗口结束、记录池统计后，用负数 ID 检查空租约拒付、重复主键回滚和两笔并发交易争抢最后一笔余额。探针不计入窗口结果。失败时程序中止。程序未实现生产中的多预算范围、租约续期、过期宽限及重试应答。
