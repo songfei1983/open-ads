@@ -6,15 +6,15 @@ const API = "/api/ssp";
 const app = document.querySelector("#app");
 
 const pages = {
-  overview: { label: "运营总览", icon: "⌂", title: "SSP 运营总览", eyebrow: "Overview" },
-  publishers: { label: "Publisher", icon: "◉", title: "Publisher", eyebrow: "Publishers" },
-  properties: { label: "Property", icon: "◈", title: "媒体资源", eyebrow: "Properties" },
-  policies: { label: "Auction Policy", icon: "⚖", title: "拍卖策略", eyebrow: "Auction policies" },
-  placements: { label: "Placement", icon: "▦", title: "广告位", eyebrow: "Placements" },
-  supply: { label: "Supply 接入", icon: "⇥", title: "Supply 接入", eyebrow: "Supply endpoints" },
-  "dsp-endpoints": { label: "DSP 连接", icon: "⇄", title: "DSP 连接", eyebrow: "DSP endpoints" },
-  outbox: { label: "配置发布", icon: "↻", title: "配置发布", eyebrow: "Config outbox" },
-  runtime: { label: "实例状态", icon: "◷", title: "实例与快照", eyebrow: "Runtime" },
+  overview: { description: "从媒体、网站到广告位，检查供给是否已发布。无填充时，先核对广告位和 DSP 连接。", label: "运营总览", icon: "⌂", title: "SSP 运营总览", eyebrow: "Overview" },
+  publishers: { description: "先建立媒体方，再为它添加网站或应用。曝光结算后，可在应付账本查看媒体收入。", label: "Publisher", icon: "◉", title: "Publisher", eyebrow: "Publishers" },
+  properties: { description: "把网站域名或应用标识关联到媒体方。网站域名应与 DSP 投放定向一致。", label: "Property", icon: "◈", title: "媒体资源", eyebrow: "Properties" },
+  policies: { description: "决定谁能赢得竞价。第一价格拍卖按赢家的出价成交，低于底价的出价会被过滤。", label: "Auction Policy", icon: "⚖", title: "拍卖策略", eyebrow: "Auction policies" },
+  placements: { description: "定义广告尺寸、底价和允许的来源。发布后可在测试页发送请求，比较不同条件下的结果。", label: "Placement", icon: "▦", title: "广告位", eyebrow: "Placements" },
+  supply: { description: "管理服务端流量入口。接入方需要凭据，浏览器测试请使用广告位 ID。", label: "Supply 接入", icon: "⇥", title: "Supply 接入", eyebrow: "Supply endpoints" },
+  "dsp-endpoints": { description: "设置竞价地址和响应时限。新增素材后同步白名单，确保 SSP 可以渲染获胜广告。", label: "DSP 连接", icon: "⇄", title: "DSP 连接", eyebrow: "DSP endpoints" },
+  outbox: { description: "跟踪配置从提交到分发的进度。若发布成功但请求仍使用旧配置，请查看实例加载的版本。", label: "配置发布", icon: "↻", title: "配置发布", eyebrow: "Config outbox" },
+  runtime: { description: "对比各实例的配置版本。实例加载最新快照后，新广告位和竞价规则才会生效。", label: "实例状态", icon: "◷", title: "实例与快照", eyebrow: "Runtime" },
 };
 const navOrder = Object.keys(pages);
 
@@ -204,7 +204,8 @@ function renderShell() {
 function pageHeader(key, actionLabel, action) {
   const section = el("section", "page-header");
   const group = el("div");
-  group.append(el("div", "eyebrow", `SSP / ${pages[key].eyebrow}`), el("h1", "", pages[key].title));
+  group.append(el("div", "eyebrow", `SSP / ${pages[key].eyebrow}`), el("h1", "", pages[key].title),
+    el("p", "page-description", pages[key].description));
   section.append(group);
   const actions = el("div", "header-actions");
   if (action) {

@@ -1,9 +1,9 @@
 import { readAPIResponse, formatMicrosExact } from "./operation-feedback.js";
 
 const views = {
-  payable: { title: "SSP 应付账本", service: "ssp", path: "publisher-payable" },
-  outbox: { title: "SSP 计费 Outbox", service: "ssp", path: "billable-outbox" },
-  spend: { title: "DSP 消耗账本", service: "dsp", path: "spend-ledger" },
+  payable: { description: "从媒体一侧查看有效曝光的应付金额。确认入账后，可在计费 Outbox 查看通知进度。", title: "SSP 应付账本", service: "ssp", path: "publisher-payable" },
+  outbox: { description: "查看 SSP 向 DSP 发送计费通知的进度。若消耗尚未入账，先检查送达状态和重试次数。", title: "SSP 计费 Outbox", service: "ssp", path: "billable-outbox" },
+  spend: { description: "从广告主一侧核对曝光扣费。可结合 SSP 应付账本和计费通知排查金额差异。", title: "DSP 消耗账本", service: "dsp", path: "spend-ledger" },
 };
 const requested = new URLSearchParams(location.search).get("view");
 const key = Object.hasOwn(views, requested) ? requested : "payable";
@@ -34,7 +34,7 @@ controls.append(limitLabel, searchLabel, refresh);
 const status = el("p"); status.setAttribute("role", "status");
 const error = el("p"); error.className = "ledger-error"; error.setAttribute("role", "alert"); error.hidden = true;
 const container = el("div"); container.className = "ledger-table";
-main.append(nav, title, notice, controls, status, error, container); app.append(main);
+main.append(nav, title, el("p", view.description), notice, controls, status, error, container); app.append(main);
 
 function render() {
   refresh.disabled = limit.disabled = loading;

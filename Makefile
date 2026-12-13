@@ -1,10 +1,11 @@
-.PHONY: help build test vulnerability-check migration-check clean run-ssp run-dsp run-dmp infra-up infra-down retention-drills backup-expiry
+.PHONY: help demo build test vulnerability-check migration-check clean run-ssp run-dsp run-dmp infra-up infra-down retention-drills backup-expiry
 
 GOVULNCHECK ?= govulncheck
 
 help:
 	@printf '%s\n' \
 		'Open Ads Build & Run targets:' \
+		'  make demo        Start and seed a clean local sandbox' \
 		'  make build       Build all three Go applications (ssp, dsp, dmp) into bin/' \
 		'  make test        Run tests across all five Go modules' \
 		'  make vulnerability-check Verify module checksums and scan all five modules (including tests)' \
@@ -108,3 +109,7 @@ backup-expiry:
 
 clean:
 	rm -rf bin ssp/bin dsp/bin dmp/bin
+
+demo:
+	docker compose -f deployments/docker-compose.yml up -d
+	python3 -B deployments/demo/seed.py

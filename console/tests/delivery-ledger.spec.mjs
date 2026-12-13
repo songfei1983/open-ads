@@ -42,12 +42,32 @@ test("switching mode invalidates a late simulated response", async ({ page }) =>
   await expect(page.locator("#copy-button")).toBeDisabled();
 });
 
+test("live Portal defaults to an active published placement and preserves edits", async ({ page }) => {
+  const id = "018f7a3b2c9d7e1fa3b4c5d6e7f89005";
+  const match = { id, status: "active", version: 1, published_version: 1, width: 728, height: 90, allowed_origins: ["https://publisher.test", "http://127.0.0.1:8083"] };
+  const other = "a".repeat(32);
+  await page.route("**/api/ssp/admin/v1/placements", route => route.fulfill({ json: [
+    { ...match, id: other, allowed_origins: ["https://publisher.test"] },
+    { ...match, id: other, version: 2 },
+    { ...match, id: other, published_version: 0 }, { ...match, id: other, width: 300 },
+    { ...match, id: other, allowed_origins: ["https://other.test"] }, match
+  ] }));
+  await page.goto("/index.html");
+  await page.locator('[data-mode="live"]').click();
+  const input = page.getByLabel("真实 Placement ID", { exact: true });
+  await expect(input).toHaveValue(id);
+  await input.fill(other);
+  await page.locator('[data-mode="simulate"]').click();
+  await page.locator('[data-mode="live"]').click();
+  await expect(input).toHaveValue(other);
+});
+
 test("live Portal rejects demo identifiers before sending any request", async ({ page }) => {
   let calls = 0;
   await page.route("http://127.0.0.1:8080/**", route => { calls++; return route.abort(); });
   await page.goto("/index.html");
   await page.getByRole("button", { name: "连接 API", exact: true }).click();
-  await page.getByLabel("SSP Sandbox 地址", { exact: true }).fill("http://127.0.0.1:8080");
+  await expect(page.getByLabel("SSP Sandbox 地址", { exact: true })).toHaveValue("http://127.0.0.1:8080");
   await page.getByLabel("真实 Placement ID", { exact: true }).fill("plc_demo_leaderboard");
   await page.getByRole("button", { name: /发送广告请求/ }).click();
   await expect(page.locator("#error-message")).toContainText("32位小写十六进制");
@@ -63,7 +83,7 @@ test("live Portal uses explicitly supplied placement and reports its real source
   });
   await page.goto(`/index.html?placement=${placement}&width=728&height=90&origin=https%3A%2F%2Fpublisher.test`);
   expect(body).toBeUndefined();
-  await page.getByLabel("SSP Sandbox 地址", { exact: true }).fill("http://127.0.0.1:8080");
+  await expect(page.getByLabel("SSP Sandbox 地址", { exact: true })).toHaveValue("http://127.0.0.1:8080");
   await page.getByRole("button", { name: /发送广告请求/ }).click();
   await expect(page.locator("#result-badge")).toContainText("真实API");
   expect(body.placement_id).toBe(placement);
@@ -100,4 +120,27 @@ test("ledger forbidden response shows no stale or invented balance", async ({ pa
   await expect(page.getByRole("alert")).toContainText("HTTP 403");
   await expect(page.getByText("old-event", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("status")).toContainText("查询未完成");
+});
+
+test("live demo cases select published placements and update dimensions without sending", async ({ page }) => {
+  const item = { status: "active", version: 1, published_version: 1, width: 728, height: 90,
+    allowed_origins: ["https://publisher.test", "http://127.0.0.1:8083"] };
+  const requests = [];
+  await page.route("**/sdk/v1/**", route => { requests.push(route.request()); return route.abort(); });
+  await page.route("**/api/ssp/admin/v1/placements", route => route.fulfill({ json: [
+    { ...item, name: "demo 03 底价", id: "3".repeat(32) },
+    { ...item, name: "demo 02 矩形", id: "2".repeat(32), width: 300, height: 250 },
+    { ...item, name: "demo 01 横幅", id: "1".repeat(32) },
+    { ...item, name: "demo 05 草稿", id: "5".repeat(32), published_version: 0 }
+  ] }));
+  await page.goto("/?mode=live");
+  const cases = page.getByLabel("投放示例");
+  await expect(cases).toHaveValue("1".repeat(32));
+  await expect(cases.locator("option")).toHaveCount(4);
+  await cases.selectOption("2".repeat(32));
+  await expect(page.locator("#live-placement")).toHaveValue("2".repeat(32));
+  await expect(page.locator("#size-label")).toHaveText("300 × 250 px");
+  await page.locator("#width").fill("301");
+  await expect(cases).toHaveValue("");
+  expect(requests).toHaveLength(0);
 });

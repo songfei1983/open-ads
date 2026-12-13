@@ -33,7 +33,24 @@ cd open-ads
 docker compose -f deployments/docker-compose.yml up -d --build
 ```
 
-打开 **[Sandbox 控制台 →](http://127.0.0.1:8083)**，进入 SSP、DSP 或 DMP 的管理界面。测试广告位、素材和发布配置可通过控制台及集成脚本准备。
+打开 **[Sandbox 控制台 →](http://127.0.0.1:8083)**，进入 SSP、DSP 或 DMP 管理界面。
+
+### 用真实广告试跑
+
+首次使用空白开发库时，在仓库根目录运行 `make demo`。需要 Docker Compose、Python 3 和 curl。命令会启动本地服务，检查已有配置，上传两张图片，导入 [demo-seed.sql](deployments/demo/demo-seed.sql)，再通过服务 API 发布配置、同步素材、导入受众并验证计费。已有业务配置时会停止，不会清库。
+
+进入 **[连接 API →](http://127.0.0.1:8083/?mode=live)**，选择投放示例，点击「发送广告请求」。默认网站为 `https://publisher.test`，两种素材的出价均为 4.20 USD CPM。
+
+| 广告位 | 尺寸 | 预期结果 |
+| --- | --- | --- |
+| demo 01 / 02 | 728×90 / 300×250 | 底价 1 USD，展示横幅或矩形素材 |
+| demo 03 | 728×90 | 底价 9 USD，高于出价，返回 `no_fill` |
+| demo 04 | 320×50 | 没有匹配该尺寸的投放单元，返回 `no_fill` |
+| demo 05 | 728×90 | [广告位管理](http://127.0.0.1:8083/ssp.html#placements) 中的草稿，不出现在已发布列表 |
+
+一次有效曝光计入 4,200 微美元。安装时会产生两笔曝光并重放，检查 [SSP 应付](http://127.0.0.1:8083/ledger.html?view=payable)、[通知送达](http://127.0.0.1:8083/ledger.html?view=outbox) 和 [DSP 消耗](http://127.0.0.1:8083/ledger.html?view=spend)。浏览器再次展示会产生新的演示账务。另有一条手工构造的已拒绝迟到通知，不参与结算。
+
+[DMP 快照](http://127.0.0.1:8083/dmp.html#snapshots) 包含两名合成读者，其中一名已撤回。广告位采用匿名投放，不依赖受众匹配。演示名称以 `demo` 开头，二进制主键和事件引用保留协议格式。没有名称列的 DSP 资源由控制台按固定 ID 显示别名。SQL 只负责关系库配置，完整试跑请使用 `make demo`。
 
 本机单独运行 Go 服务、查看端口和执行投放冒烟，见 [本地开发指南](docs/guides/local-development.md)。
 

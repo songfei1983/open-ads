@@ -30,12 +30,12 @@ const bannerSizes = [
 ];
 
 const pages = {
-  dashboard: { title: "投放总览", eyebrow: "总览", icon: "⌂", label: "投放总览" },
-  campaigns: { title: "Campaign", eyebrow: "管理", icon: "▤", label: "Campaign", description: "广告主活动的投放时间窗草稿与发布状态；发布后由配置 manifest 扇出到 bidder。", apiPath: "campaigns", noun: "Campaign" },
-  "line-items": { title: "Line Item", eyebrow: "管理", icon: "◫", label: "Line Item", description: "Bid、预算、targeting 与素材关联；预算以 micros 记账（1 微 = 百万分之一 USD）。", apiPath: "line-items", noun: "Line Item" },
-  creatives: { title: "Creative 素材", eyebrow: "管理", icon: "▧", label: "Creative 素材", description: "上传静态图片素材（服务端校验格式/尺寸/hash），登记落地页并发布；仅 https 落地页可发布。", apiPath: "creatives", noun: "Creative" },
-  budgets: { title: "预算与租约", eyebrow: "账本", icon: "＄", label: "预算与租约", description: "来自 DSP 管理 API 的真实预算账户视图（daily / lifetime scope、spent 与租约占用）。", apiPath: "budgets", noun: "预算账户" },
-  quarantine: { title: "账务隔离", eyebrow: "对账", icon: "⚑", label: "账务隔离", description: "迟到、冲突或校验失败的 notice 记录；处置经由 DSP 管理 API 幂等确认。", apiPath: "quarantine", noun: "隔离记录" },
+  dashboard: { description: "从活动、投放单元到素材，确认各项配置都已发布。出价前还需有可用预算。", title: "投放总览", eyebrow: "总览", icon: "⌂", label: "投放总览" },
+  campaigns: { description: "活动规定投放时间。发布后，在投放单元中设置价格、定向和预算。", title: "Campaign", eyebrow: "管理", icon: "▤", label: "Campaign", apiPath: "campaigns", noun: "Campaign" },
+  "line-items": { description: "网站和尺寸都匹配时才有机会出价。CPM 表示每千次曝光的价格，100 万 micros 等于 1 个货币单位。", title: "Line Item", eyebrow: "管理", icon: "◫", label: "Line Item", apiPath: "line-items", noun: "Line Item" },
+  creatives: { description: "上传图片并配置落地页。发布后关联投放单元，再把素材同步到 SSP 白名单。", title: "Creative 素材", eyebrow: "管理", icon: "▧", label: "Creative 素材", apiPath: "creatives", noun: "Creative" },
+  budgets: { description: "对比每日和累计预算。租约是预留额度，已消耗金额可在 DSP 消耗账本核对。", title: "预算与租约", eyebrow: "账本", icon: "＄", label: "预算与租约", apiPath: "budgets", noun: "预算账户" },
+  quarantine: { description: "检查迟到或冲突的计费通知。处置前核对预留记录、原因和账本，避免重复计费。", title: "账务隔离", eyebrow: "对账", icon: "⚑", label: "账务隔离", apiPath: "quarantine", noun: "隔离记录" },
 };
 
 const navOrder = ["dashboard", "campaigns", "line-items", "creatives", "budgets", "quarantine"];
@@ -268,14 +268,25 @@ function shortHash(value) {
   return `${String(value).slice(0, 10)}…${String(value).slice(-4)}`;
 }
 
+// DSP resources have no name column. Keep the underlying IDs for API operations.
+const demoLabels = new Map([
+  ["01a26f9b7b9a7bc188521539c14fcbfb", "demo Open Ads"],
+  ["01a26f9b7ba07945862c707bc98e65fc", "demo 品牌推广"],
+  ["01a26f9b7bc47e529d0ac9548019fecf", "demo 横幅投放"],
+  ["01a26f9b7bd37742895d91200949d49a", "demo 矩形投放"],
+  ["01a26f9b7bc17748abd49b18a57ed2dc", "demo 横幅素材"],
+  ["01a26f9b7bd1712e961dd2b4c319f55b", "demo 矩形素材"],
+  ["de000000000070008000000000000001", "demo 迟到通知"],
+]);
+
 function advertiserName(id) {
   if (!id) return "—";
-  return `adv ${String(id).slice(0, 8)}`;
+  return demoLabels.get(id) ?? `adv ${String(id).slice(0, 8)}`;
 }
 
 function campaignName(id) {
   if (!id) return "—";
-  return `cmp ${String(id).slice(0, 8)}`;
+  return demoLabels.get(id) ?? `cmp ${String(id).slice(0, 8)}`;
 }
 
 function targetingSummary(lineItem) {
@@ -632,6 +643,7 @@ function cellValue(key, row) {
     if (key === "id") return shortHash(row.asset_sha256);
   }
   if (currentPage === "budgets") {
+    if (key === "lineItem" && demoLabels.has(row.line_item_id)) return demoLabels.get(row.line_item_id);
     if (key === "lineItem") return row.line_item_id ? `${String(row.line_item_id).slice(0, 10)}…` : "—";
     if (key === "scope") return row.budget_scope === "daily" ? `Daily · ${row.period_start}` : "Lifetime";
     if (key === "limit") return formatMicros(row.budget_limit_micros, row.currency);
@@ -695,7 +707,7 @@ function makeTableRow(row, columns) {
         : currentPage === "creatives" ? shortHash(row.asset_sha256)
         : currentPage === "quarantine" ? `rsv ${shortHash(row.reservation_id || row.quarantine_id)}`
         : String(row.id).slice(0, 12);
-      td.append(el("div", "cell-main", display), el("div", "cell-sub mono", row.id ?? row.quarantine_id));
+      td.append(el("div", "cell-main", demoLabels.get(row.id ?? row.quarantine_id) ?? display), el("div", "cell-sub mono", row.id ?? row.quarantine_id));
     } else if (key === "publish") {
       const cell = publishCell(row);
       td.replaceChildren(...cell.childNodes);

@@ -57,7 +57,7 @@
               <p id="mode-note" class="field-hint" role="status">模拟模式：不请求真实服务，不产生账务。</p>
               <div id="endpoint-field" class="field hidden">
                 <label class="field-label" for="endpoint">SSP Sandbox 地址</label>
-                <input id="endpoint" name="endpoint" type="url" inputmode="url" placeholder="https://ssp.test.example" autocomplete="url">
+                <input id="endpoint" name="endpoint" type="url" inputmode="url" value="http://127.0.0.1:8080" placeholder="http://127.0.0.1:8080" autocomplete="url">
                 <span class="field-hint">请求将发送至 <code>/sdk/v1/ad-requests</code></span>
               </div>
             </fieldset>
@@ -73,9 +73,14 @@
                 </select>
               </div>
               <div id="live-placement-field" class="field hidden">
+                <div class="field hidden" id="live-case-field">
+                  <label class="field-label" for="live-case">投放示例</label>
+                  <select id="live-case"><option value="">自定义广告位</option></select>
+                  <span class="field-hint" id="live-case-hint" role="status"></span>
+                </div>
                 <label class="field-label" for="live-placement">真实 Placement ID</label>
                 <input id="live-placement" name="live-placement" autocomplete="off" spellcheck="false" placeholder="已发布广告位的32位小写十六进制ID">
-                <span class="field-hint">可从SSP广告位的“测试投放”入口带入；尺寸和页面Origin需匹配已发布配置。</span>
+                <span class="field-hint">自动匹配已发布广告位。允许来源需同时包含控制台地址和页面 Origin。</span>
               </div>
               <div class="field-row">
                 <div class="field">
@@ -109,7 +114,7 @@
                   <input id="consent" name="consent" type="checkbox">
                   <span>附加 consent 演示令牌</span>
                 </label>
-                <span class="field-hint">开启后请求携带 consent 令牌，SSP 将调用 DMP 做受众解析并回填 segments；关闭则不调用 DMP（隐私 fail-closed）。</span>
+                <span class="field-hint">开启后发送演示授权令牌。是否查询受众由广告位的隐私策略决定，匿名示例无需开启。</span>
               </div>
             </fieldset>
 
