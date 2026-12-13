@@ -82,3 +82,7 @@ PG-T07 是本方案新增的并行测试，沿用同样的投放、尾延迟、�
 [PG-01E 独立结算](postgresql-feasibility-allocated.md) 在固定周期隔离了共享账户持锁，未解除真实 A 的持续门禁。[PG-02 预研](../../deployments/experiments/postgresql/README.md) 已独立完成 17 张 SSP 表、18 张 DSP 表共 356 列的空库初始化、单行合成夹具往返及跨库拒绝核验。[逐表摘要](postgresql-feasibility-migration-2026-12-13.json)。此项只验证表结构及受控数据，B 的应用链路仍待验证。
 
 [PG-03/04 独立 SQL 探针](postgresql-feasibility-audience.md) 完成三个规模的单次索引查询与撤回协议预研。
+
+## PG-05 阶段性决定 · 未准入
+
+[本轮七次持续实测及回退](postgresql-feasibility-pg01.md#联合更新复验与阶段复核)均触发零错误门禁。维持现有拓扑，不切换。PG-01 正式基线未通过。PG-02 的 SQL 迁移、领取和冲正探针及 PG-03/04 的快照和撤回探针可独立复现。B/C/D 的真实应用适配、PG-T01 至 PG-T08 端到端验收与综合评审未完成。没有 PostgreSQL 真实架构的持续结果，不能推断其优于或劣于当前架构。

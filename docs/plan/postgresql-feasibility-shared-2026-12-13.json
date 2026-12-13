@@ -1,0 +1,287 @@
+[
+  {
+    "run": "soak",
+    "revision": "50d4df5abe69f9d0e625760d71d987bd50b02a42",
+    "passed": false,
+    "warmup": 36000,
+    "last_sample_seconds": 80.0043909160886,
+    "last_pending": 69,
+    "peak_sample_pending": 144,
+    "trigger": {
+      "ssp": {
+        "open_ads_ssp_notices_failed_total": 143.0
+      },
+      "dspa": {
+        "open_ads_http_errors_total": 40.0,
+        "open_ads_dsp_decision_errors_total": 72.0,
+        "open_ads_dsp_decision_timeouts_total": 69.0
+      },
+      "dspb": {
+        "open_ads_http_errors_total": 36.0,
+        "open_ads_dsp_decision_errors_total": 82.0,
+        "open_ads_dsp_decision_timeouts_total": 75.0
+      }
+    },
+    "observed": "2026-12-13T03:13:09.799353+00:00",
+    "partial_final": {
+      "pending": 183,
+      "quarantined": 0,
+      "underflow": 0,
+      "budget_errors": 0,
+      "payable_count": 63189,
+      "spend_count": 63007,
+      "payable_micros": 265393800,
+      "spend_micros": 264629400
+    },
+    "settings": {},
+    "sha256": {
+      "capacity-report.json": "2ed18a503d26470294705cfb63a8f70b945c594a124d28974cfdb1c2d2e29cd4",
+      "report.json": "eecdcca654610d3d43d19719b791b5793a245070a9887648449ad09e8d222a13",
+      "database-diagnostic.bin": "64ba78ba3be7fe3d2243e1947c96b4d8d5c2aa34430a3120493c186ebb828a6e"
+    }
+  },
+  {
+    "run": "isob",
+    "revision": "709cbadfd96df13d0e0d0acef4879b11f5d7ba6a",
+    "passed": false,
+    "warmup": 36000,
+    "last_sample_seconds": 1510.0880721251015,
+    "last_pending": 91,
+    "peak_sample_pending": 299,
+    "trigger": {
+      "ssp": {
+        "open_ads_ssp_notices_failed_total": 2.0
+      },
+      "dspa": {
+        "open_ads_http_errors_total": 2.0
+      }
+    },
+    "observed": "2026-12-13T03:44:46.980801+00:00",
+    "partial_final": {
+      "pending": 175,
+      "quarantined": 0,
+      "underflow": 0,
+      "budget_errors": 0,
+      "payable_count": 492272,
+      "spend_count": 492098,
+      "payable_micros": 2067542400,
+      "spend_micros": 2066811600
+    },
+    "settings": {
+      "isolate_win_pool": true
+    },
+    "sha256": {
+      "capacity-report.json": "8668b316c0933cad42350228265b821411fb22ff00e94d76e3734e99c7f05a6e",
+      "report.json": "ac499f8c86f69aa88af18f8f18b74032c91d571bd1ad3cec4f116bbe08a1499f",
+      "database-diagnostic.bin": "a8f1fb226bf66322735f21594861afcd70dd7d820810114b19c84ae21b98dde0"
+    }
+  },
+  {
+    "run": "atomic",
+    "revision": "424478241bff2a721394c2e509221ce5029e7fce",
+    "passed": false,
+    "warmup": 36000,
+    "last_sample_seconds": 1150.0667437079828,
+    "last_pending": 160,
+    "peak_sample_pending": 261,
+    "trigger": {
+      "ssp": {
+        "open_ads_ssp_notices_failed_total": 144.0
+      },
+      "dspa": {
+        "open_ads_http_errors_total": 64.0
+      },
+      "dspb": {
+        "open_ads_http_errors_total": 71.0
+      }
+    },
+    "observed": "2026-12-13T04:09:18.770919+00:00",
+    "partial_final": {
+      "pending": 551,
+      "quarantined": 0,
+      "underflow": 0,
+      "budget_errors": 0,
+      "payable_count": 384157,
+      "spend_count": 383606,
+      "payable_micros": 1613459400,
+      "spend_micros": 1611145200
+    },
+    "settings": {
+      "isolate_win_pool": true
+    },
+    "sha256": {
+      "capacity-report.json": "21e90a4c05a2e0677d3d973b1799cd7627cce85fd6aff0a0770e80730443986e",
+      "report.json": "4bd7faa6911cacbf38f7b23aff02808be5ef1b95f4fbf0862e6c697a9247d2b3",
+      "database-diagnostic.bin": "f20feffc94f03b27a015e9098211ba92e5bf36f3df37cb5ea4e3fb84fa14908b"
+    }
+  },
+  {
+    "run": "buffer",
+    "revision": "709cbadfd96df13d0e0d0acef4879b11f5d7ba6a",
+    "passed": false,
+    "warmup": 36000,
+    "last_sample_seconds": 440.01831220905297,
+    "last_pending": 179,
+    "peak_sample_pending": 210,
+    "trigger": {
+      "ssp": {
+        "open_ads_ssp_notices_failed_total": 33.0
+      },
+      "dspa": {
+        "open_ads_http_errors_total": 11.0
+      },
+      "dspb": {
+        "open_ads_http_errors_total": 15.0
+      }
+    },
+    "observed": "2026-12-13T04:30:28.553043+00:00",
+    "partial_final": {
+      "pending": 447,
+      "quarantined": 0,
+      "underflow": 0,
+      "budget_errors": 0,
+      "payable_count": 171139,
+      "spend_count": 170692,
+      "payable_micros": 718783800,
+      "spend_micros": 716906400
+    },
+    "settings": {
+      "isolate_win_pool": true,
+      "mariadb_buffer_bytes": 1073741824
+    },
+    "sha256": {
+      "capacity-report.json": "a58ee93ced9565c5439bf09c7f84e105ed9b198b113accfcf5d87fd61a9ccd31",
+      "report.json": "16c75e0de9dc53c5a9f3afa7ee24c0cdc05197e1e70ad5a2079d35e90694b616",
+      "database-diagnostic.bin": "397d08ed5c27d754ea10bf086b43008545c8955b75760cb416dcd19a7a49da8e"
+    }
+  },
+  {
+    "run": "redo",
+    "revision": "709cbadfd96df13d0e0d0acef4879b11f5d7ba6a",
+    "passed": false,
+    "warmup": 36000,
+    "last_sample_seconds": 1120.0698425841983,
+    "last_pending": 239,
+    "peak_sample_pending": 244,
+    "trigger": {
+      "ssp": {
+        "open_ads_ssp_notices_failed_total": 24.0
+      },
+      "dspa": {
+        "open_ads_http_errors_total": 11.0
+      },
+      "dspb": {
+        "open_ads_http_errors_total": 7.0
+      }
+    },
+    "observed": "2026-12-13T04:52:53.070574+00:00",
+    "partial_final": {
+      "pending": 723,
+      "quarantined": 0,
+      "underflow": 0,
+      "budget_errors": 0,
+      "payable_count": 375251,
+      "spend_count": 374530,
+      "payable_micros": 1576054200,
+      "spend_micros": 1573026000
+    },
+    "settings": {
+      "isolate_win_pool": true,
+      "mariadb_buffer_bytes": 1073741824,
+      "mariadb_redo_bytes": 1073741824,
+      "innodb_flush_log_at_trx_commit": 1
+    },
+    "sha256": {
+      "capacity-report.json": "43836b0cd68c5b662142b2b0e05e661eac8e16d661f42c0b562743ed4419d95e",
+      "report.json": "35adc880b3cdfe0ce8a59546967fbeb01e80dada619fdbfc57158f54df2aacac",
+      "database-diagnostic.bin": "7c65dc8daf82879773c0ac278215f85909838be3e848e3f220c3f1fd8b7b4a0d"
+    }
+  },
+  {
+    "run": "smooth",
+    "revision": "b9866a55a732efa9462030f6cc00e899460ed8fa",
+    "passed": false,
+    "warmup": 36000,
+    "last_sample_seconds": 220.00937875011005,
+    "last_pending": 238,
+    "peak_sample_pending": 238,
+    "trigger": {
+      "ssp": {
+        "open_ads_ssp_notices_failed_total": 4.0
+      },
+      "dspa": {
+        "open_ads_http_errors_total": 2.0
+      },
+      "dspb": {
+        "open_ads_http_errors_total": 2.0
+      }
+    },
+    "observed": "2026-12-13T05:00:48.067455+00:00",
+    "partial_final": {
+      "pending": 0,
+      "quarantined": 0,
+      "underflow": 0,
+      "budget_errors": 0,
+      "payable_count": 105221,
+      "spend_count": 105221,
+      "payable_micros": 441928200,
+      "spend_micros": 441928200
+    },
+    "settings": {
+      "isolate_win_pool": true,
+      "smooth_outbox": true,
+      "mariadb_buffer_bytes": 1073741824,
+      "mariadb_redo_bytes": 1073741824,
+      "innodb_flush_log_at_trx_commit": 1
+    },
+    "sha256": {
+      "capacity-report.json": "1d2f01dbdf7a69c5f8f2122b508859b83684dccddb170651d8f2c908b540c437",
+      "report.json": "457436e476f769ceb767962c8802b5bc3c3d3c0cb7b60f61647e4cb906f21229",
+      "database-diagnostic.bin": "bd00380ac8ff524e9b26dbf4c66ee53ae11ebe62dc860406759dc24384ce2a93"
+    }
+  },
+  {
+    "run": "join",
+    "revision": "b5f33edba5d88f4aa55db6ef4302be9a095c3d62",
+    "passed": false,
+    "warmup": 36000,
+    "last_sample_seconds": 1640.085507915821,
+    "last_pending": 1,
+    "peak_sample_pending": 24,
+    "trigger": {
+      "ssp": {
+        "open_ads_http_errors_total": 463.0,
+        "open_ads_ssp_notices_failed_total": 1785.0
+      },
+      "dspa": {
+        "open_ads_http_errors_total": 420.0
+      },
+      "dspb": {
+        "open_ads_http_errors_total": 411.0
+      }
+    },
+    "observed": "2026-12-13T05:32:52.383716+00:00",
+    "partial_final": {
+      "pending": 175,
+      "quarantined": 0,
+      "underflow": 0,
+      "budget_errors": 0,
+      "payable_count": 530699,
+      "spend_count": 530531,
+      "payable_micros": 2228935800,
+      "spend_micros": 2228230200
+    },
+    "settings": {
+      "isolate_win_pool": true,
+      "smooth_outbox": true,
+      "mariadb_buffer_bytes": 1073741824,
+      "mariadb_redo_bytes": 1073741824,
+      "innodb_flush_log_at_trx_commit": 1
+    },
+    "sha256": {
+      "capacity-report.json": "230533ff7578e8661d0e9445f85bf72305f7052f4fde5d76e414bc880b3f4aff",
+      "report.json": "623a62d43fd5853f80720bf4d69e0c454c3ba614f8c739cd4877d80975a385c7",
+      "database-diagnostic.bin": "386631d53376d85ebd37924d07a16291e261304a785c21bb0fdf1598db803d11"
+    }
+  }
+]
