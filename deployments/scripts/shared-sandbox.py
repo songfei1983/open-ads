@@ -54,6 +54,7 @@ def main():
     parser.add_argument('--sustained',action='store_true',help='120s warmup and fixed 1800s/540000-operation shared window')
     parser.add_argument('--acceptance-profile',choices=('strict','local-dev'),default='strict')
     parser.add_argument('--rotate-certificates',action='store_true',help='exercise controlled CA/leaf rotation before independent recovery')
+    parser.add_argument('--isolate-win-pool',action='store_true',help='opt in to DSP 12+4 connections')
     parser.add_argument('--concentrated-notices',action='store_true',help='diagnostic stress profile: route all notices to DSP B')
     args=parser.parse_args()
     if not re.fullmatch('[a-z0-9-]{1,25}',args.label):parser.error('invalid label')
@@ -147,6 +148,9 @@ def main():
         if name=='dmp':env|={'DMP_MTLS_IDENTITIES':json.dumps(identities),'DMP_REVOCATION_JOURNAL_DIR':'/journal/records'}
         allowed=set(services[source]['environment'])|{'OPENADS_DEPLOYMENT_PROFILE','OPENADS_TLS_CERT_FILE','OPENADS_TLS_KEY_FILE','OPENADS_TLS_CA_FILE','OPENADS_TLS_ALLOWED_PEERS'}
         if source=='dsp':allowed|={'DSP_VALKEY_USER','DSP_VALKEY_PASSWORD'}
+        if source=='dsp' and args.isolate_win_pool:
+            allowed.add('DSP_ISOLATE_WIN_POOL')
+            env['DSP_ISOLATE_WIN_POOL']='true'
         if source=='dmp':allowed|={'DMP_MTLS_IDENTITIES','DMP_REVOCATION_JOURNAL_DIR'}
         if source in ('ssp','dsp'):allowed.add('OPENADS_ASSET_STORE_ROOT')
         env={key:value for key,value in env.items() if key in allowed}
@@ -162,7 +166,7 @@ def main():
     composefile=root/'compose.json';composefile.write_text(json.dumps(compose,indent=2))
     dc=['docker','compose','-p',base,'-f',str(composefile)]
     routing='concentrated-dspb' if args.concentrated_notices else 'per-instance'
-    report={'revision':manifest['revision'],'notice_routing':routing,'acceptance_profile':args.acceptance_profile,'steps':[],'passed':False}
+    report={'isolate_win_pool':args.isolate_win_pool,'revision':manifest['revision'],'notice_routing':routing,'acceptance_profile':args.acceptance_profile,'steps':[],'passed':False}
     def record(step,**details):
         report['steps'].append({'step':step,'at':datetime.datetime.now(datetime.timezone.utc).isoformat(),**details})
         (root/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(step,flush=True)

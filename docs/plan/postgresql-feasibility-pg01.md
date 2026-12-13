@@ -97,3 +97,7 @@
 同一短窗发行物和镜像，项目 pg01-a-453jnmcu。36,000 请求预热通过，正式窗口最后完整采样 80 秒，约 89 秒时零错误门禁中止。SSP 通知失败 143，DSP A/B HTTP 错误 40/36，连接池等待从最后采样增加 232/312 次、累计等待 23.166/33.316 秒。现场有五条租约和一条账户锁等待，胜出通知存在 BeginTx 上下文取消。不能断言最初阻塞原因。无完整正式实发结果，仍不通过。
 
 私有目录 /tmp/pg01e.453JnMCu/soak，capacity-report.json SHA-256 2ed18a503d26470294705cfb63a8f70b945c594a124d28974cfdb1c2d2e29cd4，database-diagnostic.bin SHA-256 64ba78ba3be7fe3d2243e1947c96b4d8d5c2aa34430a3120493c186ebb828a6e。
+
+### A 的隔离池对照
+
+仅在新构建的候选共享沙箱命令追加 `--isolate-win-pool`，向 DSP 注入 `DSP_ISOLATE_WIN_POOL=true`，正常部署默认关闭。连接总上限 16 不变，12 个用于原有控制面与预算处理，4 个仅用于胜出通知。合并两个池的连接统计以保留总量口径。该变体与旧版 A 分开记录，未改动结算事务或通知成功标准。DSP 全模块 race、vet 和 shared-sandbox 单测通过。

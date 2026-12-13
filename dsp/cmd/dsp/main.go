@@ -133,7 +133,24 @@ func main() {
 			if cfg.SettlementCacheEpoch != "" {
 				budgetStore.EnableSettlementCache(valkeyClient, cfg.SettlementCacheEpoch)
 			}
-			server.SetSettlementStore(budgetStore)
+			if cfg.IsolateWinPool {
+				winDB, err := openPool(cfg, 4)
+				if err != nil {
+					logger.Error("failed to open win notice database", slog.Any("error", err))
+					os.Exit(1)
+				}
+				defer winDB.Close()
+				wins, err := lease.NewSQLBudgetStore(winDB, tenantID)
+				if err != nil {
+					logger.Error("failed to initialize win store", slog.Any("error", err))
+					os.Exit(1)
+				}
+				server.SetSettlementStore(isolatedNotices{budgetStore, wins})
+				server.Metrics().SetDatabaseStats(func() sql.DBStats { return combinedStats(db.Stats(), winDB.Stats()) })
+				logger.Info("isolated win notice connections", "main", 12, "win", 4)
+			} else {
+				server.SetSettlementStore(budgetStore)
+			}
 		} else {
 			logger.Warn("DSP settlement persistence is disabled; notices settle in Valkey only")
 		}
@@ -313,6 +330,31 @@ func refreshPublishedConfig(workerCtx context.Context, server *adapterHTTP.Serve
 }
 
 func openDatabase(cfg *config.Config) (*sql.DB, error) {
+	if cfg.IsolateWinPool {
+		return openPool(cfg, 12)
+	}
+	return openPool(cfg, 16)
+}
+
+type isolatedNotices struct {
+	adapterHTTP.SettlementStore
+	adapterHTTP.WinNoticeRecorder
+}
+
+func combinedStats(a, b sql.DBStats) sql.DBStats {
+	a.MaxOpenConnections += b.MaxOpenConnections
+	a.OpenConnections += b.OpenConnections
+	a.InUse += b.InUse
+	a.Idle += b.Idle
+	a.WaitCount += b.WaitCount
+	a.WaitDuration += b.WaitDuration
+	a.MaxIdleClosed += b.MaxIdleClosed
+	a.MaxIdleTimeClosed += b.MaxIdleTimeClosed
+	a.MaxLifetimeClosed += b.MaxLifetimeClosed
+	return a
+}
+
+func openPool(cfg *config.Config, limit int) (*sql.DB, error) {
 	dbConfig := mysql.Config{
 		User:      cfg.DBUser,
 		Passwd:    cfg.DBPassword,
@@ -332,9 +374,9 @@ func openDatabase(cfg *config.Config) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(16)
+	db.SetMaxOpenConns(limit)
 	// Retain the bounded pool across notification bursts instead of redialing.
-	db.SetMaxIdleConns(16)
+	db.SetMaxIdleConns(limit)
 	db.SetConnMaxLifetime(5 * time.Minute)
 	db.SetConnMaxIdleTime(time.Minute)
 

@@ -21,11 +21,12 @@ type Config struct {
 	Port          int
 
 	// Database configuration (MariaDB dsp_db)
-	DBHost     string
-	DBPort     int
-	DBUser     string
-	DBPassword string
-	DBName     string
+	IsolateWinPool bool
+	DBHost         string
+	DBPort         int
+	DBUser         string
+	DBPassword     string
+	DBName         string
 
 	// Admin API is enabled only when both fields are configured.
 	AdminTenantID string
@@ -71,6 +72,10 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	isolateWinPool, err := getEnvBool("DSP_ISOLATE_WIN_POOL", false)
+	if err != nil {
+		return nil, err
+	}
 	dbPort, err := getEnvInt("DSP_DB_PORT", 3306)
 	if err != nil {
 		return nil, err
@@ -104,6 +109,7 @@ func Load() (*Config, error) {
 		}
 	}
 	cfg := &Config{
+		IsolateWinPool:       isolateWinPool,
 		TLS:                  workloadTLS,
 		ServiceName:          getEnv("SERVICE_NAME", "open-ads-dsp"),
 		Environment:          getEnv("ENVIRONMENT", "development"),
