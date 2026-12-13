@@ -17,15 +17,15 @@ PG = 'postgres@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec192
 MY = 'mariadb@sha256:88ac718dafee1e8fb415233c04f314f3c3866af99177ce25d436106c62090461'
 
 
-def run(*args, data='', check=True):
-    result = subprocess.run(args, input=data, capture_output=True, text=True, timeout=120)
+def run(*args, data='', check=True, timeout=120):
+    result = subprocess.run(args, input=data, capture_output=True, text=True, timeout=timeout)
     if check and result.returncode:
         raise RuntimeError(result.stderr[-1500:])
     return result
 
 
 @contextlib.contextmanager
-def database(image):
+def database(image, sql_timeout=120):
     pg = image == PG
     variable = 'POSTGRES_PASSWORD' if pg else 'MARIADB_ROOT_PASSWORD'
     import os
@@ -41,7 +41,7 @@ def database(image):
             args = ['sh', '-c', 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb -uroot -NB --raw "$@"', 'sh']
             if db:
                 args.append(db)
-        result = run('docker', 'exec', '-i', container, *args, data=sql, check=not fail)
+        result = run('docker', 'exec', '-i', container, *args, data=sql, check=not fail, timeout=sql_timeout)
         if fail:
             if result.returncode == 0 or fail not in result.stderr:
                 raise RuntimeError('unexpected rejection result: ' + result.stderr[-500:])
