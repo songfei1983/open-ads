@@ -1,0 +1,1868 @@
+{
+  "environment": {
+    "docker": "aarch64 8 8290402304",
+    "driver_images": {
+      "pgx": "postgres@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241",
+      "mysql": "mariadb@sha256:88ac718dafee1e8fb415233c04f314f3c3866af99177ce25d436106c62090461"
+    },
+    "cases": [
+      "hot",
+      "hot_hold"
+    ],
+    "win_reserved": [
+      0,
+      4,
+      8
+    ],
+    "rounds": 2,
+    "seconds": 20
+  },
+  "reports": [
+    {
+      "accounts": 1,
+      "driver": "pgx",
+      "hold_ms": 0,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 7,
+          "instance": 0,
+          "limit": 16,
+          "role": "shared",
+          "total_ms": 28.793335
+        },
+        {
+          "count": 6,
+          "instance": 1,
+          "limit": 16,
+          "role": "shared",
+          "total_ms": 30.847581
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 6000,
+      "settlement": {
+        "account_query_p99_ms": 1.271667,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 4.672792,
+        "lease_query_p99_ms": 17.266,
+        "operation_p99_ms": 30.849416,
+        "outside": 0,
+        "pool_max_ms": 39.267291,
+        "pool_p99_ms": 0.14325,
+        "schedule_lag_p99_ms": 0.549625,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 25200000,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 5.425875,
+        "outside": 0,
+        "pool_max_ms": 35.677875,
+        "pool_p99_ms": 0.038625,
+        "schedule_lag_p99_ms": 0.438041,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 0,
+      "win_rows": 6000,
+      "round": 1,
+      "case": "hot"
+    },
+    {
+      "accounts": 1,
+      "driver": "pgx",
+      "hold_ms": 0,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 0,
+          "instance": 0,
+          "limit": 12,
+          "role": "settlement",
+          "total_ms": 0
+        },
+        {
+          "count": 0,
+          "instance": 1,
+          "limit": 12,
+          "role": "settlement",
+          "total_ms": 0
+        },
+        {
+          "count": 4,
+          "instance": 0,
+          "limit": 4,
+          "role": "win",
+          "total_ms": 22.976043
+        },
+        {
+          "count": 6,
+          "instance": 1,
+          "limit": 4,
+          "role": "win",
+          "total_ms": 34.995209
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 6000,
+      "settlement": {
+        "account_query_p99_ms": 1.025917,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 3.674291,
+        "lease_query_p99_ms": 3.352417,
+        "operation_p99_ms": 8.864417,
+        "outside": 0,
+        "pool_max_ms": 17.065583,
+        "pool_p99_ms": 0.034792,
+        "schedule_lag_p99_ms": 0.351042,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 25200000,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 3.483792,
+        "outside": 0,
+        "pool_max_ms": 12.159292,
+        "pool_p99_ms": 0.029875,
+        "schedule_lag_p99_ms": 0.302,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 4,
+      "win_rows": 6000,
+      "round": 1,
+      "case": "hot"
+    },
+    {
+      "accounts": 1,
+      "driver": "pgx",
+      "hold_ms": 0,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 0,
+          "instance": 0,
+          "limit": 8,
+          "role": "settlement",
+          "total_ms": 0
+        },
+        {
+          "count": 0,
+          "instance": 1,
+          "limit": 8,
+          "role": "settlement",
+          "total_ms": 0
+        },
+        {
+          "count": 0,
+          "instance": 0,
+          "limit": 8,
+          "role": "win",
+          "total_ms": 0
+        },
+        {
+          "count": 0,
+          "instance": 1,
+          "limit": 8,
+          "role": "win",
+          "total_ms": 0
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 6000,
+      "settlement": {
+        "account_query_p99_ms": 0.48775,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 2.3315,
+        "lease_query_p99_ms": 0.596458,
+        "operation_p99_ms": 3.978958,
+        "outside": 0,
+        "pool_max_ms": 9.974042,
+        "pool_p99_ms": 0.0205,
+        "schedule_lag_p99_ms": 0.2865,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 25200000,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 1.866375,
+        "outside": 0,
+        "pool_max_ms": 10.025959,
+        "pool_p99_ms": 0.022958,
+        "schedule_lag_p99_ms": 0.268167,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 8,
+      "win_rows": 6000,
+      "round": 1,
+      "case": "hot"
+    },
+    {
+      "accounts": 1,
+      "driver": "pgx",
+      "hold_ms": 400,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 131,
+          "instance": 0,
+          "limit": 16,
+          "role": "shared",
+          "total_ms": 14497.051161
+        },
+        {
+          "count": 134,
+          "instance": 1,
+          "limit": 16,
+          "role": "shared",
+          "total_ms": 14298.798998
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 5954,
+      "settlement": {
+        "account_query_p99_ms": 0.786333,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {
+          "10": 46
+        },
+        "errors_by_stage": {
+          "account_lock": 2,
+          "account_update": 1,
+          "lease_lock": 36,
+          "pool": 7
+        },
+        "lease_held_p99_ms": 2.578833,
+        "lease_query_p99_ms": 57.1605,
+        "operation_p99_ms": 243.359083,
+        "outside": 0,
+        "pool_max_ms": 300.04225,
+        "pool_p99_ms": 103.3895,
+        "schedule_lag_p99_ms": 0.437667,
+        "success": 5954,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 25006800,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {
+          "10": 6
+        },
+        "errors_by_stage": {
+          "pool": 6
+        },
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 114.109459,
+        "outside": 0,
+        "pool_max_ms": 300.088291,
+        "pool_p99_ms": 113.109834,
+        "schedule_lag_p99_ms": 0.419375,
+        "success": 5994,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 0,
+      "win_rows": 5994,
+      "round": 1,
+      "case": "hot_hold"
+    },
+    {
+      "accounts": 1,
+      "driver": "pgx",
+      "hold_ms": 400,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 77,
+          "instance": 0,
+          "limit": 12,
+          "role": "settlement",
+          "total_ms": 8126.442918
+        },
+        {
+          "count": 77,
+          "instance": 1,
+          "limit": 12,
+          "role": "settlement",
+          "total_ms": 8226.652005
+        },
+        {
+          "count": 0,
+          "instance": 0,
+          "limit": 4,
+          "role": "win",
+          "total_ms": 0
+        },
+        {
+          "count": 0,
+          "instance": 1,
+          "limit": 4,
+          "role": "win",
+          "total_ms": 0
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 5958,
+      "settlement": {
+        "account_query_p99_ms": 0.689583,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {
+          "10": 42
+        },
+        "errors_by_stage": {
+          "lease_lock": 36,
+          "ledger": 1,
+          "pool": 5
+        },
+        "lease_held_p99_ms": 2.820542,
+        "lease_query_p99_ms": 27.201,
+        "operation_p99_ms": 247.904958,
+        "outside": 0,
+        "pool_max_ms": 300.059166,
+        "pool_p99_ms": 126.629208,
+        "schedule_lag_p99_ms": 0.327209,
+        "success": 5958,
+        "unexpected_errors": 1
+      },
+      "spend_micros": 25023600,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 2.049458,
+        "outside": 0,
+        "pool_max_ms": 1.308083,
+        "pool_p99_ms": 0.016834,
+        "schedule_lag_p99_ms": 0.306792,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 4,
+      "win_rows": 6000,
+      "round": 1,
+      "case": "hot_hold"
+    },
+    {
+      "accounts": 1,
+      "driver": "pgx",
+      "hold_ms": 400,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 87,
+          "instance": 0,
+          "limit": 8,
+          "role": "settlement",
+          "total_ms": 10241.240793
+        },
+        {
+          "count": 88,
+          "instance": 1,
+          "limit": 8,
+          "role": "settlement",
+          "total_ms": 10295.622878
+        },
+        {
+          "count": 1,
+          "instance": 0,
+          "limit": 8,
+          "role": "win",
+          "total_ms": 0.917291
+        },
+        {
+          "count": 2,
+          "instance": 1,
+          "limit": 8,
+          "role": "win",
+          "total_ms": 2.655292
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 5951,
+      "settlement": {
+        "account_query_p99_ms": 0.815583,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {
+          "10": 49
+        },
+        "errors_by_stage": {
+          "lease_lock": 27,
+          "pool": 22
+        },
+        "lease_held_p99_ms": 2.797,
+        "lease_query_p99_ms": 17.203708,
+        "operation_p99_ms": 263.051542,
+        "outside": 0,
+        "pool_max_ms": 300.49775,
+        "pool_p99_ms": 155.855417,
+        "schedule_lag_p99_ms": 0.384167,
+        "success": 5951,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 24994200,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 2.907334,
+        "outside": 0,
+        "pool_max_ms": 27.803959,
+        "pool_p99_ms": 0.021625,
+        "schedule_lag_p99_ms": 0.339042,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 8,
+      "win_rows": 6000,
+      "round": 1,
+      "case": "hot_hold"
+    },
+    {
+      "accounts": 1,
+      "driver": "mysql",
+      "hold_ms": 0,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 0,
+          "instance": 0,
+          "limit": 16,
+          "role": "shared",
+          "total_ms": 0
+        },
+        {
+          "count": 0,
+          "instance": 1,
+          "limit": 16,
+          "role": "shared",
+          "total_ms": 0
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 6000,
+      "settlement": {
+        "account_query_p99_ms": 0.3595,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 2.402417,
+        "lease_query_p99_ms": 0.411209,
+        "operation_p99_ms": 3.726792,
+        "outside": 0,
+        "pool_max_ms": 0.333834,
+        "pool_p99_ms": 0.048334,
+        "schedule_lag_p99_ms": 0.280667,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 25200000,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 2.069791,
+        "outside": 0,
+        "pool_max_ms": 0.259583,
+        "pool_p99_ms": 0.044792,
+        "schedule_lag_p99_ms": 0.263167,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 0,
+      "win_rows": 6000,
+      "round": 1,
+      "case": "hot"
+    },
+    {
+      "accounts": 1,
+      "driver": "mysql",
+      "hold_ms": 0,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 0,
+          "instance": 0,
+          "limit": 12,
+          "role": "settlement",
+          "total_ms": 0
+        },
+        {
+          "count": 0,
+          "instance": 1,
+          "limit": 12,
+          "role": "settlement",
+          "total_ms": 0
+        },
+        {
+          "count": 3,
+          "instance": 0,
+          "limit": 4,
+          "role": "win",
+          "total_ms": 13.794752
+        },
+        {
+          "count": 4,
+          "instance": 1,
+          "limit": 4,
+          "role": "win",
+          "total_ms": 22.793084
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 6000,
+      "settlement": {
+        "account_query_p99_ms": 0.50175,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 2.7075,
+        "lease_query_p99_ms": 0.74475,
+        "operation_p99_ms": 5.804,
+        "outside": 0,
+        "pool_max_ms": 0.218333,
+        "pool_p99_ms": 0.034917,
+        "schedule_lag_p99_ms": 0.289417,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 25200000,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 2.954,
+        "outside": 0,
+        "pool_max_ms": 13.336667,
+        "pool_p99_ms": 0.038583,
+        "schedule_lag_p99_ms": 0.260876,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 4,
+      "win_rows": 6000,
+      "round": 1,
+      "case": "hot"
+    },
+    {
+      "accounts": 1,
+      "driver": "mysql",
+      "hold_ms": 0,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 1,
+          "instance": 0,
+          "limit": 8,
+          "role": "settlement",
+          "total_ms": 1.080917
+        },
+        {
+          "count": 2,
+          "instance": 1,
+          "limit": 8,
+          "role": "settlement",
+          "total_ms": 4.256542
+        },
+        {
+          "count": 0,
+          "instance": 0,
+          "limit": 8,
+          "role": "win",
+          "total_ms": 0
+        },
+        {
+          "count": 0,
+          "instance": 1,
+          "limit": 8,
+          "role": "win",
+          "total_ms": 0
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 6000,
+      "settlement": {
+        "account_query_p99_ms": 0.573416,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 3.006458,
+        "lease_query_p99_ms": 0.784583,
+        "operation_p99_ms": 5.519,
+        "outside": 0,
+        "pool_max_ms": 3.700042,
+        "pool_p99_ms": 0.030417,
+        "schedule_lag_p99_ms": 0.279625,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 25200000,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 3.109958,
+        "outside": 0,
+        "pool_max_ms": 0.99425,
+        "pool_p99_ms": 0.033208,
+        "schedule_lag_p99_ms": 0.252542,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 8,
+      "win_rows": 6000,
+      "round": 1,
+      "case": "hot"
+    },
+    {
+      "accounts": 1,
+      "driver": "mysql",
+      "hold_ms": 400,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 109,
+          "instance": 0,
+          "limit": 16,
+          "role": "shared",
+          "total_ms": 13970.242287
+        },
+        {
+          "count": 107,
+          "instance": 1,
+          "limit": 16,
+          "role": "shared",
+          "total_ms": 13780.53059
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 5957,
+      "settlement": {
+        "account_query_p99_ms": 0.647,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {
+          "10": 43
+        },
+        "errors_by_stage": {
+          "lease_lock": 39,
+          "pool": 4
+        },
+        "lease_held_p99_ms": 2.86275,
+        "lease_query_p99_ms": 30.330458,
+        "operation_p99_ms": 236.6235,
+        "outside": 0,
+        "pool_max_ms": 300.035667,
+        "pool_p99_ms": 87.6685,
+        "schedule_lag_p99_ms": 0.405708,
+        "success": 5957,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 25019400,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {
+          "10": 7
+        },
+        "errors_by_stage": {
+          "pool": 7
+        },
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 101.293,
+        "outside": 0,
+        "pool_max_ms": 300.047709,
+        "pool_p99_ms": 100.152375,
+        "schedule_lag_p99_ms": 0.39225,
+        "success": 5993,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 0,
+      "win_rows": 5993,
+      "round": 1,
+      "case": "hot_hold"
+    },
+    {
+      "accounts": 1,
+      "driver": "mysql",
+      "hold_ms": 400,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 61,
+          "instance": 0,
+          "limit": 12,
+          "role": "settlement",
+          "total_ms": 8365.841834
+        },
+        {
+          "count": 61,
+          "instance": 1,
+          "limit": 12,
+          "role": "settlement",
+          "total_ms": 8519.475291
+        },
+        {
+          "count": 0,
+          "instance": 0,
+          "limit": 4,
+          "role": "win",
+          "total_ms": 0
+        },
+        {
+          "count": 0,
+          "instance": 1,
+          "limit": 4,
+          "role": "win",
+          "total_ms": 0
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 5952,
+      "settlement": {
+        "account_query_p99_ms": 0.670667,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {
+          "10": 48
+        },
+        "errors_by_stage": {
+          "lease_lock": 34,
+          "pool": 14
+        },
+        "lease_held_p99_ms": 2.730167,
+        "lease_query_p99_ms": 22.8435,
+        "operation_p99_ms": 243.887,
+        "outside": 0,
+        "pool_max_ms": 301.211291,
+        "pool_p99_ms": 134.023042,
+        "schedule_lag_p99_ms": 0.345792,
+        "success": 5952,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 24998400,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 2.484708,
+        "outside": 0,
+        "pool_max_ms": 0.76725,
+        "pool_p99_ms": 0.033667,
+        "schedule_lag_p99_ms": 0.310167,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 4,
+      "win_rows": 6000,
+      "round": 1,
+      "case": "hot_hold"
+    },
+    {
+      "accounts": 1,
+      "driver": "mysql",
+      "hold_ms": 400,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 62,
+          "instance": 0,
+          "limit": 8,
+          "role": "settlement",
+          "total_ms": 9589.420505
+        },
+        {
+          "count": 62,
+          "instance": 1,
+          "limit": 8,
+          "role": "settlement",
+          "total_ms": 9642.811621
+        },
+        {
+          "count": 0,
+          "instance": 0,
+          "limit": 8,
+          "role": "win",
+          "total_ms": 0
+        },
+        {
+          "count": 0,
+          "instance": 1,
+          "limit": 8,
+          "role": "win",
+          "total_ms": 0
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 5960,
+      "settlement": {
+        "account_query_p99_ms": 0.494708,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {
+          "10": 40
+        },
+        "errors_by_stage": {
+          "lease_lock": 22,
+          "pool": 18
+        },
+        "lease_held_p99_ms": 2.178208,
+        "lease_query_p99_ms": 10.336792,
+        "operation_p99_ms": 229.286791,
+        "outside": 0,
+        "pool_max_ms": 300.056458,
+        "pool_p99_ms": 160.6665,
+        "schedule_lag_p99_ms": 0.329793,
+        "success": 5960,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 25032000,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 1.90575,
+        "outside": 0,
+        "pool_max_ms": 0.377,
+        "pool_p99_ms": 0.029291,
+        "schedule_lag_p99_ms": 0.297751,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 8,
+      "win_rows": 6000,
+      "round": 1,
+      "case": "hot_hold"
+    },
+    {
+      "accounts": 1,
+      "driver": "pgx",
+      "hold_ms": 0,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 3,
+          "instance": 0,
+          "limit": 16,
+          "role": "shared",
+          "total_ms": 14.093209
+        },
+        {
+          "count": 2,
+          "instance": 1,
+          "limit": 16,
+          "role": "shared",
+          "total_ms": 2.647083
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 6000,
+      "settlement": {
+        "account_query_p99_ms": 1.568625,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 5.492542,
+        "lease_query_p99_ms": 4.112208,
+        "operation_p99_ms": 11.793625,
+        "outside": 0,
+        "pool_max_ms": 19.073375,
+        "pool_p99_ms": 0.037084,
+        "schedule_lag_p99_ms": 0.303876,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 25200000,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 4.906667,
+        "outside": 0,
+        "pool_max_ms": 18.919625,
+        "pool_p99_ms": 0.028541,
+        "schedule_lag_p99_ms": 0.273917,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 0,
+      "win_rows": 6000,
+      "round": 2,
+      "case": "hot"
+    },
+    {
+      "accounts": 1,
+      "driver": "pgx",
+      "hold_ms": 0,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 0,
+          "instance": 0,
+          "limit": 12,
+          "role": "settlement",
+          "total_ms": 0
+        },
+        {
+          "count": 0,
+          "instance": 1,
+          "limit": 12,
+          "role": "settlement",
+          "total_ms": 0
+        },
+        {
+          "count": 1,
+          "instance": 0,
+          "limit": 4,
+          "role": "win",
+          "total_ms": 2.31275
+        },
+        {
+          "count": 1,
+          "instance": 1,
+          "limit": 4,
+          "role": "win",
+          "total_ms": 2.030542
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 6000,
+      "settlement": {
+        "account_query_p99_ms": 0.799416,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 3.509833,
+        "lease_query_p99_ms": 1.015125,
+        "operation_p99_ms": 6.007666,
+        "outside": 0,
+        "pool_max_ms": 6.762375,
+        "pool_p99_ms": 0.019375,
+        "schedule_lag_p99_ms": 0.294792,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 25200000,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 2.783375,
+        "outside": 0,
+        "pool_max_ms": 9.408,
+        "pool_p99_ms": 0.017875,
+        "schedule_lag_p99_ms": 0.274,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 4,
+      "win_rows": 6000,
+      "round": 2,
+      "case": "hot"
+    },
+    {
+      "accounts": 1,
+      "driver": "pgx",
+      "hold_ms": 0,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 0,
+          "instance": 0,
+          "limit": 8,
+          "role": "settlement",
+          "total_ms": 0
+        },
+        {
+          "count": 0,
+          "instance": 1,
+          "limit": 8,
+          "role": "settlement",
+          "total_ms": 0
+        },
+        {
+          "count": 0,
+          "instance": 0,
+          "limit": 8,
+          "role": "win",
+          "total_ms": 0
+        },
+        {
+          "count": 0,
+          "instance": 1,
+          "limit": 8,
+          "role": "win",
+          "total_ms": 0
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 6000,
+      "settlement": {
+        "account_query_p99_ms": 1.809375,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 5.882375,
+        "lease_query_p99_ms": 4.116166,
+        "operation_p99_ms": 11.916583,
+        "outside": 0,
+        "pool_max_ms": 3.761666,
+        "pool_p99_ms": 0.022208,
+        "schedule_lag_p99_ms": 0.311251,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 25200000,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 4.446625,
+        "outside": 0,
+        "pool_max_ms": 6.518,
+        "pool_p99_ms": 0.020292,
+        "schedule_lag_p99_ms": 0.280084,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 8,
+      "win_rows": 6000,
+      "round": 2,
+      "case": "hot"
+    },
+    {
+      "accounts": 1,
+      "driver": "pgx",
+      "hold_ms": 400,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 129,
+          "instance": 0,
+          "limit": 16,
+          "role": "shared",
+          "total_ms": 14202.173125
+        },
+        {
+          "count": 133,
+          "instance": 1,
+          "limit": 16,
+          "role": "shared",
+          "total_ms": 14786.410212
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 5953,
+      "settlement": {
+        "account_query_p99_ms": 2.4995,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {
+          "10": 47
+        },
+        "errors_by_stage": {
+          "account_update": 1,
+          "lease_lock": 36,
+          "lease_update": 1,
+          "pool": 9
+        },
+        "lease_held_p99_ms": 7.429667,
+        "lease_query_p99_ms": 64.178,
+        "operation_p99_ms": 244.692417,
+        "outside": 0,
+        "pool_max_ms": 300.070584,
+        "pool_p99_ms": 99.156833,
+        "schedule_lag_p99_ms": 0.497459,
+        "success": 5953,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 25002600,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {
+          "10": 5
+        },
+        "errors_by_stage": {
+          "pool": 5
+        },
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 111.025125,
+        "outside": 0,
+        "pool_max_ms": 300.093333,
+        "pool_p99_ms": 110.057958,
+        "schedule_lag_p99_ms": 0.432583,
+        "success": 5995,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 0,
+      "win_rows": 5995,
+      "round": 2,
+      "case": "hot_hold"
+    },
+    {
+      "accounts": 1,
+      "driver": "pgx",
+      "hold_ms": 400,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 73,
+          "instance": 0,
+          "limit": 12,
+          "role": "settlement",
+          "total_ms": 8050.550664
+        },
+        {
+          "count": 74,
+          "instance": 1,
+          "limit": 12,
+          "role": "settlement",
+          "total_ms": 8209.326293
+        },
+        {
+          "count": 0,
+          "instance": 0,
+          "limit": 4,
+          "role": "win",
+          "total_ms": 0
+        },
+        {
+          "count": 0,
+          "instance": 1,
+          "limit": 4,
+          "role": "win",
+          "total_ms": 0
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 5957,
+      "settlement": {
+        "account_query_p99_ms": 0.666417,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {
+          "10": 43
+        },
+        "errors_by_stage": {
+          "lease_lock": 31,
+          "pool": 12
+        },
+        "lease_held_p99_ms": 2.60125,
+        "lease_query_p99_ms": 14.3435,
+        "operation_p99_ms": 238.906791,
+        "outside": 0,
+        "pool_max_ms": 300.229458,
+        "pool_p99_ms": 129.5755,
+        "schedule_lag_p99_ms": 0.352209,
+        "success": 5957,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 25019400,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 2.048292,
+        "outside": 0,
+        "pool_max_ms": 4.946542,
+        "pool_p99_ms": 0.015166,
+        "schedule_lag_p99_ms": 0.312959,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 4,
+      "win_rows": 6000,
+      "round": 2,
+      "case": "hot_hold"
+    },
+    {
+      "accounts": 1,
+      "driver": "pgx",
+      "hold_ms": 400,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 75,
+          "instance": 0,
+          "limit": 8,
+          "role": "settlement",
+          "total_ms": 9661.88987
+        },
+        {
+          "count": 78,
+          "instance": 1,
+          "limit": 8,
+          "role": "settlement",
+          "total_ms": 9800.90004
+        },
+        {
+          "count": 0,
+          "instance": 0,
+          "limit": 8,
+          "role": "win",
+          "total_ms": 0
+        },
+        {
+          "count": 0,
+          "instance": 1,
+          "limit": 8,
+          "role": "win",
+          "total_ms": 0
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 5956,
+      "settlement": {
+        "account_query_p99_ms": 1.068167,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {
+          "10": 44
+        },
+        "errors_by_stage": {
+          "account_lock": 1,
+          "lease_lock": 24,
+          "pool": 19
+        },
+        "lease_held_p99_ms": 4.215167,
+        "lease_query_p99_ms": 11.50075,
+        "operation_p99_ms": 245.588708,
+        "outside": 0,
+        "pool_max_ms": 300.123541,
+        "pool_p99_ms": 155.520042,
+        "schedule_lag_p99_ms": 0.368084,
+        "success": 5956,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 25015200,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 3.141083,
+        "outside": 0,
+        "pool_max_ms": 5.338417,
+        "pool_p99_ms": 0.017667,
+        "schedule_lag_p99_ms": 0.321126,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 8,
+      "win_rows": 6000,
+      "round": 2,
+      "case": "hot_hold"
+    },
+    {
+      "accounts": 1,
+      "driver": "mysql",
+      "hold_ms": 0,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 0,
+          "instance": 0,
+          "limit": 16,
+          "role": "shared",
+          "total_ms": 0
+        },
+        {
+          "count": 0,
+          "instance": 1,
+          "limit": 16,
+          "role": "shared",
+          "total_ms": 0
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 6000,
+      "settlement": {
+        "account_query_p99_ms": 0.311542,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 1.732917,
+        "lease_query_p99_ms": 0.367583,
+        "operation_p99_ms": 2.883917,
+        "outside": 0,
+        "pool_max_ms": 0.215167,
+        "pool_p99_ms": 0.033667,
+        "schedule_lag_p99_ms": 0.265708,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 25200000,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 1.722667,
+        "outside": 0,
+        "pool_max_ms": 0.206958,
+        "pool_p99_ms": 0.033042,
+        "schedule_lag_p99_ms": 0.242833,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 0,
+      "win_rows": 6000,
+      "round": 2,
+      "case": "hot"
+    },
+    {
+      "accounts": 1,
+      "driver": "mysql",
+      "hold_ms": 0,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 0,
+          "instance": 0,
+          "limit": 12,
+          "role": "settlement",
+          "total_ms": 0
+        },
+        {
+          "count": 0,
+          "instance": 1,
+          "limit": 12,
+          "role": "settlement",
+          "total_ms": 0
+        },
+        {
+          "count": 1,
+          "instance": 0,
+          "limit": 4,
+          "role": "win",
+          "total_ms": 4.885125
+        },
+        {
+          "count": 1,
+          "instance": 1,
+          "limit": 4,
+          "role": "win",
+          "total_ms": 2.874458
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 6000,
+      "settlement": {
+        "account_query_p99_ms": 0.769375,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 3.464167,
+        "lease_query_p99_ms": 2.327667,
+        "operation_p99_ms": 11.606291,
+        "outside": 0,
+        "pool_max_ms": 0.137875,
+        "pool_p99_ms": 0.031,
+        "schedule_lag_p99_ms": 0.292292,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 25200000,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 3.84025,
+        "outside": 0,
+        "pool_max_ms": 4.910083,
+        "pool_p99_ms": 0.033667,
+        "schedule_lag_p99_ms": 0.258917,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 4,
+      "win_rows": 6000,
+      "round": 2,
+      "case": "hot"
+    },
+    {
+      "accounts": 1,
+      "driver": "mysql",
+      "hold_ms": 0,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 0,
+          "instance": 0,
+          "limit": 8,
+          "role": "settlement",
+          "total_ms": 0
+        },
+        {
+          "count": 0,
+          "instance": 1,
+          "limit": 8,
+          "role": "settlement",
+          "total_ms": 0
+        },
+        {
+          "count": 0,
+          "instance": 0,
+          "limit": 8,
+          "role": "win",
+          "total_ms": 0
+        },
+        {
+          "count": 0,
+          "instance": 1,
+          "limit": 8,
+          "role": "win",
+          "total_ms": 0
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 6000,
+      "settlement": {
+        "account_query_p99_ms": 0.38325,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 2.059542,
+        "lease_query_p99_ms": 0.44425,
+        "operation_p99_ms": 3.536833,
+        "outside": 0,
+        "pool_max_ms": 0.216583,
+        "pool_p99_ms": 0.031875,
+        "schedule_lag_p99_ms": 0.267834,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 25200000,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 2.019125,
+        "outside": 0,
+        "pool_max_ms": 0.218792,
+        "pool_p99_ms": 0.033792,
+        "schedule_lag_p99_ms": 0.247959,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 8,
+      "win_rows": 6000,
+      "round": 2,
+      "case": "hot"
+    },
+    {
+      "accounts": 1,
+      "driver": "mysql",
+      "hold_ms": 400,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 113,
+          "instance": 0,
+          "limit": 16,
+          "role": "shared",
+          "total_ms": 14125.786165
+        },
+        {
+          "count": 113,
+          "instance": 1,
+          "limit": 16,
+          "role": "shared",
+          "total_ms": 14552.563122
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 5955,
+      "settlement": {
+        "account_query_p99_ms": 0.649209,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {
+          "10": 45
+        },
+        "errors_by_stage": {
+          "account_lock": 2,
+          "lease_lock": 37,
+          "pool": 6
+        },
+        "lease_held_p99_ms": 2.839209,
+        "lease_query_p99_ms": 38.988208,
+        "operation_p99_ms": 241.714167,
+        "outside": 0,
+        "pool_max_ms": 300.058042,
+        "pool_p99_ms": 105.171625,
+        "schedule_lag_p99_ms": 0.415084,
+        "success": 5955,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 25011000,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {
+          "10": 4
+        },
+        "errors_by_stage": {
+          "pool": 4
+        },
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 95.669334,
+        "outside": 0,
+        "pool_max_ms": 300.052125,
+        "pool_p99_ms": 94.361459,
+        "schedule_lag_p99_ms": 0.402834,
+        "success": 5996,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 0,
+      "win_rows": 5996,
+      "round": 2,
+      "case": "hot_hold"
+    },
+    {
+      "accounts": 1,
+      "driver": "mysql",
+      "hold_ms": 400,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 58,
+          "instance": 0,
+          "limit": 12,
+          "role": "settlement",
+          "total_ms": 8143.799339
+        },
+        {
+          "count": 58,
+          "instance": 1,
+          "limit": 12,
+          "role": "settlement",
+          "total_ms": 8045.280416
+        },
+        {
+          "count": 0,
+          "instance": 0,
+          "limit": 4,
+          "role": "win",
+          "total_ms": 0
+        },
+        {
+          "count": 0,
+          "instance": 1,
+          "limit": 4,
+          "role": "win",
+          "total_ms": 0
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 5957,
+      "settlement": {
+        "account_query_p99_ms": 0.728166,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {
+          "10": 43
+        },
+        "errors_by_stage": {
+          "lease_lock": 31,
+          "ledger": 1,
+          "pool": 11
+        },
+        "lease_held_p99_ms": 2.92325,
+        "lease_query_p99_ms": 27.764792,
+        "operation_p99_ms": 242.700917,
+        "outside": 0,
+        "pool_max_ms": 300.060125,
+        "pool_p99_ms": 121.64875,
+        "schedule_lag_p99_ms": 0.330834,
+        "success": 5957,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 25019400,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 2.678125,
+        "outside": 0,
+        "pool_max_ms": 4.704458,
+        "pool_p99_ms": 0.032375,
+        "schedule_lag_p99_ms": 0.299209,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 4,
+      "win_rows": 6000,
+      "round": 2,
+      "case": "hot_hold"
+    },
+    {
+      "accounts": 1,
+      "driver": "mysql",
+      "hold_ms": 400,
+      "ledger_consistent": true,
+      "pool_size": 16,
+      "pool_waits": [
+        {
+          "count": 67,
+          "instance": 0,
+          "limit": 8,
+          "role": "settlement",
+          "total_ms": 9689.950666
+        },
+        {
+          "count": 68,
+          "instance": 1,
+          "limit": 8,
+          "role": "settlement",
+          "total_ms": 9747.185918
+        },
+        {
+          "count": 0,
+          "instance": 0,
+          "limit": 8,
+          "role": "win",
+          "total_ms": 0
+        },
+        {
+          "count": 1,
+          "instance": 1,
+          "limit": 8,
+          "role": "win",
+          "total_ms": 1.694542
+        }
+      ],
+      "rate_pairs": 300,
+      "row_identity_consistent": true,
+      "seconds": 20,
+      "settled_rows": 5961,
+      "settlement": {
+        "account_query_p99_ms": 0.735667,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {
+          "10": 39
+        },
+        "errors_by_stage": {
+          "account_lock": 1,
+          "lease_lock": 24,
+          "ledger": 1,
+          "pool": 13
+        },
+        "lease_held_p99_ms": 3.421417,
+        "lease_query_p99_ms": 17.952833,
+        "operation_p99_ms": 239.477792,
+        "outside": 0,
+        "pool_max_ms": 300.070792,
+        "pool_p99_ms": 160.930166,
+        "schedule_lag_p99_ms": 0.346625,
+        "success": 5961,
+        "unexpected_errors": 0
+      },
+      "spend_micros": 25036200,
+      "win": {
+        "account_query_p99_ms": 0,
+        "attempts": 6000,
+        "commit_error_but_persisted": 0,
+        "errors_by_second": {},
+        "errors_by_stage": {},
+        "lease_held_p99_ms": 0,
+        "lease_query_p99_ms": 0,
+        "operation_p99_ms": 3.215625,
+        "outside": 0,
+        "pool_max_ms": 1.702709,
+        "pool_p99_ms": 0.034333,
+        "schedule_lag_p99_ms": 0.309042,
+        "success": 6000,
+        "unexpected_errors": 0
+      },
+      "win_reserved": 8,
+      "win_rows": 6000,
+      "round": 2,
+      "case": "hot_hold"
+    }
+  ]
+}

@@ -24,3 +24,14 @@ python3 run.py --binary "$pg_experiment/settlement-contention" --output "$pg_exp
 ```
 
 短窗调试可加 `--rounds 1 --seconds 4`。只复测 PostgreSQL 分散组时加 `--driver pgx --case spread --case spread_hold`。报告保留每次尝试数、排队次数与总时长、分阶段延迟、按秒与阶段统计的错误及对账结果。跨机器对比先核对镜像、原生 CPU 架构和 Docker 资源。
+
+## PG-01C 连接池隔离
+
+在上面的构建步骤后执行以下命令。每个模拟 DSP 的业务连接上限固定为 16，依次使用共享 16、结算 12 + 通知 4、结算 8 + 通知 8。第二轮反转数据库、场景和配置顺序。建表、注入锁和对账另用一个管理连接。默认不加 `--pool-comparison` 时仍只测共享池。
+
+```sh
+python3 run.py --binary "$pg_experiment/settlement-contention" \
+  --output "$pg_experiment/isolation" --pool-comparison --case hot --case hot_hold
+```
+
+`win_reserved` 为每实例通知专用连接数，0 表示共用。`pool_waits` 记录池的角色、实例、上限及等待。共享池等待次数包含两类操作，不能单独归因给通知。按 `attempts - success` 比较客户端失败，按 `success / seconds` 计算窗口内发起请求的成功速率。脚本退出成功仅说明调度和对账检查通过，业务失败需另查。

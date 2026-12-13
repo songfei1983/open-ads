@@ -156,7 +156,7 @@ func setup(db *sql.DB, driver string) error {
 func prewarm(db *sql.DB) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	for range connections {
+	for range db.Stats().MaxOpenConnections {
 		conn, err := db.Conn(ctx)
 		if err != nil {
 			return err
@@ -279,7 +279,11 @@ func main() {
 	duration := flag.Int("seconds", 20, "window in seconds")
 	accounts := flag.Int("accounts", 1, "number of active accounts")
 	hold := flag.Duration("hold", 0, "inject a hold on account zero's leases at half window")
+	reserved := flag.Int("win-conns", 0, "connections reserved per DSP for wins (0 shares the pool)")
 	flag.Parse()
+	if *reserved < 0 || *reserved >= connections {
+		log.Fatal("invalid win connection reservation")
+	}
 	if (*driver != "mysql" && *driver != "pgx") || *duration < 2 || *duration > 60 || *accounts < 1 || *accounts > accountCount || *hold < 0 || *hold > time.Second {
 		log.Fatal("invalid experiment parameters")
 	}
@@ -287,22 +291,28 @@ func main() {
 	if err != nil || len(dsn) == 0 {
 		log.Fatal("provide disposable database DSN on stdin")
 	}
-	open := func() *sql.DB {
+	open := func(size int) *sql.DB {
 		db, err := sql.Open(*driver, strings.TrimSpace(string(dsn)))
 		if err != nil {
 			log.Fatal("open disposable database failed")
 		}
-		db.SetMaxOpenConns(connections)
-		db.SetMaxIdleConns(connections)
+		db.SetMaxOpenConns(size)
+		db.SetMaxIdleConns(size)
 		return db
 	}
-	admin := open()
+	admin := open(1)
 	defer admin.Close()
-	admin.SetMaxOpenConns(1)
+
 	if err := setup(admin, *driver); err != nil {
 		log.Fatal("fixture initialization failed")
 	}
-	pools := []*sql.DB{open(), open()}
+	size := connections - *reserved
+	pools := []*sql.DB{open(size), open(size)}
+	winPools := pools
+	if *reserved > 0 {
+		winPools = []*sql.DB{open(*reserved), open(*reserved)}
+		pools = append(pools, winPools...)
+	}
 	for _, db := range pools {
 		defer db.Close()
 		if err := prewarm(db); err != nil {
@@ -321,7 +331,7 @@ func main() {
 		dsp := id % 2
 		key := (id / 2) % *accounts
 		go func() { result <- operation(pools[dsp], q, "settlement", id, key, key*2+dsp, at) }()
-		go func() { result <- operation(pools[dsp], q, "win", id, key, key*2+dsp, at) }()
+		go func() { result <- operation(winPools[dsp], q, "win", id, key, key*2+dsp, at) }()
 	}
 	groups := map[string][]observation{}
 	for range 2 * target {
@@ -356,11 +366,15 @@ func main() {
 	s["commit_error_but_persisted"] = settlementUnknown
 	w["commit_error_but_persisted"] = winUnknown
 	waits := []map[string]any{}
-	for _, db := range pools {
+	for i, db := range pools {
+		role := "shared"
+		if *reserved > 0 {
+			role = []string{"settlement", "win"}[i/2]
+		}
 		stat := db.Stats()
-		waits = append(waits, map[string]any{"count": stat.WaitCount, "total_ms": float64(stat.WaitDuration) / float64(time.Millisecond)})
+		waits = append(waits, map[string]any{"role": role, "instance": i % 2, "limit": stat.MaxOpenConnections, "count": stat.WaitCount, "total_ms": float64(stat.WaitDuration) / float64(time.Millisecond)})
 	}
-	output := map[string]any{"driver": *driver, "seconds": *duration, "rate_pairs": rate, "accounts": *accounts, "pool_size": connections, "hold_ms": hold.Milliseconds(),
+	output := map[string]any{"driver": *driver, "seconds": *duration, "rate_pairs": rate, "accounts": *accounts, "win_reserved": *reserved, "pool_size": connections, "hold_ms": hold.Milliseconds(),
 		"settlement": s, "win": w, "pool_waits": waits, "settled_rows": settlements, "win_rows": wins, "spend_micros": spend,
 		"ledger_consistent":       spend == amount*settlements && spend == accountSpend && spend == leaseSpend,
 		"row_identity_consistent": settlementMatches && winMatches}
