@@ -1,6 +1,6 @@
 # PostgreSQL 可行性测试方案
 
-2026-12-13 · PG-01 短窗及候选存储启动通过，持续基线仍待解决。工作分支为 `codex/postgresql-feasibility`，对照源码起点为 `main` 的 `50d4df5abe69f9d0e625760d71d987bd50b02a42`。历史验收用于确定门槛，性能对照在本次环境重跑。[历史验收及原始指标](iteration-9/docker-resized-acceptance-2026-12-08.md) · [PG-01 实测记录](postgresql-feasibility-pg01.md)
+2026-12-13 · [PG-02 双 DSP 实测](postgresql-feasibility-pg02.md)已接通 PostgreSQL 19，保留原生产拓扑。工作分支为 `codex/postgresql-feasibility`，对照源码起点为 `main` 的 `50d4df5abe69f9d0e625760d71d987bd50b02a42`。历史验收用于确定门槛，性能对照在本次环境重跑。[历史验收及原始指标](iteration-9/docker-resized-acceptance-2026-12-08.md) · [PG-01 实测记录](postgresql-feasibility-pg01.md)
 
 目标是验证能否把 `open-ads` 的外部数据服务从三个减少到两个，进而评估单 PostgreSQL。以独立沙箱运行真实服务和合成数据，保留现有 SDK、OpenRTB、管理 API、账务及隐私行为。
 
@@ -79,13 +79,13 @@ PG-T07 是本方案新增的并行测试，沿用同样的投放、尾延迟、�
 
 ## 2026-12-13 补充证据
 
-[PG-01E 独立结算](postgresql-feasibility-allocated.md) 在固定周期隔离了共享账户持锁，未解除真实 A 的持续门禁。[PG-02 预研](../../deployments/experiments/postgresql/README.md) 已独立完成 17 张 SSP 表、18 张 DSP 表共 356 列的空库初始化、单行合成夹具往返及跨库拒绝核验。[逐表摘要](postgresql-feasibility-migration-2026-12-13.json)。此项只验证表结构及受控数据，B 的应用链路仍待验证。
+[PG-01E 独立结算](postgresql-feasibility-allocated.md) 在固定周期隔离了共享账户持锁，未解除真实 A 的持续门禁。[PG-02 预研](../../deployments/experiments/postgresql/README.md) 已独立完成 17 张 SSP 表、18 张 DSP 表共 356 列的空库初始化、单行合成夹具往返及跨库拒绝核验。[逐表摘要](postgresql-feasibility-migration-2026-12-13.json)。此项只验证表结构及受控数据，B 的应用链路见 PG-02 实测。
 
 [PG-03/04 独立 SQL 探针](postgresql-feasibility-audience.md) 完成三个规模的单次索引查询与撤回协议预研。
 
 ## PG-05 阶段性决定 · 未准入
 
-[本轮七次持续实测及回退](postgresql-feasibility-pg01.md#联合更新复验与阶段复核)均触发零错误门禁。维持现有拓扑，不切换。PG-01 正式基线未通过。PG-02 的 SQL 迁移、领取和冲正探针及 PG-03/04 的快照和撤回探针可独立复现。B/C/D 的真实应用适配、PG-T01 至 PG-T08 端到端验收与综合评审未完成。没有 PostgreSQL 真实架构的持续结果，不能推断其优于或劣于当前架构。
+[本轮七次持续实测及回退](postgresql-feasibility-pg01.md#联合更新复验与阶段复核)均触发零错误门禁。维持现有拓扑，不切换。PG-01 正式基线未通过。PG-02 的 SQL 迁移、领取和冲正探针及 PG-03/04 的快照和撤回探针可独立复现。B 已启动真实应用持续测试，C/D 应用适配、完整端到端验收与综合评审未完成。
 
 ## 2026-12-13 决策更新 · 固定 A，继续 B
 

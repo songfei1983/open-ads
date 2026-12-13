@@ -1,0 +1,364 @@
+{
+  "s3": {
+    "revision": "b739a2563b08229ab7ebd830a81188d3115bad0a",
+    "started_at": "2026-12-13T08:01:54.891969+00:00",
+    "database_engine": "postgres",
+    "duration_seconds": 20,
+    "warmup_seconds": 5,
+    "acceptance_profile": "local-dev",
+    "phase": "passed",
+    "passed": true,
+    "report_sha256": "1e88e64a6ba9aba9a8c29353e3e094a48bb5c0bf5d79ad2923a844470600c347",
+    "sandbox_passed": true,
+    "smooth_outbox": false,
+    "isolate_win_pool": false,
+    "postgres_settings": null,
+    "postgres_version": "19.0 (Debian 19.0-2.pgdg12+1)",
+    "sample_errors": 0,
+    "triggered": null,
+    "checks": {
+      "all_sdk_written_in_window": true,
+      "all_impressions_written": true,
+      "all_first_impressions_accepted": true,
+      "sdk_latency": true,
+      "no_sample_errors": true,
+      "budget_invariants": true,
+      "outbox_drained": true,
+      "payable_reconciled": true,
+      "spend_reconciled": true,
+      "declared_window": true,
+      "no_schedule_loss": true,
+      "complete_operation_latency": true,
+      "minute_coverage": true,
+      "sample_coverage": true,
+      "steady_outbox": true,
+      "memory_boundary": true,
+      "disk_headroom": true,
+      "stable_containers": true,
+      "all_containers_sampled": true,
+      "drain_deadline": true,
+      "both_bidders": true,
+      "real_fanout": true,
+      "all_notices_delivered": true,
+      "classified_auction_results": true,
+      "auction_availability": true,
+      "minute_availability": true,
+      "no_http_failures": true,
+      "no_unclassified_component_failures": true,
+      "warmup_and_window_components": true
+    },
+    "last_sample_seconds": 20.0,
+    "peak_pending": 143,
+    "peak_oldest_pending_seconds": 0,
+    "peak_budget_errors": 0,
+    "peak_quarantined": 0,
+    "peak_underflow": 0,
+    "peak_lock_waiters": 6,
+    "partial": false,
+    "pending_end": 0,
+    "ledger_delta": {
+      "payable_count": 6000,
+      "payable_micros": 25200000,
+      "spend_count": 6000,
+      "spend_micros": 25200000
+    },
+    "target_qps": 300,
+    "written_in_window": 6000,
+    "p95_ms": 5.488666,
+    "p99_ms": 7.40725,
+    "sdk_p99_ms": 4.127375,
+    "drain_seconds": 0.1972312501166016
+  },
+  "base": {
+    "revision": "b739a2563b08229ab7ebd830a81188d3115bad0a",
+    "started_at": "2026-12-13T08:03:13.547811+00:00",
+    "database_engine": "postgres",
+    "duration_seconds": 1800,
+    "warmup_seconds": 120,
+    "acceptance_profile": "local-dev",
+    "phase": "failed",
+    "passed": false,
+    "report_sha256": "a5f4947f0e81a7e75cf1ec7f6b3c2bd00bc54bbb3d60f31311862a5123dbee7a",
+    "sandbox_passed": false,
+    "smooth_outbox": false,
+    "isolate_win_pool": false,
+    "postgres_settings": null,
+    "postgres_version": "19.0 (Debian 19.0-2.pgdg12+1)",
+    "sample_errors": 1,
+    "triggered": {
+      "ssp": {
+        "open_ads_ssp_notices_failed_total": 1.0
+      },
+      "dspa": {
+        "open_ads_http_errors_total": 1.0
+      }
+    },
+    "checks": null,
+    "last_sample_seconds": 240.02,
+    "peak_pending": 255,
+    "peak_oldest_pending_seconds": 0,
+    "peak_budget_errors": 0,
+    "peak_quarantined": 0,
+    "peak_underflow": 0,
+    "peak_lock_waiters": 15,
+    "partial": true,
+    "pending_end": 0,
+    "ledger_delta": {
+      "payable_count": 75228,
+      "payable_micros": 315957600,
+      "spend_count": 75228,
+      "spend_micros": 315957600
+    }
+  },
+  "optshort": {
+    "revision": "7887d1ceacf7e4d7ddbd227d9dc96f46f327b509",
+    "started_at": "2026-12-13T08:11:52.345957+00:00",
+    "database_engine": "postgres",
+    "duration_seconds": 20,
+    "warmup_seconds": 5,
+    "acceptance_profile": "local-dev",
+    "phase": "passed",
+    "passed": true,
+    "report_sha256": "e6327314889c1cee0f4df05198df46beef144dec37b80f514a6973acfbb1442f",
+    "sandbox_passed": true,
+    "smooth_outbox": false,
+    "isolate_win_pool": false,
+    "postgres_settings": null,
+    "postgres_version": "19.0 (Debian 19.0-2.pgdg12+1)",
+    "sample_errors": 0,
+    "triggered": null,
+    "checks": {
+      "all_sdk_written_in_window": true,
+      "all_impressions_written": true,
+      "all_first_impressions_accepted": true,
+      "sdk_latency": true,
+      "no_sample_errors": true,
+      "budget_invariants": true,
+      "outbox_drained": true,
+      "payable_reconciled": true,
+      "spend_reconciled": true,
+      "declared_window": true,
+      "no_schedule_loss": true,
+      "complete_operation_latency": true,
+      "minute_coverage": true,
+      "sample_coverage": true,
+      "steady_outbox": true,
+      "memory_boundary": true,
+      "disk_headroom": true,
+      "stable_containers": true,
+      "all_containers_sampled": true,
+      "drain_deadline": true,
+      "both_bidders": true,
+      "real_fanout": true,
+      "all_notices_delivered": true,
+      "classified_auction_results": true,
+      "auction_availability": true,
+      "minute_availability": true,
+      "no_http_failures": true,
+      "no_unclassified_component_failures": true,
+      "warmup_and_window_components": true
+    },
+    "last_sample_seconds": 20.0,
+    "peak_pending": 150,
+    "peak_oldest_pending_seconds": 0,
+    "peak_budget_errors": 0,
+    "peak_quarantined": 0,
+    "peak_underflow": 0,
+    "peak_lock_waiters": 9,
+    "partial": false,
+    "pending_end": 0,
+    "ledger_delta": {
+      "payable_count": 6000,
+      "payable_micros": 25200000,
+      "spend_count": 6000,
+      "spend_micros": 25200000
+    },
+    "target_qps": 300,
+    "written_in_window": 6000,
+    "p95_ms": 5.720792,
+    "p99_ms": 7.432458,
+    "sdk_p99_ms": 4.316709,
+    "drain_seconds": 0.20164512493647635
+  },
+  "optlong": {
+    "revision": "7887d1ceacf7e4d7ddbd227d9dc96f46f327b509",
+    "started_at": "2026-12-13T08:13:09.455720+00:00",
+    "database_engine": "postgres",
+    "duration_seconds": 1800,
+    "warmup_seconds": 120,
+    "acceptance_profile": "local-dev",
+    "phase": "failed",
+    "passed": false,
+    "report_sha256": "c59314d5cb79cc5585e6ed1fa9eba413107a1ff26d3cedae4a1c0683292f5719",
+    "sandbox_passed": false,
+    "smooth_outbox": false,
+    "isolate_win_pool": false,
+    "postgres_settings": null,
+    "postgres_version": "19.0 (Debian 19.0-2.pgdg12+1)",
+    "sample_errors": 1,
+    "triggered": {
+      "ssp": {
+        "open_ads_ssp_notices_failed_total": 59.0
+      },
+      "dspa": {
+        "open_ads_http_errors_total": 18.0
+      },
+      "dspb": {
+        "open_ads_http_errors_total": 25.0
+      }
+    },
+    "checks": null,
+    "last_sample_seconds": 450.02,
+    "peak_pending": 235,
+    "peak_oldest_pending_seconds": 0,
+    "peak_budget_errors": 0,
+    "peak_quarantined": 0,
+    "peak_underflow": 0,
+    "peak_lock_waiters": 12,
+    "partial": true,
+    "pending_end": 18,
+    "ledger_delta": {
+      "payable_count": 138225,
+      "payable_micros": 580545000,
+      "spend_count": 138225,
+      "spend_micros": 580545000
+    }
+  },
+  "smooth": {
+    "revision": "7887d1ceacf7e4d7ddbd227d9dc96f46f327b509",
+    "started_at": "2026-12-13T08:23:35.537359+00:00",
+    "database_engine": "postgres",
+    "duration_seconds": 1800,
+    "warmup_seconds": 120,
+    "acceptance_profile": "local-dev",
+    "phase": "failed",
+    "passed": false,
+    "report_sha256": "95627accdf025dbe37eec6abaa2a8c6e7993dd95d4adbda2eab0b469e49a88a8",
+    "sandbox_passed": false,
+    "smooth_outbox": true,
+    "isolate_win_pool": false,
+    "postgres_settings": null,
+    "postgres_version": "19.0 (Debian 19.0-2.pgdg12+1)",
+    "sample_errors": 1,
+    "triggered": {
+      "ssp": {
+        "open_ads_ssp_notices_failed_total": 3.0
+      },
+      "dspa": {
+        "open_ads_http_errors_total": 2.0
+      },
+      "dspb": {
+        "open_ads_http_errors_total": 1.0
+      }
+    },
+    "checks": null,
+    "last_sample_seconds": 280.02,
+    "peak_pending": 27,
+    "peak_oldest_pending_seconds": 0,
+    "peak_budget_errors": 0,
+    "peak_quarantined": 0,
+    "peak_underflow": 0,
+    "peak_lock_waiters": 7,
+    "partial": true,
+    "pending_end": 0,
+    "ledger_delta": {
+      "payable_count": 87213,
+      "payable_micros": 366294600,
+      "spend_count": 87213,
+      "spend_micros": 366294600
+    }
+  },
+  "wal": {
+    "revision": "7887d1ceacf7e4d7ddbd227d9dc96f46f327b509",
+    "started_at": "2026-12-13T08:31:54.570232+00:00",
+    "database_engine": "postgres",
+    "duration_seconds": 1800,
+    "warmup_seconds": 120,
+    "acceptance_profile": "local-dev",
+    "phase": "failed",
+    "passed": false,
+    "report_sha256": "f7685680d880a7896ad4fe29ffbf544bfd22dfc3051f39c7be07a326fe7b9abe",
+    "sandbox_passed": false,
+    "smooth_outbox": true,
+    "isolate_win_pool": false,
+    "postgres_settings": {
+      "fsync": "on",
+      "full_page_writes": "on",
+      "synchronous_commit": "on",
+      "wal_sync_method": "open_datasync"
+    },
+    "postgres_version": "19.0 (Debian 19.0-2.pgdg12+1)",
+    "sample_errors": 1,
+    "triggered": {
+      "ssp": {
+        "open_ads_ssp_notices_failed_total": 1.0
+      },
+      "dspa": {
+        "open_ads_http_errors_total": 1.0
+      }
+    },
+    "checks": null,
+    "last_sample_seconds": 250.01,
+    "peak_pending": 18,
+    "peak_oldest_pending_seconds": 0,
+    "peak_budget_errors": 0,
+    "peak_quarantined": 0,
+    "peak_underflow": 0,
+    "peak_lock_waiters": 10,
+    "partial": true,
+    "pending_end": 0,
+    "ledger_delta": {
+      "payable_count": 78223,
+      "payable_micros": 328536600,
+      "spend_count": 78223,
+      "spend_micros": 328536600
+    }
+  },
+  "cp30": {
+    "revision": "7887d1ceacf7e4d7ddbd227d9dc96f46f327b509",
+    "started_at": "2026-12-13T08:39:16.979932+00:00",
+    "database_engine": "postgres",
+    "duration_seconds": 1800,
+    "warmup_seconds": 120,
+    "acceptance_profile": "local-dev",
+    "phase": "failed",
+    "passed": false,
+    "report_sha256": "52d0a9d25720ff32210de063c0fb8907d50d6903afb3997d73f805010c5df395",
+    "sandbox_passed": false,
+    "smooth_outbox": true,
+    "isolate_win_pool": false,
+    "postgres_settings": {
+      "checkpoint_timeout": "30",
+      "fsync": "on",
+      "full_page_writes": "on",
+      "synchronous_commit": "on",
+      "wal_sync_method": "fdatasync"
+    },
+    "postgres_version": "19.0 (Debian 19.0-2.pgdg12+1)",
+    "sample_errors": 1,
+    "triggered": {
+      "ssp": {
+        "open_ads_ssp_notices_failed_total": 1.0
+      },
+      "dspb": {
+        "open_ads_http_errors_total": 1.0
+      }
+    },
+    "checks": null,
+    "last_sample_seconds": 250.01,
+    "peak_pending": 6,
+    "peak_oldest_pending_seconds": 0,
+    "peak_budget_errors": 0,
+    "peak_quarantined": 0,
+    "peak_underflow": 0,
+    "peak_lock_waiters": 8,
+    "partial": true,
+    "pending_end": 0,
+    "ledger_delta": {
+      "payable_count": 78218,
+      "payable_micros": 328515600,
+      "spend_count": 78218,
+      "spend_micros": 328515600
+    }
+  }
+}

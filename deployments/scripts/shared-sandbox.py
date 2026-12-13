@@ -57,10 +57,16 @@ def main():
     parser.add_argument('--mariadb-redo-mib',type=int,choices=(96,1024),help='override InnoDB redo size in the disposable sandbox')
     parser.add_argument('--mariadb-buffer-mib',type=int,choices=(128,1024),help='override only the MariaDB buffer pool for comparison')
     parser.add_argument('--postgres',action='store_true',help='B: use isolated PostgreSQL for SSP and DSP')
+    parser.add_argument('--pg-short-checkpoints',action='store_true',help='test 30-second PostgreSQL checkpoints')
+    parser.add_argument('--pg-open-datasync',action='store_true',help='use synchronous WAL writes in B')
     parser.add_argument('--smooth-outbox',action='store_true',help='poll the SSP billable outbox every 20 ms when idle')
     parser.add_argument('--isolate-win-pool',action='store_true',help='opt in to DSP 12+4 connections')
     parser.add_argument('--concentrated-notices',action='store_true',help='diagnostic stress profile: route all notices to DSP B')
     args=parser.parse_args()
+    if args.pg_short_checkpoints and (not args.postgres or args.pg_open_datasync):
+        parser.error('--pg-short-checkpoints requires PostgreSQL with default WAL sync')
+    if args.pg_open_datasync and not args.postgres:
+        parser.error('--pg-open-datasync requires --postgres')
     db_service='postgres' if args.postgres else 'mariadb'
     if args.postgres:
         import postgres_sandbox as pg
@@ -112,6 +118,10 @@ def main():
     for name in ('mariadb','clickhouse','valkey'):
         if name=='mariadb' and args.postgres:
             compose['services']['postgres']=pg.service(credentials)
+            if args.pg_short_checkpoints:
+                compose['services']['postgres']['command']=['postgres','-c','checkpoint_timeout=30s']
+            if args.pg_open_datasync:
+                compose['services']['postgres']['command']=['postgres','-c','wal_sync_method=open_datasync']
             compose['volumes']['postgres-data']={}
             continue
         service={key:services[name][key] for key in ('image','command','environment') if key in services[name]}
@@ -244,6 +254,16 @@ def main():
         if args.postgres:pg.initialize(dexec,credentials)
         wait_data()
         if args.postgres:
+            settings = pg.psql(dexec,'postgres',"""SELECT name,setting FROM pg_settings
+                WHERE name IN ('checkpoint_timeout','wal_sync_method','fsync','synchronous_commit','full_page_writes');""")
+            actual = dict(row.split('\t') for row in settings.splitlines())
+            report['postgres_settings'] = actual
+            if any(actual.get(k) != 'on' for k in ('fsync','synchronous_commit','full_page_writes')):
+                raise RuntimeError('PostgreSQL durability settings changed')
+            if args.pg_short_checkpoints and actual.get('checkpoint_timeout') != '30':
+                raise RuntimeError('unexpected PostgreSQL checkpoint timeout')
+            if args.pg_open_datasync and actual.get('wal_sync_method') != 'open_datasync':
+                raise RuntimeError('unexpected PostgreSQL WAL sync method')
             report['postgres_version']=pg.psql(dexec,'postgres','SHOW server_version;')
         else:
             actual_buffer=int(sql("SELECT @@innodb_buffer_pool_size;"))
