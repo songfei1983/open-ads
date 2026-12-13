@@ -88,9 +88,11 @@ func operation(db *sql.DB, q queries, atomic bool, kind string, id, key, leaseKe
 		}
 		held := time.Now()
 		defer func() { out.held = time.Since(held) }()
-		out.account, out.stage, out.err = debit(ctx, tx, atomic, "account", q.lockAccount, q.updateAccount, key)
-		if out.err != nil {
-			return
+		if q.updateAccount != "" {
+			out.account, out.stage, out.err = debit(ctx, tx, atomic, "account", q.lockAccount, q.updateAccount, key)
+			if out.err != nil {
+				return
+			}
 		}
 		out.stage = "ledger"
 		_, out.err = tx.ExecContext(ctx, q.settle, id, amount)
@@ -298,7 +300,11 @@ func main() {
 	atomic := flag.Bool("atomic", false, "omit locking reads")
 	shards := flag.Int("shards", 1, "leases per instance per account")
 	accountHold := flag.Bool("account-hold", false, "hold account instead of leases")
+	allocated := flag.Bool("allocated", false, "independent fixed lease budgets")
 	flag.Parse()
+	if *allocated && (*accounts != 1 || *shards != 4 || !*atomic || *reserved != 4 || *duration*rate%8 != 0) {
+		log.Fatal("allocation requires one account, four shards, atomic, 12+4 and whole quotas")
+	}
 	if *shards != 1 && *shards != 4 {
 		log.Fatal("invalid shards")
 	}
@@ -341,6 +347,14 @@ func main() {
 		}
 	}
 	q := statements(*driver)
+	stop, done := make(chan struct{}), make(chan int, 1)
+	if *allocated {
+		if err := verifyAllocation(admin, q); err != nil {
+			log.Fatal(err)
+		}
+		q.updateAccount = ""
+		go aggregate(pools[0], stop, done)
+	}
 	start := time.Now().Add(150 * time.Millisecond)
 	target := *duration * rate
 	result := make(chan observation, 2*target)
@@ -364,6 +378,14 @@ func main() {
 	}
 	if err := <-injected; err != nil {
 		log.Fatal("lock injection failed")
+	}
+	batches := 0
+	if *allocated {
+		close(stop)
+		batches = <-done
+		if batches < 1 || project(admin) != nil || project(admin) != nil {
+			log.Fatal("projection failed")
+		}
 	}
 	var settlements, spend, accountSpend, leaseSpend, wins int
 	for _, query := range []struct {
@@ -398,10 +420,15 @@ func main() {
 		stat := db.Stats()
 		waits = append(waits, map[string]any{"role": role, "instance": i % 2, "limit": stat.MaxOpenConnections, "count": stat.WaitCount, "total_ms": float64(stat.WaitDuration) / float64(time.Millisecond)})
 	}
-	if err := checkLimits(admin, pools[0], q, *atomic); err != nil {
+	if err := checkLimits(admin, pools[0], statements(*driver), *atomic); err != nil {
 		log.Fatal(err)
 	}
-	output := map[string]any{"atomic": *atomic, "shards": *shards, "guards_passed": true, "account_hold": *accountHold, "driver": *driver, "seconds": *duration, "rate_pairs": rate, "accounts": *accounts, "win_reserved": *reserved, "pool_size": connections, "hold_ms": hold.Milliseconds(),
+	if *allocated {
+		if err := probeAllocation(admin, q); err != nil {
+			log.Fatal(err)
+		}
+	}
+	output := map[string]any{"allocated": *allocated, "batches": batches, "atomic": *atomic, "shards": *shards, "guards_passed": true, "account_hold": *accountHold, "driver": *driver, "seconds": *duration, "rate_pairs": rate, "accounts": *accounts, "win_reserved": *reserved, "pool_size": connections, "hold_ms": hold.Milliseconds(),
 		"settlement": s, "win": w, "pool_waits": waits, "settled_rows": settlements, "win_rows": wins, "spend_micros": spend,
 		"ledger_consistent":       spend == amount*settlements && spend == accountSpend && spend == leaseSpend,
 		"row_identity_consistent": settlementMatches && winMatches}

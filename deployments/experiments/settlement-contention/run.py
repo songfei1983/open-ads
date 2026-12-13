@@ -9,6 +9,8 @@ import secrets
 import subprocess
 import time
 
+from restart import restart
+
 
 IMAGES = {
     'pgx': 'postgres@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241',
@@ -22,10 +24,12 @@ def command(*args, **options):
     return subprocess.run(args, check=True, text=True, stdout=subprocess.PIPE, **options).stdout.strip()
 
 
-def compare(binary, output, rounds, seconds, drivers, selected_cases, reservations, tuning):
+def compare(binary, output, rounds, seconds, drivers, selected_cases, reservations, tuning, allocated):
     variants = [(n, 1, False) for n in reservations]
     if tuning:
         variants = [(4, s, a) for s in (1, 4) for a in (False, True)]
+    if allocated:
+        variants = [(4, 4, True)]
     images = {driver: IMAGES[driver] for driver in drivers}
     selected = [case for case in CASES if case[0] in selected_cases]
     metadata = {'docker': command('docker', 'info', '--format', '{{.Architecture}} {{.NCPU}} {{.MemTotal}}'),
@@ -76,8 +80,10 @@ def compare(binary, output, rounds, seconds, drivers, selected_cases, reservatio
                         dsn = f'root:{password}@tcp({address})/{database}?interpolateParams=true'
                     report = json.loads(command(str(binary), '-driver', driver, '-seconds', str(seconds), '-accounts',
                                                 str(accounts), '-hold', hold, '-win-conns', str(limit), '-shards', str(shards),
-                                                '-atomic=' + str(atomic).lower(),
+                                                '-atomic=' + str(atomic).lower(), '-allocated=' + str(allocated).lower(),
                                                 '-account-hold=' + str(case == 'account_hold').lower(), input=dsn, timeout=seconds+50))
+                    if allocated and case == cases[-1][0]:
+                        report.update(restart(command, driver, container, database, ready))
                     report.update(round=round_number, case=case)
                     (output / f'{round_number}-{driver}-{case}{suffix}.json').write_text(json.dumps(report, indent=2) + '\n')
                     print(round_number, driver, case + suffix, 'settlements', report['settled_rows'], 'wins', report['win_rows'],
@@ -100,11 +106,16 @@ if __name__ == '__main__':
     parser.add_argument('--driver', choices=IMAGES, action='append')
     parser.add_argument('--case', choices=[case[0] for case in CASES], action='append')
     group = parser.add_mutually_exclusive_group()
+    group.add_argument('--allocated', action='store_true', help='fixed preallocation and periodic projection')
     group.add_argument('--tuning', action='store_true', help='compare lease shards and conditional updates with 12+4')
     group.add_argument('--pool-comparison', action='store_true', help='compare shared, 12+4 and 8+8')
     args = parser.parse_args()
+    if args.allocated:
+        args.case = args.case or ['hot', 'hot_hold', 'account_hold']
+        if args.seconds % 2 or any(c.startswith('spread') for c in args.case):
+            parser.error('allocation requires even seconds and a single account')
     os.umask(0o077)
     args.output.mkdir(mode=0o700)
     compare(args.binary.resolve(), args.output, args.rounds, args.seconds,
             args.driver or list(IMAGES), args.case or [case[0] for case in CASES if case[0] != 'account_hold'],
-            [0, 4, 8] if args.pool_comparison else [0], args.tuning)
+            [0, 4, 8] if args.pool_comparison else [0], args.tuning, args.allocated)

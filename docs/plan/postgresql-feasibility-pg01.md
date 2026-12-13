@@ -89,3 +89,5 @@
 [PG-01C 连接池隔离对照](postgresql-feasibility-pool.md)
 
 [PG-01D 热点预算调优](postgresql-feasibility-tuning.md)
+
+[PG-01E 预分配与独立结算](postgresql-feasibility-allocated.md)

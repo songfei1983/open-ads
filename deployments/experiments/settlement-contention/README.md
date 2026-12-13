@@ -51,3 +51,13 @@ python3 run.py --binary "$pg_experiment/settlement-contention" \
 - `account_hold` 锁住所有租约共享的账户行 400 ms，仅显式指定时执行。
 
 从 PG-01D 起，lease_query 和 account_query 包含更新及可选的锁定读取，lease_held 从租约更新返回起算，不能直接与旧版阶段耗时比较。窗口结束、记录池统计后，用负数 ID 检查空租约拒付、重复主键回滚和两笔并发交易争抢最后一笔余额。探针不计入窗口结果。失败时程序中止。程序未实现生产中的多预算范围、租约续期、过期宽限及重试应答。
+
+## PG-01E 固定额度独立结算
+
+```sh
+python3 run.py --allocated --binary "$pg_experiment/settlement-contention" --output "$pg_experiment/allocated"
+python3 run.py --allocated --binary "$pg_experiment/settlement-contention" --output "$pg_experiment/restart" --case hot --seconds 4 --rounds 1
+python3 verify_allocated.py "$pg_experiment/allocated" "$pg_experiment/restart" > "$pg_experiment/verified.json"
+```
+
+单账户、双实例各四份等额租约、各 12+4 连接，单一预算周期，单价固定。每次仅更新租约并插入唯一账本，每 250 ms 从第一个结算池取连接汇总八份累计消费。停止后重复归集两次核对。仅适用于金额单调递增的实验，不能用于冲正或跨期复用。负数 ID 检查重复扣款回滚、关闭租约时的剩余额和关闭后拒付。当前脚本在每个数据库最后一个窗口之后额外以独立账户模拟已提交未归集并强制重启该实验容器，核查重启前后的金额和两次投影结果。首轮正式数据采集时重启探针尚未接入，单独使用短窗记录恢复数据。
