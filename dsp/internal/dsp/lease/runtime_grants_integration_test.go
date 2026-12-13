@@ -271,3 +271,52 @@ func TestRuntimeGrantRetryRetainsOriginalBudgetPeriod(t *testing.T) {
 		t.Fatalf("new day lost original lifetime risk or legacy policy: grants=%v error=%v", next, err)
 	}
 }
+
+func TestRuntimeLossReleasesBothScopesOnlyOnce(t *testing.T) {
+	db := newIntegrationDB(t)
+	ctx := t.Context()
+	tenant, line := randomHex(t, 16), randomHex(t, 16)
+	seedLineItem(t, ctx, db, tenant, randomHex(t, 16), randomHex(t, 16), line, "USD")
+	tenantID, lineID := hex.EncodeToString(tenant), hex.EncodeToString(line)
+	s, err := lease.NewSQLBudgetStore(db, tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	for _, scope := range []string{"daily", "lifetime"} {
+		if err := s.EnsureAccount(ctx, lineID, scope, now, "USD", 100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grants, err := s.AllocateRuntimeGrants(ctx, lineID, "owner", "request", 80, now)
+	if err != nil || len(grants) != 2 {
+		t.Fatal(err, grants)
+	}
+	for i, amount := range []int{10, 70} {
+		p := lease.SettlementParams{TenantID: tenantID, ReservationID: randomUUIDString(t), Outcome: lease.OutcomeLoss, Currency: "USD", SourceEventKey: randomUUIDString(t), LeaseIDs: map[string]string{}}
+		for _, grant := range grants {
+			d := lease.Demand{ScopeID: grant.ScopeID, AmountMicros: 10}
+			if i == 1 {
+				d.AmountMicros = 70
+			}
+			p.Demands = append(p.Demands, d)
+			p.LeaseIDs[grant.ScopeID] = grant.LeaseID
+		}
+		for range 2 {
+			if err := s.SettleReservation(ctx, p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want, status := 80-amount, "active"
+		if i == 1 {
+			want, status = 0, "settled"
+		}
+		var n int
+		err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM budget_lease l JOIN budget_account a
+ ON a.tenant_id=l.tenant_id AND a.line_item_id=l.line_item_id AND a.budget_scope=l.budget_scope AND a.period_start=l.period_start
+ WHERE l.tenant_id=? AND l.held_micros=? AND l.status=? AND a.leased_micros=? AND a.spent_micros=0`, tenant, want, status, want).Scan(&n)
+		if err != nil || n != 2 {
+			t.Fatalf("amount=%d rows=%d err=%v", amount, n, err)
+		}
+	}
+}

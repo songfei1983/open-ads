@@ -298,6 +298,7 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 		var runtimeManaged bool
 		var held int64
 		var leaseStatus string
+		released := false
 		err = tx.QueryRowContext(ctx, `SELECT line_item_id, budget_scope, period_start,
 			settlement_grace_until, runtime_managed, held_micros, status
 			FROM budget_lease WHERE tenant_id = ? AND lease_id = ? FOR UPDATE`,
@@ -328,64 +329,75 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 			if runtimeManaged && held < int64(demand.AmountMicros) {
 				return fmt.Errorf("%w: runtime lease remaining amount is insufficient", ErrInvalidSettlement)
 			}
-			// Persisted leases may contain holds for multiple reservations.
-			if _, err := tx.ExecContext(ctx, `UPDATE budget_lease
+			if runtimeManaged && params.Outcome == OutcomeLoss && demand.AmountMicros > 0 {
+				released, err = s.releaseLoss(ctx, tx, leaseBytes, held, int64(demand.AmountMicros))
+				if err != nil {
+					return err
+				}
+			}
+			if !released {
+				// Persisted leases may contain holds for multiple reservations.
+				if _, err := tx.ExecContext(ctx, `UPDATE budget_lease
 				SET held_micros = GREATEST(0, held_micros - ?),
 				    status = IF(runtime_managed AND held_micros > 0, 'active', 'settled')
 				WHERE tenant_id = ? AND lease_id = ?`,
-				demand.AmountMicros, s.tenantID, leaseBytes); err != nil {
-				return fmt.Errorf("update lease held micros: %w", err)
+					demand.AmountMicros, s.tenantID, leaseBytes); err != nil {
+					return fmt.Errorf("update lease held micros: %w", err)
+				}
 			}
 		}
 		if settledLineItem == nil {
 			settledLineItem = lineItemBytes
 		}
 
-		// The account is the money authority; a hold smaller than the settled
-		// risk means the Valkey lease and MariaDB drifted. The settlement still
-		// proceeds (money must be recorded) but the drift is parked for a
-		// finance operator instead of being hidden by GREATEST(0, ...).
-		var accountLeased int64
-		if err := tx.QueryRowContext(ctx, `SELECT leased_micros FROM budget_account
+		if !released {
+			// The account is the money authority; a hold smaller than the settled
+			// risk means the Valkey lease and MariaDB drifted. The settlement still
+			// proceeds (money must be recorded) but the drift is parked for a
+			// finance operator instead of being hidden by GREATEST(0, ...).
+			var accountLeased int64
+			if err := tx.QueryRowContext(ctx, `SELECT leased_micros FROM budget_account
 			WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = ? AND period_start = ? FOR UPDATE`,
-			s.tenantID, lineItemBytes, scope, periodStart).Scan(&accountLeased); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("%w: budget account missing for scope %q", ErrInvalidSettlement, demand.ScopeID)
+				s.tenantID, lineItemBytes, scope, periodStart).Scan(&accountLeased); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return fmt.Errorf("%w: budget account missing for scope %q", ErrInvalidSettlement, demand.ScopeID)
+				}
+				return fmt.Errorf("query budget account: %w", err)
 			}
-			return fmt.Errorf("query budget account: %w", err)
-		}
-		if accountLeased < int64(demand.AmountMicros) {
-			if err := s.recordUnderflowQuarantine(ctx, tx, params, demand.ScopeID, accountLeased); err != nil {
-				return err
+			if accountLeased < int64(demand.AmountMicros) {
+				if err := s.recordUnderflowQuarantine(ctx, tx, params, demand.ScopeID, accountLeased); err != nil {
+					return err
+				}
 			}
-		}
 
-		// Deduct leased amount from account, and record spend if billable
-		var accountResult sql.Result
-		if params.Outcome == OutcomeBillable {
-			accountResult, err = tx.ExecContext(ctx, `UPDATE budget_account
+			// Deduct leased amount from account, and record spend if billable
+			var accountResult sql.Result
+			if params.Outcome == OutcomeBillable {
+				accountResult, err = tx.ExecContext(ctx, `UPDATE budget_account
 				SET leased_micros = GREATEST(0, leased_micros - ?),
 				    spent_micros = spent_micros + ?,
 				    version = version + 1,
 				    updated_at = NOW(6)
 				WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = ? AND period_start = ?`,
-				demand.AmountMicros, params.ActualAmount, s.tenantID, lineItemBytes, scope, periodStart)
-		} else {
-			accountResult, err = tx.ExecContext(ctx, `UPDATE budget_account
+					demand.AmountMicros, params.ActualAmount, s.tenantID, lineItemBytes, scope, periodStart)
+			} else {
+				accountResult, err = tx.ExecContext(ctx, `UPDATE budget_account
 				SET leased_micros = GREATEST(0, leased_micros - ?),
 				    version = version + 1,
 				    updated_at = NOW(6)
 				WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = ? AND period_start = ?`,
-				demand.AmountMicros, s.tenantID, lineItemBytes, scope, periodStart)
-		}
-		if err != nil {
-			return fmt.Errorf("update budget account balance: %w", err)
-		}
-		if accountResult != nil {
-			affected, rowsErr := accountResult.RowsAffected()
-			if rowsErr == nil && affected == 0 {
-				return fmt.Errorf("%w: budget account missing for scope %q", ErrInvalidSettlement, demand.ScopeID)
+					demand.AmountMicros, s.tenantID, lineItemBytes, scope, periodStart)
 			}
+			if err != nil {
+				return fmt.Errorf("update budget account balance: %w", err)
+			}
+			if accountResult != nil {
+				affected, rowsErr := accountResult.RowsAffected()
+				if rowsErr == nil && affected == 0 {
+					return fmt.Errorf("%w: budget account missing for scope %q", ErrInvalidSettlement, demand.ScopeID)
+				}
+			}
+
 		}
 
 		// Record settlement row
@@ -480,6 +492,33 @@ func (s *SQLBudgetStore) resolveAttribution(ctx context.Context, tx *sql.Tx, par
 		return nil, nil, nil, fmt.Errorf("resolve billable attribution: %w", err)
 	}
 	return adv, camp, li, nil
+}
+
+// releaseLoss is called only after locking and checking the live runtime
+// lease. Zero matches leave both rows untouched for the audited fallback.
+// Compute the new status from the locked balance, independent of SQL assignment order.
+func (s *SQLBudgetStore) releaseLoss(ctx context.Context, tx *sql.Tx, id []byte, held, risk int64) (bool, error) {
+	status := "active"
+	if held == risk {
+		status = "settled"
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE budget_lease AS l JOIN budget_account AS a
+ ON a.tenant_id=l.tenant_id AND a.line_item_id=l.line_item_id
+ AND a.budget_scope=l.budget_scope AND a.period_start=l.period_start
+ SET l.held_micros=?,l.status=?,a.leased_micros=a.leased_micros-?,
+ a.version=a.version+1,a.updated_at=NOW(6)
+ WHERE l.tenant_id=? AND l.lease_id=? AND a.leased_micros>=?`, held-risk, status, risk, s.tenantID, id, risk)
+	if err != nil {
+		return false, fmt.Errorf("release loss risk: %w", err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("verify loss risk: %w", err)
+	}
+	if n != 0 && n != 2 {
+		return false, fmt.Errorf("release loss risk affected %d rows", n)
+	}
+	return n == 2, nil
 }
 
 // recordUnderflowQuarantine parks a lease/account drift for reconciliation.
