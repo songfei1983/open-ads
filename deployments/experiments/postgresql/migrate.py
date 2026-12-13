@@ -9,6 +9,8 @@ import secrets
 import subprocess
 import time
 
+from transactions import check_transactions
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 PG = 'postgres@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241'
@@ -174,5 +176,6 @@ if __name__ == '__main__':
         report = {s: exercise(my, pg, s) for s in ('ssp', 'dsp')}
         for app, other in [('ssp', 'dsp'), ('dsp', 'ssp')]:
             pg('SELECT 1;', other, app+'_app', fail='permission denied for database')
+        report['transactions'] = check_transactions(pg)
         report.update(images=[MY, PG], cross_service_denied=True)
     args.report.write_text(json.dumps(report, indent=2)+'\n')

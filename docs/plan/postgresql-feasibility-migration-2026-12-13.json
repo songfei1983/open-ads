@@ -46,6 +46,16 @@
     "columns": 166,
     "rollback_verified": true
   },
+  "transactions": {
+    "claim_skip_locked": true,
+    "stale_ack_fenced": true,
+    "tenant_filter": true,
+    "lease_reclaim": true,
+    "reversal_replay": [
+      "ssp",
+      "dsp"
+    ]
+  },
   "images": [
     "mariadb@sha256:88ac718dafee1e8fb415233c04f314f3c3866af99177ce25d436106c62090461",
     "postgres@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241"
