@@ -58,6 +58,8 @@
 
 下一轮诊断先分开测 SQL 连接获取、租约行锁等待和事务持锁时间。用同样的聚合请求速率，对照集中到单个预算与分散到多个预算两种夹具，保留对照报告；诊断结束后仍以原夹具及门槛复验完整持续窗口。PG-02 以可审核的 A 对照为起点。
 
+已完成第一轮数据库层诊断。PostgreSQL 19 与 MariaDB 均能在热点持锁时重现连接池等待，详见 [20 窗口结算争用对照](postgresql-feasibility-settlement-contention.md)。
+
 ## PostgreSQL 19.0 · 版本对照冒烟
 
 2026-12-13 在 ARM64 Docker 上使用官方 `19.0-bookworm` 固定镜像，分别启动 B、C、D。三组实际服务器版本号均为 `190000`，服务健康，使用专属 `postgres19_data` 卷。D 中重复键插入通过 `ON CONFLICT DO SELECT RETURNING` 取回原值，带 `IO` 和 `WAL` 的 `EXPLAIN ANALYZE` 可执行。三组均确认存在 `pg_stat_lock`，这只验证诊断入口可用。
