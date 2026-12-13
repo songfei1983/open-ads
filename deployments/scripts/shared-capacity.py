@@ -151,6 +151,9 @@ def checks(report, amount):
                                and all(report['metrics_after'][svc]['open_ads_dsp_decision_errors_total'] == report['metrics_before'][svc]['open_ads_dsp_decision_errors_total'] for svc in ('dspa', 'dspb')),
         'all_notices_delivered': report['metrics_after']['ssp']['open_ads_ssp_notices_failed_total'] == report['metrics_before']['ssp']['open_ads_ssp_notices_failed_total'],
     })
+    if report.get('observation_mode') == 'continuous':
+        result['warmup_healthy'] = bool(report['warmup_checks']) and all(report['warmup_checks'].values())
+        result['observed_components_healthy'] = not report.get('triggered_component_errors')
     if profile == 'local-dev':
         for key in ('no_transport_errors','no_bidder_errors','all_minutes_healthy','no_component_errors'):
             del result[key]
@@ -264,6 +267,7 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
               'samples': [], 'sample_errors': [], 'started_at': stamp(), 'notice_routing': routing, 'acceptance_profile':profile}
     engine = 'postgres' if 'postgres' in containers else 'mariadb'
     report['database_engine'] = engine
+    report.update(observation_mode='continuous', window_completed=False)
     path = root / 'capacity-report.json'
 
     def save():
@@ -275,10 +279,12 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
         database = SimpleNamespace(sql=lambda query: sql(query, timeout=60 if full else 8))
         return soak.database_snapshot(database, fixture, '00000000000000000000000000000001', full=full)
 
-    def drain():
+    def drain(final=False):
         started = time.monotonic()
         while True:
             state = snapshot()
+            if final and (state['pending'] == 0 or time.monotonic() - started >= 60):
+                return time.monotonic() - started
             if state['pending'] == 0:
                 require(state['quarantined'] == 0)
                 return time.monotonic() - started
@@ -312,10 +318,10 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
                     try:
                         service_metrics = observe('metrics', lambda: {role: metrics(role) for role in APPLICATIONS})
                         require(all(key in service_metrics[role] for role in APPLICATIONS for key in RUNTIME_KEYS))
-                        changed = component_errors(report['metrics_before'],service_metrics,profile,300*duration)
-                        if profile == 'local-dev':
-                            changed |= component_errors(report['warmup_metrics_before'],service_metrics,profile,300*(duration+report['warmup_seconds']))
-                        if changed:
+                        previous = report['samples'][-1]['metrics'] if report['samples'] else report['metrics_before']
+                        delta = component_errors(previous, service_metrics)
+                        changed = component_errors(report['metrics_before'], service_metrics, profile, 300*duration)
+                        if changed and 'triggered_component_errors' not in report:
                             report['triggered_component_errors'] = changed
                             report['error_observed_at'] = stamp()
                             report['error_metrics'] = service_metrics
@@ -327,7 +333,7 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
                             except Exception as error:
                                 report['database_diagnostic_captured'] = False
                                 report['database_diagnostic_error_type'] = type(error).__name__
-                            raise RuntimeError('component zero-error acceptance already failed')
+                            print('Component errors observed; continuing load until window end', flush=True)
                         resources = observe('containers', lambda: observe_container_stats(root, containers))
                         state = observe('database', snapshot)
                         disk = observe('database_disk', lambda: database_disk(containers[engine], engine))
@@ -340,6 +346,7 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
                                 loader = {'cpu_percent': float(raw[0]), 'rss_bytes': int(raw[1])*1024}
                         report['samples'].append({'at': stamp(), 'elapsed_seconds': tick-started, 'metrics': service_metrics,
                             'database': state, 'containers': resources, 'loader': loader,
+                            'component_error_deltas': delta,
                             'database_disk': disk,
                             'sampling_seconds': time.monotonic()-tick, 'observation_intervals': intervals})
                         if state['budget_errors'] or state['underflow'] or disk['available_bytes'] < DISK_FLOOR_BYTES or any(v['memory_percent'] >= 95 for v in resources.values()):
@@ -389,22 +396,26 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
         save()
         report['warmup'] = load(report['warmup_seconds'], False)
         warmup = report['warmup']
-        require(warmup['written_in_window'] == 300*report['warmup_seconds'])
+        target = 300 * report['warmup_seconds']
+        warmup_checks = {'writes': warmup['written_in_window'] == target}
         if profile == 'local-dev':
-            warmup_checks = local_load_checks(warmup,300*report['warmup_seconds'])
-            require(all(value for key,value in warmup_checks.items() if key not in ('auction_availability','minute_availability')))
-            last = warmup['billable']['minutes'][-1]
-            require(last['outcomes'].get('accepted',0)*100 >= last['sdk']['count']*99 and last['sdk']['p99_ms'] <= 100)
-            warmup_metrics_after = {role:metrics(role) for role in APPLICATIONS}
-            report['warmup_component_deltas'] = component_errors(warmup_metrics_before,warmup_metrics_after)
-            require(not component_errors(warmup_metrics_before,warmup_metrics_after,profile,300*report['warmup_seconds']))
+            warmup_checks.update({k: v for k, v in local_load_checks(warmup, target).items()
+                                  if k not in ('auction_availability', 'minute_availability')})
         else:
-            require(not warmup['transport_errors'] and warmup['outcomes'].get('accepted',0) > 0 and set(warmup['outcomes']) <= {'accepted','no_fill'})
-        if duration == 1800 and profile == 'strict':
-            last = report['warmup']['billable']['minutes'][-1]
-            require(last['sdk']['count'] > 0 and last['outcomes'] == {'accepted': last['sdk']['count']} and last['sdk']['p99_ms'] <= 100)
+            warmup_checks['outcomes'] = (not warmup['transport_errors'] and warmup['outcomes'].get('accepted', 0) > 0
+                                        and set(warmup['outcomes']) <= {'accepted', 'no_fill'})
+        if profile == 'local-dev' or duration == 1800:
+            last = warmup['billable']['minutes'][-1]
+            minimum = 99 if profile == 'local-dev' else 100
+            warmup_checks['last_minute'] = (last['sdk']['count'] > 0 and last['sdk']['p99_ms'] <= 100
+                and last['outcomes'].get('accepted', 0)*100 >= last['sdk']['count']*minimum)
+        warmup_metrics_after = {role: metrics(role) for role in APPLICATIONS}
+        report['warmup_component_deltas'] = component_errors(warmup_metrics_before, warmup_metrics_after)
+        warmup_checks['components'] = not component_errors(warmup_metrics_before, warmup_metrics_after, profile, target)
+        report['warmup_checks'] = warmup_checks
         drain()
         report['baseline'] = snapshot(full=True)
+        require(not any(report['baseline'][k] for k in ('budget_errors', 'underflow', 'budget_spent_errors')))
         if profile == 'local-dev':
             accepted = warmup['outcomes'].get('accepted',0)
             require(all(report['baseline'][key]-report['warmup_baseline'][key] == accepted*(fixture['amount_micros'] if key.endswith('micros') else 1)
@@ -415,15 +426,24 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
         report['phase'] = 'measuring'
         save()
         report['load'] = load(duration, True)
-        if diagnostic is not None:report['diagnostic_after'] = diagnostic()
+        report['window_completed'] = report['load']['window_seconds'] == duration
+        if diagnostic is not None:
+            try:
+                report['diagnostic_after'] = diagnostic()
+            except Exception as error:
+                report['diagnostic_after_error_type'] = type(error).__name__
         report['phase'] = 'draining'
         save()
-        report['drain_seconds'] = drain()
+        report['drain_seconds'] = drain(final=True)
         report['final'] = snapshot(full=True)
         report['metrics_after'] = {role: metrics(role) for role in APPLICATIONS}
+        report['component_error_totals'] = component_errors(report['metrics_before'], report['metrics_after'])
         report['containers_after'] = states()
         report['checks'] = checks(report, fixture['amount_micros'])
-        require(all(report['checks'].values()))
+        report['failed_checks'] = [key for key, passed in report['checks'].items() if not passed]
+        if report['failed_checks']:
+            print('Observation complete; failed checks: ' + ', '.join(report['failed_checks']), flush=True)
+            raise RuntimeError('shared capacity final checks failed: ' + ', '.join(report['failed_checks']))
         summary = public_summary(report | {'passed': True})
         report['passed'] = True
         report['phase'] = 'passed'
@@ -437,9 +457,10 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
             if 'error_metrics' not in report:
                 try:report['error_metrics'] = {role: metrics(role) for role in APPLICATIONS}
                 except Exception as error:report['error_metrics_error_type'] = type(error).__name__
-            try:
-                report['partial_final'] = snapshot(full=True)
-            except Exception as error:
-                report['partial_final_error_type'] = type(error).__name__
+            if 'final' not in report:
+                try:
+                    report['partial_final'] = snapshot(full=True)
+                except Exception as error:
+                    report['partial_final_error_type'] = type(error).__name__
         report['finished_at'] = stamp()
         save()

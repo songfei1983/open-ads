@@ -17,6 +17,10 @@ def summary(folder):
                   smooth_outbox=run["smooth_outbox"], isolate_win_pool=run["isolate_win_pool"],
                   postgres_settings=run.get('postgres_settings'), postgres_version=run.get('postgres_version'), sample_errors=len(d['sample_errors']),
                   triggered=d.get('triggered_component_errors'), checks=d.get('checks'))
+    if d.get('observation_mode') == 'continuous':
+        result.update(window_completed=d['window_completed'], failed_checks=d.get('failed_checks'),
+                      component_error_totals=d.get('component_error_totals'),
+                      warmup_checks=d.get('warmup_checks'))
     samples = d['samples']
     result['last_sample_seconds'] = round(samples[-1]['elapsed_seconds'], 2) if samples else None
     for key in ('pending', 'oldest_pending_seconds', 'budget_errors', 'quarantined', 'underflow'):
