@@ -113,3 +113,7 @@
 4244782 候选归档 SHA-256 bc1d1d9b8c1bba627e2a1d0285e72b9575c51949b0a11284fd3630d62b2a6d4f。双池和条件更新并用，原验收档位。正式窗口最后完整采样 1,150 秒，触发时通知失败 144、两 DSP HTTP 错误 64/71，决策错误增量为零；日志中的 HTTP 500 为落选通知。私有 atomic/capacity-report.json SHA-256 21e90a4c05a2e0677d3d973b1799cd7627cce85fd6aff0a0770e80730443986e。未达标，撤回条件更新，保留 709cbad 的可选双池。不同中止时刻不能直接比较错误总量。
 
 诊断中缓冲池 8,112 页，最后完整采样 MariaDB 累计磁盘读写约 22.3/85.4 GB，采集时有 59 次 flush list 写入待完成。这些值不能单独说明因果。下一对照复用 709cbad 应用归档和镜像，单独向共享脚本追加 --mariadb-buffer-mib 1024，读取实际运行参数核对；不调整持久性、连接数或错误门槛。
+
+### 缓冲池单变量验证
+
+复用 709cbad 归档，运行参数核验 1,073,741,824 字节。最后完整样本 440 秒，累计磁盘读取约 22.2 MB、写入 21.4 GB；SSP 通知失败 33，DSP A/B HTTP 错误 11/15。私有 buffer/capacity-report.json SHA-256 a58ee93ced9565c5439bf09c7f84e105ed9b198b113accfcf5d87fd61a9ccd31。故障快照 LSN 与上一个检查点相差 67,701,844 字节，不足以判定根因。以相同缓冲池追加 --mariadb-redo-mib 1024，核对实际 redo 容量和 innodb_flush_log_at_trx_commit=1。参考 [MariaDB redo log](https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-redo-log)。

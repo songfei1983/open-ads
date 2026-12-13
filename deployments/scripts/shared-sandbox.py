@@ -54,6 +54,7 @@ def main():
     parser.add_argument('--sustained',action='store_true',help='120s warmup and fixed 1800s/540000-operation shared window')
     parser.add_argument('--acceptance-profile',choices=('strict','local-dev'),default='strict')
     parser.add_argument('--rotate-certificates',action='store_true',help='exercise controlled CA/leaf rotation before independent recovery')
+    parser.add_argument('--mariadb-redo-mib',type=int,choices=(96,1024),help='override InnoDB redo size in the disposable sandbox')
     parser.add_argument('--mariadb-buffer-mib',type=int,choices=(128,1024),help='override only the MariaDB buffer pool for comparison')
     parser.add_argument('--isolate-win-pool',action='store_true',help='opt in to DSP 12+4 connections')
     parser.add_argument('--concentrated-notices',action='store_true',help='diagnostic stress profile: route all notices to DSP B')
@@ -113,6 +114,8 @@ def main():
             if volume['type']=='bind' and volume['target']=='/etc/valkey/users.acl':volume['source']=str(acl)
             service['volumes'].append(volume)
         if name=='mariadb':service['environment']|={'MYSQL_ROOT_PASSWORD':credentials['root'],'MYSQL_PASSWORD':secrets.token_hex(24)}
+        if name=='mariadb' and args.mariadb_redo_mib:
+            service['command']=(service.get('command') or [])+[f'--innodb-log-file-size={args.mariadb_redo_mib}M']
         if name=='mariadb' and args.mariadb_buffer_mib:
             service['command']=(service.get('command') or [])+[f'--innodb-buffer-pool-size={args.mariadb_buffer_mib}M']
         if name=='clickhouse':service['environment']['CLICKHOUSE_PASSWORD']=credentials['ch']
@@ -223,6 +226,10 @@ def main():
         if args.mariadb_buffer_mib and actual_buffer!=args.mariadb_buffer_mib*1024*1024:
             raise RuntimeError('MariaDB buffer pool override not applied')
         report['mariadb_buffer_bytes']=actual_buffer
+        redo,flush=map(int,sql('SELECT @@innodb_log_file_size,@@innodb_flush_log_at_trx_commit;').split())
+        if args.mariadb_redo_mib and (redo!=args.mariadb_redo_mib*1024*1024 or flush!=1):
+            raise RuntimeError('unexpected redo log or durability configuration')
+        report.update(mariadb_redo_bytes=redo,innodb_flush_log_at_trx_commit=flush)
         run(dc+['run','--rm','--no-deps','dmp','--initialize-revocation-journal'])
         run(dc+['up','-d','--no-deps','ssp','dspa','dspb','dmp','console'])
         # SSP needs its first manifest before readyz; fixture waits healthz first.
