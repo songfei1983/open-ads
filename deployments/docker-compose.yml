@@ -100,6 +100,8 @@ services:
       - valkey
     environment:
       DSP_PORT: "8081"
+      DSP_CONVERSION_SECRET_HEX: "${DSP_CONVERSION_SECRET_HEX:-}"
+      DSP_CONVERSION_ADVERTISER_ID: "${DSP_CONVERSION_ADVERTISER_ID:-}"
       DSP_DB_HOST: "mariadb"
       DSP_DB_PORT: "3306"
       DSP_DB_USER: "dsp_user"

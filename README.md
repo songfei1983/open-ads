@@ -56,6 +56,12 @@ docker compose -f deployments/docker-compose.yml up -d --build
 
 > 本仓库面向隔离 Sandbox 与合成测试数据。Compose 中的示例凭据、演示账务与本机验收结果均限定于这一范围。
 
+### 测试媒体接入与效果计量
+
+在 [SSP 广告位](http://127.0.0.1:8083/ssp.html#placements) 选择「获取 Tag」，把嵌入代码放到允许的媒体站点。使用 demo 数据可运行 `cd console && node tests/demo-tag.mjs`，测试前需安装 Playwright 及 Chromium。脚本会产生合成曝光和点击，不会访问外部落地页。
+
+在仓库根目录运行 `make demo-report` 查看本地活动的 CTR、eCPM、CPC 和转化指标。订单回传默认关闭，未成熟的 CVR 显示 NULL。已有开发库需先应用 SSP 000005、DSP 000008 迁移。详见[接口、验收结果及限制](docs/reviews/measurement-web-tag-progress.md)。
+
 ## 系统能力
 
 一条投放链路，三个独立服务。每个服务拥有自己的模型、数据与发布边界。

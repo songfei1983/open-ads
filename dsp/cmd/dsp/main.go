@@ -23,6 +23,7 @@ import (
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/assets"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/config"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/control"
+	"github.com/songfei1983/open-ads/dsp/internal/dsp/conversion"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/decision"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/domain"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/lease"
@@ -59,6 +60,14 @@ func main() {
 		}
 		defer db.Close()
 		server.Metrics().SetDatabaseStats(db.Stats)
+		if key, adv := os.Getenv("DSP_CONVERSION_SECRET_HEX"), os.Getenv("DSP_CONVERSION_ADVERTISER_ID"); key != "" || adv != "" {
+			handler, err := conversion.New(db, tenantID, adv, key)
+			if err != nil {
+				logger.Error("invalid advertiser conversion configuration")
+				os.Exit(1)
+			}
+			server.SetConversionHandler(handler)
+		}
 		store, err = control.NewSQLStore(db, tenantID)
 		if err != nil {
 			logger.Error("failed to initialize DSP management store", slog.Any("error", err))

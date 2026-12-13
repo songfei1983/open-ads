@@ -35,17 +35,18 @@ type WinNoticeRecorder interface {
 
 // Server wraps the standard library http.Server for DSP.
 type Server struct {
-	server          *http.Server
-	logger          *slog.Logger
-	cfg             *config.Config
-	metrics         *observability.Metrics
-	decisioner      decision.Decisioner
-	adminHandler    http.Handler
-	reserver        lease.Reserver
-	tokenCodec      *lease.TokenCodec
-	assetStore      *assets.FileStore
-	settlementStore SettlementStore
-	isReady         atomic.Bool
+	conversionHandler http.Handler
+	server            *http.Server
+	logger            *slog.Logger
+	cfg               *config.Config
+	metrics           *observability.Metrics
+	decisioner        decision.Decisioner
+	adminHandler      http.Handler
+	reserver          lease.Reserver
+	tokenCodec        *lease.TokenCodec
+	assetStore        *assets.FileStore
+	settlementStore   SettlementStore
+	isReady           atomic.Bool
 }
 
 // NewServer initializes the HTTP server with router, middlewares, and probes.
@@ -93,6 +94,13 @@ func (s *Server) Metrics() *observability.Metrics {
 }
 
 func (s *Server) registerRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /advertiser/v1/conversions", func(w http.ResponseWriter, r *http.Request) {
+		if s.conversionHandler == nil {
+			http.NotFound(w, r)
+			return
+		}
+		s.conversionHandler.ServeHTTP(w, r)
+	})
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.HandleFunc("GET /readyz", s.handleReadyz)
 	mux.HandleFunc("GET /metrics", s.metrics.Handler)
@@ -714,3 +722,6 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(data)
 }
+
+// SetConversionHandler attaches the optional signed advertiser endpoint before startup.
+func (s *Server) SetConversionHandler(h http.Handler) { s.conversionHandler = h }

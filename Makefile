@@ -5,6 +5,7 @@ GOVULNCHECK ?= govulncheck
 help:
 	@printf '%s\n' \
 		'Open Ads Build & Run targets:' \
+		'  make demo-report Show local campaign performance' \
 		'  make demo        Start and seed a clean local sandbox' \
 		'  make build       Build all three Go applications (ssp, dsp, dmp) into bin/' \
 		'  make test        Run tests across all five Go modules' \
@@ -72,6 +73,8 @@ migration-check:
 	@test -s dsp/migrations/000006_dsp_spend_audit.down.sql
 	@test -s dsp/migrations/000007_runtime_budget_leases.up.sql
 	@test -s dsp/migrations/000007_runtime_budget_leases.down.sql
+	@test -s dsp/migrations/000008_dsp_conversion.up.sql
+	@test -s dsp/migrations/000008_dsp_conversion.down.sql
 	@test -s dmp/migrations/000001_init_dmp_schema.up.sql
 	@test -s dmp/migrations/000001_init_dmp_schema.down.sql
 	@test -s dmp/migrations/000002_dmp_control_plane.up.sql
@@ -115,3 +118,7 @@ clean:
 demo:
 	docker compose -f deployments/docker-compose.yml up -d
 	python3 -B deployments/demo/seed.py
+
+.PHONY: demo-report
+demo-report:
+	docker compose -f deployments/docker-compose.yml exec -T mariadb sh -c 'MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" mariadb -uroot --table' < deployments/demo/performance.sql
