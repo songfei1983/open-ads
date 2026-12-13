@@ -56,6 +56,7 @@ def main():
     parser.add_argument('--rotate-certificates',action='store_true',help='exercise controlled CA/leaf rotation before independent recovery')
     parser.add_argument('--mariadb-redo-mib',type=int,choices=(96,1024),help='override InnoDB redo size in the disposable sandbox')
     parser.add_argument('--mariadb-buffer-mib',type=int,choices=(128,1024),help='override only the MariaDB buffer pool for comparison')
+    parser.add_argument('--smooth-outbox',action='store_true',help='poll the SSP billable outbox every 20 ms when idle')
     parser.add_argument('--isolate-win-pool',action='store_true',help='opt in to DSP 12+4 connections')
     parser.add_argument('--concentrated-notices',action='store_true',help='diagnostic stress profile: route all notices to DSP B')
     args=parser.parse_args()
@@ -154,6 +155,9 @@ def main():
         if name=='dmp':env|={'DMP_MTLS_IDENTITIES':json.dumps(identities),'DMP_REVOCATION_JOURNAL_DIR':'/journal/records'}
         allowed=set(services[source]['environment'])|{'OPENADS_DEPLOYMENT_PROFILE','OPENADS_TLS_CERT_FILE','OPENADS_TLS_KEY_FILE','OPENADS_TLS_CA_FILE','OPENADS_TLS_ALLOWED_PEERS'}
         if source=='dsp':allowed|={'DSP_VALKEY_USER','DSP_VALKEY_PASSWORD'}
+        if source=='ssp' and args.smooth_outbox:
+            allowed.add('SSP_SMOOTH_BILLABLE_OUTBOX')
+            env['SSP_SMOOTH_BILLABLE_OUTBOX']='true'
         if source=='dsp' and args.isolate_win_pool:
             allowed.add('DSP_ISOLATE_WIN_POOL')
             env['DSP_ISOLATE_WIN_POOL']='true'
@@ -172,7 +176,7 @@ def main():
     composefile=root/'compose.json';composefile.write_text(json.dumps(compose,indent=2))
     dc=['docker','compose','-p',base,'-f',str(composefile)]
     routing='concentrated-dspb' if args.concentrated_notices else 'per-instance'
-    report={'isolate_win_pool':args.isolate_win_pool,'revision':manifest['revision'],'notice_routing':routing,'acceptance_profile':args.acceptance_profile,'steps':[],'passed':False}
+    report={'smooth_outbox':args.smooth_outbox,'isolate_win_pool':args.isolate_win_pool,'revision':manifest['revision'],'notice_routing':routing,'acceptance_profile':args.acceptance_profile,'steps':[],'passed':False}
     def record(step,**details):
         report['steps'].append({'step':step,'at':datetime.datetime.now(datetime.timezone.utc).isoformat(),**details})
         (root/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(step,flush=True)

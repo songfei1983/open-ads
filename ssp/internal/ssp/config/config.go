@@ -42,8 +42,9 @@ type Config struct {
 	InternalToken string
 	// FinanceToken optionally authorises the ledger-only finance surface. When
 	// unset the admin token also grants it (sandbox default).
-	FinanceToken    string
-	ConfigPublisher bool
+	FinanceToken         string
+	ConfigPublisher      bool
+	SmoothBillableOutbox bool
 
 	// AllowPrivateCallbacks waives the outbound private-address guard. It is a
 	// sandbox-only switch: peers live on a private container network there.
@@ -107,6 +108,10 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	smoothOutbox, err := getEnvBool("SSP_SMOOTH_BILLABLE_OUTBOX")
+	if err != nil {
+		return nil, err
+	}
 	configPublisher, err := getEnvBool("SSP_CONFIG_PUBLISHER")
 	if err != nil {
 		return nil, err
@@ -137,27 +142,28 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 	cfg := &Config{
-		TLS:             workloadTLS,
-		ServiceName:     getEnv("SERVICE_NAME", "open-ads-ssp"),
-		Environment:     getEnv("ENVIRONMENT", "development"),
-		ConfigVersion:   getEnv("CONFIG_VERSION", "dev"),
-		Port:            port,
-		DBHost:          getEnv("SSP_DB_HOST", "127.0.0.1"),
-		DBPort:          dbPort,
-		DBUser:          getEnv("SSP_DB_USER", "ssp_user"),
-		DBPassword:      getEnv("SSP_DB_PASSWORD", "ssp_pass"),
-		DBName:          getEnv("SSP_DB_NAME", "ssp_db"),
-		ValkeyAddr:      getEnv("VALKEY_ADDR", "127.0.0.1:6379"),
-		ValkeyUser:      getEnv("SSP_VALKEY_USER", "ssp"),
-		ValkeyPassword:  getEnv("SSP_VALKEY_PASSWORD", "ssp_valkey_password"),
-		ValkeyTLS:       valkeyTLS,
-		DMPURL:          strings.TrimRight(getEnv("DMP_URL", ""), "/"),
-		DSPURL:          strings.TrimRight(getEnv("DSP_URL", ""), "/"),
-		AdminTenantID:   getEnv("SSP_ADMIN_TENANT_ID", ""),
-		AdminToken:      getEnv("SSP_ADMIN_TOKEN", ""),
-		FinanceToken:    getEnv("SSP_FINANCE_TOKEN", ""),
-		InternalToken:   getEnv("SSP_INTERNAL_TOKEN", ""),
-		ConfigPublisher: configPublisher,
+		TLS:                  workloadTLS,
+		ServiceName:          getEnv("SERVICE_NAME", "open-ads-ssp"),
+		Environment:          getEnv("ENVIRONMENT", "development"),
+		ConfigVersion:        getEnv("CONFIG_VERSION", "dev"),
+		Port:                 port,
+		DBHost:               getEnv("SSP_DB_HOST", "127.0.0.1"),
+		DBPort:               dbPort,
+		DBUser:               getEnv("SSP_DB_USER", "ssp_user"),
+		DBPassword:           getEnv("SSP_DB_PASSWORD", "ssp_pass"),
+		DBName:               getEnv("SSP_DB_NAME", "ssp_db"),
+		ValkeyAddr:           getEnv("VALKEY_ADDR", "127.0.0.1:6379"),
+		ValkeyUser:           getEnv("SSP_VALKEY_USER", "ssp"),
+		ValkeyPassword:       getEnv("SSP_VALKEY_PASSWORD", "ssp_valkey_password"),
+		ValkeyTLS:            valkeyTLS,
+		DMPURL:               strings.TrimRight(getEnv("DMP_URL", ""), "/"),
+		DSPURL:               strings.TrimRight(getEnv("DSP_URL", ""), "/"),
+		AdminTenantID:        getEnv("SSP_ADMIN_TENANT_ID", ""),
+		AdminToken:           getEnv("SSP_ADMIN_TOKEN", ""),
+		FinanceToken:         getEnv("SSP_FINANCE_TOKEN", ""),
+		InternalToken:        getEnv("SSP_INTERNAL_TOKEN", ""),
+		ConfigPublisher:      configPublisher,
+		SmoothBillableOutbox: smoothOutbox,
 
 		// Sandbox-only: every peer sits on a private container network, so the
 		// outbound private-address guard must be waived explicitly.

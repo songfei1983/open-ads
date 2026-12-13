@@ -164,7 +164,11 @@ func main() {
 		workerCtx, cancel := context.WithCancel(context.Background())
 		stopWorker = cancel
 		go refreshConfig(workerCtx, server, store, valkeyClient, cfg, instanceID, logger)
-		go billableOutbox.Run(workerCtx, time.Second)
+		poll := time.Second
+		if cfg.SmoothBillableOutbox {
+			poll = 20 * time.Millisecond
+		}
+		go billableOutbox.Run(workerCtx, poll)
 	} else {
 		logger.Warn("SSP config refresh is disabled; configure SSP_ADMIN_TENANT_ID")
 		server.SetReady(true)

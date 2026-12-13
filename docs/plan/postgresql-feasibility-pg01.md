@@ -117,3 +117,7 @@
 ### 缓冲池单变量验证
 
 复用 709cbad 归档，运行参数核验 1,073,741,824 字节。最后完整样本 440 秒，累计磁盘读取约 22.2 MB、写入 21.4 GB；SSP 通知失败 33，DSP A/B HTTP 错误 11/15。私有 buffer/capacity-report.json SHA-256 a58ee93ced9565c5439bf09c7f84e105ed9b198b113accfcf5d87fd61a9ccd31。故障快照 LSN 与上一个检查点相差 67,701,844 字节，不足以判定根因。以相同缓冲池追加 --mariadb-redo-mib 1024，核对实际 redo 容量和 innodb_flush_log_at_trx_commit=1。参考 [MariaDB redo log](https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-redo-log)。
+
+### redo 对照和 Outbox 分发
+
+709cbad 应用，实际缓冲池及 redo 各 1,073,741,824 字节，提交刷盘 1。最后完整采样 1,120 秒，SSP 通知失败 24，DSP A/B HTTP 错误 11/7。私有 redo/capacity-report.json SHA-256 43836b0cd68c5b662142b2b0e05e661eac8e16d661f42c0b562743ed4419d95e。结果未通过。下一轮在此配置追加 --smooth-outbox，显式启用 SSP_SMOOTH_BILLABLE_OUTBOX=true，仅将空闲或领取报错后的轮询从 1 秒改为 20 ms，以验证减少突发领取的效果。并发数、领取上限、通知期限和发布门槛不变。代价是空闲时每秒最多约 50 次轮询。默认不启用。SSP race、vet、共享脚本单测通过。
