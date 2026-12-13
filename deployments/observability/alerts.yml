@@ -12,10 +12,25 @@ groups:
       - alert: OpenAdsHTTPErrorRateHigh
         expr: |
           sum by (job) (rate(open_ads_http_errors_total[5m]))
-            / clamp_min(sum by (job) (rate(open_ads_http_requests_total[5m])), 1) > 0.05
+            / (sum by (job) (rate(open_ads_http_requests_total[5m])) > 0) > 0.05
         for: 5m
         labels:
           severity: warning
         annotations:
           summary: "Open Ads HTTP error rate is high"
           description: "More than five percent of requests have returned errors."
+      - alert: OpenAdsNoticeDeliveryFailed
+        expr: increase(open_ads_ssp_notices_failed_total[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "SSP notice failures on {{ $labels.instance }} in the last five minutes"
+      - alert: OpenAdsDSPConnectionPressure
+        expr: |
+          (open_ads_dsp_db_in_use_connections / (open_ads_dsp_db_max_open_connections > 0) > 0.9)
+            and (rate(open_ads_dsp_db_waits_total[2m]) > 0)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "DSP connection pool over 90% with concurrent waits on {{ $labels.instance }}"
