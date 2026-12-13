@@ -215,7 +215,9 @@ CREATE TABLE ssp_billable_outbox (
     REFERENCES ssp_delivery_event (tenant_id, event_id)
 );
 
-CREATE INDEX idx_ssp_billable_outbox_pending ON ssp_billable_outbox (published_at, next_attempt_at);
+-- Keep delivered history out of the online claim index.
+CREATE INDEX idx_ssp_billable_outbox_pending ON ssp_billable_outbox (tenant_id, next_attempt_at, event_id)
+  WHERE published_at IS NULL AND status IN ('pending','sending');
 
 CREATE TABLE publisher_payable_ledger (
   tenant_id BYTEA CHECK (octet_length(tenant_id) = 16) NOT NULL,

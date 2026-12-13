@@ -15,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/songfei1983/open-ads/pgstore"
 )
 
 // Outbox statuses.
@@ -75,11 +77,28 @@ func (s *Store) ClaimDue(ctx context.Context, now time.Time, limit int, lease ti
 	}
 	defer tx.Rollback()
 
-	rows, err := tx.QueryContext(ctx, `SELECT event_id, source_event_key, dsp_id, auction_id, bid_id, imp_id,
+	postgres := pgstore.IsPostgres(s.db)
+	var rows *sql.Rows
+	if postgres {
+		// Keep the pre-claim attempt count used by mutateOutbox to fence stale acknowledgements.
+		rows, err = tx.QueryContext(ctx, `WITH due AS (
+ SELECT tenant_id,event_id FROM ssp_billable_outbox
+ WHERE tenant_id=$1 AND published_at IS NULL AND status IN ('pending','sending') AND next_attempt_at <= $2
+ ORDER BY next_attempt_at,event_id LIMIT $3 FOR UPDATE SKIP LOCKED
+ )
+ UPDATE ssp_billable_outbox AS o
+ SET status='sending',attempt_count=o.attempt_count+1,next_attempt_at=$4
+ FROM due WHERE (o.tenant_id,o.event_id)=(due.tenant_id,due.event_id)
+ RETURNING o.event_id,o.source_event_key,o.dsp_id,o.auction_id,o.bid_id,o.imp_id,
+ o.reservation_ref,o.burl_target_url,o.amount_micros,o.currency,o.occurred_at,o.attempt_count-1`,
+			s.tenant, now.UTC(), limit, now.UTC().Add(lease))
+	} else {
+		rows, err = tx.QueryContext(ctx, `SELECT event_id, source_event_key, dsp_id, auction_id, bid_id, imp_id,
 		reservation_ref, burl_target_url, amount_micros, currency, occurred_at, attempt_count
 		FROM ssp_billable_outbox
 		WHERE tenant_id = ? AND published_at IS NULL AND status IN ('pending', 'sending') AND next_attempt_at <= ?
 		ORDER BY next_attempt_at LIMIT ? FOR UPDATE SKIP LOCKED`, s.tenant, now.UTC(), limit)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("select due outbox rows: %w", err)
 	}
@@ -105,15 +124,17 @@ func (s *Store) ClaimDue(ctx context.Context, now time.Time, limit int, lease ti
 	}
 	rows.Close()
 
-	for _, item := range items {
-		eventBytes, ok := encodeID(item.EventID)
-		if !ok {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE ssp_billable_outbox
+	if !postgres {
+		for _, item := range items {
+			eventBytes, ok := encodeID(item.EventID)
+			if !ok {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE ssp_billable_outbox
 			SET status = 'sending', attempt_count = attempt_count + 1, next_attempt_at = ?
 			WHERE tenant_id = ? AND event_id = ?`, now.UTC().Add(lease), s.tenant, eventBytes); err != nil {
-			return nil, fmt.Errorf("claim outbox row: %w", err)
+				return nil, fmt.Errorf("claim outbox row: %w", err)
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {

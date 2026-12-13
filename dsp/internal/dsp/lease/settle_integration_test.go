@@ -4,32 +4,49 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
 	"errors"
 	"os"
 	"testing"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
+	"github.com/go-sql-driver/mysql"
+	"github.com/songfei1983/open-ads/pgstore"
 
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/domain"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/lease"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/valkey"
 )
 
-// newIntegrationDB connects to a real MariaDB instance. The test is skipped
-// unless DSP_MARIADB_TEST_DSN is set, because the settlement path only makes
-// sense against the real constraints and transactions.
-func newIntegrationDB(t *testing.T) *sql.DB {
+// Exercise real constraints and transactions on the selected test database.
+func testConnector(t *testing.T) driver.Connector {
 	t.Helper()
+	if port := os.Getenv("OPENADS_PG_TEST_PORT"); port != "" {
+		c, err := pgstore.TestConnector("dsp", port, os.Getenv("OPENADS_PG_TEST_PASSWORD"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
 	dsn := os.Getenv("DSP_MARIADB_TEST_DSN")
 	if dsn == "" {
 		t.Skip("DSP_MARIADB_TEST_DSN is not set")
 	}
-	db, err := sql.Open("mysql", dsn)
+	cfg, err := mysql.ParseDSN(dsn)
 	if err != nil {
-		t.Fatalf("open database: %v", err)
+		t.Fatal(err)
 	}
+	c, err := mysql.NewConnector(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func newIntegrationDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db := sql.OpenDB(testConnector(t))
 	t.Cleanup(func() { _ = db.Close() })
 	if err := db.PingContext(context.Background()); err != nil {
 		t.Fatalf("ping database: %v", err)

@@ -6,19 +6,17 @@ import (
 	"database/sql/driver"
 	"encoding/hex"
 	"errors"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/lease"
 )
 
 var errQuarantineStorage = errors.New("synthetic quarantine storage failure")
 
-// Only quarantine writes/commits fail; all reads and financial transactions use MariaDB.
+// Only quarantine writes/commits fail; all reads and financial transactions use the real database.
 type quarantineConnector struct {
 	driver.Connector
 	mode *atomic.Int32
@@ -109,14 +107,7 @@ func TestQuarantineStorageFailureRemainsRetryable(t *testing.T) {
 				}
 				params.Outcome, params.ActualAmount = lease.OutcomeLoss, 0
 			}
-			cfg, err := mysql.ParseDSN(os.Getenv("DSP_MARIADB_TEST_DSN"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			connector, err := mysql.NewConnector(cfg)
-			if err != nil {
-				t.Fatal(err)
-			}
+			connector := testConnector(t)
 			var mode atomic.Int32
 			failingDB := sql.OpenDB(quarantineConnector{connector, &mode})
 			defer failingDB.Close()

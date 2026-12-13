@@ -111,24 +111,37 @@ func (s *Store) RecordImpression(ctx context.Context, imp Impression) (Impressio
 	}
 	defer tx.Rollback()
 
-	_, err = tx.ExecContext(ctx, `INSERT INTO ssp_delivery_event
+	insert := `INSERT INTO ssp_delivery_event
 		(tenant_id, event_id, source_event_key, event_type, auction_id, bid_id, imp_id,
 		 publisher_id, property_id, placement_id, dsp_id, creative_id, currency, amount_micros,
 		 occurred_at, received_at, schema_version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
+	postgres := pgstore.IsPostgres(s.db)
+	if postgres {
+		insert += " ON CONFLICT (tenant_id,source_event_key) DO NOTHING"
+	}
+	booking, err := tx.ExecContext(ctx, insert,
 		s.tenant, eventBytes, sourceKey[:], eventType, imp.AuctionID, imp.BidID, imp.ImpID,
 		publisher, property, placement, nullBytes(dsp), nullBytes(creative), imp.Currency,
 		int64(imp.AmountMicros), occurredAt, time.Now().UTC())
-	if err != nil {
-		if isDuplicate(err) {
-			_ = tx.Rollback()
-			var existing []byte
-			if queryErr := s.db.QueryRowContext(ctx, `SELECT event_id FROM ssp_delivery_event
-				WHERE tenant_id = ? AND source_event_key = ?`, s.tenant, sourceKey[:]).Scan(&existing); queryErr != nil {
-				return ImpressionResult{}, fmt.Errorf("read duplicate delivery event: %w", queryErr)
-			}
-			return ImpressionResult{EventID: hex.EncodeToString(existing), Status: "duplicate"}, nil
+	duplicate := isDuplicate(err)
+	if postgres && err == nil {
+		affected, countErr := booking.RowsAffected()
+		if countErr != nil {
+			return ImpressionResult{}, fmt.Errorf("check impression insert: %w", countErr)
 		}
+		duplicate = affected == 0
+	}
+	if duplicate {
+		_ = tx.Rollback()
+		var existing []byte
+		if queryErr := s.db.QueryRowContext(ctx, `SELECT event_id FROM ssp_delivery_event
+ WHERE tenant_id=? AND source_event_key=?`, s.tenant, sourceKey[:]).Scan(&existing); queryErr != nil {
+			return ImpressionResult{}, fmt.Errorf("read duplicate delivery event: %w", queryErr)
+		}
+		return ImpressionResult{EventID: hex.EncodeToString(existing), Status: "duplicate"}, nil
+	}
+	if err != nil {
 		return ImpressionResult{}, fmt.Errorf("insert delivery event: %w", err)
 	}
 

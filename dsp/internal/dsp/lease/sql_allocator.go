@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/domain"
+	"github.com/songfei1983/open-ads/pgstore"
 )
 
 // Reserver handles budget checks and holds for bids and settlement for notices.
@@ -298,10 +299,22 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 		var runtimeManaged bool
 		var held int64
 		var leaseStatus string
-		err = tx.QueryRowContext(ctx, `SELECT line_item_id, budget_scope, period_start,
+		native := pgstore.IsPostgres(s.db) && domain.ValidateUUID32(leaseIDStr) == nil
+		if native {
+			// Read the locked pre-update values. Every rejected settlement rolls back.
+			err = tx.QueryRowContext(ctx, `UPDATE budget_lease
+                SET held_micros = GREATEST(0,held_micros-$3),
+                    status = CASE WHEN runtime_managed AND held_micros>$3 THEN 'active' ELSE 'settled' END
+                WHERE tenant_id=$1 AND lease_id=$2
+                RETURNING line_item_id,budget_scope,period_start,settlement_grace_until,
+                          runtime_managed,old.held_micros,old.status`, s.tenantID, leaseBytes, demand.AmountMicros).
+				Scan(&lineItemBytes, &scope, &periodStart, &graceUntil, &runtimeManaged, &held, &leaseStatus)
+		} else {
+			err = tx.QueryRowContext(ctx, `SELECT line_item_id, budget_scope, period_start,
 			settlement_grace_until, runtime_managed, held_micros, status
 			FROM budget_lease WHERE tenant_id = ? AND lease_id = ? FOR UPDATE`,
-			s.tenantID, leaseBytes).Scan(&lineItemBytes, &scope, &periodStart, &graceUntil, &runtimeManaged, &held, &leaseStatus)
+				s.tenantID, leaseBytes).Scan(&lineItemBytes, &scope, &periodStart, &graceUntil, &runtimeManaged, &held, &leaseStatus)
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			if domain.ValidateUUID32(leaseIDStr) == nil {
 				return fmt.Errorf("%w: persistent lease missing", ErrInvalidSettlement)
@@ -327,6 +340,42 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 		} else {
 			if runtimeManaged && held < int64(demand.AmountMicros) {
 				return fmt.Errorf("%w: runtime lease remaining amount is insufficient", ErrInvalidSettlement)
+			}
+			if native {
+				spend := int64(0)
+				if params.Outcome == OutcomeBillable {
+					spend = int64(params.ActualAmount)
+				}
+				var before int64
+				err = tx.QueryRowContext(ctx, `WITH balance AS (
+                    UPDATE budget_account SET leased_micros=GREATEST(0,leased_micros-$5),
+                        spent_micros=spent_micros+$6, version=version+1, updated_at=statement_timestamp()
+                    WHERE tenant_id=$1 AND line_item_id=$2 AND budget_scope=$3 AND period_start=$4
+                    RETURNING old.leased_micros AS previous
+                ), booked AS (
+                    INSERT INTO budget_reservation_settlement
+                      (tenant_id,reservation_id,budget_scope,period_start,lease_id,source_event_key,
+                       outcome,reserved_max_micros,actual_amount_micros,currency,settled_at)
+                    SELECT $1,$7,$3,$4,$8,$9,$10,$5,$11,$12,$13 FROM balance
+                    RETURNING 1
+                ) SELECT previous FROM balance CROSS JOIN booked`,
+					s.tenantID, lineItemBytes, scope, periodStart, demand.AmountMicros, spend, resBytes,
+					leaseBytes, sourceKeyBytes, string(params.Outcome), params.ActualAmount, currency, settledAt).Scan(&before)
+				if errors.Is(err, sql.ErrNoRows) {
+					return fmt.Errorf("%w: budget account missing for scope %q", ErrInvalidSettlement, demand.ScopeID)
+				}
+				if err != nil {
+					return fmt.Errorf("book PostgreSQL settlement: %w", err)
+				}
+				if before < int64(demand.AmountMicros) {
+					if err := s.recordUnderflowQuarantine(ctx, tx, params, demand.ScopeID, before); err != nil {
+						return err
+					}
+				}
+				if settledLineItem == nil {
+					settledLineItem = lineItemBytes
+				}
+				continue
 			}
 			// Persisted leases may contain holds for multiple reservations.
 			if _, err := tx.ExecContext(ctx, `UPDATE budget_lease

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
 	"errors"
 	"net/http"
@@ -13,25 +14,41 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
+	"github.com/go-sql-driver/mysql"
+	"github.com/songfei1983/open-ads/pgstore"
 
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/domain"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/ledger"
 )
 
-// newStore connects to a real MariaDB. The test is skipped unless
-// SSP_MARIADB_TEST_DSN is set, because the ledger guarantees are enforced by
-// unique keys, CHECK constraints and transactions.
-func newStore(t *testing.T) (*ledger.Store, *sql.DB, string) {
+// Exercise real constraints and transactions on the selected test database.
+func testConnector(t *testing.T) driver.Connector {
 	t.Helper()
+	if port := os.Getenv("OPENADS_PG_TEST_PORT"); port != "" {
+		c, err := pgstore.TestConnector("ssp", port, os.Getenv("OPENADS_PG_TEST_PASSWORD"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
 	dsn := os.Getenv("SSP_MARIADB_TEST_DSN")
 	if dsn == "" {
 		t.Skip("SSP_MARIADB_TEST_DSN is not set")
 	}
-	db, err := sql.Open("mysql", dsn)
+	cfg, err := mysql.ParseDSN(dsn)
 	if err != nil {
-		t.Fatalf("open database: %v", err)
+		t.Fatal(err)
 	}
+	c, err := mysql.NewConnector(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func newStore(t *testing.T) (*ledger.Store, *sql.DB, string) {
+	t.Helper()
+	db := sql.OpenDB(testConnector(t))
 	t.Cleanup(func() { _ = db.Close() })
 	if err := db.PingContext(context.Background()); err != nil {
 		t.Fatalf("ping database: %v", err)

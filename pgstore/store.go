@@ -8,26 +8,50 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
 	"net"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 )
+
+// IsPostgres allows the hot path to use native PostgreSQL statements.
+func IsPostgres(db *sql.DB) bool {
+	_, ok := db.Driver().(*stdlib.Driver)
+	return ok
+}
 
 func Open(host string, port int, database, user, password string) (*sql.DB, error) {
 	if host != "postgres" || port != 5432 || (database != "ssp_db" && database != "dsp_db") {
 		return nil, errors.New("PostgreSQL experiment requires isolated sandbox endpoint")
 	}
+	c, err := newConnector(host, port, database, user, password)
+	if err != nil {
+		return nil, err
+	}
+	return sql.OpenDB(c), nil
+}
+
+// TestConnector targets only a disposable loopback fixture.
+func TestConnector(service, port, password string) (driver.Connector, error) {
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1024 || n > 65535 || (service != "ssp" && service != "dsp") || password == "" {
+		return nil, errors.New("invalid PostgreSQL test endpoint")
+	}
+	return newConnector("127.0.0.1", n, service+"_db", service+"_user", password)
+}
+
+func newConnector(host string, port int, database, user, password string) (driver.Connector, error) {
 	u := url.URL{Scheme: "postgres", Host: net.JoinHostPort(host, strconv.Itoa(port)), Path: "/" + database, User: url.UserPassword(user, password), RawQuery: "sslmode=disable&timezone=UTC"}
 	cfg, err := pgx.ParseConfig(u.String())
 	if err != nil {
 		return nil, errors.New("invalid experiment database configuration")
 	}
-	return sql.OpenDB(connector{stdlib.GetConnector(*cfg)}), nil
+	return connector{stdlib.GetConnector(*cfg)}, nil
 }
 
 type connector struct{ driver.Connector }
@@ -92,6 +116,7 @@ var targets = map[string]string{
 	"ssp_billable_outbox":             "tenant_id,source_event_key",
 }
 var dialect = strings.NewReplacer(
+	"UNHEX(?)", "decode(?,'hex')",
 	"DATE_ADD(UTC_TIMESTAMP(6), INTERVAL LEAST(300, POW(2, LEAST(failed_attempts + 1, 8))) SECOND)", "statement_timestamp() + LEAST(300, POWER(2, LEAST(failed_attempts+1,8))) * interval '1 second'",
 	"UTC_TIMESTAMP(6)", "statement_timestamp()", "NOW(6)", "statement_timestamp()",
 	"HEX(o.event_id)", "upper(encode(o.event_id,'hex'))",

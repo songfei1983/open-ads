@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [identity, ssp, dsp, dmp, console]
+        service: [identity, pgstore, ssp, dsp, dmp, console]
     runs-on: ubuntu-latest
     defaults:
       run:
