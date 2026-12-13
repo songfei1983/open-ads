@@ -1,0 +1,8 @@
+<clickhouse>
+    <!-- Shared local Docker host. Keep the merge/mutation pool at its image default. -->
+    <background_schedule_pool_size>32</background_schedule_pool_size>
+    <max_server_memory_usage>2147483648</max_server_memory_usage>
+    <mark_cache_size>134217728</mark_cache_size>
+    <index_mark_cache_size>33554432</index_mark_cache_size>
+    <uncompressed_cache_size>67108864</uncompressed_cache_size>
+</clickhouse>

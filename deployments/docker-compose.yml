@@ -2,6 +2,14 @@ services:
   mariadb:
     image: mariadb:10.6
     container_name: open-ads-mariadb
+    # Local SSD, shared Docker VM. Keep durable commits and doublewrite.
+    command:
+      - --innodb-buffer-pool-size=512M
+      - --innodb-log-file-size=256M
+      - --innodb-flush-neighbors=0
+      - --innodb-io-capacity=600
+      - --innodb-flush-log-at-trx-commit=1
+      - --innodb-doublewrite=ON
     environment:
       MYSQL_ROOT_PASSWORD: root_password
       MYSQL_DATABASE: ssp_db
@@ -23,7 +31,21 @@ services:
   valkey:
     image: valkey/valkey:7.2-alpine
     container_name: open-ads-valkey
-    command: ["valkey-server", "--aclfile", "/etc/valkey/users.acl"]
+    # Budget reservations must never be evicted to make room for new writes.
+    command:
+      - valkey-server
+      - --aclfile
+      - /etc/valkey/users.acl
+      - --maxmemory
+      - 1gb
+      - --maxmemory-policy
+      - noeviction
+      - --lazyfree-lazy-expire
+      - "yes"
+      - --lazyfree-lazy-server-del
+      - "yes"
+      - --hz
+      - "50"
     ports:
       - "127.0.0.1:6379:6379"
     volumes:
@@ -46,6 +68,8 @@ services:
       - "127.0.0.1:8123:8123"
     volumes:
       - clickhouse_data:/var/lib/clickhouse
+      - ./clickhouse/local-server.xml:/etc/clickhouse-server/config.d/open-ads.xml:ro
+      - ./clickhouse/local-profile.xml:/etc/clickhouse-server/users.d/open-ads.xml:ro
       # The ClickHouse entrypoint executes every *.sql file in this directory,
       # including rollback scripts. Mount the up migrations explicitly so a
       # fresh volume only applies forward migrations.
