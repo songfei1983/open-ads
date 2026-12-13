@@ -183,12 +183,17 @@ class SharedCapacityTests(unittest.TestCase):
         report['metrics_after']['ssp']['open_ads_ssp_dsp_timeouts_total']=541
         self.assertFalse(capacity.checks(report,4200)['both_bidders'])
 
-    def test_fatal_sampler_error_preserves_callback_and_innodb_diagnostics(self):
-        base=self.report();warmup=self.report(5)['load'];calls={role:0 for role in capacity.APPLICATIONS}
+    def test_continuous_window_preserves_errors_and_finishes_before_rejection(self):
+        base=self.report(1800);warmup=self.report(120)['load'];calls={role:0 for role in capacity.APPLICATIONS}
         state=copy.deepcopy(base['baseline']);state['budget_accounts']=[{'limit':10**10,'spent':0,'leased':0}]
         def metrics(role):
             calls[role]+=1;value=copy.deepcopy(base['metrics_before'][role])
-            if role=='ssp' and calls[role]>=3:value['open_ads_ssp_dsp_timeouts_total']=1
+            if calls[role] >= 4:
+                value = copy.deepcopy(base['metrics_after'][role])
+                if role == 'ssp':
+                    value['open_ads_ssp_notices_failed_total'] = 1 if calls[role] < 100 else 2
+                if role == 'dspa':
+                    value['open_ads_http_errors_total'] = 1
             return value
         def sql(query,**options):return 'captured InnoDB state' if query.startswith('SHOW ENGINE') else json.dumps(state)
         def output(arguments,**options):
@@ -196,24 +201,67 @@ class SharedCapacityTests(unittest.TestCase):
             if arguments[1]=='inspect':return json.dumps([{'Id':role,'State':{'StartedAt':'same','Running':True,'OOMKilled':False},'RestartCount':0} for role in capacity.ROLES])
             if arguments[1]=='exec':return 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda 20000000 1000000 18000000 5% /var/lib/mysql\n'
             raise AssertionError('unexpected subprocess')
+        clock = [0]
         class Process:
-            pid=9876543
-            def __init__(self,arguments,**options):
-                self.completed=False
-                if '5s' in arguments:options['stdout'].write(json.dumps(warmup).encode())
-            def poll(self):return 0 if self.completed else None
-            def wait(self,**options):self.completed=True;return 0
+            pid = 9876543
+            def __init__(self, arguments, **options):
+                self.warmup = '120s' in arguments
+                self.completed = False
+                options['stdout'].write(json.dumps(warmup if self.warmup else base['load']).encode())
+
+            def poll(self):
+                return 0 if self.completed else None
+
+            def wait(self, timeout):
+                if not self.warmup and not self.completed:
+                    clock[0] += timeout
+                    if clock[0] < 1800:
+                        raise capacity.subprocess.TimeoutExpired('loader', timeout)
+                    state.update(base['final'])
+                self.completed = True
+                return 0
+
         with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory)
-            with (mock.patch.object(capacity.subprocess,'check_output',side_effect=output),
-                  mock.patch.object(capacity.subprocess,'Popen',Process),mock.patch.object(capacity.os,'killpg') as terminate):
-                with self.assertRaises(RuntimeError):
-                    capacity.measure(root,'a'*40,{'amount_micros':4200,'placement':'a'*32,'line_item':'b'*32,'origin':'https://synthetic.test'},root/'unused',{},dict(zip(capacity.ROLES,capacity.ROLES)),metrics,sql,20,'per-instance',diagnostic=lambda:{'safe':'cache'})
-            report=json.loads((root/'capacity-report.json').read_text())
+            root = Path(directory)
+            with (mock.patch.object(capacity.subprocess, 'check_output', side_effect=output),
+                  mock.patch.object(capacity.subprocess, 'run', return_value=mock.Mock(returncode=0, stdout='1 100')),
+                  mock.patch.object(capacity, 'observe_container_stats', return_value=base['samples'][0]['containers']),
+                  mock.patch.object(capacity.time, 'monotonic', side_effect=lambda: clock[0]),
+                  mock.patch.object(capacity.subprocess, 'Popen', Process),
+                  mock.patch.object(capacity.os, 'killpg') as terminate):
+                with self.assertRaisesRegex(RuntimeError, 'final checks failed'):
+                    capacity.measure(root, 'a'*40, {'amount_micros':4200, 'placement':'a'*32,
+                        'line_item':'b'*32, 'origin':'https://synthetic.test'}, root/'unused', {},
+                        dict(zip(capacity.ROLES, capacity.ROLES)), metrics, sql, 1800, 'per-instance',
+                        diagnostic=lambda: {'safe':'cache'})
+            report = json.loads((root/'capacity-report.json').read_text())
+            self.assertTrue(report['window_completed'])
+            self.assertFalse(report['passed'])
+            self.assertTrue(report['checks']['spend_reconciled'])
+            self.assertIn('all_notices_delivered', report['failed_checks'])
+            self.assertEqual(len(report['samples']), 180)
+            self.assertEqual(report['sample_errors'], [])
+            key = 'open_ads_ssp_notices_failed_total'
+            self.assertEqual(report['error_metrics']['ssp'][key], 1)
+            self.assertEqual(report['component_error_totals']['ssp'][key], 2)
+            self.assertEqual(sum(s['component_error_deltas'].get('ssp', {}).get(key, 0)
+                                 for s in report['samples']), 2)
             self.assertEqual(report['error_diagnostic'],{'safe':'cache'})
             self.assertTrue(report['database_diagnostic_captured'])
             self.assertEqual((root/'database-diagnostic.txt').read_text(),'captured InnoDB state')
-            terminate.assert_called_once()
+            terminate.assert_not_called()
+
+    def test_warmup_and_transient_errors_remain_visible_at_end(self):
+        for profile in ('strict', 'local-dev'):
+            report = self.report(1800)
+            report.update(acceptance_profile=profile, observation_mode='continuous',
+                          warmup_checks={'components':False}, triggered_component_errors={'ssp':{'errors':1}})
+            checks = capacity.checks(report, 4200)
+            self.assertFalse(checks['warmup_healthy'])
+            self.assertFalse(checks['observed_components_healthy'])
+            report['warmup_checks']['components'] = True
+            del report['triggered_component_errors']
+            self.assertTrue(all(capacity.checks(report, 4200).values()))
 
     def test_short_and_formal_counts_are_distinct_and_summary_is_safe(self):
         for duration, target in ((20, 6000), (1800, 540000)):
