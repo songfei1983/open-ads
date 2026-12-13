@@ -45,17 +45,23 @@ def verify_restore(seal, backup, journal, now=None):
             raise RuntimeError('restore inventory checksum mismatch')
 
 
-def main():
+def argument_parser():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--label',required=True)
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--image-tag',required=True)
     parser.add_argument('--release',type=Path,required=True)
-    parser.add_argument('--sustained',action='store_true',help='120s warmup and fixed 1800s/540000-operation shared window')
+    parser.add_argument('--sustained', nargs='?', type=int, choices=(10, 30), const=10,
+                        help='minutes after 120s warmup (default 10 when specified, otherwise 20s smoke)')
     parser.add_argument('--acceptance-profile',choices=('strict','local-dev'),default='strict')
     parser.add_argument('--rotate-certificates',action='store_true',help='exercise controlled CA/leaf rotation before independent recovery')
     parser.add_argument('--concentrated-notices',action='store_true',help='diagnostic stress profile: route all notices to DSP B')
-    args=parser.parse_args()
+    return parser
+
+
+def main():
+    parser = argument_parser()
+    args = parser.parse_args()
     if not re.fullmatch('[a-z0-9-]{1,25}',args.label):parser.error('invalid label')
     if args.rotate_certificates:
         help_text=run(['openssl','ca','-help'],stderr=subprocess.STDOUT,text=True)
@@ -324,7 +330,7 @@ def main():
             'OPENADS_TLS_CERT_FILE':str(root/'certs/operator/cert.pem'),'OPENADS_TLS_KEY_FILE':str(root/'certs/operator/key.pem')}
         spec=importlib.util.spec_from_file_location('shared_capacity',REPO/'deployments/scripts/shared-capacity.py')
         capacity=importlib.util.module_from_spec(spec);spec.loader.exec_module(capacity)
-        duration=1800 if args.sustained else 20
+        duration = 60 * args.sustained if args.sustained else 20
         summary=capacity.measure(root,manifest['revision'],fixture,sender,tls_env,
             {service:container(service) for service in ('ssp','dspa','dspb','dmp','console','mariadb','valkey','clickhouse')},metrics,sql,duration,routing,diagnostic=diagnostic,profile=args.acceptance_profile)
         observation=json.loads((root/'capacity-report.json').read_text())

@@ -11,6 +11,13 @@ spec.loader.exec_module(shared)
 
 
 class RestoreChecks(unittest.TestCase):
+    def test_shared_duration_options(self):
+        required = ['--label', 'test', '--output', 'out', '--image-tag', 'test', '--release', 'release']
+        for extra, minutes in (([], None), (['--sustained'], 10), (['--sustained', '10'], 10),
+                               (['--sustained', '30'], 30)):
+            args = shared.argument_parser().parse_args(required + extra + ['--acceptance-profile', 'local-dev'])
+            self.assertEqual(args.sustained, minutes)
+
     def test_instance_notices_and_concentrated_stress_are_distinct(self):
         self.assertEqual(shared.notice_url('dspa'),'https://dspa:8081')
         self.assertEqual(shared.notice_url('dspb'),'https://dspb:8081')

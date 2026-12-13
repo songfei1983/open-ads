@@ -304,7 +304,7 @@ def execute(args, gate):
                               '--release', root / 'candidate-a', '--image-tag', image_tag, '--label', args.label, '--output', output,
                               '--acceptance-profile',args.acceptance_profile,
                               *(['--rotate-certificates'] if args.rotate_certificates else []),
-                              *(['--sustained'] if args.sustained else [])],
+                              *(['--sustained', '30'] if args.sustained else [])],
                              source, [('openads-i8-shared-' + args.label, output / 'compose.json')])
         report = read_report(output / 'report.json',args.acceptance_profile)
         require(report['revision'] == identities['candidate']['revision'])
