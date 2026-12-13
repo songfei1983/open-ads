@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/go-sql-driver/mysql"
+	"github.com/songfei1983/open-ads/pgstore"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/snapshot"
 )
 
@@ -273,6 +274,12 @@ func mapWriteError(err error) error {
 		return nil
 	}
 	var mysqlError *mysql.MySQLError
+	switch pgstore.State(err) {
+	case "23505":
+		return &apiError{status: 409, code: CodeResourceConflict, message: "resource already exists"}
+	case "23503":
+		return ErrInvalidReference
+	}
 	if errors.As(err, &mysqlError) {
 		switch mysqlError.Number {
 		case 1062:

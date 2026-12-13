@@ -20,6 +20,7 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/songfei1983/open-ads/identity/securehttp"
+	"github.com/songfei1983/open-ads/pgstore"
 	adapterHTTP "github.com/songfei1983/open-ads/ssp/internal/ssp/adapter/http"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/config"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/control"
@@ -310,12 +311,21 @@ func refreshConfig(workerCtx context.Context, server *adapterHTTP.Server, store 
 }
 
 func openDatabase(cfg *config.Config) (*sql.DB, error) {
-	dbConfig := mysql.Config{
-		User: cfg.DBUser, Passwd: cfg.DBPassword, Net: "tcp",
-		Addr: net.JoinHostPort(cfg.DBHost, strconv.Itoa(cfg.DBPort)), DBName: cfg.DBName,
-		ParseTime: true, Loc: time.UTC, AllowNativePasswords: true,
+	var db *sql.DB
+	var err error
+	switch os.Getenv("OPENADS_EXPERIMENT_DB") {
+	case "postgres":
+		db, err = pgstore.Open(cfg.DBHost, cfg.DBPort, cfg.DBName, cfg.DBUser, cfg.DBPassword)
+	case "", "mysql":
+		dbConfig := mysql.Config{
+			User: cfg.DBUser, Passwd: cfg.DBPassword, Net: "tcp",
+			Addr: net.JoinHostPort(cfg.DBHost, strconv.Itoa(cfg.DBPort)), DBName: cfg.DBName,
+			ParseTime: true, Loc: time.UTC, AllowNativePasswords: true,
+		}
+		db, err = sql.Open("mysql", dbConfig.FormatDSN())
+	default:
+		return nil, fmt.Errorf("unknown experiment database")
 	}
-	db, err := sql.Open("mysql", dbConfig.FormatDSN())
 	if err != nil {
 		return nil, err
 	}

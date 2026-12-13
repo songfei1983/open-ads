@@ -16,6 +16,7 @@ import (
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/assets"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/domain"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/snapshot"
+	"github.com/songfei1983/open-ads/pgstore"
 )
 
 // SSPSyncConfig configures the DSP to SSP creative whitelist sync.
@@ -350,11 +351,11 @@ func (h *handler) writeError(w http.ResponseWriter, err error) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "resource id is invalid")
 	default:
 		var mysqlError *mysql.MySQLError
-		if errors.As(err, &mysqlError) && mysqlError.Number == 1062 {
+		if pgstore.State(err) == "23505" || errors.As(err, &mysqlError) && mysqlError.Number == 1062 {
 			writeAPIError(w, http.StatusConflict, "resource_conflict", "resource already exists")
 			return
 		}
-		if errors.As(err, &mysqlError) && mysqlError.Number == 1452 {
+		if pgstore.State(err) == "23503" || errors.As(err, &mysqlError) && mysqlError.Number == 1452 {
 			writeAPIError(w, http.StatusUnprocessableEntity, "invalid_reference", "referenced resource does not exist")
 			return
 		}

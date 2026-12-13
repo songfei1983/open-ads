@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-sql-driver/mysql"
+	"github.com/songfei1983/open-ads/pgstore"
 
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/domain"
 )
@@ -467,7 +468,7 @@ func nullString(value string) any {
 
 func isDuplicate(err error) bool {
 	var mysqlErr *mysql.MySQLError
-	return errors.As(err, &mysqlErr) && mysqlErr.Number == mysqlDuplicateEntry
+	return pgstore.State(err) == "23505" || errors.As(err, &mysqlErr) && mysqlErr.Number == mysqlDuplicateEntry
 }
 
 func nullBytes(value []byte) any {

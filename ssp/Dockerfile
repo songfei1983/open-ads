@@ -4,6 +4,7 @@ ARG TARGETARCH
 WORKDIR /src/ssp
 COPY ssp/go.mod ssp/go.sum ./
 COPY identity/ /src/identity/
+COPY pgstore/ /src/pgstore/
 RUN GOWORK=off go mod download
 COPY ssp/ ./
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH GOWORK=off go build -trimpath -buildvcs=false -ldflags=-buildid= -o /ssp ./cmd/ssp

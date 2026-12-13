@@ -29,6 +29,7 @@ import (
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/observability"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/snapshot"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/valkey"
+	"github.com/songfei1983/open-ads/pgstore"
 )
 
 func main() {
@@ -355,22 +356,31 @@ func combinedStats(a, b sql.DBStats) sql.DBStats {
 }
 
 func openPool(cfg *config.Config, limit int) (*sql.DB, error) {
-	dbConfig := mysql.Config{
-		User:      cfg.DBUser,
-		Passwd:    cfg.DBPassword,
-		Net:       "tcp",
-		Addr:      net.JoinHostPort(cfg.DBHost, strconv.Itoa(cfg.DBPort)),
-		DBName:    cfg.DBName,
-		ParseTime: true,
-		Loc:       time.UTC,
-		// Avoid prepare/execute/close for each statement while holding budget locks.
-		InterpolateParams: true,
-		Collation:         "utf8mb4_general_ci",
-		// MariaDB uses the native password plugin; ensure the driver uses it.
-		AllowNativePasswords: true,
+	var db *sql.DB
+	var err error
+	switch os.Getenv("OPENADS_EXPERIMENT_DB") {
+	case "postgres":
+		db, err = pgstore.Open(cfg.DBHost, cfg.DBPort, cfg.DBName, cfg.DBUser, cfg.DBPassword)
+	case "", "mysql":
+		dbConfig := mysql.Config{
+			User:      cfg.DBUser,
+			Passwd:    cfg.DBPassword,
+			Net:       "tcp",
+			Addr:      net.JoinHostPort(cfg.DBHost, strconv.Itoa(cfg.DBPort)),
+			DBName:    cfg.DBName,
+			ParseTime: true,
+			Loc:       time.UTC,
+			// Avoid prepare/execute/close for each statement while holding budget locks.
+			InterpolateParams: true,
+			Collation:         "utf8mb4_general_ci",
+			// MariaDB uses the native password plugin; ensure the driver uses it.
+			AllowNativePasswords: true,
+		}
+		dsn := dbConfig.FormatDSN()
+		db, err = sql.Open("mysql", dsn)
+	default:
+		return nil, fmt.Errorf("unknown experiment database")
 	}
-	dsn := dbConfig.FormatDSN()
-	db, err := sql.Open("mysql", dsn)
 	if err != nil {
 		return nil, err
 	}
