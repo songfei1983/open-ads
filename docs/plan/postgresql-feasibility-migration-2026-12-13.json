@@ -1,0 +1,54 @@
+{
+  "ssp": {
+    "table_sha256": {
+      "tenant": "59ebac08ce58c0454f6c8c22cbd3c7cd129447693a571758aac6be0f679bee1a",
+      "publisher": "38eda76f6f7d8a2e8c9e405f118c538d70695d978525d6224e244f1400c3559f",
+      "property": "55f35175f38e4c58a9ac0218fa3dcf3f01227714e1f58b8e13aefd2667123d19",
+      "auction_policy": "35c224ea855fe90073e6f7dda8a3531bdcb964a5881ab15d6169051ed0262303",
+      "placement": "17dd325a4db9c2ffed1f036ef01aaa366b086a6389676f1952421b6ccb8d7854",
+      "supply_endpoint": "2cf6bab2503462873d4ca9479d414542f49776d7f2dffb2ca7c6a25df9f88578",
+      "dsp_endpoint": "c980083cf94a92395af7d18f933a68395eb7f3ce9056d8d92a7e1e5a997486d2",
+      "ssp_config_outbox": "185fb0300c851d382d7df73523f68a7ef489c140b0c7bc4941af73e3c85feff0",
+      "publisher_subject": "e370fab98ad4c5fd75e153c5fe62dd32c2f9d25935d2cefb56725b140764387f",
+      "ssp_identity_revocation": "453c95b2000956c3fcc16624833364f2098341d1b5c064dd5843283b9bbbbbdd",
+      "ssp_delivery_event": "12c9c6506bdbed24f54bbe4e5e581f734d423394a9ff488034b649dbe5544e51",
+      "ssp_billable_outbox": "260126e27845c08ae77e55b0d800a3a99a5dfcdfa8c709fc2c88108411abea4c",
+      "publisher_payable_ledger": "67fcb0b9040de3dd01e58ef822a35d6ce9a3ae2f1861ee9878749235321828f1",
+      "ssp_published_config": "6b41de5d758fe4e555df2a07fdb571a3b4c7e11725a59bb56125b364262c7320",
+      "ssp_config_manifest": "47ebb5e62afc8a2f97d3804c1cdf788706d6973cfb7cbb5ffe777b85e405cb2c",
+      "dsp_endpoint_creative_whitelist": "05f03f74d8837ccd5a6145f8cdc0305f31e945764fe9a617936ba4ef7dc7be30",
+      "publisher_payable_audit": "fd6c1c7e74ccc05bc1ab9e539b1d9950df9008cfeee4c43412f9a286401fda22"
+    },
+    "columns": 190,
+    "rollback_verified": true
+  },
+  "dsp": {
+    "table_sha256": {
+      "tenant": "59ebac08ce58c0454f6c8c22cbd3c7cd129447693a571758aac6be0f679bee1a",
+      "dsp_config_outbox": "185fb0300c851d382d7df73523f68a7ef489c140b0c7bc4941af73e3c85feff0",
+      "advertiser": "8ec8d04a6bb962de5a22848b4d2a19e8b13432c0aa98a3a5dc7f05ac4696423f",
+      "campaign": "b4e453512703bb89e98c0a407657fc448efbcc913ef9d5a72b6f0a2ae9f125a8",
+      "line_item": "f017854db20bbd5567186ae40f30c44a290e7d944c16044849ba585862e45e41",
+      "line_item_targeting_version": "4d7d36c1e4a27dd024f007d9c845262e3d1182ec509cc240391166cdc42c90f6",
+      "creative": "b5f9d7a54d8783f33ad03274e7d33a9a48f9a85847e926790b9be312e56c40bc",
+      "line_item_creative": "af80020aee75978e0e9e682e4b1d522017e39779f33004418bc12a4e0ac7ab00",
+      "budget_account": "4914df666f55d4e4c79f129fca912756fc70bfe3805e4b31b53deb3655468213",
+      "budget_lease": "42c527cc8818dcc0b0b542c577439713f645544bce4a97ac81828560469a1b4c",
+      "budget_reservation_settlement": "db0cb91c0999cf5a7478096ee21b0527eb3355cb045ab575d5b823978fee4159",
+      "dsp_notice_quarantine": "340a1da41ac68199165d454813efa969df4ba7b18aaaa0e84a9bce85e4fe7ef2",
+      "dsp_delivery_event": "05f311b966ba20c788d1320e706f8ce66ad119b07e5d71d1322745aae5ec2227",
+      "advertiser_spend_ledger": "64af99a656963efd2af4bc1a429984ba7fa70c44252da8ed74b8f6cc43114a46",
+      "dsp_creative_asset_registry": "e8d9f9ef892df7c2dd02c25839cea969c4eca79750363e6f2a86232368d58623",
+      "dsp_config_manifest_clock": "1683bb40984cfe9f6d22e455a89530a5cf33c52002f5ee9c8419547b8096ba69",
+      "dsp_published_config": "9948f6347ed11fca37b38bc8af95fef7f9795c177d27d33c2f30928c6c56fca3",
+      "advertiser_spend_audit": "fd6c1c7e74ccc05bc1ab9e539b1d9950df9008cfeee4c43412f9a286401fda22"
+    },
+    "columns": 166,
+    "rollback_verified": true
+  },
+  "images": [
+    "mariadb@sha256:88ac718dafee1e8fb415233c04f314f3c3866af99177ce25d436106c62090461",
+    "postgres@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241"
+  ],
+  "cross_service_denied": true
+}

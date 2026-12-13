@@ -76,3 +76,7 @@ PG-T07 是本方案新增的并行测试，沿用同样的投放、尾延迟、�
 任一候选出现账务、隐私或恢复失败即判该候选未通过，保留最近通过的配置作为对照。
 
 首个实现项为 PG-01。[对照沙箱操作](postgresql-feasibility-sandbox.md)记录 A 的短窗与持续窗口入口，以及 B、C、D 的存储启动方式。每完成一项，在本页追加提交、报告链接和复审结论。发布准出另按正式门禁执行。
+
+## 2026-12-13 补充证据
+
+[PG-01E 独立结算](postgresql-feasibility-allocated.md) 在固定周期隔离了共享账户持锁，未解除真实 A 的持续门禁。[PG-02 预研](../../deployments/experiments/postgresql/README.md) 已独立完成 17 张 SSP 表、18 张 DSP 表共 356 列的空库初始化、单行合成夹具往返及跨库拒绝核验。[逐表摘要](postgresql-feasibility-migration-2026-12-13.json)。此项只验证表结构及受控数据，B 的应用链路仍待验证。

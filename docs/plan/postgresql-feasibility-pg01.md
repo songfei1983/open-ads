@@ -91,3 +91,9 @@
 [PG-01D 热点预算调优](postgresql-feasibility-tuning.md)
 
 [PG-01E 预分配与独立结算](postgresql-feasibility-allocated.md)
+
+## 第三次 A 持续复验 · 2026-12-13
+
+同一短窗发行物和镜像，项目 pg01-a-453jnmcu。36,000 请求预热通过，正式窗口最后完整采样 80 秒，约 89 秒时零错误门禁中止。SSP 通知失败 143，DSP A/B HTTP 错误 40/36，连接池等待从最后采样增加 232/312 次、累计等待 23.166/33.316 秒。现场有五条租约和一条账户锁等待，胜出通知存在 BeginTx 上下文取消。不能断言最初阻塞原因。无完整正式实发结果，仍不通过。
+
+私有目录 /tmp/pg01e.453JnMCu/soak，capacity-report.json SHA-256 2ed18a503d26470294705cfb63a8f70b945c594a124d28974cfdb1c2d2e29cd4，database-diagnostic.bin SHA-256 64ba78ba3be7fe3d2243e1947c96b4d8d5c2aa34430a3120493c186ebb828a6e。
