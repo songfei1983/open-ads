@@ -4,6 +4,7 @@ SOURCE /migrations/ssp/000001_init_ssp_schema.up.sql;
 SOURCE /migrations/ssp/000002_ssp_control_plane.up.sql;
 SOURCE /migrations/ssp/000003_ssp_ledger.up.sql;
 SOURCE /migrations/ssp/000004_ssp_ledger_audit.up.sql;
+SOURCE /migrations/ssp/000005_ssp_click.up.sql;
 USE dsp_db;
 SOURCE /migrations/dsp/000001_init_dsp_schema.up.sql;
 SOURCE /migrations/dsp/000002_add_dsp_creative_asset_registry.up.sql;

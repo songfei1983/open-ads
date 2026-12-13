@@ -247,3 +247,7 @@ dialog::backdrop { background: #17221bb8; backdrop-filter: blur(2px); }
 .publish-summary li strong { text-align: right; word-break: break-all; }
 .publish-hint { margin: 0 0 13px; color: #808683; font-size: 10px; }
 .form-error { margin: 11px 0 0; color: #a15c4c; font-size: 10px; }
+
+.tag-code { padding: 20px; display: grid; gap: 14px; }
+.tag-code textarea { width: 100%; font: 13px/1.6 monospace; overflow-wrap: anywhere; }
+.tag-code p { font-size: 13px; color: #566258; }

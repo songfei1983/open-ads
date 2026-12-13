@@ -1,11 +1,13 @@
 package render
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"html"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +19,9 @@ import (
 // Renderer serves the SSP-hosted creative shell, its image bytes and clicks.
 // It never executes DSP supplied HTML or JavaScript.
 type Renderer struct {
+	Clicks interface {
+		RecordClick(context.Context, string, string, string, string) (string, bool, error)
+	}
 	Codec    *token.Codec
 	Store    *ReadStore
 	TenantID string
@@ -42,7 +47,7 @@ func (r *Renderer) Render(w http.ResponseWriter, req *http.Request, rawToken str
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; script-src 'nonce-"+nonce+
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+
 		"'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors "+frameAncestors)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(renderShell(claims, rawToken, nonce)))
@@ -107,7 +112,25 @@ func (r *Renderer) Click(w http.ResponseWriter, req *http.Request, rawToken stri
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Robots-Tag", "noindex")
-	http.Redirect(w, req, claims.LandingURL, http.StatusFound)
+	target := claims.LandingURL
+	// Legacy tokens and HEAD probes remain redirect-only.
+	if req.Method == http.MethodGet && claims.Ref != "" && r.Clicks != nil {
+		ctx, cancel := context.WithTimeout(req.Context(), 50*time.Millisecond)
+		defer cancel()
+		ref, replay, err := r.Clicks.RecordClick(ctx, claims.AuctionID, claims.BidID, claims.ImpID, claims.Ref)
+		if r.Metrics != nil {
+			r.Metrics.ObserveClick(replay, err)
+		}
+		if err == nil {
+			if u, parseErr := url.Parse(target); parseErr == nil {
+				q := u.Query()
+				q.Set("oa_click", ref)
+				u.RawQuery = q.Encode()
+				target = u.String()
+			}
+		}
+	}
+	http.Redirect(w, req, target, http.StatusFound)
 }
 
 func (r *Renderer) openRender(w http.ResponseWriter, rawToken string) (token.RenderClaims, bool) {
@@ -131,7 +154,7 @@ func renderShell(claims token.RenderClaims, rawToken, nonce string) string {
 	b.WriteString("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">")
 	b.WriteString("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
 	b.WriteString("<meta name=\"referrer\" content=\"no-referrer\">")
-	b.WriteString("<style>html,body{margin:0;padding:0;overflow:hidden;background:transparent}img{display:block;width:100%;height:100%;object-fit:contain;border:0}</style>")
+	b.WriteString("<style nonce=\"" + nonce + "\">html,body{height:100%;margin:0;padding:0;overflow:hidden;background:transparent}img{display:block;width:100%;height:100%;object-fit:contain;border:0}</style>")
 	b.WriteString("</head><body>")
 	if claims.ClickToken != "" && claims.LandingURL != "" {
 		b.WriteString("<a href=\"" + html.EscapeString(clickHref) + "\" target=\"_blank\" rel=\"noopener noreferrer\">")

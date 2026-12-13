@@ -146,6 +146,8 @@ func (c RenderClaims) Expired(now time.Time) bool { return !now.Before(c.Expires
 
 // ClickClaims bind a click redirect to the auction's allowlisted landing URL.
 type ClickClaims struct {
+	ImpID      string    `json:"imp_id,omitempty"`
+	Ref        string    `json:"ref,omitempty"`
 	TenantID   string    `json:"tenant_id"`
 	AuctionID  string    `json:"auction_id"`
 	BidID      string    `json:"bid_id"`

@@ -501,8 +501,49 @@ function actionCell(resource, item, extra) {
     link.href = `./index.html?${query}`;
     link.setAttribute("aria-label", `测试投放 ${item.name}`);
     actions.append(link);
+    if (property?.type === "site" && item.status === "active" && item.published_version === item.version) {
+      actions.append(makeButton("获取 Tag", "button button-small", () => openTag(item), `获取 Tag ${item.name}`));
+    }
   }
   return nodeCell(actions);
+}
+
+function openTag(item) {
+  const content = el("div", "tag-code");
+  const base = textInput("origin", "http://127.0.0.1:8080");
+  const code = el("textarea");
+  code.readOnly = true;
+  code.rows = 7;
+  const status = el("p");
+  status.setAttribute("role", "status");
+  const copy = makeButton("复制代码", "button button-primary", async () => {
+    try {
+      await navigator.clipboard.writeText(code.value);
+      status.textContent = "代码已复制";
+    } catch {
+      code.select();
+      status.textContent = "请手动复制选中的代码";
+    }
+  });
+  function update() {
+    code.value = "";
+    copy.disabled = true;
+    status.textContent = "请输入 HTTPS 来源或本机开发地址。";
+    let url;
+    try { url = new URL(base.value); } catch { return; }
+    if (url.origin !== base.value || !(url.protocol === "https:" ||
+        (url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname)))) return;
+    const { id, width, height } = item;
+    if (!/^[0-9a-f]{32}$/.test(id) || ![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 10000)) return;
+    code.value = `<div data-openads-placement="${id}" data-width="${width}" data-height="${height}" style="width:${width}px;max-width:100%;aspect-ratio:${width}/${height}"></div>
+<script type="module" src="${url.origin}/sdk/v1/openads-tag.js"></script>`;
+    copy.disabled = false;
+    status.textContent = "同一页面只需加载一次脚本。此代码使用匿名请求。";
+  }
+  base.addEventListener("input", update);
+  update();
+  content.append(field("SSP 来源", base), field("网页嵌入代码", code), status, copy);
+  openDialog("获取广告 Tag", "将代码放到媒体页面的广告位置。请先确认页面来源已获允许，网站域名符合投放定向。", content);
 }
 
 function renderResourcePage(main, resource) {

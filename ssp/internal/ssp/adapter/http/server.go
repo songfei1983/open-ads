@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -126,6 +127,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /render/v1/{token}", s.handleRender)
 	mux.HandleFunc("GET /click/v1/{token}", s.handleClick)
 	mux.HandleFunc("GET /sdk/v1/openads-sdk.js", s.handleSDK)
+	mux.HandleFunc("GET /sdk/v1/openads-tag.js", s.handleSDK)
 	mux.Handle("/admin/v1/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.adminHandler == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "admin_unavailable", "message": "management API is not configured"})
@@ -482,9 +484,13 @@ func (s *Server) mintAd(r *http.Request, manifest *snapshot.Manifest, placement 
 	if err != nil {
 		return adTokens{}, err
 	}
+	var clickRef [16]byte
+	if _, err := rand.Read(clickRef[:]); err != nil {
+		return adTokens{}, err
+	}
 	clickToken, err := s.codec.Seal(token.AudienceClick, token.ClickClaims{
 		TenantID: s.cfg.AdminTenantID, AuctionID: outcome.AuctionID, BidID: winner.BidID,
-		LandingURL: winner.Creative.LandingURL, ExpiresAt: expires,
+		ImpID: winner.ImpID, Ref: fmt.Sprintf("%x", clickRef), LandingURL: winner.Creative.LandingURL, ExpiresAt: expires,
 	})
 	if err != nil {
 		return adTokens{}, err

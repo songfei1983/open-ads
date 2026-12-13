@@ -13,11 +13,12 @@ var metricBuckets = [...]float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25}
 // Metrics contains low-cardinality SSP metrics. Labels are fixed so a hostile
 // request cannot create unbounded series.
 type Metrics struct {
-	requests      atomic.Uint64
-	errors        atomic.Uint64
-	audienceCalls atomic.Uint64
-	durationNanos atomic.Uint64
-	buckets       [len(metricBuckets) + 1]atomic.Uint64
+	clicks, duplicateClicks, failedClicks atomic.Uint64
+	requests                              atomic.Uint64
+	errors                                atomic.Uint64
+	audienceCalls                         atomic.Uint64
+	durationNanos                         atomic.Uint64
+	buckets                               [len(metricBuckets) + 1]atomic.Uint64
 
 	auctions          atomic.Uint64
 	filled            atomic.Uint64
@@ -109,6 +110,18 @@ func (m *Metrics) ObserveNotice(ok bool) {
 	m.noticesFailed.Add(1)
 }
 
+// ObserveClick counts measurement outcomes independently from billable events.
+func (m *Metrics) ObserveClick(replay bool, err error) {
+	switch {
+	case err != nil:
+		m.failedClicks.Add(1)
+	case replay:
+		m.duplicateClicks.Add(1)
+	default:
+		m.clicks.Add(1)
+	}
+}
+
 // ObserveRender records renderer outcomes.
 func (m *Metrics) ObserveRender(outcome string) {
 	switch outcome {
@@ -184,6 +197,7 @@ func (m *Metrics) Handler(w http.ResponseWriter, _ *http.Request) {
 	fmt.Fprintf(w, "open_ads_ssp_bids_deadline_expired_total %d\n", m.deadlineExpired.Load())
 	fmt.Fprintf(w, "open_ads_ssp_notices_sent_total %d\n", m.noticesSent.Load())
 	fmt.Fprintf(w, "open_ads_ssp_notices_failed_total %d\n", m.noticesFailed.Load())
+	fmt.Fprintf(w, "open_ads_ssp_clicks_total %d\nopen_ads_ssp_click_duplicates_total %d\nopen_ads_ssp_click_failures_total %d\n", m.clicks.Load(), m.duplicateClicks.Load(), m.failedClicks.Load())
 	fmt.Fprintf(w, "open_ads_ssp_renders_served_total %d\n", m.rendersServed.Load())
 	fmt.Fprintf(w, "open_ads_ssp_renders_failed_total %d\n", m.rendersFailed.Load())
 	fmt.Fprintf(w, "open_ads_ssp_assets_tampered_total %d\n", m.assetsTampered.Load())

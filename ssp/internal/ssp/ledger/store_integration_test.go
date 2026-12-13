@@ -404,3 +404,27 @@ func TestPayableAuditAndExport(t *testing.T) {
 		t.Fatalf("inverted range error = %v, want ErrExportRange", err)
 	}
 }
+
+func TestClicksBeforeImpression(t *testing.T) {
+	store, db, tenant := newStore(t)
+	defer db.Exec("DELETE FROM ssp_click WHERE tenant_id=UNHEX(?)", tenant)
+	ctx := context.Background()
+	imp := sampleImpression(t)
+	first := randomID(t)
+	for i, ref := range []string{first, first, randomID(t)} {
+		got, dup, err := store.RecordClick(ctx, imp.AuctionID, imp.BidID, imp.ImpID, ref)
+		if err != nil || dup != (i > 0) || got != first {
+			t.Fatalf("attempt %d: %q %v %v", i, got, dup, err)
+		}
+	}
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM publisher_payable_ledger WHERE tenant_id=UNHEX(?)", tenant).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("click billed: %d %v", n, err)
+	}
+	if _, err := store.RecordImpression(ctx, imp); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM ssp_click c JOIN ssp_delivery_event e ON c.tenant_id=e.tenant_id AND c.impression_key=e.source_event_key WHERE c.tenant_id=UNHEX(?)`, tenant).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("matched: %d %v", n, err)
+	}
+}
