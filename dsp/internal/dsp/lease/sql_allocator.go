@@ -77,6 +77,7 @@ type SQLBudgetStore struct {
 	db              *sql.DB
 	tenantID        []byte
 	settlementCache settlementCache
+	settlements     settlementLimiter
 }
 
 // NewSQLBudgetStore creates a new MariaDB budget repository scoped to a tenant.
@@ -223,6 +224,17 @@ func (s *SQLBudgetStore) SettleReservation(ctx context.Context, params Settlemen
 }
 
 func (s *SQLBudgetStore) settleReservation(ctx context.Context, params SettlementParams, resBytes []byte) error {
+	// Queue before BeginTx so hot leases cannot occupy the entire pool
+	// waiting on the first FOR UPDATE. SQL remains authoritative across replicas.
+	if len(params.Demands) > 0 {
+		if id := params.LeaseIDs[params.Demands[0].ScopeID]; id != "" {
+			release, err := s.settlements.acquire(ctx, id)
+			if err != nil {
+				return err
+			}
+			defer release()
+		}
+	}
 	sourceKeyBytes := normalize32Bytes(params.SourceEventKey)
 
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})

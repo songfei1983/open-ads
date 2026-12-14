@@ -1,0 +1,162 @@
+{
+  "viewability": false,
+  "revision": "c7c5aae6523af07e24cff8248d0479993e62f074",
+  "report_sha256": "536c720fd1695863191414588d7a2cc1dee484ee8a5509a13a8960d6d945536f",
+  "profile": "local-dev",
+  "passed": false,
+  "failed_checks": [
+    "all_notices_delivered",
+    "warmup_healthy",
+    "observed_components_healthy",
+    "auction_availability",
+    "minute_availability",
+    "no_unclassified_component_failures",
+    "warmup_and_window_components"
+  ],
+  "warmup_checks": {
+    "writes": true,
+    "classified_auction_results": true,
+    "all_impressions_written": true,
+    "all_first_impressions_accepted": true,
+    "no_http_failures": true,
+    "last_minute": false,
+    "components": false
+  },
+  "qps": 300,
+  "duration_seconds": 600,
+  "warmup_seconds": 120,
+  "warmup": {
+    "target": 36000,
+    "concurrency_limited": 0,
+    "not_sent": 0,
+    "written": 36000,
+    "accepted": 35679,
+    "no_fill": 321,
+    "outcomes": {
+      "accepted": 35679,
+      "no_fill": 321
+    },
+    "impression_writes": 35679,
+    "impression_http_status": {
+      "202": 35679
+    },
+    "transport": {},
+    "sdk_p99_ms": 137.7025,
+    "operation_p95_ms": 56.137625,
+    "operation_p99_ms": 177.842792
+  },
+  "warmup_component_errors": {
+    "ssp": {
+      "open_ads_ssp_dsp_timeouts_total": 704.0,
+      "open_ads_ssp_notices_failed_total": 243.0
+    },
+    "dspa": {
+      "open_ads_http_errors_total": 64.0,
+      "open_ads_dsp_decision_errors_total": 178.0,
+      "open_ads_dsp_decision_timeouts_total": 134.0
+    },
+    "dspb": {
+      "open_ads_http_errors_total": 96.0,
+      "open_ads_dsp_decision_errors_total": 152.0,
+      "open_ads_dsp_decision_timeouts_total": 134.0
+    }
+  },
+  "warmup_minutes": [
+    {
+      "sdk_count": 18000,
+      "sdk_p99_ms": 119.224583,
+      "accepted": 17836
+    },
+    {
+      "sdk_count": 18000,
+      "sdk_p99_ms": 223.452292,
+      "accepted": 17843
+    }
+  ],
+  "window": {
+    "target": 180000,
+    "concurrency_limited": 0,
+    "not_sent": 0,
+    "written": 180000,
+    "accepted": 179704,
+    "no_fill": 296,
+    "outcomes": {
+      "accepted": 179704,
+      "no_fill": 296
+    },
+    "impression_writes": 179704,
+    "impression_http_status": {
+      "202": 179704
+    },
+    "transport": {},
+    "sdk_p99_ms": 19.395833,
+    "operation_p95_ms": 13.289042,
+    "operation_p99_ms": 39.861
+  },
+  "samples": 61,
+  "contention": {
+    "dsp_pools": {
+      "dspa": {
+        "limit": 16,
+        "sampled_peak_in_use": 16,
+        "waits": 2518,
+        "wait_seconds": 70.555707
+      },
+      "dspb": {
+        "limit": 16,
+        "sampled_peak_in_use": 16,
+        "waits": 2890,
+        "wait_seconds": 93.948765
+      }
+    },
+    "innodb_row_lock_waits": 536518,
+    "innodb_row_lock_ms": 2083506
+  },
+  "server": {
+    "viewable": 0,
+    "below_threshold": 0,
+    "unmatched": 0,
+    "overflow": 0,
+    "missing": 0
+  },
+  "sdk_impressions": {
+    "accepted": 179704,
+    "duplicate": 0,
+    "rejected": 0,
+    "unavailable": 0
+  },
+  "view_pending": 0.0,
+  "view_peak_pending": 0.0,
+  "ssp_memory_peak_bytes": 28112323,
+  "ssp_heap_peak_bytes": 4911808,
+  "outbox_peak_pending": 428,
+  "outbox_oldest_seconds": 1,
+  "drain_seconds": 0.09353674994781613,
+  "final_pending": 0,
+  "quarantined": 0,
+  "budget_errors": 0,
+  "underflow": 0,
+  "amount_micros": 4200,
+  "ledger_delta": {
+    "payable_count": 179704,
+    "spend_count": 179704,
+    "payable_micros": 754756800,
+    "spend_micros": 754756800
+  },
+  "component_errors": {
+    "ssp": {
+      "open_ads_ssp_dsp_timeouts_total": 515.0,
+      "open_ads_ssp_notices_failed_total": 159.0
+    },
+    "dspa": {
+      "open_ads_http_errors_total": 60.0,
+      "open_ads_dsp_decision_errors_total": 271.0,
+      "open_ads_dsp_decision_timeouts_total": 233.0
+    },
+    "dspb": {
+      "open_ads_http_errors_total": 46.0,
+      "open_ads_dsp_decision_errors_total": 280.0,
+      "open_ads_dsp_decision_timeouts_total": 253.0
+    }
+  }
+}
