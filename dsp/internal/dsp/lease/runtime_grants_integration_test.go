@@ -271,3 +271,42 @@ func TestRuntimeGrantRetryRetainsOriginalBudgetPeriod(t *testing.T) {
 		t.Fatalf("new day lost original lifetime risk or legacy policy: grants=%v error=%v", next, err)
 	}
 }
+
+func TestPacedGrantsShareOneDailyLimit(t *testing.T) {
+	db := newIntegrationDB(t)
+	ctx := t.Context()
+	tenant, line := randomHex(t, 16), randomHex(t, 16)
+	seedLineItem(t, ctx, db, tenant, randomHex(t, 16), randomHex(t, 16), line, "USD")
+	store, err := lease.NewSQLBudgetStore(db, hex.EncodeToString(tenant))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := hex.EncodeToString(line)
+	day := time.Now().UTC().Truncate(24 * time.Hour)
+	for _, scope := range []string{"daily", "lifetime"} {
+		if err := store.EnsureAccount(ctx, id, scope, day, "USD", 2400); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var wg sync.WaitGroup
+	for _, owner := range []string{"one", "two"} {
+		wg.Go(func() {
+			grants, err := store.AllocatePacedRuntimeGrants(ctx, id, owner, owner, 80, day)
+			if err != nil || len(grants) != 2 || grants[0].Available != grants[1].Available {
+				t.Errorf("pair: %v %v", grants, err)
+			}
+		})
+	}
+	wg.Wait()
+	if _, err := store.AllocatePacedRuntimeGrants(ctx, id, "third", "third", 100, day.Add(59*time.Minute)); !errors.Is(err, lease.ErrInsufficientBudget) {
+		t.Fatalf("hourly ceiling: %v", err)
+	}
+	next, err := store.AllocatePacedRuntimeGrants(ctx, id, "third", "third", 200, day.Add(time.Hour))
+	if err != nil || next[0].Available != 100 {
+		t.Fatalf("second hour: %v %v", next, err)
+	}
+	last, err := store.AllocatePacedRuntimeGrants(ctx, id, "end", "end", 2400, day.Add(23*time.Hour))
+	if err != nil || last[0].Available != 2200 {
+		t.Fatalf("carry: %v %v", last, err)
+	}
+}

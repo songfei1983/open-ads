@@ -70,10 +70,12 @@ func Recall(version, host string, size domain.BannerSize, segments map[string]bo
 		}
 		idx := m.index
 		lists := [][]int{idx.domains[""]}
+		count := len(idx.domains[""])
 		if host != "" {
 			lists = append(lists, idx.domains[host])
+			count += len(idx.domains[host])
 		}
-		count := len(idx.domains[""]) + len(idx.domains[host])
+
 		wildcard := idx.sizes[domain.BannerSize{}]
 		if n := len(wildcard) + len(idx.sizes[size]); n < count {
 			lists = [][]int{wildcard, idx.sizes[size]}

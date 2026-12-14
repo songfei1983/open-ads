@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/songfei1983/open-ads/identity/audience"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/auction"
+	"github.com/songfei1983/open-ads/ssp/internal/ssp/dmp"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/snapshot"
 )
 
@@ -240,4 +242,38 @@ func contains(values []string, target string) bool {
 		}
 	}
 	return false
+}
+
+func TestOnlyConfiguredBidderReceivesAudienceSignature(t *testing.T) {
+	e := engine()
+	e.AudienceKey = strings.Repeat("k", 32)
+	e.AudienceTenant = placementID
+	var signed, other atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		sig := r.Header.Get(audience.Header)
+		if r.URL.Path == "/openrtb2/bid" {
+			if !audience.Verify(e.AudienceKey, e.AudienceTenant, body, sig, time.Now()) || !strings.Contains(string(body), "demo-readers") {
+				t.Error("missing signed segments")
+			}
+			signed.Add(1)
+		} else {
+			if sig != "" || strings.Contains(string(body), "demo-readers") {
+				t.Error("unexpected audience material")
+			}
+			other.Add(1)
+		}
+		w.WriteHeader(204)
+	}))
+	defer server.Close()
+	e.AudienceURL = server.URL + "/openrtb2/bid"
+	req := request()
+	req.Segments = []dmp.Segment{{ID: "demo-readers"}}
+	e.Run(t.Context(), manifestFor(endpoint("018f7a3b2c9d7e1fa3b4c5d6e7f89010", 10, e.AudienceURL), endpoint("018f7a3b2c9d7e1fa3b4c5d6e7f89011", 20, server.URL+"/other")), req)
+	if signed.Load() != 1 || other.Load() != 1 {
+		t.Fatal("unexpected fanout")
+	}
 }

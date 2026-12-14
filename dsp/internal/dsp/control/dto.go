@@ -64,6 +64,7 @@ type LineItem struct {
 
 // Targeting combines contextual rules with optional authenticated DMP segments.
 type Targeting struct {
+	PaceDaily        bool         `json:"pace_daily,omitempty"`
 	IncludeSegments  []string     `json:"include_segments,omitempty"`
 	ExcludeSegments  []string     `json:"exclude_segments,omitempty"`
 	SiteDomains      []string     `json:"site_domains,omitempty"`
@@ -80,6 +81,11 @@ func (t *Targeting) UnmarshalJSON(data []byte) error {
 	var decoded Targeting
 	for name, value := range fields {
 		switch name {
+		case "pace_daily":
+			if string(value) != "true" && string(value) != "false" {
+				return fmt.Errorf("%w: pace_daily must be boolean", ErrInvalidConfiguration)
+			}
+			decoded.PaceDaily = string(value) == "true"
 		case "include_segments":
 			if err := json.Unmarshal(value, &decoded.IncludeSegments); err != nil {
 				return err
@@ -308,15 +314,17 @@ func invalid(field, reason string) error {
 
 // BudgetSummary represents a summarized budget account record.
 type BudgetSummary struct {
-	LineItemID        string `json:"line_item_id"`
-	BudgetScope       string `json:"budget_scope"`
-	PeriodStart       string `json:"period_start"`
-	Currency          string `json:"currency"`
-	BudgetLimitMicros int64  `json:"budget_limit_micros"`
-	SpentMicros       int64  `json:"spent_micros"`
-	LeasedMicros      int64  `json:"leased_micros"`
-	AvailableMicros   int64  `json:"available_micros"`
-	Status            string `json:"status"`
+	GraceHeldMicros   int64      `json:"grace_held_micros"`
+	FirstReclaimAt    *time.Time `json:"first_reclaim_at,omitempty"`
+	LineItemID        string     `json:"line_item_id"`
+	BudgetScope       string     `json:"budget_scope"`
+	PeriodStart       string     `json:"period_start"`
+	Currency          string     `json:"currency"`
+	BudgetLimitMicros int64      `json:"budget_limit_micros"`
+	SpentMicros       int64      `json:"spent_micros"`
+	LeasedMicros      int64      `json:"leased_micros"`
+	AvailableMicros   int64      `json:"available_micros"`
+	Status            string     `json:"status"`
 }
 
 // QuarantineRecord represents an isolated notice record.

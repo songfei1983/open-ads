@@ -164,7 +164,7 @@ jobs:
           cd dsp
           DSP_MARIADB_TEST_DSN="dsp_user:dsp_pass@tcp(127.0.0.1:3306)/dsp_db?parseTime=true" \
           DSP_VALKEY_TEST_ADDR=127.0.0.1:6379 DSP_VALKEY_TEST_USER=dsp DSP_VALKEY_TEST_PASSWORD=dsp_valkey_password \
-            go test -race -count=1 ./internal/dsp/lease/ ./internal/dsp/conversion/ -v
+            go test -race -count=1 ./internal/dsp/lease/ ./internal/dsp/conversion/ ./internal/dsp/control/ -v
       - name: Check attribution and refund calculations on temporary MariaDB tables
         run: |
           python3 -B deployments/demo/test_performance.py

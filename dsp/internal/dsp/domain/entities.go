@@ -20,6 +20,7 @@ type Campaign struct {
 
 // LineItem represents a specific ad placement configuration under a campaign.
 type LineItem struct {
+	PaceDaily                        bool     `json:",omitempty"`
 	ID                               string   // unique identifier
 	CampaignID                       string   // parent campaign identifier
 	CreativeIDs                      []string // creatives that can be served

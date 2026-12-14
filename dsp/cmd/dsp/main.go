@@ -158,7 +158,7 @@ func main() {
 		stopConfigWorker = cancel
 		go refreshPublishedConfig(workerCtx, server, store, valkeyClient, tenantID, instanceID, cfg.ConfigPublisher || cfg.AdminToken != "", logger)
 		if store != nil && budgetStore != nil {
-			go superviseBudgetLeases(workerCtx, store, budgetStore, reserver, instanceID, logger)
+			go superviseBudgetLeases(workerCtx, store, budgetStore, reserver, instanceID, logger, cfg.Environment == "development")
 		}
 	} else {
 		logger.Warn("DSP config refresh is disabled; configure DSP_ADMIN_TENANT_ID")

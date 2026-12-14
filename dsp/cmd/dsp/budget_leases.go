@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -10,13 +11,23 @@ import (
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/lease"
 )
 
+// Air restarts leave previous holds protected for settlement. Limit each
+// development slice to 5% of a small daily budget, never below one bid.
+func grantSize(item domain.LineItem, risk domain.Micros, development bool) domain.Micros {
+	const maximum = 30_000_000
+	if !development || item.DailyBudgetMicros <= 0 {
+		return maximum
+	}
+	return min(maximum, max(1, risk, domain.Micros(item.DailyBudgetMicros/20)))
+}
+
 type runtimeGrantState struct {
 	requestID string
 	grants    []lease.LeaseGrant
 }
 
 // superviseBudgetLeases acquires durable slices off the bid path.
-func superviseBudgetLeases(ctx context.Context, configStore *control.SQLStore, budgets *lease.SQLBudgetStore, reserver *lease.ValkeyReserver, owner string, logger *slog.Logger) {
+func superviseBudgetLeases(ctx context.Context, configStore *control.SQLStore, budgets *lease.SQLBudgetStore, reserver *lease.ValkeyReserver, owner string, logger *slog.Logger, development bool) {
 	states := make(map[string]*runtimeGrantState)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -47,6 +58,7 @@ func superviseBudgetLeases(ctx context.Context, configStore *control.SQLStore, b
 					states[id] = state
 				}
 				now := time.Now().UTC()
+				minRisk, _ := domain.CalculateSpendFromCPM(domain.Micros(item.BidCPMMicros), 1)
 				if len(state.grants) == 2 {
 					grants := state.grants
 					today := now.Truncate(24 * time.Hour)
@@ -54,7 +66,7 @@ func superviseBudgetLeases(ctx context.Context, configStore *control.SQLStore, b
 					enough := true
 					for _, grant := range grants {
 						available, readErr := reserver.AvailableForBid(workCtx, grant.ScopeID, now)
-						healthy = healthy && readErr == nil && available > 0
+						healthy = healthy && readErr == nil && available >= max(1, minRisk)
 						enough = enough && available > grant.Available/3
 					}
 					if healthy && grants[0].ExpiresAt.Sub(now) < 10*time.Second {
@@ -81,7 +93,15 @@ func superviseBudgetLeases(ctx context.Context, configStore *control.SQLStore, b
 						continue
 					}
 				}
-				grants, err := budgets.AllocateRuntimeGrants(workCtx, id, owner, state.requestID, 30_000_000, now)
+				allocate := budgets.AllocateRuntimeGrants
+				if item.PaceDaily {
+					allocate = budgets.AllocatePacedRuntimeGrants
+				}
+				grants, err := allocate(workCtx, id, owner, state.requestID, grantSize(item, minRisk, development), now)
+				if item.PaceDaily && errors.Is(err, lease.ErrInsufficientBudget) {
+					// A closed pacing window is normal. Keep serving any remaining lease.
+					continue
+				}
 				if err != nil {
 					logger.Warn("runtime budget grant unavailable", slog.String("line_item", id), slog.Any("error", err))
 					continue

@@ -68,6 +68,10 @@ docker compose -f deployments/docker-compose.yml up -d --build
 
 选择「demo · LTV 合成订单 · USD」可查看首购、复购和退款后的 90 天贡献。样例与投放账本分开。详见[本地同步与订单 CSV 格式](docs/reviews/measurement-web-tag-progress.md#p15-90-天贡献-ltv)。看板仅用于默认租户的本地沙箱。
 
+### 调整投放规则
+
+在 [DSP 投放单元](http://127.0.0.1:8083/dsp.html#line-items) 可配置受众包含、排除和按 UTC 小时释放日预算。普通匿名演示不需要改动。受众规则需要 SSP、DSP 共同启用签名，未收到可信标签时不会选择依赖受众的投放单元。遇到无填充可在 [预算与租约](http://127.0.0.1:8083/dsp.html#budgets) 检查实际消耗和到期额度。[配置、回退及验证说明](docs/reviews/p3-delivery.md)
+
 ## 系统能力
 
 一条投放链路，三个独立服务。每个服务拥有自己的模型、数据与发布边界。

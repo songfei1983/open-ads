@@ -16,6 +16,22 @@ import (
 // AllocateRuntimeGrants gives one process a bounded, durable slice of both
 // budgets. The caller retains requestID across retries of an uncertain commit.
 func (s *SQLBudgetStore) AllocateRuntimeGrants(ctx context.Context, lineItemID, owner, requestID string, requested domain.Micros, now time.Time) ([]LeaseGrant, error) {
+	return s.allocateRuntimeGrants(ctx, lineItemID, owner, requestID, requested, now, false)
+}
+
+// AllocatePacedRuntimeGrants releases one additional 24th of the UTC daily
+// limit per hour. The same locked accounts back all replicas and both modes.
+func (s *SQLBudgetStore) AllocatePacedRuntimeGrants(ctx context.Context, lineItemID, owner, requestID string, requested domain.Micros, now time.Time) ([]LeaseGrant, error) {
+	return s.allocateRuntimeGrants(ctx, lineItemID, owner, requestID, requested, now, true)
+}
+
+// Split before multiplying so a large daily limit cannot overflow.
+func hourlyLimit(limit int64, now time.Time) int64 {
+	hour := int64(now.UTC().Hour() + 1)
+	return limit/24*hour + limit%24*hour/24
+}
+
+func (s *SQLBudgetStore) allocateRuntimeGrants(ctx context.Context, lineItemID, owner, requestID string, requested domain.Micros, now time.Time, paced bool) ([]LeaseGrant, error) {
 	if owner == "" || requestID == "" || requested <= 0 || requested > maxLuaSafeMicros || now.IsZero() {
 		return nil, ErrInvalidLease
 	}
@@ -95,6 +111,9 @@ func (s *SQLBudgetStore) AllocateRuntimeGrants(ctx context.Context, lineItemID, 
 		}
 		if err != nil {
 			return nil, err
+		}
+		if paced && account.scope == "daily" {
+			limit = hourlyLimit(limit, now)
 		}
 		remaining := limit - spent
 		if remaining < 0 || leased > remaining {

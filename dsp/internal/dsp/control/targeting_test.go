@@ -14,6 +14,7 @@ func TestAudienceTargeting(t *testing.T) {
 		{`{"include_segments":["abc"],"exclude_segments":["abc"]}`, false},
 		{`{"include_segments":[""]}`, false},
 		{`{"unknown":[]}`, false},
+		{`{"pace_daily":true}`, true}, {`{"pace_daily":1}`, false},
 	} {
 		var spec Targeting
 		if (json.Unmarshal([]byte(tc.body), &spec) == nil && spec.Validate() == nil) != tc.valid {

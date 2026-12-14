@@ -258,7 +258,7 @@ function formatStamp(iso) {
 
 function localizeStatus(status) {
   const labels = {
-    active: "运行中", published: "已发布", healthy: "健康", complete: "已完成",
+    active: "运行中", published: "已发布", healthy: "健康", depleted: "无可分配额度", complete: "已完成",
     draft: "草稿", pending: "发布中", paused: "已暂停", open: "待处理",
     failed: "失败", resolved: "已处置",
   };
@@ -294,6 +294,7 @@ function campaignName(id) {
 function targetingSummary(lineItem) {
   const parts = [];
   if (lineItem.targeting?.site_domains?.length) parts.push(lineItem.targeting.site_domains.join(", "));
+  if (lineItem.targeting?.pace_daily) parts.push("按小时释放");
   const sizes = (lineItem.targeting?.banner_sizes ?? []).map((size) => `${size.w}×${size.h}`);
   if (sizes.length) parts.push(sizes.join(" · "));
   if (lineItem.targeting?.page_path_prefixes?.length) parts.push(`路径 ${lineItem.targeting.page_path_prefixes.join(", ")}`);
@@ -541,6 +542,9 @@ function cardHeader(title, linkText, linkAction, ariaLabel = title) {
 
 function renderResourcePage() {
   const section = el("section");
+  if (currentPage === "budgets" && state.budgets.some(row => row.grace_held_micros > 0)) {
+    section.append(makeNote("部分额度等待回收", "下方租约占用包含已过期、仍需等待结算的额度。最早回收时间按本地时区显示，实际释放取决于迟到的计费通知和回收任务。", "◷"));
+  }
   if (currentPage === "line-items") section.append(makeNote("受众定向", "包含任一标签即可，排除标签优先。未收到可信 DMP 标签时，只投放不依赖受众的广告。", "ⓘ"));
   if (currentPage === "creatives") section.append(makeNote("素材链路", "上传后文件内容寻址存储（sha256）；Creative 只引用已登记的 asset_ref，发布时再次复核完整性。决策期按部署侧白名单（landing host=MIME，沙箱为 example.com=image/png）过滤，落地页请使用白名单内的 host。", "◈"));
   if (currentPage === "quarantine" && state.quarantine.some((item) => item.status === "open")) {
@@ -620,7 +624,7 @@ function currentColumns() {
       ["id", "Asset"], ["format", "格式 / 尺寸"], ["landing", "落地页（https）"], ["publish", "发布状态"],
     ];
     case "budgets": return [
-      ["lineItem", "Line Item"], ["scope", "Scope"], ["limit", "预算上限"], ["spent", "已消耗"], ["leased", "租约占用"], ["available", "可用"], ["status", "状态"],
+      ["lineItem", "Line Item"], ["scope", "Scope"], ["limit", "预算上限"], ["spent", "已消耗"], ["leased", "租约占用"], ["grace", "其中待回收"], ["reclaim", "最早回收"], ["available", "可分配"], ["status", "状态"],
     ];
     case "quarantine": return [
       ["id", "Reservation"], ["reason", "原因"], ["received", "接收时间"], ["status", "状态"],
@@ -649,9 +653,11 @@ function cellValue(key, row) {
   if (currentPage === "budgets") {
     if (key === "lineItem" && demoLabels.has(row.line_item_id)) return demoLabels.get(row.line_item_id);
     if (key === "lineItem") return row.line_item_id ? `${String(row.line_item_id).slice(0, 10)}…` : "—";
-    if (key === "scope") return row.budget_scope === "daily" ? `Daily · ${row.period_start}` : "Lifetime";
+    if (key === "scope") return row.budget_scope === "daily" ? `每日 · ${row.period_start?.slice(0, 10)}` : "累计";
     if (key === "limit") return formatMicros(row.budget_limit_micros, row.currency);
     if (key === "spent") return formatMicros(row.spent_micros, row.currency);
+    if (key === "grace") return row.grace_held_micros ? formatMicros(row.grace_held_micros, row.currency) : "—";
+    if (key === "reclaim") return formatStamp(row.first_reclaim_at);
     if (key === "leased") return formatMicros(row.leased_micros, row.currency);
     if (key === "available") return formatMicros(row.available_micros, row.currency);
   }
@@ -755,7 +761,7 @@ const detailLabels = {
   lifetime_budget_micros: "Lifetime Budget (micros)", targeting: "Targeting", creative_ids: "关联创意",
   format: "格式", asset_ref: "Asset Ref", asset_sha256: "Asset SHA-256", width_px: "宽", height_px: "高",
   landing_url: "落地页", budget_scope: "预算 Scope", period_start: "Period Start",
-  budget_limit_micros: "预算上限", spent_micros: "已消耗", leased_micros: "租约占用", available_micros: "可用",
+  grace_held_micros: "待回收（微单位）", first_reclaim_at: "最早回收", budget_limit_micros: "预算上限", spent_micros: "已消耗", leased_micros: "租约占用", available_micros: "可用",
   quarantine_id: "隔离记录 ID", reservation_id: "Reservation", source_event_key: "Source Event Key",
   outcome: "Outcome", reason_code: "Reason Code", received_at: "接收时间", tenant_id: "Tenant",
   manifest_version: "Manifest 版本", outbox_pending_count: "Outbox 待确认", loaded_snapshot_version: "Bidder 加载版本",
@@ -801,7 +807,7 @@ function rawDetails(row) {
     campaigns: ["advertiser_id", "starts_at", "ends_at"],
     "line-items": ["campaign_id", "bid_cpm_micros", "currency", "daily_budget_micros", "lifetime_budget_micros", "targeting", "creative_ids"],
     creatives: ["format", "asset_ref", "asset_sha256", "width_px", "height_px", "landing_url"],
-    budgets: ["line_item_id", "budget_scope", "period_start", "currency", "budget_limit_micros", "spent_micros", "leased_micros", "available_micros", "status"],
+    budgets: ["line_item_id", "budget_scope", "period_start", "currency", "budget_limit_micros", "spent_micros", "leased_micros", "grace_held_micros", "first_reclaim_at", "available_micros", "status"],
     quarantine: ["quarantine_id", "reservation_id", "source_event_key", "outcome", "reason_code", "status", "received_at"],
   };
   for (const sourceKey of (keys.concat(typeKeys[currentPage] ?? []))) {
@@ -1197,6 +1203,13 @@ function openLineItemDialog(existing) {
   dailyInput.required = true;
   dailyField.append(dailyInput);
   grid.append(dailyField);
+  const pace = el("input");
+  pace.type = "checkbox";
+  pace.name = "pace_daily";
+  pace.checked = existing?.targeting?.pace_daily === true;
+  const paceLabel = el("label", "checkbox-item");
+  paceLabel.append(pace, el("span", "", "按 UTC 小时释放日预算，每小时开放 1/24，未用额度可累积。仅限制新租约。"));
+  grid.append(paceLabel);
 
   const lifetimeField = el("div", "form-field");
   lifetimeField.append(el("label", "", "Lifetime budget micros"));
@@ -1313,6 +1326,7 @@ function openLineItemDialog(existing) {
       daily_budget_micros: Number(dailyInput.value),
       lifetime_budget_micros: Number(lifetimeInput.value),
       targeting: {
+        ...(pace.checked ? { pace_daily: true } : {}),
         ...(include.value.trim() ? { include_segments: splitList(include.value) } : {}),
         ...(exclude.value.trim() ? { exclude_segments: splitList(exclude.value) } : {}),
         ...(domains.length ? { site_domains: domains } : {}),

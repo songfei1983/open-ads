@@ -152,6 +152,7 @@ func Validate(m *Manifest) error {
 		return ErrEmptyVersion
 	}
 
+	linked := make(map[string]bool, len(m.LineItems))
 	campaignIDs := sortedKeys(m.Campaigns)
 	for _, campaignID := range campaignIDs {
 		campaign := m.Campaigns[campaignID]
@@ -164,6 +165,7 @@ func Validate(m *Manifest) error {
 				return fmt.Errorf("campaign %q references line item %q more than once", campaignID, lineItemID)
 			}
 			seen[lineItemID] = struct{}{}
+			linked[lineItemID] = true
 			lineItem, ok := m.LineItems[lineItemID]
 			if !ok || lineItem.CampaignID != campaignID {
 				return fmt.Errorf("campaign %q references invalid line item %q", campaignID, lineItemID)
@@ -186,8 +188,7 @@ func Validate(m *Manifest) error {
 			}
 			seenScopes[scope] = true
 		}
-		campaign, ok := m.Campaigns[lineItem.CampaignID]
-		if !ok || !contains(campaign.LineItemIDs, lineItemID) {
+		if !linked[lineItemID] {
 			return fmt.Errorf("line item %q is not linked from campaign %q", lineItemID, lineItem.CampaignID)
 		}
 		seen := make(map[string]struct{}, len(lineItem.CreativeIDs))
@@ -217,15 +218,6 @@ func sortedKeys[T any](values map[string]T) []string {
 	}
 	sort.Strings(keys)
 	return keys
-}
-
-func contains(values []string, target string) bool {
-	for _, value := range values {
-		if value == target {
-			return true
-		}
-	}
-	return false
 }
 
 // Refresh registers and activates a fully constructed manifest. The version

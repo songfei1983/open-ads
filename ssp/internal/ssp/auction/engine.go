@@ -265,11 +265,23 @@ func (e *Engine) Run(ctx context.Context, manifest *snapshot.Manifest, request R
 		e.observeAuction("no_fill")
 		return outcome
 	}
-	body, err := json.Marshal(buildWireRequest(request))
+	wire := buildWireRequest(request)
+	body, err := json.Marshal(wire)
 	if err != nil {
 		outcome.Rejections = append(outcome.Rejections, "request_encode_failed")
 		e.observeAuction("no_fill")
 		return outcome
+	}
+	// When audience signing is enabled, other bidders only get context.
+	contextual := body
+	if e.AudienceKey != "" && wire.User != nil {
+		wire.User = nil
+		contextual, err = json.Marshal(wire)
+		if err != nil {
+			outcome.Rejections = append(outcome.Rejections, "request_encode_failed")
+			e.observeAuction("no_fill")
+			return outcome
+		}
 	}
 	deadline := started.Add(request.TMax)
 	if request.TMax <= 0 {
@@ -281,7 +293,11 @@ func (e *Engine) Run(ctx context.Context, manifest *snapshot.Manifest, request R
 		wg.Add(1)
 		go func(endpoint snapshot.DSPEndpoint) {
 			defer wg.Done()
-			results <- e.callBidder(ctx, endpoint, body, request, deadline)
+			payload := contextual
+			if endpoint.BidURL == e.AudienceURL {
+				payload = body
+			}
+			results <- e.callBidder(ctx, endpoint, payload, request, deadline)
 		}(endpoint)
 	}
 	wg.Wait()
