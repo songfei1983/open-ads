@@ -14,6 +14,7 @@ import (
 
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/domain"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/ledger"
+	"github.com/songfei1983/open-ads/ssp/internal/ssp/observability"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/render"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/token"
 )
@@ -184,4 +185,32 @@ func sdkTokenWithTamper(t *testing.T, codec *token.Codec) string {
 	}
 	wire[len(wire)-1] ^= 1
 	return base64.RawURLEncoding.EncodeToString(wire)
+}
+
+func TestTrafficQualityOutcomes(t *testing.T) {
+	codec := newCodec(t)
+	store := &fakeLedger{}
+	m := &observability.Metrics{}
+	tracker := &render.Tracker{Codec: codec, TenantID: tenantID, Store: store, Metrics: m}
+	c := claims(t, time.Now().Add(time.Minute))
+	for _, aud := range []string{token.AudienceEvent, token.AudienceSupplyEvent} {
+		raw, err := codec.Seal(aud, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		serve(t, tracker, aud, raw)
+	}
+	serve(t, tracker, token.AudienceEvent, "invalid")
+	tracker.Store = nil
+	serve(t, tracker, token.AudienceSupplyEvent, "invalid")
+	w := httptest.NewRecorder()
+	m.Handler(w, nil)
+	for _, label := range []string{`source="sdk",outcome="accepted"`, `source="supply",outcome="duplicate"`, `source="sdk",outcome="rejected"`, `source="supply",outcome="unavailable"`} {
+		if !strings.Contains(w.Body.String(), "open_ads_ssp_impression_reports_total{"+label+"} 1\n") {
+			t.Error(label)
+		}
+	}
+	if len(store.seen) != 1 || strings.Contains(w.Body.String(), c.AuctionID) {
+		t.Fatal("ledger or privacy regression")
+	}
 }

@@ -85,7 +85,10 @@ func (s *Server) SetReady(ready bool) { s.isReady.Store(ready) }
 // SetTokenCodec installs the AEAD codec used for render, click and event tokens.
 func (s *Server) SetTokenCodec(codec *token.Codec) {
 	s.codec = codec
-	s.tracker = &render.Tracker{Codec: codec, TenantID: s.cfg.AdminTenantID, Store: s.ledger}
+	s.tracker = &render.Tracker{Codec: codec, TenantID: s.cfg.AdminTenantID, Metrics: s.metrics}
+	if s.ledger != nil {
+		s.tracker.Store = s.ledger
+	}
 	if s.renderer != nil {
 		s.renderer.Codec = codec
 	}
@@ -96,7 +99,10 @@ func (s *Server) SetTokenCodec(codec *token.Codec) {
 func (s *Server) SetLedger(store *ledger.Store) {
 	s.ledger = store
 	if s.tracker != nil {
-		s.tracker.Store = store
+		s.tracker.Store = nil
+		if store != nil {
+			s.tracker.Store = store
+		}
 	}
 }
 

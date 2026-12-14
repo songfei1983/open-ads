@@ -34,3 +34,14 @@ groups:
           severity: warning
         annotations:
           summary: "DSP connection pool over 90% with concurrent waits on {{ $labels.instance }}"
+      - alert: OpenAdsImpressionRejectionsHigh
+        expr: |
+          (sum by (job, instance, source) (increase(open_ads_ssp_impression_reports_total{outcome="rejected"}[5m])) >= 20)
+          and
+          (sum by (job, instance, source) (increase(open_ads_ssp_impression_reports_total{outcome="rejected"}[5m]))
+            / sum by (job, instance, source) (increase(open_ads_ssp_impression_reports_total{outcome=~"accepted|rejected"}[5m])) > 0.05)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Investigate rejected {{ $labels.source }} impression reports on {{ $labels.instance }}"
