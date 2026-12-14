@@ -14,11 +14,12 @@ import (
 
 // Config holds runtime configuration for the DSP service.
 type Config struct {
-	TLS           *securehttp.Config
-	ServiceName   string
-	Environment   string
-	ConfigVersion string
-	Port          int
+	BudgetFallback bool
+	TLS            *securehttp.Config
+	ServiceName    string
+	Environment    string
+	ConfigVersion  string
+	Port           int
 
 	// Database configuration (MariaDB dsp_db)
 	DBHost     string
@@ -80,6 +81,10 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	fallback, err := getEnvBool("DSP_BUDGET_FALLBACK", false)
+	if err != nil {
+		return nil, err
+	}
 	valkeyTLS, err := getEnvBool("DSP_VALKEY_TLS", false)
 	if err != nil {
 		return nil, err
@@ -115,6 +120,7 @@ func Load() (*Config, error) {
 		DBUser:               getEnv("DSP_DB_USER", "dsp_user"),
 		DBPassword:           getEnv("DSP_DB_PASSWORD", "dsp_pass"),
 		DBName:               getEnv("DSP_DB_NAME", "dsp_db"),
+		BudgetFallback:       fallback,
 		AudienceKey:          getEnv("OPENADS_AUDIENCE_KEY", ""),
 		AdminTenantID:        getEnv("DSP_ADMIN_TENANT_ID", ""),
 		AdminToken:           getEnv("DSP_ADMIN_TOKEN", ""),

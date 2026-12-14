@@ -147,11 +147,12 @@ func main() {
 			logger.Warn("DSP settlement persistence is disabled; notices settle in Valkey only")
 		}
 		server.SetDecisioner(decision.FixtureDecisioner{
-			Whitelist:     cfg.CreativeWhitelist,
-			Reserver:      reserver,
-			TokenCodec:    codec,
-			BaseNoticeURL: cfg.BaseNoticeURL,
-			TenantID:      tenantID,
+			BudgetFallback: cfg.BudgetFallback,
+			Whitelist:      cfg.CreativeWhitelist,
+			Reserver:       reserver,
+			TokenCodec:     codec,
+			BaseNoticeURL:  cfg.BaseNoticeURL,
+			TenantID:       tenantID,
 		})
 		workerCtx, cancel := context.WithCancel(context.Background())
 		stopConfigWorker = cancel

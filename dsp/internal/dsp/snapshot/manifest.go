@@ -19,6 +19,7 @@ var (
 // Manifest is a versioned view of published ad configuration. Values returned
 // by Load are detached copies so callers cannot mutate the registered version.
 type Manifest struct {
+	index     *recallIndex
 	Version   string
 	Campaigns map[string]domain.Campaign
 	LineItems map[string]domain.LineItem
@@ -83,6 +84,7 @@ func Register(m *Manifest) error {
 		return err
 	}
 	immutable := clone(m)
+	immutable.index = buildIndex(immutable)
 	manifestStore.Lock()
 	defer manifestStore.Unlock()
 	if _, exists := manifestStore.byVersion[m.Version]; exists {
@@ -107,6 +109,7 @@ func Activate(m *Manifest) error {
 		return err
 	}
 	immutable := clone(m)
+	immutable.index = buildIndex(immutable)
 	manifestStore.Lock()
 	defer manifestStore.Unlock()
 	if isSortableVersion(manifestStore.current) && isSortableVersion(m.Version) && m.Version < manifestStore.current {
@@ -251,16 +254,7 @@ func clone(m *Manifest) *Manifest {
 		copy.Campaigns[id] = campaign
 	}
 	for id, lineItem := range m.LineItems {
-		lineItem.CreativeIDs = append([]string(nil), lineItem.CreativeIDs...)
-		lineItem.BudgetScopes = append([]string(nil), lineItem.BudgetScopes...)
-		lineItem.IncludeSegments = append([]string(nil), lineItem.IncludeSegments...)
-		lineItem.ExcludeSegments = append([]string(nil), lineItem.ExcludeSegments...)
-		lineItem.SiteDomains = append([]string(nil), lineItem.SiteDomains...)
-		lineItem.PagePathPrefixes = append([]string(nil), lineItem.PagePathPrefixes...)
-		lineItem.BannerSizes = append([]domain.BannerSize(nil), lineItem.BannerSizes...)
-		lineItem.StartsAt = cloneTime(lineItem.StartsAt)
-		lineItem.EndsAt = cloneTime(lineItem.EndsAt)
-		copy.LineItems[id] = lineItem
+		copy.LineItems[id] = cloneLine(lineItem)
 	}
 	for id, creative := range m.Creatives {
 		copy.Creatives[id] = creative
@@ -274,4 +268,17 @@ func cloneTime(value *time.Time) *time.Time {
 	}
 	copy := *value
 	return &copy
+}
+
+func cloneLine(lineItem domain.LineItem) domain.LineItem {
+	lineItem.CreativeIDs = append([]string(nil), lineItem.CreativeIDs...)
+	lineItem.BudgetScopes = append([]string(nil), lineItem.BudgetScopes...)
+	lineItem.IncludeSegments = append([]string(nil), lineItem.IncludeSegments...)
+	lineItem.ExcludeSegments = append([]string(nil), lineItem.ExcludeSegments...)
+	lineItem.SiteDomains = append([]string(nil), lineItem.SiteDomains...)
+	lineItem.PagePathPrefixes = append([]string(nil), lineItem.PagePathPrefixes...)
+	lineItem.BannerSizes = append([]domain.BannerSize(nil), lineItem.BannerSizes...)
+	lineItem.StartsAt = cloneTime(lineItem.StartsAt)
+	lineItem.EndsAt = cloneTime(lineItem.EndsAt)
+	return lineItem
 }
