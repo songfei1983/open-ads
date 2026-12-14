@@ -604,4 +604,10 @@ func TestLossNoticeRejectsWrongBidAndReportsStorageFailure(t *testing.T) {
 			t.Fatalf("storage failure status=%d calls=%d", w.Code, calls)
 		}
 	}
+	metrics := httptest.NewRecorder()
+	srv.Metrics().Handler(metrics, nil)
+	if !strings.Contains(metrics.Body.String(), `open_ads_dsp_budget_failures_total{operation="loss_settlement"} 1`) {
+		t.Error("missing durable loss failure metric")
+	}
+
 }

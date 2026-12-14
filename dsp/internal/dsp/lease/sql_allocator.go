@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
+
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/domain"
 )
 
@@ -284,10 +286,9 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 	}
 	defer tx.Rollback()
 
-	if len(params.Demands) == 0 {
-		if done, err := s.checkSettlementReplay(ctx, tx, params, resBytes, sourceKeyBytes); done || err != nil {
-			return err
-		}
+	// Keep the normal receipt read outside the hot lease lock.
+	if done, err := s.checkSettlementReplay(ctx, tx, params, resBytes, sourceKeyBytes); done || err != nil {
+		return err
 	}
 
 	now := time.Now().UTC()
@@ -324,10 +325,9 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 			settlement_grace_until, runtime_managed, held_micros, status
 			FROM budget_lease WHERE tenant_id = ? AND lease_id = ? FOR UPDATE`,
 			s.tenantID, leaseBytes).Scan(&lineItemBytes, &scope, &periodStart, &graceUntil, &runtimeManaged, &held, &leaseStatus)
-		// At READ COMMITTED a missing settlement row cannot serialize two
-		// replicas. Lock the shared first lease before looking up the receipt,
-		// and check it before validating remaining funds or mutating any scope.
-		if i == 0 && (err == nil || errors.Is(err, sql.ErrNoRows)) {
+		// A concurrent replica may have spent the last hold or completed
+		// just before expiry. Check its committed receipt before rejecting.
+		if i == 0 && err == nil && (!time.Now().UTC().Before(graceUntil) || (runtimeManaged && (leaseStatus == "expired" || held < int64(demand.AmountMicros)))) {
 			if done, replayErr := s.checkSettlementReplay(ctx, tx, params, resBytes, sourceKeyBytes); done || replayErr != nil {
 				return replayErr
 			}
@@ -420,6 +420,23 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 			s.tenantID, resBytes, scope, periodStart, leaseBytes, sourceKeyBytes, string(params.Outcome),
 			demand.AmountMicros, params.ActualAmount, currency, settledAt)
 		if err != nil {
+			// At READ COMMITTED both replicas can miss the first lookup.
+			// Roll back every scope before consulting the winning receipt.
+			// A source-key collision alone must never count as success.
+			var duplicate *mysql.MySQLError
+			if errors.As(err, &duplicate) && duplicate.Number == 1062 {
+				if rollbackErr := tx.Rollback(); rollbackErr != nil {
+					return fmt.Errorf("rollback duplicate settlement: %w", rollbackErr)
+				}
+				verify, beginErr := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+				if beginErr != nil {
+					return fmt.Errorf("begin settlement verification: %w", beginErr)
+				}
+				defer verify.Rollback()
+				if done, verifyErr := s.checkSettlementReplay(ctx, verify, params, resBytes, sourceKeyBytes); done || verifyErr != nil {
+					return verifyErr
+				}
+			}
 			return fmt.Errorf("insert budget reservation settlement: %w", err)
 		}
 	}

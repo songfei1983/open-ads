@@ -916,6 +916,13 @@ func TestConcurrentLossReplayAcrossStores(t *testing.T) {
 			t.Error(err)
 		}
 	}
+	// The same source event for a different reservation is a collision,
+	// not a replay. Its attempted lease and account updates must roll back.
+	collision := p
+	collision.ReservationID = randomUUIDString(t)
+	if err := b.SettleReservation(ctx, collision); err == nil {
+		t.Fatal("source collision accepted as replay")
+	}
 	var leased, spent, count int64
 	if err := db.QueryRowContext(ctx, `SELECT leased_micros,spent_micros,(SELECT COUNT(*) FROM budget_reservation_settlement WHERE tenant_id=?) FROM budget_account WHERE tenant_id=?`, tenant, tenant).Scan(&leased, &spent, &count); err != nil {
 		t.Fatal(err)

@@ -494,7 +494,10 @@ func (s *Server) handleLossNotice(w http.ResponseWriter, r *http.Request) {
 		}
 		settlementCtx, cancel := context.WithDeadline(context.WithoutCancel(r.Context()), deadline)
 		defer cancel()
-		if err := s.settlementStore.SettleReservation(settlementCtx, params); err != nil {
+		started := time.Now()
+		err = s.settlementStore.SettleReservation(settlementCtx, params)
+		s.metrics.ObserveLossSettlement(time.Since(started), err)
+		if err != nil {
 			switch {
 			case errors.Is(err, lease.ErrReservationConflict):
 				writeJSON(w, http.StatusConflict, map[string]string{

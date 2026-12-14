@@ -68,6 +68,7 @@ type Metrics struct {
 	decisionCount          atomic.Uint64
 	budgetAvailable        budgetOperation
 	budgetReserve          budgetOperation
+	budgetLoss             budgetOperation
 	snapshotLoadsTotal     atomic.Uint64
 	snapshotLoadErrors     atomic.Uint64
 	snapshotStalenessNanos atomic.Uint64
@@ -83,6 +84,11 @@ func (m *Metrics) SetDatabaseStats(read func() sql.DBStats) {
 		return
 	}
 	m.databaseStats.Store(&read)
+}
+
+// ObserveLossSettlement includes time in the lease queue and durable store.
+func (m *Metrics) ObserveLossSettlement(duration time.Duration, err error) {
+	m.budgetLoss.observe(duration, err)
 }
 
 // ObserveBudgetAvailability measures a Valkey balance lookup.
@@ -194,6 +200,7 @@ func (m *Metrics) Handler(w http.ResponseWriter, _ *http.Request) {
 	fmt.Fprintf(w, "open_ads_dsp_decision_duration_seconds_count %d\n", m.decisionCount.Load())
 	m.budgetAvailable.write(w, "availability")
 	m.budgetReserve.write(w, "reserve")
+	m.budgetLoss.write(w, "loss_settlement")
 	fmt.Fprintf(w, "open_ads_dsp_snapshot_loads_total %d\n", m.snapshotLoadsTotal.Load())
 	fmt.Fprintf(w, "open_ads_dsp_snapshot_load_errors_total %d\n", m.snapshotLoadErrors.Load())
 	fmt.Fprintf(w, "open_ads_dsp_snapshot_staleness_seconds %.9f\n", float64(m.snapshotStalenessNanos.Load())/float64(time.Second))
