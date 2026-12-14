@@ -20,6 +20,7 @@ type Line struct {
 }
 
 type Opportunity struct {
+	Unit          string `json:",omitempty"`
 	Placement     string
 	Floor, Market Micros
 	// Only prequalified lines appear here. Nil means no purchase, zero means fully refunded.
@@ -27,6 +28,7 @@ type Opportunity struct {
 }
 
 type Scenario struct {
+	Experiment    *Experiment `json:",omitempty"`
 	Currency      string
 	Lines         []Line
 	Opportunities []Opportunity
@@ -36,6 +38,7 @@ type Score func(string) (float64, float64, bool)
 
 type Result struct {
 	Strategy              string
+	Assigned              *int `json:",omitempty"`
 	Bids, Wins, Purchases int
 	Spend, Revenue        Micros
 	CPA, ROAS             *float64
@@ -109,6 +112,14 @@ func Replay(s Scenario, score Score) ([]Result, error) {
 		}
 		scores[i] = prediction{ctr, cvr}
 	}
+	var assignments []string
+	if s.Experiment != nil {
+		var err error
+		assignments, err = s.Experiment.assign(s.Opportunities)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var results []Result
 	for _, strategy := range []string{"fixed", "cpa", "roas"} {
 		remaining := map[string]Micros{}
@@ -116,7 +127,17 @@ func Replay(s Scenario, score Score) ([]Result, error) {
 			remaining[id] = l.Budget
 		}
 		r := Result{Strategy: strategy, Winners: make([]string, len(s.Opportunities))}
+		if assignments != nil {
+			r.Assigned = new(int)
+		}
 		for i, o := range s.Opportunities {
+			if assignments != nil {
+
+				if assignments[i] != strategy {
+					continue
+				}
+				(*r.Assigned)++
+			}
 			var best, cost Micros
 			var winner string
 			for id := range o.Outcomes {
