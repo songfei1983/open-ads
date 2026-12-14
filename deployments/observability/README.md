@@ -68,3 +68,33 @@ python3 -B deployments/observability/dashboard.py --export /tmp/open-ads.html
 ```sh
 docker run --rm --network none -v "$PWD/deployments/observability:/rules:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules /rules/traffic-quality.test.yml /rules/risk.test.yml
 ```
+
+## 本地复核与审计
+
+在受信运维账号下，从仓库根目录运行。要求 Python 3.10+ 和支持文件锁的本地 Unix 文件系统。命令只访问本机 127.0.0.1:9090，不需要服务管理密钥。没有常驻进程或自动封禁。评分按实例聚合，禁止据此对个人、广告位或租户作处罚。
+
+```sh
+traffic_review() { python3 -B deployments/observability/traffic_review.py "$@"; }
+traffic_review sync --minutes 60
+traffic_review list
+traffic_review verify
+```
+
+默认回查 30 分钟，可选 5、15、30、60 或 1440 分钟。按 Prometheus 的实际评估时刻回查每个实例，不插值。incomplete 表示采集缺失，insufficient 表示未形成有效评分，clear 表示零分，flagged 表示有信号的窗口，created 表示新增记录。没有任何序列时命令失败，不将断采当成低风险。连续命中的相邻五分钟窗口可能重叠，不宜按独立事故累加。
+
+只为 50、100 分窗口建档，短时命中也会建档，不要求已触发两分钟告警。证据仅包括实例、UTC 起止时间、分值、原因及对应五分钟聚合计数。Prometheus increase 可能返回小数。重复同步以实例及窗口结束时刻去重，证据变化时停止并提示核对。不会覆盖已有结论。
+
+从 list 选择 case_id，将其赋给 CASE_ID。先读历史，对照 Grafana 同一时段核查。以下动作按实际复核结果选择，不要批量执行。
+
+| 命令 | 状态变化 | 适用场景 |
+|---|---|---|
+| `traffic_review history "$CASE_ID"` | 只读 | 查看原始触发原因与复核历史 |
+| `traffic_review review "$CASE_ID" start follow_up` | open → reviewing | 开始核查 |
+| `traffic_review review "$CASE_ID" dismiss client_retry` | reviewing → dismissed | 确认为正常重试 |
+| `traffic_review review "$CASE_ID" escalate unexpected_traffic` | reviewing → escalated | 需要进一步调查，仅登记，不向外发送 |
+| `traffic_review review "$CASE_ID" resolve corrected` | escalated → resolved | 已核实问题得到处理 |
+| `traffic_review review "$CASE_ID" reopen follow_up` | dismissed 或 resolved → open | 新证据需要复核 |
+
+原因只允许固定枚举，也支持 integration_error、insufficient_evidence、monitoring_error。操作人来自进程有效系统账号，不能由命令参数指定。共享系统账号无法区分实际操作者。无租户级权限控制，不可对外开放或用作多人审批系统。
+
+默认文件为 tmp/traffic-review/events.jsonl，运行目录权限 0700，文件 0600。可在子命令前加 `--journal 路径` 指向专用持久目录。保留此目录，不随临时文件清理。每次读取重放并校验 SHA-256 链，写入持排他文件锁并同步落盘。历史完整性取决于独立保存的检查点。将 verify 返回的非空日志 head 保存在独立受控位置，之后执行 `traffic_review verify --checkpoint "$HEAD_HASH"` 核验历史前缀。没有外部检查点时，无法识别完整尾部删除或整链重写。该文件不具备数字签名或防管理员改写能力。此实现仅适用于小规模本地审计。
