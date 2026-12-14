@@ -76,6 +76,7 @@ def check_known_prediction(before, after):
 def argument_parser():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--alternate-ports',action='store_true',help='offset host loopback ports by 20000')
+    parser.add_argument('--viewability',action='store_true',help='measure SDK viewability and replay after each accepted impression')
     parser.add_argument('--shadow-fixture',action='store_true',help='local-dev only: load the pinned synthetic model on both bidders')
     parser.add_argument('--label',required=True)
     parser.add_argument('--output',type=Path,required=True)
@@ -379,7 +380,7 @@ def main():
             record('synthetic-shadow-fixture',sha256=SHADOW_DIGEST,known_placement_verified=True)
         duration = 60 * args.sustained if args.sustained else 20
         summary=capacity.measure(root,manifest['revision'],fixture,sender,tls_env,
-            {service:container(service) for service in ('ssp','dspa','dspb','dmp','console','mariadb','valkey','clickhouse')},metrics,sql,duration,routing,diagnostic=diagnostic,profile=args.acceptance_profile)
+            {service:container(service) for service in ('ssp','dspa','dspb','dmp','console','mariadb','valkey','clickhouse')},metrics,sql,duration,routing,diagnostic=diagnostic,profile=args.acceptance_profile,viewability=args.viewability)
         observation=json.loads((root/'capacity-report.json').read_text())
         metric_deltas={svc:{key:value-observation['metrics_before'][svc].get(key,0) for key,value in values.items()}
                        for svc,values in observation['metrics_after'].items()}

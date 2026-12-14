@@ -69,7 +69,7 @@ def fetch(minutes):
         conn.close()
 
 
-def windows(series):
+def windows(series, *, scored=None):
     samples = {}
     for row in series:
         labels = row['metric']
@@ -104,6 +104,8 @@ def windows(series):
             continue
         if any(sample.get(k) not in (0, 50) for k in REASONS) or sum(sample[k] for k in REASONS) != sample[SCORE]:
             raise ValueError('score and reason mismatch')
+        if scored is not None:
+            scored.append(dict(instance=instance, start=utc(end-300), end=utc(end), score=int(sample[SCORE])))
         if not sample[SCORE]:
             counts['clear'] += 1
             continue

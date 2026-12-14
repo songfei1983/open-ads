@@ -25,3 +25,19 @@ HTTP 500、通知失败、竞价错误及超时会记录在报告中。第一次
 - `final` 为窗口结束后的完整快照。提前中止时尽量保存 `partial_final`。原始报告和诊断留在私有输出目录。
 
 回归测试使用模拟时钟和发压器注入故障。执行 `python3 -B -m unittest discover -s deployments/scripts -p 'test_shared*.py'`。
+
+## 可见性回传专项（P6.6）
+
+对 shared-sandbox.py 增加 `--viewability`，可与 `--sustained 10`、`--alternate-ports` 和 `--acceptance-profile local-dev` 组合。缺省行为不变。使用匹配的应用镜像与发布包，按项目分配新标签及私有输出目录。
+
+```sh
+umask 077
+python3 -Bu deployments/scripts/shared-sandbox.py --label "$LABEL" --output "$RUN" \
+  --release "$RELEASE" --image-tag "$TAG" --alternate-ports \
+  --acceptance-profile local-dev --viewability --sustained 10
+python3 -B deployments/scripts/viewability_summary.py "$RUN/capacity-report.json"
+```
+
+只在 SDK 返回 filled 后发送带 measure_viewability 的曝光，只有客户端确认 202 accepted 后才发送两次观测。按发压序号奇偶交替模拟 true 和 false，仅在首次回传明确返回 202 accepted 后重放相反的值，否则计为 skipped_unconfirmed 并判定未通过。完整操作计时包含 SDK、曝光、首次回传与重放。300 QPS 指主请求，若全部成交则约 1,200 个客户端 HTTP 请求/秒，另有内部竞价和结算。没有运行浏览器计时或渲染逻辑，不代表真实可见率。浏览器语义另由 console/tests/viewability.test.mjs 与 demo-tag.mjs 验证。
+
+预热、正式窗口分别验证所有确认曝光的首次回传都返回 202 accepted，第二次都返回 200 unmatched。按 SSP 指标增量核对两种结果和重放计数，要求每次重放都计入 unmatched，缺失、容量溢出及期末待处理均为零。原有预算、账务、延迟和成功率条件均保留。失败时仍可从已结束的正式窗口导出摘要，导出成功不代表门禁通过。报告只保留聚合计数，不要提交原始沙箱目录。

@@ -1,0 +1,64 @@
+"""Export allowlisted aggregates from a completed local viewability load run."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+
+def summary(raw):
+    report = json.loads(raw)
+    if not report['window_completed'] or not report['samples']:
+        raise ValueError('no completed measurement window')
+    load = report['load']
+    final, baseline = report['final'], report['baseline']
+    before, after = (report[key]['ssp'] for key in ('metrics_before', 'metrics_after'))
+    samples = report['samples']
+
+    def difference(key):
+        return int(after[key] - before[key])
+
+    def stage(data):
+        views = data.get('viewability')
+        result = dict(target=data['target'], concurrency_limited=data['concurrency_limited'],
+                    not_sent=data['not_sent'], written=data['written_in_window'], accepted=data['outcomes'].get('accepted', 0),
+                    no_fill=data['outcomes'].get('no_fill', 0), outcomes=data['outcomes'],
+                    impression_writes=data['billable']['impression_written'],
+                    impression_http_status=data['billable']['impression_http_status'],
+                    transport=data['billable']['stage_transport_errors'],
+                    sdk_p99_ms=data['billable']['sdk']['p99_ms'],
+                    operation_p95_ms=data['p95_ms'], operation_p99_ms=data['p99_ms'])
+
+        if views is not None:
+            result.update(first=views['first'], replay=views['replay'], synthetic_visible=views['visible'],
+                          synthetic_below=views['below'], view_latency=views['latency'])
+        return result
+
+    return dict(viewability='viewability' in load, revision=report['revision'], report_sha256=hashlib.sha256(raw).hexdigest(),
+                profile=report['acceptance_profile'], passed=report['passed'],
+                failed_checks=report['failed_checks'], warmup_checks=report['warmup_checks'],
+                qps=load['target_qps'], duration_seconds=report['duration_seconds'],
+                warmup_seconds=report['warmup_seconds'], warmup=stage(report['warmup']),
+                window=stage(load), samples=len(samples),
+                server={outcome:difference('open_ads_ssp_viewability_total{outcome="'+outcome+'"}')
+                        for outcome in ('viewable','below_threshold','unmatched','overflow','missing')},
+                sdk_impressions={outcome:difference('open_ads_ssp_impression_reports_total{source="sdk",outcome="'+outcome+'"}')
+                                 for outcome in ('accepted','duplicate','rejected','unavailable')},
+                view_pending=after['open_ads_ssp_viewability_pending'],
+                view_peak_pending=max(s['metrics']['ssp']['open_ads_ssp_viewability_pending'] for s in samples),
+                ssp_memory_peak_bytes=round(max(s['containers']['ssp']['memory_usage_bytes'] for s in samples)),
+                ssp_heap_peak_bytes=int(max(s['metrics']['ssp']['open_ads_go_heap_alloc_bytes'] for s in samples)),
+                outbox_peak_pending=max(s['database']['pending'] for s in samples),
+                outbox_oldest_seconds=max(s['database']['oldest_pending_seconds'] for s in samples),
+                drain_seconds=report['drain_seconds'], final_pending=final['pending'],
+                quarantined=final['quarantined'], budget_errors=final['budget_errors'],
+                underflow=final['underflow'], amount_micros=report['amount_micros'],
+                ledger_delta={k:final[k]-baseline[k] for k in
+                              ('payable_count','spend_count','payable_micros','spend_micros')},
+                component_errors=report['component_error_totals'])
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('report', type=Path)
+    args = parser.parse_args()
+    print(json.dumps(summary(args.report.read_bytes()), indent=2, allow_nan=False))

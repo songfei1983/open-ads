@@ -112,3 +112,81 @@ func TestBillableSummaryKeepsMinuteAndBoundaryFailures(t *testing.T) {
 		t.Fatal("minute summary hid failures")
 	}
 }
+
+func TestViewabilityAfterAcceptedOnly(t *testing.T) {
+	for _, accepted := range []bool{true, false} {
+		var observations []bool
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/sdk/v1/ad-requests" {
+				io.WriteString(w, `{"status":"filled","ad":{"event_token":"private"}}`)
+				return
+			}
+			var payload struct {
+				Token   string `json:"event_token"`
+				Measure bool   `json:"measure_viewability"`
+				Visible *bool  `json:"visible"`
+			}
+			if json.NewDecoder(r.Body).Decode(&payload) != nil || payload.Token != "private" {
+				t.Error("missing SDK token")
+			}
+			switch r.URL.Path {
+			case "/sdk/v1/impressions":
+				if !payload.Measure {
+					t.Error("opt-in missing")
+				}
+				if !accepted {
+					io.WriteString(w, `{"status":"duplicate"}`)
+					return
+				}
+			case "/sdk/v1/viewability":
+				if payload.Visible == nil {
+					t.Error("missing observation")
+					return
+				}
+				observations = append(observations, *payload.Visible)
+				if len(observations) == 2 {
+					io.WriteString(w, `{"status":"unmatched"}`)
+					return
+				}
+			default:
+				t.Error("unexpected path")
+			}
+			w.WriteHeader(202)
+			io.WriteString(w, `{"status":"accepted"}`)
+		}))
+		client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+		}}}
+		result := probeWithView(client, "{}", "", true, false)
+		client.CloseIdleConnections()
+		server.Close()
+		if !accepted {
+			if len(observations) != 0 || result.view != nil || result.outcome != "duplicate" {
+				t.Fatal("unbooked view")
+			}
+			continue
+		}
+		if len(observations) != 2 || observations[0] || !observations[1] || result.view.first != "accepted" || result.view.replay != "unmatched" {
+			t.Fatal("expected original verdict then opposite replay")
+		}
+		report, err := json.Marshal(summarizeViews([]sample{result}))
+		if err != nil || strings.Contains(string(report), "private") {
+			t.Fatal("token in summary")
+		}
+	}
+}
+
+func TestUnconfirmedViewIsNotInverted(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(503)
+	}))
+	defer server.Close()
+	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+	}}}
+	defer client.CloseIdleConnections()
+	result := sendViews(client, "token", true)
+	if result.first != "unexpected_response" || result.replay != "skipped_unconfirmed" {
+		t.Fatal(result)
+	}
+}

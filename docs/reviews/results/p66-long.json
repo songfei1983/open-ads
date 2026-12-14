@@ -1,0 +1,176 @@
+{
+  "viewability": true,
+  "revision": "cb0e75499f23fadd400272bba0cd0127b756571a",
+  "report_sha256": "5159dc580b1f3c7b19252abfdf95d093619435ed8baa18af04c2279cccc89b7a",
+  "profile": "local-dev",
+  "passed": false,
+  "failed_checks": [
+    "all_sdk_written_in_window",
+    "all_impressions_written",
+    "all_first_impressions_accepted",
+    "sdk_latency",
+    "payable_reconciled",
+    "spend_reconciled",
+    "no_schedule_loss",
+    "complete_operation_latency",
+    "steady_outbox",
+    "both_bidders",
+    "real_fanout",
+    "all_notices_delivered",
+    "warmup_healthy",
+    "observed_components_healthy",
+    "classified_auction_results",
+    "auction_availability",
+    "minute_availability",
+    "no_unclassified_component_failures",
+    "warmup_and_window_components",
+    "view_first",
+    "view_replay",
+    "view_reconciled"
+  ],
+  "warmup_checks": {
+    "writes": true,
+    "classified_auction_results": true,
+    "all_impressions_written": true,
+    "all_first_impressions_accepted": true,
+    "no_http_failures": true,
+    "last_minute": false,
+    "components": false,
+    "view_first": true,
+    "view_replay": true,
+    "view_mixed": true,
+    "view_reconciled": true
+  },
+  "qps": 300,
+  "duration_seconds": 600,
+  "warmup_seconds": 120,
+  "warmup": {
+    "target": 36000,
+    "concurrency_limited": 0,
+    "not_sent": 0,
+    "written": 36000,
+    "accepted": 33597,
+    "no_fill": 2403,
+    "outcomes": {
+      "accepted": 33597,
+      "no_fill": 2403
+    },
+    "impression_writes": 33597,
+    "impression_http_status": {
+      "202": 33597
+    },
+    "transport": {},
+    "sdk_p99_ms": 329.660416,
+    "operation_p95_ms": 260.372666,
+    "operation_p99_ms": 440.337417,
+    "first": {
+      "accepted": 33597
+    },
+    "replay": {
+      "unmatched": 33597
+    },
+    "synthetic_visible": 16790,
+    "synthetic_below": 16807,
+    "view_latency": {
+      "count": 33597,
+      "p50_ms": 1.478167,
+      "p95_ms": 26.893666,
+      "p99_ms": 72.324042
+    }
+  },
+  "window": {
+    "target": 180000,
+    "concurrency_limited": 297,
+    "not_sent": 297,
+    "written": 179703,
+    "accepted": 166419,
+    "no_fill": 12792,
+    "outcomes": {
+      "accepted": 166419,
+      "no_fill": 12792,
+      "transport_error": 492
+    },
+    "impression_writes": 166467,
+    "impression_http_status": {
+      "0": 48,
+      "202": 166419
+    },
+    "transport": {
+      "impression": {
+        "timeout": 48
+      },
+      "sdk": {
+        "timeout": 444
+      }
+    },
+    "sdk_p99_ms": 960.59325,
+    "operation_p95_ms": 274.279959,
+    "operation_p99_ms": 999.024625,
+    "first": {
+      "accepted": 166407,
+      "transport_error": 12
+    },
+    "replay": {
+      "accepted": 1,
+      "unmatched": 166418
+    },
+    "synthetic_visible": 83213,
+    "synthetic_below": 83206,
+    "view_latency": {
+      "count": 166419,
+      "p50_ms": 0.82925,
+      "p95_ms": 15.193166,
+      "p99_ms": 52.088958
+    }
+  },
+  "samples": 61,
+  "server": {
+    "viewable": 83214,
+    "below_threshold": 83205,
+    "unmatched": 166419,
+    "overflow": 0,
+    "missing": 35
+  },
+  "sdk_impressions": {
+    "accepted": 166454,
+    "duplicate": 0,
+    "rejected": 0,
+    "unavailable": 13
+  },
+  "view_pending": 0.0,
+  "view_peak_pending": 41.0,
+  "ssp_memory_peak_bytes": 41859154,
+  "ssp_heap_peak_bytes": 10291864,
+  "outbox_peak_pending": 32251,
+  "outbox_oldest_seconds": 171,
+  "drain_seconds": 46.49845933401957,
+  "final_pending": 0,
+  "quarantined": 0,
+  "budget_errors": 0,
+  "underflow": 0,
+  "amount_micros": 4200,
+  "ledger_delta": {
+    "payable_count": 166454,
+    "spend_count": 166454,
+    "payable_micros": 699106800,
+    "spend_micros": 699106800
+  },
+  "component_errors": {
+    "ssp": {
+      "open_ads_http_errors_total": 13.0,
+      "open_ads_ssp_dsp_errors_total": 205.0,
+      "open_ads_ssp_dsp_timeouts_total": 25724.0,
+      "open_ads_ssp_notices_failed_total": 22758.0
+    },
+    "dspa": {
+      "open_ads_http_errors_total": 7310.0,
+      "open_ads_dsp_decision_errors_total": 8329.0,
+      "open_ads_dsp_decision_timeouts_total": 6722.0
+    },
+    "dspb": {
+      "open_ads_http_errors_total": 7584.0,
+      "open_ads_dsp_decision_errors_total": 8371.0,
+      "open_ads_dsp_decision_timeouts_total": 6760.0
+    }
+  }
+}

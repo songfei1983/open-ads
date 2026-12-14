@@ -59,6 +59,8 @@ func caseURL(kind string, body json.RawMessage) (string, error) {
 		return loadBaseURL("8081") + "/openrtb2/bid", nil
 	case "resolve":
 		return loadBaseURL("8082") + "/internal/v1/audiences:resolve", nil
+	case "viewability":
+		return loadBaseURL("8080") + "/sdk/v1/viewability", nil
 	case "impression":
 		return loadBaseURL("8080") + "/sdk/v1/impressions", nil
 	case "settlement":
@@ -81,7 +83,7 @@ func classifyResponse(kind string, status int, data []byte) string {
 	if kind == "settlement" && status == http.StatusNoContent && len(data) == 0 {
 		return "settled"
 	}
-	if status != http.StatusOK && !(kind == "impression" && status == http.StatusAccepted) {
+	if status != http.StatusOK && !((kind == "impression" || kind == "viewability") && status == http.StatusAccepted) {
 		return "unexpected_response"
 	}
 	var payload struct {
@@ -98,6 +100,10 @@ func classifyResponse(kind string, status int, data []byte) string {
 	switch kind {
 	case "sdk":
 		if payload.Status == "filled" || payload.Status == "no_fill" {
+			return payload.Status
+		}
+	case "viewability":
+		if (status == http.StatusAccepted && payload.Status == "accepted") || (status == http.StatusOK && payload.Status == "unmatched") {
 			return payload.Status
 		}
 	case "impression":

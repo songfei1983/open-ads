@@ -336,5 +336,24 @@ class SharedCapacityTests(unittest.TestCase):
         self.assertEqual(changed,{'ssp':{'open_ads_ssp_notices_failed_total':1}})
 
 
+class ViewabilityChecks(unittest.TestCase):
+    def test_reconciles_first_replay_and_server_deltas(self):
+        load = dict(outcomes={'accepted': 100}, viewability=dict(visible=60, below=40,
+                    first={'accepted': 100}, replay={'unmatched': 100}))
+        totals = dict(viewable=60, below_threshold=40, unmatched=100, missing=0, overflow=0)
+        before = {f'open_ads_ssp_viewability_total{{outcome="{k}"}}': 123 for k in totals}
+        after = {f'open_ads_ssp_viewability_total{{outcome="{k}"}}': 123 + v for k,v in totals.items()}
+        after['open_ads_ssp_viewability_pending'] = 0
+        check = capacity.view_checks
+        self.assertTrue(all(check(load,before,after).values()))
+        for key in after:
+            self.assertFalse(check(load,before,after | {key: after[key]+1})['view_reconciled'])
+        self.assertFalse(check(load,{},after)['view_reconciled'])
+        for key in ('first','replay','visible','below'):
+            modified = copy.deepcopy(load)
+            del modified['viewability'][key]
+            self.assertFalse(all(check(modified,before,after).values()))
+
+
 if __name__ == '__main__':
     unittest.main()

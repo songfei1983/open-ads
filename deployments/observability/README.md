@@ -98,3 +98,17 @@ traffic_review verify
 原因只允许固定枚举，也支持 integration_error、insufficient_evidence、monitoring_error。操作人来自进程有效系统账号，不能由命令参数指定。共享系统账号无法区分实际操作者。无租户级权限控制，不可对外开放或用作多人审批系统。
 
 默认文件为 tmp/traffic-review/events.jsonl，运行目录权限 0700，文件 0600。可在子命令前加 `--journal 路径` 指向专用持久目录。保留此目录，不随临时文件清理。每次读取重放并校验 SHA-256 链，写入持排他文件锁并同步落盘。历史完整性取决于独立保存的检查点。将 verify 返回的非空日志 head 保存在独立受控位置，之后执行 `traffic_review verify --checkpoint "$HEAD_HASH"` 核验历史前缀。没有外部检查点时，无法识别完整尾部删除或整链重写。该文件不具备数字签名或防管理员改写能力。此实现仅适用于小规模本地审计。
+
+## P6.6 复核评分的独立评估
+
+复核队列只有已经触发的窗口，不能用它估算误报率。以下命令从本地 Prometheus 按实例和时间顺序抽取最近一小时的有效评分，包括零分。每个实例保留首个可评分窗口，后续仅选取与上个已选窗口不重叠的五分钟窗口。不能将同一实例的连续窗口当作独立用户样本。
+
+```sh
+OUT="tmp/review-evaluation-$(date +%s)"
+python3 -B deployments/observability/evaluate_review.py export "$OUT" --minutes 60
+python3 -B deployments/observability/evaluate_review.py evaluate "$OUT"
+```
+
+在导出与评估之间，使用独立证据盲标 labels.csv 的 label 列。样本单位是一个实例的五分钟窗口，normal 表示确认正常，anomaly 表示独立确认异常，unknown 或留空表示证据不足。不向标注者提供 scores.json，不用模型分数、复核状态或重复计数自身作为真值。不要删除条目或修改窗口标识。导出目录必须是新目录，包含内部实例名，不提交原始文件。
+
+按 ≥50、≥100 两档报告 TP、FP、TN、FN。误报率为 FP / (FP + TN)，精确率为 TP / (TP + FP)，召回率为 TP / (TP + FN)。分母为零返回 null。100 分档是单个评分时间点的判断，不含 2 分钟告警保持条件。样本不足、断采及未标注不计为正常。仅依据可评分、已标注窗口估算，报告时同步说明筛选和未知比例。

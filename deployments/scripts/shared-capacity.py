@@ -256,7 +256,27 @@ def capture_database_diagnostic(root, sql):
     return {'database_diagnostic_captured': True, 'database_diagnostic_text_encoding': encoding}
 
 
-def measure(root, revision, fixture, sender, environment, containers, metrics, sql, duration, routing, diagnostic=None, profile='strict'):
+def view_checks(load, before, after):
+    observations = load.get('viewability', {})
+    accepted = load['outcomes'].get('accepted', 0)
+    expected = {'viewable': observations.get('visible', -1),
+                'below_threshold': observations.get('below', -1),
+                'unmatched': accepted, 'overflow': 0, 'missing': 0}
+    complete = True
+    for label, count in expected.items():
+        key = f'open_ads_ssp_viewability_total{{outcome="{label}"}}'
+        if key not in before or key not in after or after[key] - before[key] != count:
+            complete = False
+    return {
+        'view_first': accepted > 0 and observations.get('first') == {'accepted': accepted},
+        'view_replay': observations.get('replay') == {'unmatched': accepted},
+        'view_mixed': min(expected['viewable'], expected['below_threshold']) > 0
+            and expected['viewable'] + expected['below_threshold'] == accepted,
+        'view_reconciled': complete and after.get('open_ads_ssp_viewability_pending') == 0,
+    }
+
+
+def measure(root, revision, fixture, sender, environment, containers, metrics, sql, duration, routing, diagnostic=None, profile='strict', viewability=False):
     require(profile in PROFILES)
     require(duration in (20, 600, 1800))
     sustained = duration in (600, 1800)
@@ -297,7 +317,7 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
         output = root / ('TLS-load.json' if monitored else 'TLS-warmup.json')
         with output.open('wb') as stream, (root / 'capacity-loader.log').open('ab') as log:
             process = subprocess.Popen([str(sender), '-placement', fixture['placement'], '-origin', fixture['origin'],
-                '-billable', '-qps', '300', '-duration', f'{seconds}s'], env=environment, stdout=stream, stderr=log, start_new_session=True)
+                '-billable', *(['-viewability'] if viewability else []), '-qps', '300', '-duration', f'{seconds}s'], env=environment, stdout=stream, stderr=log, start_new_session=True)
             started = time.monotonic()
             try:
                 while monitored and process.poll() is None:
@@ -408,6 +428,8 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
         warmup_metrics_after = {role: metrics(role) for role in APPLICATIONS}
         report['warmup_component_deltas'] = component_errors(warmup_metrics_before, warmup_metrics_after)
         warmup_checks['components'] = not component_errors(warmup_metrics_before, warmup_metrics_after, profile, target)
+        if viewability:
+            warmup_checks.update(view_checks(warmup, warmup_metrics_before['ssp'], warmup_metrics_after['ssp']))
         report['warmup_checks'] = warmup_checks
         drain()
         report['baseline'] = snapshot(full=True)
@@ -436,6 +458,9 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
         report['component_error_totals'] = component_errors(report['metrics_before'], report['metrics_after'])
         report['containers_after'] = states()
         report['checks'] = checks(report, fixture['amount_micros'])
+        if viewability:
+            report['checks'].update(view_checks(report['load'], report['metrics_before']['ssp'], report['metrics_after']['ssp']))
+            report['checks']['view_warmup'] = all(warmup_checks[k] for k in warmup_checks if k.startswith('view_'))
         report['failed_checks'] = [key for key, passed in report['checks'].items() if not passed]
         if report['failed_checks']:
             print('Observation complete; failed checks: ' + ', '.join(report['failed_checks']), flush=True)
