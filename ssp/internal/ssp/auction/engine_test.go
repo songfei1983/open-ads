@@ -72,7 +72,7 @@ func bidder(t *testing.T, price float64, mutate func(map[string]any)) (*httptest
 			"id": "bid-1", "impid": "1", "price": price, "crid": creativeID, "cid": "campaign-1",
 			"w": 728, "h": 90, "nurl": "http://127.0.0.1/win", "lurl": "http://127.0.0.1/loss", "burl": "http://127.0.0.1/bill",
 			"ext": map[string]any{
-				"reservation_ref": "reservation-token",
+				"reservation_ref": "reservation-token", "notice_replay_safe": true,
 				"openads": map[string]any{
 					"asset_ref": creative.AssetRef, "asset_sha256": creative.AssetSHA256,
 					"asset_width_px": 728, "asset_height_px": 90, "landing_url": creative.LandingURL,
@@ -115,6 +115,9 @@ func TestHighestPriceWinsAndLoserIsNotified(t *testing.T) {
 	}
 	losses := 0
 	for _, notice := range outcome.Notices {
+		if !notice.ReplaySafe {
+			t.Fatal("missing replay capability")
+		}
 		if notice.Reason == auction.LossHigherBid {
 			losses++
 		}

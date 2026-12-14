@@ -34,6 +34,7 @@ type Metrics struct {
 	creativeRejected  atomic.Uint64
 	deadlineExpired   atomic.Uint64
 	noticesSent       atomic.Uint64
+	noticeRetries     atomic.Uint64
 	noticesFailed     atomic.Uint64
 	rendersServed     atomic.Uint64
 	rendersFailed     atomic.Uint64
@@ -102,6 +103,9 @@ func (m *Metrics) ObserveBidRejected(reason string) {
 		m.invalidResponse.Add(1)
 	}
 }
+
+// ObserveNoticeRetry counts additional attempts independently of final delivery.
+func (m *Metrics) ObserveNoticeRetry() { m.noticeRetries.Add(1) }
 
 // ObserveNotice records win/loss notice delivery.
 func (m *Metrics) ObserveNotice(ok bool) {
@@ -219,6 +223,7 @@ func (m *Metrics) Handler(w http.ResponseWriter, _ *http.Request) {
 	fmt.Fprintf(w, "open_ads_ssp_bids_currency_mismatch_total %d\n", m.currencyMismatch.Load())
 	fmt.Fprintf(w, "open_ads_ssp_bids_creative_rejected_total %d\n", m.creativeRejected.Load())
 	fmt.Fprintf(w, "open_ads_ssp_bids_deadline_expired_total %d\n", m.deadlineExpired.Load())
+	fmt.Fprintf(w, "open_ads_ssp_notice_retries_total %d\n", m.noticeRetries.Load())
 	fmt.Fprintf(w, "open_ads_ssp_notices_sent_total %d\n", m.noticesSent.Load())
 	fmt.Fprintf(w, "open_ads_ssp_notices_failed_total %d\n", m.noticesFailed.Load())
 	for i, source := range []string{"sdk", "supply"} {

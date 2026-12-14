@@ -56,7 +56,16 @@ def summary(raw):
                           synthetic_below=views['below'], view_latency=views['latency'])
         return result
 
-    return dict(viewability='viewability' in load, revision=report['revision'], report_sha256=hashlib.sha256(raw).hexdigest(),
+    notices = {}
+    for label, key in [('sent', 'open_ads_ssp_notices_sent_total'),
+                       ('failed', 'open_ads_ssp_notices_failed_total'),
+                       ('retries', 'open_ads_ssp_notice_retries_total')]:
+        if key in before and key in after:
+            notices[label] = difference(key)
+            if notices[label] < 0:
+                raise ValueError(f'counter reset: {key}')
+
+    return dict(notices=notices, viewability='viewability' in load, revision=report['revision'], report_sha256=hashlib.sha256(raw).hexdigest(),
                 profile=report['acceptance_profile'], passed=report['passed'],
                 failed_checks=report['failed_checks'], warmup_checks=report['warmup_checks'],
                 qps=load['target_qps'], duration_seconds=report['duration_seconds'],

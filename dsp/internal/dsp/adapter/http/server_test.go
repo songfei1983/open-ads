@@ -518,3 +518,29 @@ func TestOpenRTBBidDecisionTimeout(t *testing.T) {
 		t.Fatalf("expected metrics to record 1 timeout, got:\n%s", metricsText)
 	}
 }
+
+type failingWinStore struct{}
+
+func (failingWinStore) SettleReservation(context.Context, lease.SettlementParams) error { return nil }
+func (failingWinStore) RecordWinNotice(context.Context, lease.WinNotice) error {
+	return fmt.Errorf("private storage failure")
+}
+
+func TestWinPersistenceFailureIsNotAcknowledged(t *testing.T) {
+	codec, err := lease.NewTokenCodec("v1", make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := codec.Seal(lease.ReservationClaims{TenantID: "tenant", ReservationID: "res", AuctionID: "auction", BidID: "bid", ImpressionID: "1", Currency: "USD", ReservedMicros: 100, ExpiresAt: time.Now().Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := newTestServer()
+	srv.SetTokenCodec(codec)
+	srv.SetSettlementStore(failingWinStore{})
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/rtb/v1/win/bid?ref="+token, nil))
+	if w.Code != 503 || strings.Contains(w.Body.String(), "private") {
+		t.Fatalf("win response %d %s", w.Code, w.Body)
+	}
+}

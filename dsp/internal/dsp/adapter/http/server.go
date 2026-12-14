@@ -288,6 +288,9 @@ func (s *Server) handleOpenRTBBid(w http.ResponseWriter, r *http.Request) {
 	}
 	if result.ReservationToken != "" {
 		ext["reservation_ref"] = result.ReservationToken
+		if _, ok := s.settlementStore.(WinNoticeRecorder); ok && s.tokenCodec != nil {
+			ext["notice_replay_safe"] = true
+		}
 	}
 	// The SSP verifies these against its synced creative whitelist before the
 	// bid can win, so they must describe the immutable asset exactly.
@@ -420,6 +423,8 @@ func (s *Server) handleWinNotice(w http.ResponseWriter, r *http.Request) {
 				Currency:      claims.Currency,
 			}); err != nil {
 				s.logger.Warn("failed to record win notice", slog.String("bid_id", bidID), slog.Any("error", err))
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "win_record_failed"})
+				return
 			}
 		}
 	}

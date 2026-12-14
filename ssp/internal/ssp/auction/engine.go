@@ -59,24 +59,26 @@ type Request struct {
 
 // Bid is a validated candidate.
 type Bid struct {
-	EndpointID   string
-	EndpointName string
-	Priority     int
-	BidID        string
-	ImpID        string
-	CampaignID   string
-	CreativeID   string
-	CPMMicros    int64
-	Currency     string
-	Reservation  string
-	BURL         string
-	NURL         string
-	LURL         string
-	Creative     snapshot.Creative
+	NoticeReplaySafe bool
+	EndpointID       string
+	EndpointName     string
+	Priority         int
+	BidID            string
+	ImpID            string
+	CampaignID       string
+	CreativeID       string
+	CPMMicros        int64
+	Currency         string
+	Reservation      string
+	BURL             string
+	NURL             string
+	LURL             string
+	Creative         snapshot.Creative
 }
 
 // Notice is one deferred win or loss callback.
 type Notice struct {
+	ReplaySafe  bool
 	URL         string
 	Reason      int
 	PriceMicros int64
@@ -223,8 +225,9 @@ type wireBid struct {
 	LURL  string      `json:"lurl,omitempty"`
 	BURL  string      `json:"burl,omitempty"`
 	Ext   struct {
-		ReservationRef string      `json:"reservation_ref"`
-		OpenADS        *openADSExt `json:"openads"`
+		ReservationRef   string      `json:"reservation_ref"`
+		NoticeReplaySafe bool        `json:"notice_replay_safe"`
+		OpenADS          *openADSExt `json:"openads"`
 	} `json:"ext"`
 }
 
@@ -326,12 +329,12 @@ func (e *Engine) Run(ctx context.Context, manifest *snapshot.Manifest, request R
 	outcome.Losers = candidates[1:]
 	for _, loser := range outcome.Losers {
 		if loser.LURL != "" {
-			outcome.Notices = append(outcome.Notices, Notice{URL: loser.LURL, Reason: LossHigherBid,
+			outcome.Notices = append(outcome.Notices, Notice{URL: loser.LURL, ReplaySafe: loser.NoticeReplaySafe, Reason: LossHigherBid,
 				PriceMicros: loser.CPMMicros, NoticeID: noticeID(request.AuctionID, loser.EndpointID, loser.BidID, LossHigherBid)})
 		}
 	}
 	if outcome.Winner.NURL != "" {
-		outcome.Notices = append(outcome.Notices, Notice{URL: outcome.Winner.NURL, Reason: 0,
+		outcome.Notices = append(outcome.Notices, Notice{URL: outcome.Winner.NURL, ReplaySafe: outcome.Winner.NoticeReplaySafe, Reason: 0,
 			PriceMicros: outcome.Winner.CPMMicros, NoticeID: noticeID(request.AuctionID, outcome.Winner.EndpointID, outcome.Winner.BidID, 0)})
 	}
 	outcome.Filled = true
@@ -435,13 +438,13 @@ func (e *Engine) validateResponse(endpoint snapshot.DSPEndpoint, request Request
 		for _, wire := range seat.Bid {
 			bid := Bid{EndpointID: endpoint.ID, EndpointName: endpoint.Name, Priority: endpoint.Priority,
 				BidID: wire.ID, ImpID: wire.ImpID,
-				CampaignID: wire.CID, CreativeID: wire.Crid, Currency: currency, Reservation: wire.Ext.ReservationRef,
+				CampaignID: wire.CID, CreativeID: wire.Crid, Currency: currency, Reservation: wire.Ext.ReservationRef, NoticeReplaySafe: wire.Ext.NoticeReplaySafe && wire.Ext.ReservationRef != "",
 				BURL: wire.BURL, NURL: wire.NURL, LURL: wire.LURL}
 			reject := func(reason string, lossCode int) {
 				e.observeBidRejected(reason)
 				rejected = append(rejected, reason)
 				if wire.LURL != "" && endpoint.CallbackAllowed(wire.LURL) {
-					notices = append(notices, Notice{URL: wire.LURL, Reason: lossCode, PriceMicros: bid.CPMMicros,
+					notices = append(notices, Notice{URL: wire.LURL, ReplaySafe: bid.NoticeReplaySafe, Reason: lossCode, PriceMicros: bid.CPMMicros,
 						NoticeID: noticeID(request.AuctionID, endpoint.ID, wire.ID, lossCode)})
 				}
 			}
