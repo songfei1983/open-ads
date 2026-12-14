@@ -1,0 +1,107 @@
+rule_files:
+  - alerts.yml
+evaluation_interval: 1m
+tests:
+  - name: concurrent triggers, supply and SDK rejections count once
+    interval: 1m
+    input_series:
+      - series: 'up{job="open-ads-ssp",instance="a"}'
+        values: '1+0x9 0'
+      - series: 'open_ads_ssp_impression_reports_total{job="open-ads-ssp",instance="a",source="sdk",outcome="accepted"}'
+        values: '0+40x10'
+      - series: 'open_ads_ssp_impression_reports_total{job="open-ads-ssp",instance="a",source="sdk",outcome="rejected"}'
+        values: '0+10x10'
+      - series: 'open_ads_ssp_impression_reports_total{job="open-ads-ssp",instance="a",source="supply",outcome="accepted"}'
+        values: '0+40x10'
+      - series: 'open_ads_ssp_impression_reports_total{job="open-ads-ssp",instance="a",source="supply",outcome="rejected"}'
+        values: '0+10x10'
+      - series: 'open_ads_ssp_click_duplicates_total{job="open-ads-ssp",instance="a"}'
+        values: '0+0x5 10+10x4'
+      - series: 'open_ads_ssp_clicks_total{job="open-ads-ssp",instance="a"}'
+        values: '0+5x10'
+    promql_expr_test:
+      - expr: open_ads:ssp_review_score:5m
+        eval_time: 5m
+        exp_samples:
+          - labels: 'open_ads:ssp_review_score:5m{job="open-ads-ssp",instance="a"}'
+            value: 50
+      - expr: open_ads:ssp_review_score:5m
+        eval_time: 9m
+        exp_samples:
+          - labels: 'open_ads:ssp_review_score:5m{job="open-ads-ssp",instance="a"}'
+            value: 100
+      - expr: open_ads:ssp_review_score:5m
+        eval_time: 10m
+        exp_samples: []
+    alert_rule_test:
+      - alertname: OpenAdsTrafficReviewPriority
+        eval_time: 9m
+        exp_alerts:
+          - exp_labels: {job: open-ads-ssp, instance: a, severity: warning}
+            exp_annotations:
+              summary: Review concurrent impression rejections and click retries on a
+  - name: sparse traffic, retries, missing observations and exact boundaries
+    interval: 1m
+    input_series:
+      - series: 'up{job="open-ads-ssp",instance="b"}'
+        values: '1+0x12'
+      - series: 'open_ads_ssp_impression_reports_total{job="open-ads-ssp",instance="b",source="sdk",outcome="accepted"}'
+        values: '0+0x5 95+95x6'
+      - series: 'open_ads_ssp_impression_reports_total{job="open-ads-ssp",instance="b",source="sdk",outcome="rejected"}'
+        values: '0+0x5 5+5x6'
+      - series: 'open_ads_ssp_impression_reports_total{job="open-ads-ssp",instance="b",source="supply",outcome="accepted"}'
+        values: '0+0x12'
+      - series: 'open_ads_ssp_impression_reports_total{job="open-ads-ssp",instance="b",source="supply",outcome="rejected"}'
+        values: '0+0x12'
+      - series: 'open_ads_ssp_impression_reports_total{job="open-ads-ssp",instance="b",source="sdk",outcome="duplicate"}'
+        values: '0+1000x12'
+      - series: 'open_ads_ssp_viewability_total{job="open-ads-ssp",instance="b",outcome="missing"}'
+        values: '0+500x12'
+      - series: 'open_ads_ssp_click_duplicates_total{job="open-ads-ssp",instance="b"}'
+        values: '0+1x5 11+6x5 stale'
+      - series: 'open_ads_ssp_clicks_total{job="open-ads-ssp",instance="b"}'
+        values: '0+0x5 14+14x6'
+    promql_expr_test:
+      - expr: open_ads:ssp_review_score:5m
+        eval_time: 5m
+        exp_samples: []
+      - expr: open_ads:ssp_review_score:5m
+        eval_time: 11m
+        exp_samples:
+          - labels: 'open_ads:ssp_review_score:5m{job="open-ads-ssp",instance="b"}'
+            value: 0
+      - expr: open_ads:ssp_review_score:5m
+        eval_time: 12m
+        exp_samples: []
+      - expr: open_ads:ssp_quality_complete:bool
+        eval_time: 12m
+        exp_samples:
+          - labels: 'open_ads:ssp_quality_complete:bool{job="open-ads-ssp",instance="b"}'
+            value: 0
+  - name: isolated click signal after counter reset, no false double trigger
+    interval: 1m
+    input_series:
+      - series: 'up{job="open-ads-ssp",instance="c"}'
+        values: '1+0x10'
+      - series: 'open_ads_ssp_impression_reports_total{job="open-ads-ssp",instance="c",source="sdk",outcome="accepted"}'
+        values: '0+100x10'
+      - series: 'open_ads_ssp_impression_reports_total{job="open-ads-ssp",instance="c",source="sdk",outcome="rejected"}'
+        values: '0+0x10'
+      - series: 'open_ads_ssp_impression_reports_total{job="open-ads-ssp",instance="c",source="supply",outcome="accepted"}'
+        values: '0+0x10'
+      - series: 'open_ads_ssp_impression_reports_total{job="open-ads-ssp",instance="c",source="supply",outcome="rejected"}'
+        values: '0+0x10'
+      - series: 'open_ads_ssp_click_duplicates_total{job="open-ads-ssp",instance="c"}'
+        values: '100+10x5 0+10x4'
+      - series: 'open_ads_ssp_clicks_total{job="open-ads-ssp",instance="c"}'
+        values: '0+5x5 0+5x4'
+    promql_expr_test:
+      - expr: open_ads:ssp_review_score:5m
+        eval_time: 8m
+        exp_samples:
+          - labels: 'open_ads:ssp_review_score:5m{job="open-ads-ssp",instance="c"}'
+            value: 50
+    alert_rule_test:
+      - alertname: OpenAdsTrafficReviewPriority
+        eval_time: 8m
+        exp_alerts: []

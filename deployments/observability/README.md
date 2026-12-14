@@ -39,7 +39,7 @@ python3 -B deployments/observability/dashboard.py --export /tmp/open-ads.html
 
 已有 Prometheus 可挂载此目录下 prometheus.yml 与 alerts.yml 到 /etc/prometheus/ 对应位置，15 秒采样一次。默认目标为 Docker Desktop 的 host.docker.internal，需先从采集器确认目标可达。其他部署按实际受控网络修改 targets。mTLS 服务须使用有权限的采集身份，不能关闭鉴权。Grafana 选择该 Prometheus 为默认数据源后导入 grafana-dashboard.json。
 
-12 个面板覆盖采集、吞吐、5xx、HTTP P95/P99、通知失败、调用与决策超时、连接池占用和等待、堆内存及协程。HTTP 分位数来自服务端直方图，和客户端完整操作 P99 不同。Outbox 与账务目前仅在压测报告中提供。后台长期保存、告警通知渠道及数据库专用 exporter 需要另行部署。
+18 个面板覆盖流量复核、可见性、采集、吞吐、5xx、HTTP P95/P99、通知失败、调用与决策超时、连接池占用和等待、堆内存及协程。HTTP 分位数来自服务端直方图，和客户端完整操作 P99 不同。Outbox 与账务目前仅在压测报告中提供。后台长期保存、告警通知渠道及数据库专用 exporter 需要另行部署。
 
 | 告警 | 条件 | 首查 |
 |---|---|---|
@@ -47,5 +47,24 @@ python3 -B deployments/observability/dashboard.py --export /tmp/open-ads.html
 | OpenAdsHTTPErrorRateHigh | 5 分钟错误率超过 5%，持续 5 分钟 | 具体服务的 5xx 和 P99 |
 | OpenAdsNoticeDeliveryFailed | 近 5 分钟出现通知失败 | 对应时刻的 DSP 错误、连接等待和账务 |
 | OpenAdsDSPConnectionPressure | 连接池占用超过 90% 且近 2 分钟新增等待，持续 2 分钟 | 事务和锁等待、数据库 I/O、连接池配置 |
+| OpenAdsImpressionRejectionsHigh | 每来源 5 分钟拒绝 ≥20 次且占比 >5%，持续 2 分钟 | 令牌、时间同步和接入参数 |
+| OpenAdsClickReplayHigh | 5 分钟重复点击 ≥20 次且占比 >30%，持续 2 分钟 | 页面重复绑定、重试及重定向 |
+| OpenAdsViewabilityMissingHigh | 5 分钟缺失 ≥50 次且缺失率 >25%，持续 2 分钟 | 页面退出、跨实例路由、浏览器支持 |
+| OpenAdsViewabilityOverflow | 5 分钟有采样队列溢出 | 实例容量和采样请求量 |
+| OpenAdsTrafficReviewPriority | 同实例双信号得分 100 持续 2 分钟 | 先核查采集质量，再对照两个来源的拒绝率及重复点击率 |
 
 本地页面直接读取指标，不依赖 Prometheus 或 Grafana。告警规则须加载到 Prometheus 才会计算。回归命令为 `python3 -B -m unittest discover -s deployments/scripts -p 'test_observability*.py'`。
+
+## SSP 流量复核
+
+打开 [Grafana 流量复核面板](http://127.0.0.1:3000/d/open-ads-services/open-ads-services?viewPanel=13)。使用 job 为 open-ads-ssp 的采集配置，每分钟计算最近 5 分钟的增量。实例分数只帮助安排排查顺序，不关联个人、广告位或租户，也不会更改结算。
+
+1. 先看评分数据状态。0 表示采集异常或所需序列不完整，1 表示样本不足，2 表示已计算。无状态时检查目标与规则加载。每条输入序列需当前存在且窗口内至少有 4 个采样点。曝光接受加拒绝或点击首次加重复至少一项达到 20 次才评分。
+2. 拒绝计数除以接受加拒绝，按 SDK、Supply 分别判断。任一来源达到拒绝告警的计数与比例条件加 50 分，两来源同时命中也只加一次。点击重复计数除以首次加重复，达到重复点击告警条件加 50 分。单项均以 5 分钟窗口为准，持续时间仅用于告警。计数使用 Prometheus increase，可能因外推出现小数。
+3. 零分仅表示未达到阈值。100 分意味着同一实例的两类异常同时出现，无法证明两者来自同一批流量。可见率只统计有观测结论的样本。缺失、缓存溢出、重复曝光和账本不可用均不参与加分。未接入自动处置。
+
+在仓库根目录执行规则测试，使用本地已有的 Prometheus 镜像。
+
+```sh
+docker run --rm --network none -v "$PWD/deployments/observability:/rules:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules /rules/traffic-quality.test.yml /rules/risk.test.yml
+```

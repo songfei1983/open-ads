@@ -73,3 +73,70 @@ groups:
           severity: warning
         annotations:
           summary: "Viewability tracker reached capacity on {{ $labels.instance }}"
+  - name: open-ads-traffic-review
+    interval: 1m
+    rules:
+      # One series per SSP instance. Never use a request identifier as a label.
+      - record: open_ads:ssp_impression_attempts:increase5m
+        expr: |
+          sum by (job, instance, source) (
+            increase(open_ads_ssp_impression_reports_total{source=~"sdk|supply",outcome=~"accepted|rejected"}[5m])
+          )
+      - record: open_ads:ssp_rejected:increase5m
+        expr: |
+          sum by (job, instance, source) (
+            increase(open_ads_ssp_impression_reports_total{source=~"sdk|supply",outcome="rejected"}[5m])
+          )
+      - record: open_ads:ssp_duplicate_clicks:increase5m
+        expr: sum by (job, instance) (increase(open_ads_ssp_click_duplicates_total[5m]))
+      - record: open_ads:ssp_click_attempts:increase5m
+        expr: |
+          open_ads:ssp_duplicate_clicks:increase5m
+            + sum by (job, instance) (increase(open_ads_ssp_clicks_total[5m]))
+      - record: open_ads:ssp_quality_complete:bool
+        expr: |
+          (up{job="open-ads-ssp"} == bool 1)
+          * on (job,instance) (
+            (count by (job,instance) (
+              count_over_time(open_ads_ssp_impression_reports_total{source=~"sdk|supply",outcome=~"accepted|rejected"}[5m]) >= 4
+            ) == bool 4)
+            * (count by (job,instance) (
+              count_over_time(open_ads_ssp_clicks_total[5m]) >= 4
+            ) == bool 1)
+            * (count by (job,instance) (
+              count_over_time(open_ads_ssp_click_duplicates_total[5m]) >= 4
+            ) == bool 1)
+            * (count by (job,instance) (open_ads_ssp_impression_reports_total{source=~"sdk|supply",outcome=~"accepted|rejected"}) == bool 4)
+            * (count by (job,instance) (open_ads_ssp_clicks_total) == bool 1)
+            * (count by (job,instance) (open_ads_ssp_click_duplicates_total) == bool 1)
+            or on (job,instance) (0 * up{job="open-ads-ssp"})
+          )
+      - record: open_ads:ssp_review_points:5m
+        labels:
+          reason: impression_rejection
+        expr: |
+          50 * max by (job,instance) (
+            (open_ads:ssp_rejected:increase5m >= bool 20)
+            * (open_ads:ssp_rejected:increase5m > bool (0.05 * open_ads:ssp_impression_attempts:increase5m))
+          )
+          and on (job,instance) (open_ads:ssp_quality_complete:bool == 1)
+      - record: open_ads:ssp_review_points:5m
+        labels:
+          reason: click_replay
+        expr: |
+          50 * (open_ads:ssp_duplicate_clicks:increase5m >= bool 20)
+          * (open_ads:ssp_duplicate_clicks:increase5m > bool (0.30 * open_ads:ssp_click_attempts:increase5m))
+          and on (job,instance) (open_ads:ssp_quality_complete:bool == 1)
+      - record: open_ads:ssp_review_score:5m
+        expr: |
+          sum by (job,instance) (open_ads:ssp_review_points:5m)
+          and (count by (job,instance) (open_ads:ssp_review_points:5m) == 2)
+          and ((sum by (job,instance) (open_ads:ssp_impression_attempts:increase5m) >= 20)
+            or (open_ads:ssp_click_attempts:increase5m >= 20))
+      - alert: OpenAdsTrafficReviewPriority
+        expr: open_ads:ssp_review_score:5m == 100
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Review concurrent impression rejections and click retries on {{ $labels.instance }}"
