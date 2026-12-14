@@ -90,3 +90,15 @@ advertiser,campaign,currency,customer_key,order_key,purchased_at,gross_micros,re
 - `python3 -B deployments/demo/test_performance.py` 通过万次曝光 MariaDB 临时表核算。
 - `OPENADS_TEST_CLICKHOUSE=1 python3 -B deployments/demo/test_analytics.py` 通过 4 项，覆盖复购、退款、重复、冲突、币种、90 天边界、未成熟和 ClickHouse 变更重放。连续执行同步，第二次新增 0 行。
 - Console Go 竞态测试通过，Node 逻辑测试 13 项、Playwright 回归 33 项通过。1280 px 和 390 px 宽度无横向溢出。实测从 DSP 进入样例，10 名成熟客户，LTV 20 USD。实际沙箱共 8 次曝光、1 次去重点击、花费 0.0336 USD，没有已归因购买。
+
+## P2.2 桌面页面性能对照
+
+运行 `cd console && node tests/tag-performance.mjs`。每次使用新的 Chromium 浏览上下文，在同一进程交替测试有无 Tag 两个页面，各 30 次。固定 1280×800 视口，应用真实模块和仓库广告素材，拦截网络并固定投放响应，避免新增账务。每个带 Tag 的样本检查图片解码及请求次数。浏览器为 Chromium 156.0.8078.4。
+
+| P75 | 无 Tag | 带 Tag | 增量 | 建议预算 |
+|---|---:|---:|---:|---:|
+| LCP | 20 ms | 20 ms | 0 ms | 200 ms |
+| CLS | 0 | 0 | 0 | 0.02 |
+| 单次交互 Event Timing | 40 ms | 40 ms | 0 ms | 50 ms |
+
+[原始样本与结果](results/tag-performance-2026-12-14.json)。指标为顶层页面的短时实验；无事件超过 16 ms 报告门槛时以 16 ms 计。此处单次交互不是整次访问的 INP，不覆盖 iframe 内部性能、移动设备、真实网络和广告竞价耗时。
