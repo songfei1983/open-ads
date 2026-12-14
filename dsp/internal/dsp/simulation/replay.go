@@ -132,7 +132,6 @@ func Replay(s Scenario, score Score) ([]Result, error) {
 		}
 		for i, o := range s.Opportunities {
 			if assignments != nil {
-
 				if assignments[i] != strategy {
 					continue
 				}
