@@ -137,6 +137,9 @@ func loadBaseURL(port string) string {
 	scheme := "http"
 	if os.Getenv("OPENADS_TLS_CA_FILE") != "" {
 		scheme = "https"
+		if port == "8080" && os.Getenv("OPENADS_SDK_LOAD_ALT_PORTS") == "1" {
+			port = "28080"
+		}
 	}
 	return scheme + "://127.0.0.1:" + port
 }

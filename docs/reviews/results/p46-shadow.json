@@ -1,0 +1,253 @@
+{
+  "profile": "local-dev",
+  "qps": 300,
+  "synthetic": true,
+  "runs": {
+    "control": {
+      "known_probe": false,
+      "revision": "c56808c6dfd6e92ccf7fd5542c606fbdb4c9d7ba",
+      "capacity_sha256": "944c1584ffabbe0c399cc66de447bfc2b45bfa792bd988ecb8f0d2e3dbd97ffc",
+      "start": "2026-12-14T04:44:27.993409Z",
+      "duration_seconds": 20,
+      "model_sha256": null,
+      "warmup_seconds": 5,
+      "written": 6000,
+      "impression_writes": 6000,
+      "accepted": 6000,
+      "amount_micros": 4200,
+      "operation_ms": {
+        "p50": 4.756417,
+        "p95": 7.709,
+        "p99": 10.401125
+      },
+      "sdk_p99_ms": 5.370541,
+      "ledger": {
+        "payable_count": 6000,
+        "payable_micros": 25200000,
+        "spend_count": 6000,
+        "spend_micros": 25200000
+      },
+      "budget_errors": 0,
+      "underflow": 0,
+      "pending": 0,
+      "quarantined": 0,
+      "drain_seconds": 0.0897561670280993,
+      "max_sampled_pending": 246,
+      "failed_checks": [],
+      "component_errors": {},
+      "sandbox_passed": true,
+      "capacity_passed": true,
+      "bidders": {
+        "dspa": {
+          "reserve_timeouts": 0,
+          "decisions": 6000,
+          "no_bids": 0,
+          "scored": 0,
+          "cold": 0,
+          "invalid": 0,
+          "mean_us": null,
+          "mean_pctr": null,
+          "mean_pcvr": null
+        },
+        "dspb": {
+          "reserve_timeouts": 0,
+          "decisions": 6000,
+          "no_bids": 0,
+          "scored": 0,
+          "cold": 0,
+          "invalid": 0,
+          "mean_us": null,
+          "mean_pctr": null,
+          "mean_pcvr": null
+        }
+      },
+      "reconciled": true
+    },
+    "shadow": {
+      "known_probe": false,
+      "revision": "c56808c6dfd6e92ccf7fd5542c606fbdb4c9d7ba",
+      "capacity_sha256": "c58147d6467aab5dcfc8d38882498ed8a01db12b2260ceeda1ab8771c468d544",
+      "start": "2026-12-14T04:45:59.798675Z",
+      "duration_seconds": 20,
+      "model_sha256": "ad579c58801272cfb3264276b9681fdd0b96575484a94dfd7a92f1eaab777638",
+      "warmup_seconds": 5,
+      "written": 6000,
+      "impression_writes": 6000,
+      "accepted": 6000,
+      "amount_micros": 4200,
+      "operation_ms": {
+        "p50": 4.469541,
+        "p95": 6.779792,
+        "p99": 9.628209
+      },
+      "sdk_p99_ms": 4.944167,
+      "ledger": {
+        "payable_count": 6000,
+        "payable_micros": 25200000,
+        "spend_count": 6000,
+        "spend_micros": 25200000
+      },
+      "budget_errors": 0,
+      "underflow": 0,
+      "pending": 0,
+      "quarantined": 0,
+      "drain_seconds": 0.0905019580386579,
+      "max_sampled_pending": 216,
+      "failed_checks": [],
+      "component_errors": {},
+      "sandbox_passed": true,
+      "capacity_passed": true,
+      "bidders": {
+        "dspa": {
+          "reserve_timeouts": 0,
+          "decisions": 6000,
+          "no_bids": 0,
+          "scored": 6000,
+          "cold": 6000,
+          "invalid": 0,
+          "mean_us": 1.6282416666666666,
+          "mean_pctr": 0.07504249599999999,
+          "mean_pcvr": 0.060585885
+        },
+        "dspb": {
+          "reserve_timeouts": 0,
+          "decisions": 6000,
+          "no_bids": 0,
+          "scored": 6000,
+          "cold": 6000,
+          "invalid": 0,
+          "mean_us": 1.6334646666666663,
+          "mean_pctr": 0.07504249599999999,
+          "mean_pcvr": 0.060585885
+        }
+      },
+      "reconciled": true
+    },
+    "sustained": {
+      "known_probe": false,
+      "revision": "c56808c6dfd6e92ccf7fd5542c606fbdb4c9d7ba",
+      "capacity_sha256": "d46599a29cc8e137b4911773f102d9427bd2d347e626510aa31a5f524d98673a",
+      "start": "2026-12-14T04:49:13.008585Z",
+      "duration_seconds": 600,
+      "model_sha256": "ad579c58801272cfb3264276b9681fdd0b96575484a94dfd7a92f1eaab777638",
+      "warmup_seconds": 120,
+      "written": 180000,
+      "impression_writes": 180000,
+      "accepted": 180000,
+      "amount_micros": 4200,
+      "operation_ms": {
+        "p50": 3.993209,
+        "p95": 7.133917,
+        "p99": 14.458291
+      },
+      "sdk_p99_ms": 5.249125,
+      "ledger": {
+        "payable_count": 180000,
+        "payable_micros": 756000000,
+        "spend_count": 180000,
+        "spend_micros": 756000000
+      },
+      "budget_errors": 0,
+      "underflow": 0,
+      "pending": 0,
+      "quarantined": 0,
+      "drain_seconds": 0.0951207501348108,
+      "max_sampled_pending": 249,
+      "failed_checks": [],
+      "component_errors": {
+        "dspa": {
+          "open_ads_dsp_decision_errors_total": 1.0,
+          "open_ads_dsp_decision_timeouts_total": 1.0
+        }
+      },
+      "sandbox_passed": true,
+      "capacity_passed": true,
+      "bidders": {
+        "dspa": {
+          "reserve_timeouts": 1,
+          "decisions": 180000,
+          "no_bids": 1,
+          "scored": 179999,
+          "cold": 179999,
+          "invalid": 0,
+          "mean_us": 1.9308845604697806,
+          "mean_pctr": 0.075042496,
+          "mean_pcvr": 0.060585885000000006
+        },
+        "dspb": {
+          "reserve_timeouts": 0,
+          "decisions": 180000,
+          "no_bids": 0,
+          "scored": 180000,
+          "cold": 180000,
+          "invalid": 0,
+          "mean_us": 1.9632179833333334,
+          "mean_pctr": 0.075042496,
+          "mean_pcvr": 0.060585885
+        }
+      },
+      "reconciled": true
+    },
+    "probe": {
+      "known_probe": true,
+      "revision": "c56808c6dfd6e92ccf7fd5542c606fbdb4c9d7ba",
+      "capacity_sha256": "bdcc701a0b30e07a4b02b66800cdf269e811873949010fc98b133e08d9487e40",
+      "start": "2026-12-14T05:00:24.850175Z",
+      "duration_seconds": 20,
+      "model_sha256": "ad579c58801272cfb3264276b9681fdd0b96575484a94dfd7a92f1eaab777638",
+      "warmup_seconds": 5,
+      "written": 6000,
+      "impression_writes": 6000,
+      "accepted": 6000,
+      "amount_micros": 4200,
+      "operation_ms": {
+        "p50": 4.363875,
+        "p95": 6.284333,
+        "p99": 9.321791
+      },
+      "sdk_p99_ms": 4.847583,
+      "ledger": {
+        "payable_count": 6000,
+        "payable_micros": 25200000,
+        "spend_count": 6000,
+        "spend_micros": 25200000
+      },
+      "budget_errors": 0,
+      "underflow": 0,
+      "pending": 0,
+      "quarantined": 0,
+      "drain_seconds": 0.09345195791684091,
+      "max_sampled_pending": 81,
+      "failed_checks": [],
+      "component_errors": {},
+      "sandbox_passed": true,
+      "capacity_passed": true,
+      "bidders": {
+        "dspa": {
+          "reserve_timeouts": 0,
+          "decisions": 6000,
+          "no_bids": 0,
+          "scored": 6000,
+          "cold": 6000,
+          "invalid": 0,
+          "mean_us": 1.6868975,
+          "mean_pctr": 0.075042496,
+          "mean_pcvr": 0.060585885
+        },
+        "dspb": {
+          "reserve_timeouts": 0,
+          "decisions": 6000,
+          "no_bids": 0,
+          "scored": 6000,
+          "cold": 6000,
+          "invalid": 0,
+          "mean_us": 2.1301720000000004,
+          "mean_pctr": 0.075042496,
+          "mean_pcvr": 0.060585885
+        }
+      },
+      "reconciled": true
+    }
+  },
+  "passed": true
+}

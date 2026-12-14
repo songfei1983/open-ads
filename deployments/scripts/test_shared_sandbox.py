@@ -36,3 +36,30 @@ class RestoreChecks(unittest.TestCase):
             with self.assertRaises(RuntimeError):shared.verify_restore(seal,backup,journal,now)
             journal.unlink()
             with self.assertRaises(FileNotFoundError):shared.verify_restore(seal,backup,journal,now)
+
+
+class ShadowSandbox(unittest.TestCase):
+    def test_fixture_mount_and_default_isolation(self):
+        env = {'DSP_SHADOW_MODEL': '/host', 'DSP_SHADOW_SHA256': 'untrusted'}
+        mounts = []
+        shared.shadow_fixture(env, mounts, False)
+        self.assertEqual(env, {'DSP_SHADOW_MODEL': '', 'DSP_SHADOW_SHA256': ''})
+        self.assertEqual(mounts, [])
+        shared.shadow_fixture(env, mounts, True)
+        self.assertTrue(mounts[0]['read_only'])
+        self.assertEqual(mounts[0]['target'], env['DSP_SHADOW_MODEL'])
+        self.assertEqual(env['DSP_SHADOW_SHA256'], shared.SHADOW_DIGEST)
+
+    def test_alternate_ports(self):
+        self.assertEqual(shared.sandbox_ports(False)['ssp'], 8080)
+        self.assertEqual(shared.sandbox_ports(True),
+                         dict(ssp=28080, dspa=28081, dspb=38081, dmp=28082, console=28083))
+
+    def test_known_score_rejects_prior_and_missing_observations(self):
+        values = dict(scored=1, cold=0, invalid_tag=0, pctr=0.050043183, pcvr=0.098935815)
+        before = {'open_ads_dsp_shadow_'+k+'_total': 20 for k in values}
+        after = {'open_ads_dsp_shadow_'+k+'_total': 20+v for k,v in values.items()}
+        shared.check_known_prediction(before, after)
+        for key in after:
+            with self.assertRaises(RuntimeError):
+                shared.check_known_prediction(before, after | {key: after[key]+0.001})
