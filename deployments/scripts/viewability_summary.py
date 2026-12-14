@@ -5,6 +5,29 @@ import json
 from pathlib import Path
 
 
+def contention(report):
+    """Counters include concurrent work across each snapshot interval."""
+    def delta(start, end, key):
+        difference = float(end[key]) - float(start[key])
+        if difference < 0:
+            raise ValueError(f'counter reset: {key}')
+        return difference
+
+    before, after = (report[key]['db_status'] for key in ('baseline', 'final'))
+    pools = {}
+    for service in ('dspa', 'dspb'):
+        start, end = (report[key][service] for key in ('metrics_before', 'metrics_after'))
+        pools[service] = dict(
+            limit=int(end['open_ads_dsp_db_max_open_connections']),
+            sampled_peak_in_use=int(max(s['metrics'][service]['open_ads_dsp_db_in_use_connections']
+                                        for s in report['samples'])),
+            waits=int(delta(start, end, 'open_ads_dsp_db_waits_total')),
+            wait_seconds=round(delta(start, end, 'open_ads_dsp_db_wait_seconds_total'), 6))
+    return dict(dsp_pools=pools,
+                innodb_row_lock_waits=int(delta(before, after, 'INNODB_ROW_LOCK_WAITS')),
+                innodb_row_lock_ms=int(delta(before, after, 'INNODB_ROW_LOCK_TIME')))
+
+
 def summary(raw):
     report = json.loads(raw)
     if not report['window_completed'] or not report['samples']:
@@ -38,7 +61,11 @@ def summary(raw):
                 failed_checks=report['failed_checks'], warmup_checks=report['warmup_checks'],
                 qps=load['target_qps'], duration_seconds=report['duration_seconds'],
                 warmup_seconds=report['warmup_seconds'], warmup=stage(report['warmup']),
-                window=stage(load), samples=len(samples),
+                warmup_component_errors=report['warmup_component_deltas'],
+                warmup_minutes=[dict(sdk_count=m['sdk']['count'], sdk_p99_ms=m['sdk']['p99_ms'],
+                                     accepted=m['outcomes'].get('accepted', 0))
+                                for m in report['warmup']['billable']['minutes']],
+                window=stage(load), samples=len(samples), contention=contention(report),
                 server={outcome:difference('open_ads_ssp_viewability_total{outcome="'+outcome+'"}')
                         for outcome in ('viewable','below_threshold','unmatched','overflow','missing')},
                 sdk_impressions={outcome:difference('open_ads_ssp_impression_reports_total{source="sdk",outcome="'+outcome+'"}')

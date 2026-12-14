@@ -44,6 +44,26 @@
     "operation_p95_ms": 41.4615,
     "operation_p99_ms": 86.810875
   },
+  "warmup_component_errors": {
+    "ssp": {
+      "open_ads_ssp_dsp_timeouts_total": 29.0
+    },
+    "dspa": {
+      "open_ads_dsp_decision_errors_total": 10.0,
+      "open_ads_dsp_decision_timeouts_total": 7.0
+    },
+    "dspb": {
+      "open_ads_dsp_decision_errors_total": 7.0,
+      "open_ads_dsp_decision_timeouts_total": 7.0
+    }
+  },
+  "warmup_minutes": [
+    {
+      "sdk_count": 1500,
+      "sdk_p99_ms": 67.623292,
+      "accepted": 1490
+    }
+  ],
   "window": {
     "target": 6000,
     "concurrency_limited": 0,
@@ -65,6 +85,24 @@
     "operation_p99_ms": 69.405084
   },
   "samples": 3,
+  "contention": {
+    "dsp_pools": {
+      "dspa": {
+        "limit": 16,
+        "sampled_peak_in_use": 4,
+        "waits": 341,
+        "wait_seconds": 8.668304
+      },
+      "dspb": {
+        "limit": 16,
+        "sampled_peak_in_use": 12,
+        "waits": 279,
+        "wait_seconds": 11.803448
+      }
+    },
+    "innodb_row_lock_waits": 19264,
+    "innodb_row_lock_ms": 124714
+  },
   "server": {
     "viewable": 0,
     "below_threshold": 0,

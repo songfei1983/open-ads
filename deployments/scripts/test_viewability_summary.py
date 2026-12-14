@@ -1,0 +1,35 @@
+import unittest
+
+from viewability_summary import contention
+
+
+def metrics(waits, seconds, active):
+    return dict(open_ads_dsp_db_waits_total=waits,
+                open_ads_dsp_db_wait_seconds_total=seconds,
+                open_ads_dsp_db_max_open_connections=16,
+                open_ads_dsp_db_in_use_connections=active)
+
+
+class ContentionTest(unittest.TestCase):
+    def setUp(self):
+        self.report = dict(
+            baseline=dict(db_status=dict(INNODB_ROW_LOCK_WAITS='11', INNODB_ROW_LOCK_TIME='121')),
+            final=dict(db_status=dict(INNODB_ROW_LOCK_WAITS='15', INNODB_ROW_LOCK_TIME='125')),
+            metrics_before=dict(dspa=metrics(10, 1, 0), dspb=metrics(20, 2, 0)),
+            metrics_after=dict(dspa=metrics(15, 1.5, 0), dspb=metrics(20, 2, 0)),
+            samples=[dict(metrics=dict(dspa=metrics(11, 1, 7), dspb=metrics(20, 2, 1))),
+                     dict(metrics=dict(dspa=metrics(12, 1, 3), dspb=metrics(20, 2, 2)))])
+
+    def test_separate_deltas_and_sampled_peaks(self):
+        result = contention(self.report)
+        self.assertEqual(result['innodb_row_lock_waits'], 4)
+        self.assertEqual(result['innodb_row_lock_ms'], 4)
+        self.assertEqual(result['dsp_pools']['dspa'],
+                         dict(limit=16, waits=5, wait_seconds=0.5, sampled_peak_in_use=7))
+        self.assertEqual(result['dsp_pools']['dspb'],
+                         dict(limit=16, waits=0, wait_seconds=0, sampled_peak_in_use=2))
+
+    def test_reset_is_not_negative_wait_time(self):
+        self.report['metrics_after']['dspb'] = metrics(0, 0, 0)
+        with self.assertRaisesRegex(ValueError, 'counter reset'):
+            contention(self.report)

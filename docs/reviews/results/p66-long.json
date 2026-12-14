@@ -78,6 +78,34 @@
       "p99_ms": 72.324042
     }
   },
+  "warmup_component_errors": {
+    "ssp": {
+      "open_ads_ssp_dsp_timeouts_total": 4890.0,
+      "open_ads_ssp_notices_failed_total": 9527.0
+    },
+    "dspa": {
+      "open_ads_http_errors_total": 3280.0,
+      "open_ads_dsp_decision_errors_total": 1544.0,
+      "open_ads_dsp_decision_timeouts_total": 1260.0
+    },
+    "dspb": {
+      "open_ads_http_errors_total": 3035.0,
+      "open_ads_dsp_decision_errors_total": 1585.0,
+      "open_ads_dsp_decision_timeouts_total": 1299.0
+    }
+  },
+  "warmup_minutes": [
+    {
+      "sdk_count": 18000,
+      "sdk_p99_ms": 440.473,
+      "accepted": 16531
+    },
+    {
+      "sdk_count": 18000,
+      "sdk_p99_ms": 204.909875,
+      "accepted": 17066
+    }
+  ],
   "window": {
     "target": 180000,
     "concurrency_limited": 297,
@@ -124,6 +152,24 @@
     }
   },
   "samples": 61,
+  "contention": {
+    "dsp_pools": {
+      "dspa": {
+        "limit": 16,
+        "sampled_peak_in_use": 16,
+        "waits": 49555,
+        "wait_seconds": 5275.474813
+      },
+      "dspb": {
+        "limit": 16,
+        "sampled_peak_in_use": 16,
+        "waits": 50741,
+        "wait_seconds": 5404.558437
+      }
+    },
+    "innodb_row_lock_waits": 541256,
+    "innodb_row_lock_ms": 8252413
+  },
   "server": {
     "viewable": 83214,
     "below_threshold": 83205,

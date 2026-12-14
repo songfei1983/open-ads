@@ -59,6 +59,14 @@
       "p99_ms": 3.495375
     }
   },
+  "warmup_component_errors": {},
+  "warmup_minutes": [
+    {
+      "sdk_count": 1500,
+      "sdk_p99_ms": 9.451459,
+      "accepted": 1500
+    }
+  ],
   "window": {
     "target": 6000,
     "concurrency_limited": 0,
@@ -93,6 +101,24 @@
     }
   },
   "samples": 3,
+  "contention": {
+    "dsp_pools": {
+      "dspa": {
+        "limit": 16,
+        "sampled_peak_in_use": 3,
+        "waits": 365,
+        "wait_seconds": 20.964966
+      },
+      "dspb": {
+        "limit": 16,
+        "sampled_peak_in_use": 4,
+        "waits": 457,
+        "wait_seconds": 14.819108
+      }
+    },
+    "innodb_row_lock_waits": 19374,
+    "innodb_row_lock_ms": 124885
+  },
   "server": {
     "viewable": 3000,
     "below_threshold": 3000,
