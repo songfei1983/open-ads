@@ -863,3 +863,64 @@ func TestConcurrentSettlementSharedAccount(t *testing.T) {
 		t.Fatalf("held=%d spent=%d entries=%d drift=%d", held, spent, entries, drift)
 	}
 }
+
+func TestConcurrentLossReplayAcrossStores(t *testing.T) {
+	db := newIntegrationDB(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	tenant, item := randomHex(t, 16), randomHex(t, 16)
+	seedLineItem(t, ctx, db, tenant, randomHex(t, 16), randomHex(t, 16), item, "USD")
+	id, line := hex.EncodeToString(tenant), hex.EncodeToString(item)
+	a, err := lease.NewSQLBudgetStore(db, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := lease.NewSQLBudgetStore(db, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := a.EnsureAccount(ctx, line, "daily", now, "USD", 10000); err != nil {
+		t.Fatal(err)
+	}
+	grant, err := a.AllocateLease(ctx, line, "daily", now, "replay", 5000, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := lease.SettlementParams{TenantID: id, ReservationID: randomUUIDString(t), Outcome: lease.OutcomeLoss, Currency: "USD",
+		SourceEventKey: "loss:" + randomUUIDString(t), Demands: []lease.Demand{{ScopeID: grant.ScopeID, AmountMicros: 2500}},
+		LeaseIDs: map[string]string{grant.ScopeID: grant.LeaseID}}
+	// Hold the row until both replicas have opened their transactions.
+	blocker, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Rollback()
+	var held int64
+	if err := blocker.QueryRowContext(ctx, "SELECT held_micros FROM budget_lease WHERE tenant_id=? AND lease_id=UNHEX(?) FOR UPDATE", tenant, grant.LeaseID).Scan(&held); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 2)
+	for _, store := range []*lease.SQLBudgetStore{a, b} {
+		go func() { done <- store.SettleReservation(ctx, p) }()
+	}
+	for db.Stats().InUse < 3 && ctx.Err() == nil {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(30 * time.Millisecond)
+	if err := blocker.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	var leased, spent, count int64
+	if err := db.QueryRowContext(ctx, `SELECT leased_micros,spent_micros,(SELECT COUNT(*) FROM budget_reservation_settlement WHERE tenant_id=?) FROM budget_account WHERE tenant_id=?`, tenant, tenant).Scan(&leased, &spent, &count); err != nil {
+		t.Fatal(err)
+	}
+	if leased != 2500 || spent != 0 || count != 1 {
+		t.Fatalf("leased=%d spent=%d count=%d", leased, spent, count)
+	}
+}

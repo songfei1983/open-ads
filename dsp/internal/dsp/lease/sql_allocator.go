@@ -223,6 +223,47 @@ func (s *SQLBudgetStore) SettleReservation(ctx context.Context, params Settlemen
 	return s.settlementCache.settle(ctx, params, resBytes, s.settleReservation)
 }
 
+// checkSettlementReplay finishes the transaction on a matching or conflicting receipt.
+func (s *SQLBudgetStore) checkSettlementReplay(ctx context.Context, tx *sql.Tx, params SettlementParams, resBytes, sourceKeyBytes []byte) (bool, error) {
+	var existingOutcome string
+	var existingActual int64
+	err := tx.QueryRowContext(ctx, `SELECT outcome, actual_amount_micros
+		FROM budget_reservation_settlement WHERE tenant_id = ? AND reservation_id = ? LIMIT 1 FOR UPDATE`,
+		s.tenantID, resBytes).Scan(&existingOutcome, &existingActual)
+	if err == nil {
+		if existingOutcome == string(params.Outcome) && existingActual == int64(params.ActualAmount) {
+			// Idempotent success
+			return true, tx.Commit()
+		}
+		// Conflicting terminal outcome or amount
+		qID, err := domain.NewUUIDv7()
+		if err != nil {
+			return true, fmt.Errorf("create conflict quarantine id: %w", err)
+		}
+		qBytes, err := hex.DecodeString(qID)
+		if err != nil {
+			return true, fmt.Errorf("decode conflict quarantine id: %w", err)
+		}
+		payloadHash := sha256.Sum256([]byte(fmt.Sprintf("%s:%d", params.Outcome, params.ActualAmount)))
+		_, err = tx.ExecContext(ctx, `INSERT INTO dsp_notice_quarantine
+			(tenant_id, quarantine_id, reservation_id, source_event_key, outcome, reason_code, payload_hash, status, received_at)
+			VALUES (?, ?, ?, ?, ?, 'settlement_conflict', ?, 'pending', NOW(6))
+			ON DUPLICATE KEY UPDATE reason_code = VALUES(reason_code)`,
+			s.tenantID, qBytes, resBytes, sourceKeyBytes, string(params.Outcome), payloadHash[:])
+		if err != nil {
+			return true, fmt.Errorf("persist conflict quarantine: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return true, fmt.Errorf("commit conflict quarantine: %w", err)
+		}
+		return true, fmt.Errorf("%w: conflicting outcome %q for reservation %q", ErrReservationConflict, params.Outcome, params.ReservationID)
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return true, fmt.Errorf("check existing reservation settlement: %w", err)
+	}
+
+	return false, nil
+}
+
 func (s *SQLBudgetStore) settleReservation(ctx context.Context, params SettlementParams, resBytes []byte) error {
 	// Queue before BeginTx so hot leases cannot occupy the entire pool
 	// waiting on the first FOR UPDATE. SQL remains authoritative across replicas.
@@ -243,41 +284,10 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 	}
 	defer tx.Rollback()
 
-	// Check if already settled
-	var existingOutcome string
-	var existingActual int64
-	err = tx.QueryRowContext(ctx, `SELECT outcome, actual_amount_micros
-		FROM budget_reservation_settlement WHERE tenant_id = ? AND reservation_id = ? LIMIT 1 FOR UPDATE`,
-		s.tenantID, resBytes).Scan(&existingOutcome, &existingActual)
-	if err == nil {
-		if existingOutcome == string(params.Outcome) && existingActual == int64(params.ActualAmount) {
-			// Idempotent success
-			return tx.Commit()
+	if len(params.Demands) == 0 {
+		if done, err := s.checkSettlementReplay(ctx, tx, params, resBytes, sourceKeyBytes); done || err != nil {
+			return err
 		}
-		// Conflicting terminal outcome or amount
-		qID, err := domain.NewUUIDv7()
-		if err != nil {
-			return fmt.Errorf("create conflict quarantine id: %w", err)
-		}
-		qBytes, err := hex.DecodeString(qID)
-		if err != nil {
-			return fmt.Errorf("decode conflict quarantine id: %w", err)
-		}
-		payloadHash := sha256.Sum256([]byte(fmt.Sprintf("%s:%d", params.Outcome, params.ActualAmount)))
-		_, err = tx.ExecContext(ctx, `INSERT INTO dsp_notice_quarantine
-			(tenant_id, quarantine_id, reservation_id, source_event_key, outcome, reason_code, payload_hash, status, received_at)
-			VALUES (?, ?, ?, ?, ?, 'settlement_conflict', ?, 'pending', NOW(6))
-			ON DUPLICATE KEY UPDATE reason_code = VALUES(reason_code)`,
-			s.tenantID, qBytes, resBytes, sourceKeyBytes, string(params.Outcome), payloadHash[:])
-		if err != nil {
-			return fmt.Errorf("persist conflict quarantine: %w", err)
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("commit conflict quarantine: %w", err)
-		}
-		return fmt.Errorf("%w: conflicting outcome %q for reservation %q", ErrReservationConflict, params.Outcome, params.ReservationID)
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("check existing reservation settlement: %w", err)
 	}
 
 	now := time.Now().UTC()
@@ -288,7 +298,7 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 	}
 
 	var settledLineItem []byte
-	for _, demand := range params.Demands {
+	for i, demand := range params.Demands {
 		if params.ActualAmount > demand.AmountMicros {
 			return fmt.Errorf("%w: actual amount exceeds reserved risk", ErrInvalidSettlement)
 		}
@@ -314,6 +324,14 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 			settlement_grace_until, runtime_managed, held_micros, status
 			FROM budget_lease WHERE tenant_id = ? AND lease_id = ? FOR UPDATE`,
 			s.tenantID, leaseBytes).Scan(&lineItemBytes, &scope, &periodStart, &graceUntil, &runtimeManaged, &held, &leaseStatus)
+		// At READ COMMITTED a missing settlement row cannot serialize two
+		// replicas. Lock the shared first lease before looking up the receipt,
+		// and check it before validating remaining funds or mutating any scope.
+		if i == 0 && (err == nil || errors.Is(err, sql.ErrNoRows)) {
+			if done, replayErr := s.checkSettlementReplay(ctx, tx, params, resBytes, sourceKeyBytes); done || replayErr != nil {
+				return replayErr
+			}
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			if domain.ValidateUUID32(leaseIDStr) == nil {
 				return fmt.Errorf("%w: persistent lease missing", ErrInvalidSettlement)

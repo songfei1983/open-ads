@@ -463,6 +463,10 @@ func (s *Server) handleLossNotice(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if claims.BidID != "" && (claims.BidID != bidID || claims.BidID != r.PathValue("bid_id")) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "invalid_request", "message": "bid_id does not match reservation token"})
+		return
+	}
 	resID := claims.ReservationID
 	if resID == "" {
 		resID = bidID
@@ -482,7 +486,15 @@ func (s *Server) handleLossNotice(w http.ResponseWriter, r *http.Request) {
 			AuctionID:      claims.AuctionID,
 			ImpID:          claims.ImpressionID,
 		}
-		if err := s.settlementStore.SettleReservation(r.Context(), params); err != nil {
+		// Once a signed loss is accepted, a caller disconnect must not
+		// abort the durable release. Keep the handler synchronous and bounded.
+		deadline := time.Now().Add(time.Second)
+		if d, ok := r.Context().Deadline(); ok && d.Before(deadline) {
+			deadline = d
+		}
+		settlementCtx, cancel := context.WithDeadline(context.WithoutCancel(r.Context()), deadline)
+		defer cancel()
+		if err := s.settlementStore.SettleReservation(settlementCtx, params); err != nil {
 			switch {
 			case errors.Is(err, lease.ErrReservationConflict):
 				writeJSON(w, http.StatusConflict, map[string]string{
@@ -497,9 +509,15 @@ func (s *Server) handleLossNotice(w http.ResponseWriter, r *http.Request) {
 					"code": "invalid_settlement", "message": err.Error(),
 				})
 			default:
-				writeJSON(w, http.StatusInternalServerError, map[string]string{
-					"code": "settlement_failed", "message": err.Error(),
-				})
+				kind := "storage"
+				switch {
+				case errors.Is(err, context.DeadlineExceeded), errors.Is(settlementCtx.Err(), context.DeadlineExceeded):
+					kind = "deadline"
+				case errors.Is(err, context.Canceled):
+					kind = "canceled"
+				}
+				s.logger.Warn("loss settlement failed", "error_class", kind, "caller_canceled", r.Context().Err() != nil)
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"code": "settlement_failed", "message": "loss settlement failed"})
 			}
 			return
 		}

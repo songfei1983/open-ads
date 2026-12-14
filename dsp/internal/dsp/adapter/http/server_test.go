@@ -544,3 +544,64 @@ func TestWinPersistenceFailureIsNotAcknowledged(t *testing.T) {
 		t.Fatalf("win response %d %s", w.Code, w.Body)
 	}
 }
+
+type lossStoreFunc func(context.Context, lease.SettlementParams) error
+
+func (f lossStoreFunc) SettleReservation(ctx context.Context, p lease.SettlementParams) error {
+	return f(ctx, p)
+}
+
+func signedLossFixture(t *testing.T) (*lease.TokenCodec, string) {
+	t.Helper()
+	codec, err := lease.NewTokenCodec("v1", make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := codec.Seal(lease.ReservationClaims{TenantID: "tenant", ReservationID: "res", AuctionID: "auction", BidID: "bid", ImpressionID: "1", Currency: "USD", ReservedMicros: 100, ExpiresAt: time.Now().Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return codec, token
+}
+func TestLossCommitSurvivesClientDisconnect(t *testing.T) {
+	codec, token := signedLossFixture(t)
+	srv := newTestServer()
+	srv.SetTokenCodec(codec)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	called := false
+	srv.SetSettlementStore(lossStoreFunc(func(tx context.Context, p lease.SettlementParams) error {
+		called = true
+		cancel()
+		if deadline, ok := tx.Deadline(); !ok || time.Until(deadline) > time.Second {
+			t.Error("missing transaction time bound")
+		}
+		return tx.Err()
+	}))
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "/rtb/v1/loss/bid?ref="+token, nil))
+	if !called || w.Code != 200 {
+		t.Fatalf("called=%v status=%d", called, w.Code)
+	}
+}
+
+func TestLossNoticeRejectsWrongBidAndReportsStorageFailure(t *testing.T) {
+	codec, token := signedLossFixture(t)
+	srv := newTestServer()
+	srv.SetTokenCodec(codec)
+	calls := 0
+	srv.SetSettlementStore(lossStoreFunc(func(ctx context.Context, p lease.SettlementParams) error {
+		calls++
+		return fmt.Errorf("private database detail")
+	}))
+	for _, bid := range []string{"other", "bid"} {
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/rtb/v1/loss/"+bid+"?ref="+token, nil))
+		if bid == "other" && (w.Code != 400 || calls != 0) {
+			t.Fatalf("mismatched bid status=%d calls=%d", w.Code, calls)
+		}
+		if bid == "bid" && (w.Code != 500 || calls != 1 || strings.Contains(w.Body.String(), "private")) {
+			t.Fatalf("storage failure status=%d calls=%d", w.Code, calls)
+		}
+	}
+}
