@@ -341,50 +341,45 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 			settledLineItem = lineItemBytes
 		}
 
-		// The account is the money authority; a hold smaller than the settled
-		// risk means the Valkey lease and MariaDB drifted. The settlement still
-		// proceeds (money must be recorded) but the drift is parked for a
-		// finance operator instead of being hidden by GREATEST(0, ...).
-		var accountLeased int64
-		if err := tx.QueryRowContext(ctx, `SELECT leased_micros FROM budget_account
-			WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = ? AND period_start = ? FOR UPDATE`,
-			s.tenantID, lineItemBytes, scope, periodStart).Scan(&accountLeased); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("%w: budget account missing for scope %q", ErrInvalidSettlement, demand.ScopeID)
-			}
-			return fmt.Errorf("query budget account: %w", err)
-		}
-		if accountLeased < int64(demand.AmountMicros) {
-			if err := s.recordUnderflowQuarantine(ctx, tx, params, demand.ScopeID, accountLeased); err != nil {
-				return err
-			}
-		}
-
-		// Deduct leased amount from account, and record spend if billable
-		var accountResult sql.Result
+		// Keep the common path to one locking statement per account.
+		// Version always changes, even for a zero spend or a released hold.
+		var spend domain.Micros
 		if params.Outcome == OutcomeBillable {
-			accountResult, err = tx.ExecContext(ctx, `UPDATE budget_account
-				SET leased_micros = GREATEST(0, leased_micros - ?),
-				    spent_micros = spent_micros + ?,
-				    version = version + 1,
-				    updated_at = NOW(6)
-				WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = ? AND period_start = ?`,
-				demand.AmountMicros, params.ActualAmount, s.tenantID, lineItemBytes, scope, periodStart)
-		} else {
-			accountResult, err = tx.ExecContext(ctx, `UPDATE budget_account
-				SET leased_micros = GREATEST(0, leased_micros - ?),
-				    version = version + 1,
-				    updated_at = NOW(6)
-				WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = ? AND period_start = ?`,
-				demand.AmountMicros, s.tenantID, lineItemBytes, scope, periodStart)
+			spend = params.ActualAmount
 		}
+		const updateAccount = `UPDATE budget_account
+            SET leased_micros = GREATEST(0, leased_micros - ?),
+                spent_micros = spent_micros + ?, version = version + 1, updated_at = NOW(6)
+            WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = ? AND period_start = ?`
+		args := []any{demand.AmountMicros, spend, s.tenantID, lineItemBytes, scope, periodStart}
+		result, err := tx.ExecContext(ctx, updateAccount+" AND leased_micros >= ?", append(args, demand.AmountMicros)...)
 		if err != nil {
 			return fmt.Errorf("update budget account balance: %w", err)
 		}
-		if accountResult != nil {
-			affected, rowsErr := accountResult.RowsAffected()
-			if rowsErr == nil && affected == 0 {
-				return fmt.Errorf("%w: budget account missing for scope %q", ErrInvalidSettlement, demand.ScopeID)
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("read budget account update count: %w", err)
+		}
+		if affected == 0 {
+			// READ COMMITTED may release a nonmatching row. Lock and recheck
+			// before recording drift, then charge exactly once under that lock.
+			var accountLeased int64
+			if err := tx.QueryRowContext(ctx, `SELECT leased_micros FROM budget_account
+			WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = ? AND period_start = ? FOR UPDATE`,
+				s.tenantID, lineItemBytes, scope, periodStart).Scan(&accountLeased); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return fmt.Errorf("%w: budget account missing for scope %q", ErrInvalidSettlement, demand.ScopeID)
+				}
+				return fmt.Errorf("query budget account: %w", err)
+			}
+			if accountLeased < int64(demand.AmountMicros) {
+				if err := s.recordUnderflowQuarantine(ctx, tx, params, demand.ScopeID, accountLeased); err != nil {
+					return err
+				}
+			}
+
+			if _, err := tx.ExecContext(ctx, updateAccount, args...); err != nil {
+				return fmt.Errorf("update rechecked budget account: %w", err)
 			}
 		}
 
