@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"os"
 )
 
 type regression struct {
@@ -18,6 +19,7 @@ type regression struct {
 
 type Model struct {
 	ctr, cvr regression
+	tenant   string
 }
 
 func validID(id string) bool {
@@ -47,6 +49,7 @@ func (r regression) valid() bool {
 // Load checks the expected digest before decoding. Synthetic artifacts require explicit opt-in.
 func Load(data []byte, digest string, allowSynthetic bool) (*Model, error) {
 	var doc struct {
+		Tenant    string                `json:"tenant"`
 		Schema    int                   `json:"schema"`
 		Feature   string                `json:"feature"`
 		Synthetic *bool                 `json:"synthetic"`
@@ -62,10 +65,10 @@ func Load(data []byte, digest string, allowSynthetic bool) (*Model, error) {
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
-	if d.Decode(&doc) != nil || d.Decode(new(any)) != io.EOF || doc.Schema != 1 || doc.Feature != "placement_hex" || doc.Synthetic == nil || (*doc.Synthetic && !allowSynthetic) || len(doc.Models) != 2 {
+	if d.Decode(&doc) != nil || d.Decode(new(any)) != io.EOF || !(doc.Schema == 1 && doc.Tenant == "" || doc.Schema == 2 && validID(doc.Tenant)) || doc.Feature != "placement_hex" || doc.Synthetic == nil || (*doc.Synthetic && !allowSynthetic) || len(doc.Models) != 2 {
 		return nil, invalid
 	}
-	m := &Model{doc.Models["ctr"], doc.Models["cvr"]}
+	m := &Model{doc.Models["ctr"], doc.Models["cvr"], doc.Tenant}
 	if !m.ctr.valid() || !m.cvr.valid() {
 		return nil, invalid
 	}
@@ -88,3 +91,34 @@ func (m *Model) Score(id string) (ctr, cvr float64, ok bool) {
 	}
 	return m.ctr.predict(id), m.cvr.predict(id), true
 }
+
+// OpenShadow accepts only tenant-bound artifacts. Read once before serving.
+func OpenShadow(path, digest, tenant string, development bool) (*Model, error) {
+	if !validID(tenant) || path == "" || len(digest) != 64 {
+		return nil, errors.New("incomplete configuration")
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 16<<20 {
+		return nil, errors.New("invalid file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, errors.New("open failed")
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, (16<<20)+1))
+	if err != nil {
+		return nil, errors.New("read failed")
+	}
+	m, err := Load(data, digest, development)
+	if err != nil {
+		return nil, err
+	}
+	if m.tenant != tenant {
+		return nil, errors.New("tenant mismatch")
+	}
+	return m, nil
+}
+
+// Cold reports whether either task used its global prior.
+func (m *Model) Cold(id string) bool { return m.ctr.Weights[id] == nil || m.cvr.Weights[id] == nil }

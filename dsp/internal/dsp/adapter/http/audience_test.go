@@ -40,7 +40,7 @@ func TestSignedSegments(t *testing.T) {
 }
 
 func TestAudienceThroughBidRoute(t *testing.T) {
-	cfg := &config.Config{AudienceKey: strings.Repeat("s", 32), AdminTenantID: strings.Repeat("1", 32), BidTimeout: time.Second}
+	cfg := &config.Config{AudienceKey: strings.Repeat("s", 32), AdminTenantID: tenant, Environment: "development", ShadowPath: shadowPath, ShadowDigest: shadowDigest, BidTimeout: time.Second}
 	server := NewServer(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	m := &snapshot.Manifest{Version: "audience-wire", Campaigns: map[string]domain.Campaign{"camp": {ID: "camp", Active: true, LineItemIDs: []string{"context", "audience"}}},
 		LineItems: map[string]domain.LineItem{}, Creatives: map[string]domain.Creative{"ad": {ID: "ad", Active: true, AssetMeta: domain.AssetMeta{Host: "example.com", MIMEType: "image/png", SizeKB: 2, Hash: "hash", AssetRef: "ref"}}}}
@@ -72,7 +72,7 @@ func TestAudienceThroughBidRoute(t *testing.T) {
 	}{
 		{member, true, "audience"}, {member, false, "context"}, {member + `,{"id":"blocked"}`, true, "context"}, {"", true, "context"},
 	} {
-		body := fmt.Sprintf(`{"id":"req-%d","cur":["USD"],"imp":[{"id":"1","banner":{"w":728,"h":90}}],"user":{"data":[{"id":"openads-dmp","segment":[%s]}]}}`, i, tc.segments)
+		body := fmt.Sprintf(`{"id":"req-%d","cur":["USD"],"imp":[{"id":"1","tagid":"00000000000000000000000000000001","banner":{"w":728,"h":90}}],"user":{"data":[{"id":"openads-dmp","segment":[%s]}]}}`, i, tc.segments)
 		req := httptest.NewRequest("POST", "/openrtb2/bid", strings.NewReader(body))
 		if tc.signed {
 			req.Header.Set(audience.Header, audience.Sign(cfg.AudienceKey, cfg.AdminTenantID, []byte(body), time.Now()))
@@ -82,5 +82,18 @@ func TestAudienceThroughBidRoute(t *testing.T) {
 		if w.Code != 200 || !strings.Contains(w.Body.String(), `"adid":"`+tc.want+`"`) {
 			t.Fatalf("case %d: %d %s", i, w.Code, w.Body.String())
 		}
+	}
+
+	for item, want := range map[string]domain.Micros{"audience": 98000, "context": 97000} {
+		for _, scope := range []string{"daily", "lifetime"} {
+			if got := allocator.Available(item+":"+scope, time.Now()); got != want {
+				t.Fatalf("%s %s: got %d, want %d", item, scope, got, want)
+			}
+		}
+	}
+	metrics := httptest.NewRecorder()
+	server.Metrics().Handler(metrics, nil)
+	if !strings.Contains(metrics.Body.String(), "shadow_scored_total 4") {
+		t.Fatal("missing shadow scores")
 	}
 }

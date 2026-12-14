@@ -90,7 +90,9 @@ def evaluate(train, test, model):
             for name in ("bucket", "logistic")}
 
 
-def build(groups, synthetic):
+def build(groups, synthetic, tenant):
+    if not re.fullmatch("[0-9a-f]{32}", tenant):
+        raise ValueError("invalid tenant")
     models, report = {}, {}
     for task in ("ctr", "cvr"):
         train = groups[task, "train"]
@@ -98,7 +100,7 @@ def build(groups, synthetic):
             raise ValueError(f"no mature {task} training rows")
         models[task] = fit(train)
         report[task] = evaluate(train, groups[task, "test"], models[task])
-    payload = dict(schema=1, feature="placement_hex", synthetic=synthetic, models=models)
+    payload = dict(schema=2, tenant=tenant, feature="placement_hex", synthetic=synthetic, models=models)
     raw = json.dumps(payload, sort_keys=True, allow_nan=False).encode()
     version = hashlib.sha256(raw).hexdigest()
     return raw, dict(sha256=version, synthetic=synthetic, metrics=report)
@@ -109,10 +111,11 @@ if __name__ == "__main__":
     parser.add_argument("samples", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--synthetic", action="store_true")
+    parser.add_argument("--tenant", required=True)
     args = parser.parse_args()
     torch.set_num_threads(1)
     with args.samples.open() as stream:
-        raw, report = build(read(stream), args.synthetic)
+        raw, report = build(read(stream), args.synthetic, args.tenant)
     dest = args.output / report["sha256"]
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "model.json").write_bytes(raw)

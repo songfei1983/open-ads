@@ -14,12 +14,13 @@ import (
 
 // Config holds runtime configuration for the DSP service.
 type Config struct {
-	BudgetFallback bool
-	TLS            *securehttp.Config
-	ServiceName    string
-	Environment    string
-	ConfigVersion  string
-	Port           int
+	ShadowPath, ShadowDigest string
+	BudgetFallback           bool
+	TLS                      *securehttp.Config
+	ServiceName              string
+	Environment              string
+	ConfigVersion            string
+	Port                     int
 
 	// Database configuration (MariaDB dsp_db)
 	DBHost     string
@@ -121,6 +122,8 @@ func Load() (*Config, error) {
 		DBPassword:           getEnv("DSP_DB_PASSWORD", "dsp_pass"),
 		DBName:               getEnv("DSP_DB_NAME", "dsp_db"),
 		BudgetFallback:       fallback,
+		ShadowPath:           os.Getenv("DSP_SHADOW_MODEL"),
+		ShadowDigest:         os.Getenv("DSP_SHADOW_SHA256"),
 		AudienceKey:          getEnv("OPENADS_AUDIENCE_KEY", ""),
 		AdminTenantID:        getEnv("DSP_ADMIN_TENANT_ID", ""),
 		AdminToken:           getEnv("DSP_ADMIN_TOKEN", ""),

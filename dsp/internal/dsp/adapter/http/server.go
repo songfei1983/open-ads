@@ -20,6 +20,7 @@ import (
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/domain"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/lease"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/observability"
+	"github.com/songfei1983/open-ads/dsp/internal/dsp/prediction"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/snapshot"
 )
 
@@ -36,6 +37,7 @@ type WinNoticeRecorder interface {
 
 // Server wraps the standard library http.Server for DSP.
 type Server struct {
+	shadow            *prediction.Model
 	conversionHandler http.Handler
 	server            *http.Server
 	logger            *slog.Logger
@@ -59,6 +61,17 @@ func NewServer(cfg *config.Config, logger *slog.Logger) *Server {
 		decisioner: decision.NoBidDecisioner{},
 	}
 
+	if cfg.ShadowPath != "" || cfg.ShadowDigest != "" {
+		tenant := strings.ToLower(strings.ReplaceAll(cfg.AdminTenantID, "-", ""))
+		model, err := prediction.OpenShadow(cfg.ShadowPath, cfg.ShadowDigest, tenant, cfg.Environment == "development")
+		if err != nil {
+			logger.Warn("shadow prediction disabled", "reason", err.Error())
+			s.metrics.Shadow.Reject()
+		} else {
+			s.shadow = model
+			s.metrics.Shadow.Enable(cfg.ShadowDigest)
+		}
+	}
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
 
@@ -252,14 +265,17 @@ func (s *Server) handleOpenRTBBid(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var tag json.RawMessage
 	impID := "1"
 	if len(req.Imp) > 0 {
 		var impHeader struct {
-			ID string `json:"id"`
+			Tag json.RawMessage `json:"tagid"`
+			ID  string          `json:"id"`
 		}
 		if err := json.Unmarshal(req.Imp[0], &impHeader); err == nil && impHeader.ID != "" {
 			impID = impHeader.ID
 		}
+		tag = impHeader.Tag
 	} else if result.ImpressionID != "" {
 		impID = result.ImpressionID
 	}
@@ -311,6 +327,15 @@ func (s *Server) handleOpenRTBBid(w http.ResponseWriter, r *http.Request) {
 		"cur":   currency,
 	}
 	writeJSON(w, http.StatusOK, bidResponse)
+	if s.shadow != nil {
+		started := time.Now()
+		var id string
+		if len(tag) <= 194 {
+			_ = json.Unmarshal(tag, &id)
+		}
+		ctr, cvr, ok := s.shadow.Score(id)
+		s.metrics.Shadow.Observe(ctr, cvr, ok, s.shadow.Cold(id), time.Since(started))
+	}
 }
 
 // handleRender serves the underlying asset of an active published creative.

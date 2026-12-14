@@ -54,6 +54,7 @@ func (m *budgetOperation) write(w http.ResponseWriter, operation string) {
 
 // Metrics contains low-cardinality HTTP service metrics.
 type Metrics struct {
+	Shadow                 ShadowMetrics
 	databaseStats          atomic.Pointer[func() sql.DBStats]
 	requests               atomic.Uint64
 	errors                 atomic.Uint64
@@ -153,6 +154,7 @@ func (m *Metrics) SetSnapshotStaleness(staleness time.Duration) {
 // Handler exposes metrics in Prometheus text format.
 func (m *Metrics) Handler(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+	m.Shadow.write(w)
 	if read := m.databaseStats.Load(); read != nil {
 		stats := (*read)()
 		fmt.Fprintf(w, "open_ads_dsp_db_max_open_connections %d\n", stats.MaxOpenConnections)

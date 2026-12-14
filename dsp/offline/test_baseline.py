@@ -14,17 +14,17 @@ class Baseline(unittest.TestCase):
             self.groups = baseline.read(stream)
 
     def test_no_test_leakage(self):
-        raw, report = baseline.build(self.groups, True)
+        raw, report = baseline.build(self.groups, True, "1"*32)
         self.assertEqual(report["metrics"]["ctr"]["logistic"]["cold"]["n"], 5000)
         self.groups["ctr", "test"]["0"*32] = (100, 100)
-        self.assertEqual(raw, baseline.build(self.groups, True)[0])
+        self.assertEqual(raw, baseline.build(self.groups, True, "1"*32)[0])
 
     def test_insufficient(self):
         with self.assertRaises(ValueError):
             baseline.fit({"a": (100, 0)})
         self.groups["cvr", "test"].clear()
         with self.assertRaises(ValueError):
-            baseline.build(self.groups, True)
+            baseline.build(self.groups, True, "1"*32)
 
     def test_duplicate(self):
         data = (HERE / "synthetic.tsv").read_text()
