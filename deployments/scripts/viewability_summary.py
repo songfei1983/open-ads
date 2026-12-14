@@ -28,6 +28,26 @@ def contention(report):
                 innodb_row_lock_ms=int(delta(before, after, 'INNODB_ROW_LOCK_TIME')))
 
 
+def loss_settlements(report):
+    """Older images do not expose these counters. Never report missing data as zero."""
+    result = {}
+    for service in ('dspa', 'dspb'):
+        start, end = (report[key][service] for key in ('metrics_before', 'metrics_after'))
+        values = {}
+        for label, suffix in [('calls', 'duration_seconds_count'), ('failures', 'failures_total'),
+                              ('timeouts', 'timeouts_total'), ('seconds', 'duration_seconds_sum')]:
+            key = 'open_ads_dsp_budget_' + suffix + '{operation="loss_settlement"}'
+            if key not in start and key not in end:
+                continue
+            difference = end[key] - start[key]
+            if difference < 0:
+                raise ValueError(f'counter reset: {key}')
+            values[label] = round(difference, 6) if label == 'seconds' else int(difference)
+        if values:
+            result[service] = values
+    return result
+
+
 def summary(raw):
     report = json.loads(raw)
     if not report['window_completed'] or not report['samples']:
@@ -65,7 +85,9 @@ def summary(raw):
             if notices[label] < 0:
                 raise ValueError(f'counter reset: {key}')
 
-    return dict(notices=notices, viewability='viewability' in load, revision=report['revision'], report_sha256=hashlib.sha256(raw).hexdigest(),
+    losses = loss_settlements(report)
+    return dict(notices=notices, **({"loss_settlements": losses} if losses else {}),
+                viewability='viewability' in load, revision=report['revision'], report_sha256=hashlib.sha256(raw).hexdigest(),
                 profile=report['acceptance_profile'], passed=report['passed'],
                 failed_checks=report['failed_checks'], warmup_checks=report['warmup_checks'],
                 qps=load['target_qps'], duration_seconds=report['duration_seconds'],
