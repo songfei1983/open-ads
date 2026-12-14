@@ -131,6 +131,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /openrtb2/auction", s.handleOpenRTBAuction)
 	mux.HandleFunc("/sdk/v1/ad-requests", s.handleAdRequests)
 	mux.HandleFunc("POST /sdk/v1/impressions", s.handleImpression)
+	mux.HandleFunc("POST /sdk/v1/viewability", func(w http.ResponseWriter, r *http.Request) { s.tracker.HandleView(w, r) })
 	mux.HandleFunc("POST /internal/v1/supply/impressions", s.handleSupplyImpression)
 	mux.HandleFunc("GET /render/v1/assets/{token}", s.handleRenderAsset)
 	mux.HandleFunc("GET /render/v1/{token}", s.handleRender)

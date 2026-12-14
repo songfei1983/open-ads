@@ -13,6 +13,7 @@ var metricBuckets = [...]float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25}
 // Metrics contains low-cardinality SSP metrics. Labels are fixed so a hostile
 // request cannot create unbounded series.
 type Metrics struct {
+	Views                                 Views
 	impressions                           [2][4]atomic.Uint64
 	clicks, duplicateClicks, failedClicks atomic.Uint64
 	requests                              atomic.Uint64
@@ -188,6 +189,7 @@ func (m *Metrics) SetSnapshotStaleness(staleness time.Duration) {
 // Handler exposes metrics in Prometheus text format.
 func (m *Metrics) Handler(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+	m.Views.write(w)
 	var memory runtime.MemStats
 	runtime.ReadMemStats(&memory)
 	fmt.Fprintf(w, "open_ads_go_heap_alloc_bytes %d\n", memory.HeapAlloc)

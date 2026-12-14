@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"html"
 	"net/http"
@@ -146,6 +147,9 @@ func (r *Renderer) openRender(w http.ResponseWriter, rawToken string) (token.Ren
 	return claims, true
 }
 
+//go:embed viewability.js
+var viewabilityScript string
+
 func renderShell(claims token.RenderClaims, rawToken, nonce string) string {
 	eventID := sha256.Sum256([]byte(claims.TenantID + "|" + claims.AuctionID + "|" + claims.BidID + "|" + claims.ImpID))
 	occurredAt := time.Now().UTC().Format(time.RFC3339)
@@ -165,10 +169,9 @@ func renderShell(claims token.RenderClaims, rawToken, nonce string) string {
 		b.WriteString("</a>")
 	}
 	b.WriteString("<script nonce=\"" + nonce + "\">")
-	b.WriteString("(function(){var img=document.querySelector('img');if(!img)return;")
-	b.WriteString("img.addEventListener('load',function(){var body=JSON.stringify({event_token:" + jsonString(claims.EventToken) +
+	b.WriteString(viewabilityScript)
+	b.WriteString("({event_token:" + jsonString(claims.EventToken) +
 		",event_id:" + jsonString(hex.EncodeToString(eventID[:16])) + ",occurred_at:" + jsonString(occurredAt) + "});")
-	b.WriteString("try{fetch('/sdk/v1/impressions',{method:'POST',headers:{'Content-Type':'text/plain'},body:body,credentials:'omit',keepalive:true});}catch(e){}},{once:true});})();")
 	b.WriteString("</script></body></html>")
 	return b.String()
 }

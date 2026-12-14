@@ -31,9 +31,10 @@ type Tracker struct {
 }
 
 type impressionRequest struct {
-	EventToken string `json:"event_token"`
-	EventID    string `json:"event_id"`
-	OccurredAt string `json:"occurred_at"`
+	Measure    json.RawMessage `json:"measure_viewability"`
+	EventToken string          `json:"event_token"`
+	EventID    string          `json:"event_id"`
+	OccurredAt string          `json:"occurred_at"`
 }
 
 // Handle records one token-authenticated impression for the given audience.
@@ -103,6 +104,9 @@ func (t *Tracker) Handle(w http.ResponseWriter, r *http.Request, audience string
 		respond(http.StatusServiceUnavailable, "rejected")
 		return
 	}
+	if audience == token.AudienceEvent && string(request.Measure) == "true" && result.Status == "accepted" && t.Metrics != nil {
+		t.Metrics.Views.Begin(request.EventToken)
+	}
 	status := http.StatusAccepted
 	if result.Status == "duplicate" {
 		status = http.StatusOK
@@ -116,4 +120,28 @@ func writeImpression(w http.ResponseWriter, status int, outcome string) {
 	w.Header().Set("Access-Control-Allow-Origin", "null")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"status": outcome})
+}
+
+// HandleView accepts a single observation. It never calls the ledger.
+func (t *Tracker) HandleView(w http.ResponseWriter, r *http.Request) {
+	if t == nil || t.Codec == nil || t.Metrics == nil {
+		writeImpression(w, http.StatusServiceUnavailable, "unavailable")
+		return
+	}
+	var input struct {
+		EventToken string `json:"event_token"`
+		Visible    *bool  `json:"visible"`
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<10))
+	var claims token.EventClaims
+	if err != nil || json.Unmarshal(data, &input) != nil || input.Visible == nil ||
+		t.Codec.Open(token.AudienceEvent, input.EventToken, &claims) != nil || claims.TenantID != t.TenantID || claims.Expired(time.Now()) {
+		writeImpression(w, http.StatusBadRequest, "rejected")
+		return
+	}
+	if !t.Metrics.Views.Finish(input.EventToken, *input.Visible) {
+		writeImpression(w, http.StatusOK, "unmatched")
+		return
+	}
+	writeImpression(w, http.StatusAccepted, "accepted")
 }

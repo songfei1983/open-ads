@@ -45,3 +45,31 @@ groups:
           severity: warning
         annotations:
           summary: "Investigate rejected {{ $labels.source }} impression reports on {{ $labels.instance }}"
+      - alert: OpenAdsClickReplayHigh
+        expr: |
+          (increase(open_ads_ssp_click_duplicates_total[5m]) >= 20)
+          and
+          (increase(open_ads_ssp_click_duplicates_total[5m])
+            / (increase(open_ads_ssp_click_duplicates_total[5m]) + increase(open_ads_ssp_clicks_total[5m])) > 0.30)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Review duplicate clicks and client retries on {{ $labels.instance }}"
+      - alert: OpenAdsViewabilityMissingHigh
+        expr: |
+          (sum by (job, instance) (increase(open_ads_ssp_viewability_total{outcome="missing"}[5m])) >= 50)
+          and
+          (sum by (job, instance) (increase(open_ads_ssp_viewability_total{outcome="missing"}[5m]))
+            / sum by (job, instance) (increase(open_ads_ssp_viewability_total{outcome=~"viewable|below_threshold|missing"}[5m])) > 0.25)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Review missing viewability reports and routing on {{ $labels.instance }}"
+      - alert: OpenAdsViewabilityOverflow
+        expr: increase(open_ads_ssp_viewability_total{outcome="overflow"}[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Viewability tracker reached capacity on {{ $labels.instance }}"
