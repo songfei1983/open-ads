@@ -1,0 +1,148 @@
+{
+  "viewability": false,
+  "revision": "d19465eedab65341a69230a0fced1d30bd62448e",
+  "report_sha256": "9b8549236596a8d986397968cce940cc023fd957dbcd334eed3b66907e2c63f8",
+  "profile": "local-dev",
+  "passed": true,
+  "failed_checks": [],
+  "warmup_checks": {
+    "writes": true,
+    "classified_auction_results": true,
+    "all_impressions_written": true,
+    "all_first_impressions_accepted": true,
+    "no_http_failures": true,
+    "last_minute": true,
+    "components": true
+  },
+  "qps": 300,
+  "duration_seconds": 600,
+  "warmup_seconds": 120,
+  "warmup": {
+    "target": 36000,
+    "concurrency_limited": 0,
+    "not_sent": 0,
+    "written": 36000,
+    "accepted": 35990,
+    "no_fill": 10,
+    "outcomes": {
+      "accepted": 35990,
+      "no_fill": 10
+    },
+    "impression_writes": 35990,
+    "impression_http_status": {
+      "202": 35990
+    },
+    "transport": {},
+    "sdk_p99_ms": 6.173458,
+    "operation_p95_ms": 6.88975,
+    "operation_p99_ms": 18.568875
+  },
+  "warmup_component_errors": {
+    "ssp": {
+      "open_ads_ssp_dsp_timeouts_total": 16.0
+    },
+    "dspa": {
+      "open_ads_dsp_decision_errors_total": 13.0,
+      "open_ads_dsp_decision_timeouts_total": 13.0
+    },
+    "dspb": {
+      "open_ads_dsp_decision_errors_total": 5.0,
+      "open_ads_dsp_decision_timeouts_total": 5.0
+    }
+  },
+  "warmup_minutes": [
+    {
+      "sdk_count": 18000,
+      "sdk_p99_ms": 6.997083,
+      "accepted": 18000
+    },
+    {
+      "sdk_count": 18000,
+      "sdk_p99_ms": 4.92425,
+      "accepted": 17990
+    }
+  ],
+  "window": {
+    "target": 180000,
+    "concurrency_limited": 0,
+    "not_sent": 0,
+    "written": 180000,
+    "accepted": 179993,
+    "no_fill": 7,
+    "outcomes": {
+      "accepted": 179993,
+      "no_fill": 7
+    },
+    "impression_writes": 179993,
+    "impression_http_status": {
+      "202": 179993
+    },
+    "transport": {},
+    "sdk_p99_ms": 5.9415,
+    "operation_p95_ms": 7.596875,
+    "operation_p99_ms": 18.542917
+  },
+  "samples": 61,
+  "contention": {
+    "dsp_pools": {
+      "dspa": {
+        "limit": 16,
+        "sampled_peak_in_use": 3,
+        "waits": 0,
+        "wait_seconds": 0.0
+      },
+      "dspb": {
+        "limit": 16,
+        "sampled_peak_in_use": 3,
+        "waits": 0,
+        "wait_seconds": 0.0
+      }
+    },
+    "innodb_row_lock_waits": 502618,
+    "innodb_row_lock_ms": 157194
+  },
+  "server": {
+    "viewable": 0,
+    "below_threshold": 0,
+    "unmatched": 0,
+    "overflow": 0,
+    "missing": 0
+  },
+  "sdk_impressions": {
+    "accepted": 179993,
+    "duplicate": 0,
+    "rejected": 0,
+    "unavailable": 0
+  },
+  "view_pending": 0.0,
+  "view_peak_pending": 0.0,
+  "ssp_memory_peak_bytes": 16441672,
+  "ssp_heap_peak_bytes": 2644144,
+  "outbox_peak_pending": 301,
+  "outbox_oldest_seconds": 0,
+  "drain_seconds": 0.0930933749768883,
+  "final_pending": 0,
+  "quarantined": 0,
+  "budget_errors": 0,
+  "underflow": 0,
+  "amount_micros": 4200,
+  "ledger_delta": {
+    "payable_count": 179993,
+    "spend_count": 179993,
+    "payable_micros": 755970600,
+    "spend_micros": 755970600
+  },
+  "component_errors": {
+    "ssp": {
+      "open_ads_ssp_dsp_timeouts_total": 12.0
+    },
+    "dspa": {
+      "open_ads_dsp_decision_errors_total": 6.0,
+      "open_ads_dsp_decision_timeouts_total": 6.0
+    },
+    "dspb": {
+      "open_ads_dsp_decision_errors_total": 1.0,
+      "open_ads_dsp_decision_timeouts_total": 1.0
+    }
+  }
+}
