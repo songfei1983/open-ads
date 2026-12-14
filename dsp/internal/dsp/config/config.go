@@ -28,6 +28,7 @@ type Config struct {
 	DBName     string
 
 	// Admin API is enabled only when both fields are configured.
+	AudienceKey   string
 	AdminTenantID string
 	AdminToken    string
 	// FinanceToken optionally authorises the spend ledger surface. When unset
@@ -114,6 +115,7 @@ func Load() (*Config, error) {
 		DBUser:               getEnv("DSP_DB_USER", "dsp_user"),
 		DBPassword:           getEnv("DSP_DB_PASSWORD", "dsp_pass"),
 		DBName:               getEnv("DSP_DB_NAME", "dsp_db"),
+		AudienceKey:          getEnv("OPENADS_AUDIENCE_KEY", ""),
 		AdminTenantID:        getEnv("DSP_ADMIN_TENANT_ID", ""),
 		AdminToken:           getEnv("DSP_ADMIN_TOKEN", ""),
 		FinanceToken:         getEnv("DSP_FINANCE_TOKEN", ""),
@@ -148,6 +150,9 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("bid timeout must be positive")
 	}
 	adminEnabled := cfg.AdminToken != ""
+	if cfg.AudienceKey != "" && (len(cfg.AudienceKey) < 32 || cfg.AdminTenantID == "") {
+		return nil, fmt.Errorf("OPENADS_AUDIENCE_KEY requires tenant and at least 32 bytes")
+	}
 	if cfg.AdminTenantID != "" {
 		if err := domain.ValidateUUID32(strings.ToLower(strings.ReplaceAll(cfg.AdminTenantID, "-", ""))); err != nil {
 			return nil, fmt.Errorf("invalid DSP_ADMIN_TENANT_ID: %w", err)

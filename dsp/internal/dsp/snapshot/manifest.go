@@ -253,6 +253,8 @@ func clone(m *Manifest) *Manifest {
 	for id, lineItem := range m.LineItems {
 		lineItem.CreativeIDs = append([]string(nil), lineItem.CreativeIDs...)
 		lineItem.BudgetScopes = append([]string(nil), lineItem.BudgetScopes...)
+		lineItem.IncludeSegments = append([]string(nil), lineItem.IncludeSegments...)
+		lineItem.ExcludeSegments = append([]string(nil), lineItem.ExcludeSegments...)
 		lineItem.SiteDomains = append([]string(nil), lineItem.SiteDomains...)
 		lineItem.PagePathPrefixes = append([]string(nil), lineItem.PagePathPrefixes...)
 		lineItem.BannerSizes = append([]domain.BannerSize(nil), lineItem.BannerSizes...)

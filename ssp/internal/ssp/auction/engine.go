@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/audience"
 	"github.com/songfei1983/open-ads/identity/securehttp"
 	"io"
 	"log/slog"
@@ -95,13 +96,14 @@ type Outcome struct {
 
 // Engine runs auctions against a manifest.
 type Engine struct {
-	ClientTLS     *tls.Config
-	Client        *http.Client
-	NoticeClient  *http.Client
-	NoticeTimeout time.Duration
-	Metrics       *observability.Metrics
-	Logger        *slog.Logger
-	Now           func() time.Time
+	AudienceKey, AudienceTenant, AudienceURL string
+	ClientTLS                                *tls.Config
+	Client                                   *http.Client
+	NoticeClient                             *http.Client
+	NoticeTimeout                            time.Duration
+	Metrics                                  *observability.Metrics
+	Logger                                   *slog.Logger
+	Now                                      func() time.Time
 	// AllowPrivateTargets disables the private-address guard on outbound
 	// DSP/DMP traffic. Sandbox deployments set it because every service lives
 	// on a private Docker network; it must stay false when the callback
@@ -359,6 +361,11 @@ func (e *Engine) callBidder(ctx context.Context, endpoint snapshot.DSPEndpoint, 
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Accept", "application/json")
+	if len(request.Segments) > 0 && endpoint.BidURL == e.AudienceURL {
+		if sig := audience.Sign(e.AudienceKey, e.AudienceTenant, body, time.Now()); sig != "" {
+			httpRequest.Header.Set(audience.Header, sig)
+		}
+	}
 	httpRequest.Header.Set("X-Request-ID", request.AuctionID)
 	client := e.Client
 	if client == nil {

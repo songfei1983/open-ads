@@ -297,6 +297,8 @@ function targetingSummary(lineItem) {
   const sizes = (lineItem.targeting?.banner_sizes ?? []).map((size) => `${size.w}×${size.h}`);
   if (sizes.length) parts.push(sizes.join(" · "));
   if (lineItem.targeting?.page_path_prefixes?.length) parts.push(`路径 ${lineItem.targeting.page_path_prefixes.join(", ")}`);
+  if (lineItem.targeting?.include_segments?.length) parts.push("包含 " + lineItem.targeting.include_segments.join(", "));
+  if (lineItem.targeting?.exclude_segments?.length) parts.push("排除 " + lineItem.targeting.exclude_segments.join(", "));
   return parts.length ? parts.join(" · ") : "不限";
 }
 
@@ -539,7 +541,7 @@ function cardHeader(title, linkText, linkAction, ariaLabel = title) {
 
 function renderResourcePage() {
   const section = el("section");
-  if (currentPage === "line-items") section.append(makeNote("首期边界", "支持 site.domain、page 路径前缀、banner 尺寸和预算；频控、pacing 与 segment targeting 暂不支持。", "ⓘ"));
+  if (currentPage === "line-items") section.append(makeNote("受众定向", "包含任一标签即可，排除标签优先。未收到可信 DMP 标签时，只投放不依赖受众的广告。", "ⓘ"));
   if (currentPage === "creatives") section.append(makeNote("素材链路", "上传后文件内容寻址存储（sha256）；Creative 只引用已登记的 asset_ref，发布时再次复核完整性。决策期按部署侧白名单（landing host=MIME，沙箱为 example.com=image/png）过滤，落地页请使用白名单内的 host。", "◈"));
   if (currentPage === "quarantine" && state.quarantine.some((item) => item.status === "open")) {
     section.append(makeNote("对账提示", "隔离记录长期未处置会持续占用 dsp_notice_quarantine；确认业务侧无需重放后可标记 resolved。", "⚑"));
@@ -1242,6 +1244,19 @@ function openLineItemDialog(existing) {
   prefixesInput.value = existing?.targeting?.page_path_prefixes?.join(", ") ?? "";
   prefixesField.append(prefixesInput);
   grid.append(prefixesField);
+  const segmentInput = (key, label) => {
+    const wrapper = el("div", "form-field");
+    const input = el("input");
+    input.name = key;
+    input.value = existing?.targeting?.[key]?.join(", ") ?? "";
+    input.placeholder = "demo-readers";
+    wrapper.append(el("label", "", label), input);
+    grid.append(wrapper);
+    return input;
+  };
+  const include = segmentInput("include_segments", "包含任一受众 ID（逗号分隔）");
+  const exclude = segmentInput("exclude_segments", "排除受众 ID（优先）");
+  grid.append(el("p", "form-field full", "需配置 SSP 与 DSP 的受众签名密钥。匿名流量无法命中受众条件。留空则使用上下文定向。"));
 
   grid.append(makeSectionLabel("素材关联"));
   const creativeField = el("div", "form-field full");
@@ -1298,6 +1313,8 @@ function openLineItemDialog(existing) {
       daily_budget_micros: Number(dailyInput.value),
       lifetime_budget_micros: Number(lifetimeInput.value),
       targeting: {
+        ...(include.value.trim() ? { include_segments: splitList(include.value) } : {}),
+        ...(exclude.value.trim() ? { exclude_segments: splitList(exclude.value) } : {}),
         ...(domains.length ? { site_domains: domains } : {}),
         ...(prefixes.length ? { page_path_prefixes: prefixes } : {}),
         ...(sizes.length ? { banner_sizes: sizes } : {}),

@@ -20,19 +20,20 @@ type Campaign struct {
 
 // LineItem represents a specific ad placement configuration under a campaign.
 type LineItem struct {
-	ID               string   // unique identifier
-	CampaignID       string   // parent campaign identifier
-	CreativeIDs      []string // creatives that can be served
-	Active           bool
-	SiteDomain       string
-	SitePage         string
-	BannerWidth      int
-	BannerHeight     int
-	SiteDomains      []string
-	PagePathPrefixes []string
-	BannerSizes      []BannerSize
-	BidCPMMicros     int64
-	Currency         string
+	ID                               string   // unique identifier
+	CampaignID                       string   // parent campaign identifier
+	CreativeIDs                      []string // creatives that can be served
+	Active                           bool
+	SiteDomain                       string
+	SitePage                         string
+	BannerWidth                      int
+	BannerHeight                     int
+	SiteDomains                      []string
+	IncludeSegments, ExcludeSegments []string
+	PagePathPrefixes                 []string
+	BannerSizes                      []BannerSize
+	BidCPMMicros                     int64
+	Currency                         string
 	// BudgetScopes lists the required periods. Legacy published configurations
 	// omit it and require both daily and lifetime, as their API validation does.
 	BudgetScopes         []string

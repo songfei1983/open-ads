@@ -67,7 +67,7 @@ func (f FixtureDecisioner) Decide(ctx context.Context, req Request) (Response, e
 		if !lineItem.Active || !withinSchedule(now, lineItemStartsAt, lineItem.EndsAt) || !currencyMatches(lineItem.Currency, req.Currencies) {
 			continue
 		}
-		if !matchesTargeting(lineItem, domainName, req.SitePage, req.BannerWidth, req.BannerHeight) || !hasValidCreative(man, lineItem, f.Whitelist) {
+		if !matchesAudience(lineItem, req.Segments) || !matchesTargeting(lineItem, domainName, req.SitePage, req.BannerWidth, req.BannerHeight) || !hasValidCreative(man, lineItem, f.Whitelist) {
 			continue
 		}
 		if best.ID == "" || lineItem.BidCPMMicros > best.BidCPMMicros || lineItem.BidCPMMicros == best.BidCPMMicros && lineItem.ID < best.ID {
@@ -333,4 +333,24 @@ func NewFixtureDecisioner(version string) FixtureDecisioner {
 		ManifestVersion: version,
 		Whitelist:       []domain.WhiteListEntry{{Host: "example.com", MIME: "image/png"}},
 	}
+}
+
+func matchesAudience(item domain.LineItem, segments map[string]bool) bool {
+	if len(item.IncludeSegments)+len(item.ExcludeSegments) == 0 {
+		return true
+	}
+	if len(segments) == 0 {
+		return false
+	}
+	for _, id := range item.ExcludeSegments {
+		if segments[id] {
+			return false
+		}
+	}
+	for _, id := range item.IncludeSegments {
+		if segments[id] {
+			return true
+		}
+	}
+	return len(item.IncludeSegments) == 0
 }

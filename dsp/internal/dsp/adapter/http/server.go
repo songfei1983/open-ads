@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/audience"
 	"github.com/songfei1983/open-ads/identity/securehttp"
 	"io"
 	"log/slog"
@@ -184,13 +185,15 @@ func (s *Server) handleOpenRTBBid(w http.ResponseWriter, r *http.Request) {
 		ID   string            `json:"id"`
 		Imp  []json.RawMessage `json:"imp"`
 		Cur  []string          `json:"cur"`
+		User json.RawMessage   `json:"user"`
 		Site *struct {
 			Domain string `json:"domain"`
 			Page   string `json:"page"`
 		} `json:"site"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
-	if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&req); err != nil || req.ID == "" || len(req.Imp) == 0 {
+	body, readErr := io.ReadAll(r.Body)
+	if readErr != nil || json.Unmarshal(body, &req) != nil || req.ID == "" || len(req.Imp) == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{
 			"code":       "invalid_request",
 			"message":    "invalid OpenRTB request",
@@ -230,6 +233,7 @@ func (s *Server) handleOpenRTBBid(w http.ResponseWriter, r *http.Request) {
 		BannerWidth:     bannerWidth,
 		BannerHeight:    bannerHeight,
 		Currencies:      req.Cur,
+		Segments:        trustedSegments(s.cfg, body, req.User, r.Header.Get(audience.Header)),
 	})
 	decisionErr := err
 	if decisionErr == nil && r.Context().Err() == context.DeadlineExceeded {
@@ -725,3 +729,32 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 
 // SetConversionHandler attaches the optional signed advertiser endpoint before startup.
 func (s *Server) SetConversionHandler(h http.Handler) { s.conversionHandler = h }
+
+func trustedSegments(cfg *config.Config, body, user []byte, sig string) map[string]bool {
+	if len(user) == 0 || !audience.Verify(cfg.AudienceKey, cfg.AdminTenantID, body, sig, time.Now()) {
+		return nil
+	}
+	var parsed struct {
+		Data []struct {
+			ID      string `json:"id"`
+			Segment []struct {
+				ID string `json:"id"`
+			} `json:"segment"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(user, &parsed) != nil || len(parsed.Data) != 1 {
+		return nil
+	}
+	source := parsed.Data[0]
+	if source.ID != "openads-dmp" || len(source.Segment) == 0 || len(source.Segment) > 100 {
+		return nil
+	}
+	ids := make(map[string]bool, len(source.Segment))
+	for _, seg := range source.Segment {
+		if !audience.Valid(seg.ID) {
+			return nil
+		}
+		ids[seg.ID] = true
+	}
+	return ids
+}

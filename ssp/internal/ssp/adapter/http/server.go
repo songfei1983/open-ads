@@ -58,6 +58,9 @@ func NewServer(cfg *config.Config, logger *slog.Logger) *Server {
 		engineOptions = append(engineOptions, auction.AllowPrivateTargets())
 	}
 	s.engine = auction.NewEngine(s.metrics, logger, engineOptions...)
+	s.engine.AudienceKey = cfg.AudienceKey
+	s.engine.AudienceTenant = cfg.AdminTenantID
+	s.engine.AudienceURL = cfg.DSPURL + "/openrtb2/bid"
 
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/audience"
 	"net/url"
 	"strings"
 	"time"
@@ -61,8 +62,10 @@ type LineItem struct {
 	PublishStatus        string     `json:"publish_status,omitempty"`
 }
 
-// Targeting contains only the contextual targeting dimensions supported in MVP.
+// Targeting combines contextual rules with optional authenticated DMP segments.
 type Targeting struct {
+	IncludeSegments  []string     `json:"include_segments,omitempty"`
+	ExcludeSegments  []string     `json:"exclude_segments,omitempty"`
 	SiteDomains      []string     `json:"site_domains,omitempty"`
 	PagePathPrefixes []string     `json:"page_path_prefixes,omitempty"`
 	BannerSizes      []BannerSize `json:"banner_sizes,omitempty"`
@@ -77,6 +80,14 @@ func (t *Targeting) UnmarshalJSON(data []byte) error {
 	var decoded Targeting
 	for name, value := range fields {
 		switch name {
+		case "include_segments":
+			if err := json.Unmarshal(value, &decoded.IncludeSegments); err != nil {
+				return err
+			}
+		case "exclude_segments":
+			if err := json.Unmarshal(value, &decoded.ExcludeSegments); err != nil {
+				return err
+			}
 		case "site_domains":
 			if err := json.Unmarshal(value, &decoded.SiteDomains); err != nil {
 				return err
@@ -206,6 +217,15 @@ func (li LineItem) Validate() error {
 
 // Validate checks the supported MVP targeting contract.
 func (t Targeting) Validate() error {
+	seen := map[string]bool{}
+	for _, ids := range [][]string{t.IncludeSegments, t.ExcludeSegments} {
+		for _, id := range ids {
+			if !audience.Valid(id) || seen[id] || len(seen) >= 100 {
+				return invalid("targeting.segments", "expected at most 100 distinct segment IDs without overlap")
+			}
+			seen[id] = true
+		}
+	}
 	for _, value := range t.SiteDomains {
 		host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(value)), ".")
 		if host == "" || strings.ContainsAny(host, "/?# \t\r\n") {
