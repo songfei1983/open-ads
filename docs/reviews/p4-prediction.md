@@ -85,3 +85,33 @@ go test -run TestShadowIsolation -bench BenchmarkShadowBid -benchtime=300ms -cou
 ```
 
 本轮未给运行中的 Compose 实例启用模型，未执行 300 QPS 持续门禁。后续需验证真实模型与候选特征、成熟标签校准和线上负载，再决定是否调整竞价。
+
+## P4.5 离线目标出价与排序 · 2026-12-14
+
+[回放器](../../dsp/internal/dsp/simulation/replay.go) 只读本地模型与[合成场景](../../dsp/offline/auction.json)。不调用在线 DSP，不写预算、租约或账本。运行入口为独立命令，未修改现有固定 CPM 服务。
+
+从仓库根目录执行，可与[归档结果](results/p4-auction.json)对比。
+
+```sh
+go run ./dsp/cmd/bid-sim -model dsp/internal/dsp/prediction/testdata/tenant.json -sha256 ad579c58801272cfb3264276b9681fdd0b96575484a94dfd7a92f1eaab777638 -tenant 00000000000000000000000000000001 -allow-synthetic < dsp/offline/auction.json
+```
+
+### 输入与计价
+
+- 一次回放只使用一个币种。金额字段为微单位，FixedCPM、MaxCPM、Floor、Market 为每千次曝光金额。TargetCPA 为单次购买目标成本，ExpectedNet 为事前估计的每单净收入。ROASMilli 为千分倍率，2500 代表 2.5 倍。
+- 每个机会的 Outcomes 只列已通过定向、隐私和素材筛选的投放单元。值为假设该单元获胜时的购买净收入。null 表示无购买，0 表示全额退款，均按单次购买建模。值仅在选出赢家后用于结算。真实未胜出候选通常没有此类观测，不可将缺失记录直接标为未购买。
+- 购买概率为 pCTR × 点击后 pCVR。目标 CPA 的 CPM 上限为 1000 × 购买概率 × TargetCPA。目标 ROAS 的 CPM 上限为 1000 × 购买概率 × ExpectedNet ÷ (ROASMilli / 1000)。按模型输出的最短往返十进制表示做有理数计算，最后向下取整。三种策略均受 MaxCPM 约束。
+- 每种策略从同一组独立预算开始。先过滤低于底价、零报价及单次预算不足的候选，再按 CPM 降序、ID 升序取首位。达到 Market 即胜出，按自身报价支付，复用 DSP 单曝光取整，最低 1 微单位。此处假设一价成交且获胜即曝光，不模拟并发预占、分时节奏或通知延迟。
+- 输出 Spend 和 Revenue 为微单位，CPA 为主币单位，ROAS 为倍数，分母为零则输出 null。Winners 空字符串表示未成交。
+
+### 四次合成竞价复验
+
+| 策略 | 胜出 | 花费（微美元） | 购买数 | 净收入（微美元） |
+|---|---:|---:|---:|---:|
+| 固定 CPM | 3 | 11,900 | 1 | 1,800,000 |
+| 目标 CPA | 2 | 8,841 | 1 | 1,200,000 |
+| 目标 ROAS | 2 | 8,992 | 1 | 1,800,000 |
+
+目标 CPA 在该场景花费最低，同时收入也最低。四次人工构造的机会只验证公式、预算和选择路径，无法据此推断收益提升。当前广告位模型对同一机会内的所有候选给出相同概率，排序差异来自目标和约束。
+
+DSP 全模块 go vet、go test -race -count=1 通过。四组回放测试覆盖上下限、非有限概率、极大金额、底价、同价顺序、未赢不扣费、预算耗尽、退款和标签变化不影响排序。下一步 P4.6 需分别验证实际服务负载与真实成熟样本效果。未满足前保持线上固定 CPM。

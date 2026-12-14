@@ -1,0 +1,13 @@
+{
+  "Currency": "USD",
+  "Lines": [
+    {"ID":"a","Budget":10000,"FixedCPM":4200000,"MaxCPM":5000000,"TargetCPA":600000,"ExpectedNet":2000000,"ROASMilli":2000},
+    {"ID":"b","Budget":12000,"FixedCPM":3500000,"MaxCPM":4800000,"TargetCPA":1000000,"ExpectedNet":1500000,"ROASMilli":2500}
+  ],
+  "Opportunities": [
+    {"Placement":"00000000000000000000000000000001","Floor":2000000,"Market":4000000,"Outcomes":{"a":null,"b":1200000}},
+    {"Placement":"00000000000000000000000000000002","Floor":2500000,"Market":3800000,"Outcomes":{"a":1800000,"b":null}},
+    {"Placement":"00000000000000000000000000000003","Floor":3000000,"Market":3400000,"Outcomes":{"a":null,"b":null}},
+    {"Placement":"00000000000000000000000000000001","Floor":3600000,"Market":3900000,"Outcomes":{"a":null,"b":null}}
+  ]
+}
