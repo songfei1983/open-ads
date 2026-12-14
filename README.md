@@ -62,6 +62,12 @@ docker compose -f deployments/docker-compose.yml up -d --build
 
 在仓库根目录运行 `make demo-report` 查看本地活动的 CTR、eCPM、CPC 和转化指标。订单回传默认关闭，未成熟的 CVR 显示 NULL。已有开发库需先应用 SSP 000005、DSP 000008 迁移。详见[接口、验收结果及限制](docs/reviews/measurement-web-tag-progress.md)。
 
+### 查看投放效果
+
+运行 `make analytics`，打开 [投放效果看板](http://127.0.0.1:8083/performance.html)。页面按活动和币种展示每日曝光、点击、花费与归因结果。新投放后再次运行命令，然后点击「重新读取快照」。
+
+选择「demo · LTV 合成订单 · USD」可查看首购、复购和退款后的 90 天贡献。样例与投放账本分开。详见[本地同步与订单 CSV 格式](docs/reviews/measurement-web-tag-progress.md#p15-90-天贡献-ltv)。看板仅用于默认租户的本地沙箱。
+
 ## 系统能力
 
 一条投放链路，三个独立服务。每个服务拥有自己的模型、数据与发布边界。

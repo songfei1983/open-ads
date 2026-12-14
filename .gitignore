@@ -32,3 +32,4 @@ console/console
 console/node_modules/
 console/test-results/
 console/playwright-report/
+console/web/local-performance.json

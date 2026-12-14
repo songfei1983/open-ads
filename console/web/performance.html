@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>投放效果 · Open Ads</title>
+  <link rel="stylesheet" href="./console.css">
+  <link rel="stylesheet" href="./performance.css">
+  <script type="module" src="./performance.js"></script>
+</head>
+<body>
+<main>
+  <nav><a href="./dsp.html">← DSP 控制台</a><a href="./ledger.html?view=spend">消耗账本</a><a href="./?mode=live">测试投放 ↗</a></nav>
+  <header><div><small>OPEN ADS　/　ANALYTICS</small><h1>投放效果</h1></div>
+    <button class="button button-primary" id="reload">重新读取快照</button></header>
+  <p id="stamp" role="status">读取本地分析快照…</p>
+  <div id="report" hidden>
+    <label for="scope">活动与币种</label>
+    <select id="scope"></select>
+    <section id="metrics" aria-label="投放指标"></section>
+    <div class="panels">
+      <section><h2>每日曝光</h2><p>按曝光日统计 · UTC</p><div id="days"></div></section>
+      <section><h2>转化质量</h2><p>点击后 7 天内购买，退款冲减收入。</p><dl id="quality"></dl></section>
+    </div>
+    <section id="cohort"><h2>90 天贡献 LTV</h2>
+      <p>按首次购买日分组。首购和复购的净收入扣除可变成本后，除以观察满 90 天的新增客户数。</p>
+      <div id="ltv"></div>
+    </section>
+  </div>
+  <footer>本地沙箱 · 运行 <code>make analytics</code> 更新汇总，再重新读取快照。未满 7 天的点击不计入 CVR，近期 ROAS 和 CPA 仍可能变化。</footer>
+</main>
+</body>
+</html>

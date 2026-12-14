@@ -21,7 +21,7 @@ for (const [name, item] of Object.entries(views)) {
   if (name === key) a.setAttribute("aria-current", "page");
   nav.append(a);
 }
-nav.append(link("SSP 配置", "./ssp.html"), link("DSP 配置", "./dsp.html"), link("测试投放", "./index.html"));
+nav.append(link("投放效果", "./performance.html"), link("SSP 配置", "./ssp.html"), link("DSP 配置", "./dsp.html"), link("测试投放", "./index.html"));
 const title = el("h1", view.title); document.title = `${view.title} · Open Ads`;
 const notice = el("p", "只读查询。数据来自所选服务的真实账务 API，默认显示最近50条；当前结果筛选及记录数不代表全量对账。管理与财务令牌均保留在Console服务端。");
 const controls = el("div"); controls.className = "ledger-controls";

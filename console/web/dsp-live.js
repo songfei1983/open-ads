@@ -137,7 +137,9 @@ function renderShell() {
   }
   const ledgerLink = el("a", "nav-link", "只读账务查询");
   ledgerLink.href = "./ledger.html?view=spend";
-  nav.append(ledgerLink);
+  const performanceLink = el("a", "nav-link", "投放效果");
+  performanceLink.href = "./performance.html";
+  nav.append(performanceLink, ledgerLink);
   sidebar.append(nav, el("div", "sidebar-spacer"), el("div", "sidebar-separator"));
   const switcher = el("div", "service-switch");
   switcher.append(serviceLink("ssp", "SSP"), serviceLink("dsp", "DSP"), serviceLink("dmp", "DMP"));

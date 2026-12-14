@@ -5,6 +5,7 @@ GOVULNCHECK ?= govulncheck
 help:
 	@printf '%s\n' \
 		'Open Ads Build & Run targets:' \
+		'  make analytics   Refresh the local ClickHouse dashboard' \
 		'  make demo-report Show local campaign performance' \
 		'  make demo        Start and seed a clean local sandbox' \
 		'  make build       Build all three Go applications (ssp, dsp, dmp) into bin/' \
@@ -118,7 +119,12 @@ clean:
 demo:
 	docker compose -f deployments/docker-compose.yml up -d
 	python3 -B deployments/demo/seed.py
+	python3 -B deployments/demo/analytics.py
 
 .PHONY: demo-report
 demo-report:
 	docker compose -f deployments/docker-compose.yml exec -T mariadb sh -c 'MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" mariadb -uroot --table' < deployments/demo/performance.sql
+
+.PHONY: analytics
+analytics:
+	python3 -B deployments/demo/analytics.py

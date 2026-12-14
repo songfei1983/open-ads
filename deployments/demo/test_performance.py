@@ -17,7 +17,7 @@ class Report(unittest.TestCase):
           SELECT 1 tenant_id, seq event_id, seq source_event_key, 2 advertiser_id,
             3 campaign_id, 'USD' currency, 'billable' event_type FROM seq_1_to_10000;
         CREATE TEMPORARY TABLE ssp_db.ssp_delivery_event (PRIMARY KEY (tenant_id,source_event_key)) AS
-          SELECT 1 tenant_id, seq source_event_key, 'impression' event_type FROM seq_1_to_10000;
+          SELECT 1 tenant_id, seq source_event_key, TIMESTAMP('2020-01-01') occurred_at, 'impression' event_type FROM seq_1_to_10000;
         CREATE TEMPORARY TABLE ssp_db.ssp_click AS
           SELECT 1 tenant_id, seq impression_key, seq click_ref,
             TIMESTAMP('2020-01-01') clicked_at FROM seq_1_to_200;
@@ -41,7 +41,7 @@ class Report(unittest.TestCase):
                'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb -uroot -NB dsp_db']
         result = subprocess.check_output(cmd, input=fixture + report + more + report, text=True)
         first, second = [row.split("\t")[4:] for row in result.splitlines()]
-        self.assertEqual(list(map(Decimal, first)), list(map(Decimal, [
+        self.assertEqual(list(map(Decimal, first[:-2])), list(map(Decimal, [
             "10000", "200", "200", "10", "42000000", "210000000",
             "0.02", "0.05", "4.20", "0.21", "4.20", "5"])))
         self.assertEqual(second[:6], ["10000", "200", "200", "11", "42000000", "211000000"])

@@ -19,6 +19,7 @@ WITH spend AS (
    GROUP BY o.tenant_id, o.advertiser_id, o.currency, c.impression_key
 ), totals AS (
   SELECT s.tenant_id, s.advertiser_id, s.campaign_id, s.currency,
+         IF(@daily,DATE(i.occurred_at),NULL) AS impression_day,
          COUNT(*) AS impressions, COUNT(c.click_ref) AS clicks,
          COUNT(CASE WHEN c.clicked_at + INTERVAL 7 DAY <= UTC_TIMESTAMP(6) THEN 1 END) AS mature,
          COUNT(CASE WHEN c.clicked_at + INTERVAL 7 DAY <= UTC_TIMESTAMP(6) THEN a.purchases END) AS converted,
@@ -33,7 +34,7 @@ WITH spend AS (
     LEFT JOIN ssp_db.ssp_click c ON c.tenant_id=i.tenant_id AND c.impression_key=i.source_event_key
     LEFT JOIN attributed a ON a.tenant_id=s.tenant_id AND a.advertiser_id=s.advertiser_id
        AND a.currency=s.currency AND a.impression_key=c.impression_key
-   GROUP BY s.tenant_id, s.advertiser_id, s.campaign_id, s.currency
+   GROUP BY s.tenant_id, s.advertiser_id, s.campaign_id, s.currency, impression_day
 )
 SELECT LOWER(HEX(tenant_id)) AS tenant, LOWER(HEX(advertiser_id)) AS advertiser,
        LOWER(HEX(campaign_id)) AS campaign, currency, impressions, clicks, mature, purchases,
@@ -43,5 +44,6 @@ SELECT LOWER(HEX(tenant_id)) AS tenant, LOWER(HEX(advertiser_id)) AS advertiser,
        cost / (1000.000000 * impressions) AS ecpm,
        cost / (1000000.000000 * NULLIF(clicks,0)) AS cpc,
        cost / (1000000.000000 * NULLIF(purchases,0)) AS cpa,
-       IF(cost > 0, revenue * 1.000000 / cost, NULL) AS roas
+       IF(cost > 0, revenue * 1.000000 / cost, NULL) AS roas,
+       converted, impression_day
   FROM totals ORDER BY tenant, advertiser, campaign, currency;

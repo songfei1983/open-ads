@@ -56,3 +56,37 @@ DSP 新增 `POST /advertiser/v1/conversions`。先应用 DSP 000008 正向迁移
 - P1 尚缺按日分组、未归因原因、可视化报表、90 天贡献 LTV 和独立分析库的增量同步。合成样本不证明真实收益提升。
 - P2 已验证基本接入与滚动懒加载，尚缺 30 次冷加载性能对照和移动设备覆盖。
 - 本轮控制台逻辑测试 13 项、浏览器回归 32 项均通过。DSP 和 SSP 各自的 Go 竞态测试通过，CI 增加转化与报表测试，远端尚未执行。
+
+## P1.4 本地效果看板与 ClickHouse 增量写入
+
+2026-12-14 更新。上文“发布前尚需验证”中的可视化、按日汇总、90 天贡献 LTV 已有本地版本。上线前仍需验证独立任务调度、源端增量采集、授权、保留期限、未归因原因与并发容量。
+
+1. 新建的空白 Compose 实例执行 `make demo` 时生成首份快照。已有 P1 数据的实例直接运行 `make analytics`，不要重置数据。依赖 Python 3、Docker Compose、Unix 文件锁和已迁移的本地数据库。
+2. 在 [DSP](http://127.0.0.1:8083/dsp.html) 或账本点击 [投放效果](http://127.0.0.1:8083/performance.html)。选择活动和币种，查看曝光日趋势、CTR、点击后成熟 CVR、eCPM、CPC、CPA 和 ROAS。实际投放与合成 LTV 独立展示。零分母显示横线，快照读取失败隐藏旧数据。
+3. 每次更新先执行 `make analytics`，再点击「重新读取快照」。页面按钮只读取最新文件，不触发数据库查询。更新失败时旧文件保留，注意页面 UTC 时间。没有后台轮询。
+
+[同步程序](../../deployments/demo/analytics.py)使用 [报表 SQL](../../deployments/demo/performance.sql) 全量重算默认开发租户的投放汇总。日期按曝光发生日 UTC 计算，点击和订单回填原曝光日。跨天 CTR、CVR 和成本按总分子和总分母重算。已匹配账务口径和单点击归因限制同 P1.3。
+
+ClickHouse 中 `ads_local.daily` 使用 ReplacingMergeTree。按数据类型、广告主、活动、币种、日期比对，变更写新版本，消失的行写删除标记。FINAL 查询过滤删除项，回读与目标核对一致才原子发布 JSON。源端仍扫描历史数据，适合小规模沙箱，未提供生产 CDC 或跨主机并发写入。共用开发 ClickHouse 实例，和 DMP 使用不同数据库。
+
+仅限单租户本地展示。聚合文件 `console/web/local-performance.json` 可被控制台访问者读取，不带客户键、订单键或数据库凭据，不提交 Git、不进入 Docker 构建上下文。不要对公网开放该目录。回退可停止运行同步程序并移除本地生成的 JSON，账务表不受影响。
+
+## P1.5 90 天贡献 LTV
+
+选择「demo · LTV 合成订单 · USD」查看独立样本。10 名客户各首购 20 USD、复购 12 USD、累计退款 2 USD、两笔可变成本合计 10 USD，最终每人贡献 20 USD。样本不写入 DSP 回传、消耗或 SSP 应付表。
+
+导入自有合成测试样本时，将完整历史 CSV 放在仓库和 Web 根目录之外，运行 `python3 -B deployments/demo/analytics.py --orders /绝对路径/orders.csv`。严格按下列列名与顺序提供 UTF-8 文件。
+
+```csv
+advertiser,campaign,currency,customer_key,order_key,purchased_at,gross_micros,refund_micros,cost_micros
+```
+
+- 广告主和活动 ID 为 32 位小写十六进制，币种为三个大写字母。客户键、订单键为 64 位小写十六进制合成标识。时间必须带时区。原价、累计退款和可变成本均为非负整数微单位，原价须大于零。提供订单最终状态，完全重复的行去重，同一广告主的同一订单键内容冲突则拒绝整批。
+- 按广告主、币种和客户键分别找首次购买，以首购活动和首购日分组。将首购起 90 天内（不含第 90 天边界）的首购、跨活动复购净收入减成本，除以已成熟客户数。观察不足者只计人数。数据不全会把首次观测误作首次购买，因此必须提供全历史和同一时点的退款状态。
+- 该输入独立于签名转化回传。客户级数据只在本地进程内计算，仅汇总写入 ClickHouse。提供 CSV 会替换本地导入汇总，后续不提供 CSV 时旧导入汇总留在 ClickHouse，但不显示在新快照。测试样例始终独立提供。
+
+### 复验记录
+
+- `python3 -B deployments/demo/test_performance.py` 通过万次曝光 MariaDB 临时表核算。
+- `OPENADS_TEST_CLICKHOUSE=1 python3 -B deployments/demo/test_analytics.py` 通过 4 项，覆盖复购、退款、重复、冲突、币种、90 天边界、未成熟和 ClickHouse 变更重放。连续执行同步，第二次新增 0 行。
+- Console Go 竞态测试通过，Node 逻辑测试 13 项、Playwright 回归 33 项通过。1280 px 和 390 px 宽度无横向溢出。实测从 DSP 进入样例，10 名成熟客户，LTV 20 USD。实际沙箱共 8 次曝光、1 次去重点击、花费 0.0336 USD，没有已归因购买。
