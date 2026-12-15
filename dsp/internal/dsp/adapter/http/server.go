@@ -727,7 +727,7 @@ func (s *Server) loggingMiddleware(next http.Handler) http.Handler {
 		duration := time.Since(start)
 		reqID := observability.RequestIDFromContext(r.Context())
 
-		s.logger.Info("http request",
+		s.logger.Log(r.Context(), securehttp.AccessLevel(r.URL.Path, rw.statusCode, time.Since(start)), "http request",
 			slog.String("method", r.Method),
 			slog.String("path", r.URL.Path),
 			slog.Int("status", rw.statusCode),

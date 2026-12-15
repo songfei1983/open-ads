@@ -604,7 +604,11 @@ func (s *Server) handleClick(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) logAuction(reqID, auctionID, placementID, outcome string, started time.Time) {
-	s.logger.Info("auction completed",
+	level := slog.LevelInfo
+	if outcome == "filled" && time.Since(started) < 50*time.Millisecond {
+		level = slog.LevelDebug
+	}
+	s.logger.Log(context.Background(), level, "auction completed",
 		slog.String("request_id", reqID),
 		slog.String("auction_id", auctionID),
 		slog.String("placement_id", placementID),
@@ -663,7 +667,7 @@ func (s *Server) loggingMiddleware(next http.Handler) http.Handler {
 		start := time.Now()
 		rw := &responseWriter{ResponseWriter: w, statusCode: http.StatusOK}
 		next.ServeHTTP(rw, r)
-		s.logger.Info("http request",
+		s.logger.Log(r.Context(), securehttp.AccessLevel(r.URL.Path, rw.statusCode, time.Since(start)), "http request",
 			slog.String("method", r.Method),
 			slog.String("route", safeRoute(r.URL.Path)),
 			slog.Int("status", rw.statusCode),
