@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -386,6 +387,10 @@ func (e *Engine) callBidder(ctx context.Context, endpoint snapshot.DSPEndpoint, 
 		}
 	}
 	httpRequest.Header.Set("X-Request-ID", request.AuctionID)
+	// Include time spent dialing and transmitting the request in the bidder budget.
+	if until, ok := callCtx.Deadline(); ok {
+		httpRequest.Header.Set(securehttp.BidDeadlineHeader, strconv.FormatInt(until.UnixMilli(), 10))
+	}
 	client := e.Client
 	if client == nil {
 		client = http.DefaultClient

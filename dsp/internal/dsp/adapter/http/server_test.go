@@ -611,3 +611,50 @@ func TestLossNoticeRejectsWrongBidAndReportsStorageFailure(t *testing.T) {
 	}
 
 }
+
+type deadlineProbe struct {
+	deadline time.Time
+	err      error
+}
+
+func (p *deadlineProbe) Decide(ctx context.Context, req decision.Request) (decision.Response, error) {
+	p.deadline, _ = ctx.Deadline()
+	p.err = ctx.Err()
+	return decision.Response{NoBid: true}, p.err
+}
+
+func TestBidDeadlineOnlyShortensLocalBudget(t *testing.T) {
+	for _, input := range []string{"", "bad", "-1", "1", "9223372036854775807", "peer"} {
+		t.Run(input, func(t *testing.T) {
+			srv := newTestServer()
+			probe := &deadlineProbe{}
+			srv.SetDecisioner(probe)
+			req := httptest.NewRequest("POST", "/openrtb2/bid", strings.NewReader(`{"id":"a","imp":[{"id":"1"}]}`))
+			before := time.Now()
+			peer := before.Add(30 * time.Millisecond).Truncate(time.Millisecond)
+			if input == "peer" {
+				input = fmt.Sprint(peer.UnixMilli())
+			}
+			req.Header.Set("X-OpenAds-Bid-Deadline-Ms", input)
+			srv.Handler().ServeHTTP(httptest.NewRecorder(), req)
+			if probe.deadline.IsZero() || probe.deadline.After(time.Now().Add(50*time.Millisecond)) {
+				t.Fatal("local cap missing")
+			}
+			if input == "1" {
+				if probe.err != context.DeadlineExceeded {
+					t.Fatal("stale request received a fresh budget")
+				}
+				return
+			}
+			if input == fmt.Sprint(peer.UnixMilli()) {
+				if !probe.deadline.Equal(peer.Add(-2 * time.Millisecond)) {
+					t.Fatal("peer deadline ignored")
+				}
+				return
+			}
+			if probe.deadline.Before(before.Add(50 * time.Millisecond)) {
+				t.Fatal("invalid header changed configured budget")
+			}
+		})
+	}
+}

@@ -3,6 +3,7 @@ package auction_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -278,5 +279,30 @@ func TestOnlyConfiguredBidderReceivesAudienceSignature(t *testing.T) {
 	e.Run(t.Context(), manifestFor(endpoint("018f7a3b2c9d7e1fa3b4c5d6e7f89010", 10, e.AudienceURL), endpoint("018f7a3b2c9d7e1fa3b4c5d6e7f89011", 20, server.URL+"/other")), req)
 	if signed.Load() != 1 || other.Load() != 1 {
 		t.Fatal("unexpected fanout")
+	}
+}
+
+func TestBidderDeadlineUsesParentBudget(t *testing.T) {
+	until := time.Now().Add(300 * time.Millisecond)
+	ctx, cancel := context.WithDeadline(t.Context(), until)
+	defer cancel()
+	received := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received <- r.Header.Get("X-OpenAds-Bid-Deadline-Ms")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	ep := endpoint("018f7a3b2c9d7e1fa3b4c5d6e7f89010", 10, server.URL)
+	ep.TimeoutMS = 1000
+	req := request()
+	req.TMax = time.Second
+	engine().Run(ctx, manifestFor(ep), req)
+	select {
+	case got := <-received:
+		if got != fmt.Sprint(until.UnixMilli()) {
+			t.Errorf("wrong deadline %s", got)
+		}
+	case <-ctx.Done():
+		t.Fatal("no bid received")
 	}
 }

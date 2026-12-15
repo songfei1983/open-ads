@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -703,7 +704,14 @@ func (s *Server) requestDeadlineMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), s.cfg.BidTimeout)
+		deadline := time.Now().Add(s.cfg.BidTimeout)
+		if ms, err := strconv.ParseInt(r.Header.Get(securehttp.BidDeadlineHeader), 10, 64); err == nil && ms > 0 {
+			// Leave a small window for the no-bid response before the SSP closes the connection.
+			if peer := time.UnixMilli(ms).Add(-2 * time.Millisecond); peer.Before(deadline) {
+				deadline = peer
+			}
+		}
+		ctx, cancel := context.WithDeadline(r.Context(), deadline)
 		defer cancel()
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

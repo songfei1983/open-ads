@@ -48,6 +48,22 @@ def loss_settlements(report):
     return result
 
 
+def decision_errors(report):
+    result = {}
+    for service in ('dspa', 'dspb'):
+        start, end = (report[key][service] for key in ('metrics_before', 'metrics_after'))
+        if 'open_ads_dsp_decision_canceled_total' not in start and 'open_ads_dsp_decision_canceled_total' not in end:
+            continue
+        counts = {}
+        for label in ('errors', 'timeouts', 'canceled', 'other_errors'):
+            key = f'open_ads_dsp_decision_{label}_total'
+            counts[label] = int(end[key] - start[key])
+            if counts[label] < 0:
+                raise ValueError(f'counter reset: {key}')
+        result[service] = counts
+    return result
+
+
 def summary(raw):
     report = json.loads(raw)
     if not report['window_completed'] or not report['samples']:
@@ -86,7 +102,13 @@ def summary(raw):
                 raise ValueError(f'counter reset: {key}')
 
     losses = loss_settlements(report)
-    return dict(notices=notices, **({"loss_settlements": losses} if losses else {}),
+    decisions = decision_errors(report)
+    optional = {}
+    if losses:
+        optional['loss_settlements'] = losses
+    if decisions:
+        optional['decision_errors'] = decisions
+    return dict(notices=notices, **optional,
                 viewability='viewability' in load, revision=report['revision'], report_sha256=hashlib.sha256(raw).hexdigest(),
                 profile=report['acceptance_profile'], passed=report['passed'],
                 failed_checks=report['failed_checks'], warmup_checks=report['warmup_checks'],

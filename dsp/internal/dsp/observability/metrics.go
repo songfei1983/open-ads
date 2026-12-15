@@ -63,6 +63,8 @@ type Metrics struct {
 	decisionCandidates     atomic.Uint64
 	decisionNoBids         atomic.Uint64
 	decisionErrors         atomic.Uint64
+	decisionCanceled       atomic.Uint64
+	decisionOtherErrors    atomic.Uint64
 	decisionTimeouts       atomic.Uint64
 	decisionDurationNanos  atomic.Uint64
 	decisionCount          atomic.Uint64
@@ -131,6 +133,10 @@ func (m *Metrics) ObserveDecision(candidate, noBid bool, err error, duration tim
 		m.decisionErrors.Add(1)
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
 			m.decisionTimeouts.Add(1)
+		} else if errors.Is(err, context.Canceled) {
+			m.decisionCanceled.Add(1)
+		} else {
+			m.decisionOtherErrors.Add(1)
 		}
 	}
 	m.decisionDurationNanos.Add(uint64(duration))
@@ -195,6 +201,8 @@ func (m *Metrics) Handler(w http.ResponseWriter, _ *http.Request) {
 	fmt.Fprintf(w, "open_ads_dsp_decision_candidates_total %d\n", m.decisionCandidates.Load())
 	fmt.Fprintf(w, "open_ads_dsp_decision_no_bids_total %d\n", m.decisionNoBids.Load())
 	fmt.Fprintf(w, "open_ads_dsp_decision_errors_total %d\n", m.decisionErrors.Load())
+	fmt.Fprintf(w, "open_ads_dsp_decision_canceled_total %d\n", m.decisionCanceled.Load())
+	fmt.Fprintf(w, "open_ads_dsp_decision_other_errors_total %d\n", m.decisionOtherErrors.Load())
 	fmt.Fprintf(w, "open_ads_dsp_decision_timeouts_total %d\n", m.decisionTimeouts.Load())
 	fmt.Fprintf(w, "open_ads_dsp_decision_duration_seconds_sum %.9f\n", float64(m.decisionDurationNanos.Load())/float64(time.Second))
 	fmt.Fprintf(w, "open_ads_dsp_decision_duration_seconds_count %d\n", m.decisionCount.Load())
