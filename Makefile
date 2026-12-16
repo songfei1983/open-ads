@@ -78,6 +78,8 @@ migration-check:
 	@test -s dsp/migrations/000007_runtime_budget_leases.down.sql
 	@test -s dsp/migrations/000008_dsp_conversion.up.sql
 	@test -s dsp/migrations/000008_dsp_conversion.down.sql
+	@test -s dsp/migrations/000009_runtime_settlement.up.sql
+	@test -s dsp/migrations/000009_runtime_settlement.down.sql
 	@test -s dmp/migrations/000001_init_dmp_schema.up.sql
 	@test -s dmp/migrations/000001_init_dmp_schema.down.sql
 	@test -s dmp/migrations/000002_dmp_control_plane.up.sql

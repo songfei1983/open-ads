@@ -49,6 +49,32 @@ def loss_settlements(report):
     return result
 
 
+def settlement_stages(report):
+    """Aggregate only known labels. Missing old counters do not imply zero time."""
+    result = {}
+    for role in ('dspa', 'dspb'):
+        start, end = (report[key][role] for key in ('metrics_before', 'metrics_after'))
+        for outcome in ('loss', 'billable'):
+            for stage in ('queue', 'connection', 'begin', 'replay', 'lease_lock', 'lease_write',
+                          'account_write', 'receipt', 'attribution', 'delivery', 'ledger', 'commit', 'runtime_pair'):
+                labels = f'{{outcome="{outcome}",stage="{stage}"}}'
+                values = {}
+                for label, suffix in [('calls', 'duration_seconds_count'), ('seconds', 'duration_seconds_sum'),
+                                      ('slow_25ms', 'slow_total')]:
+                    key = f'open_ads_dsp_settlement_{suffix}{labels}'
+                    if key not in start and key not in end:
+                        continue
+                    diff = end[key] - start[key]
+                    if diff < 0:
+                        raise ValueError(f'counter reset: {key}')
+                    values[label] = round(diff, 6) if label == 'seconds' else int(diff)
+                if values:
+                    if len(values) != 3:
+                        raise ValueError(f'incomplete stage: {labels}')
+                    result.setdefault(role, {}).setdefault(outcome, {})[stage] = values
+    return result
+
+
 def decision_errors(report):
     result = {}
     for service in ('dspa', 'dspb'):
@@ -128,6 +154,9 @@ def summary(raw):
     losses = loss_settlements(report)
     decisions = decision_errors(report)
     optional = {}
+    stages = settlement_stages(report)
+    if stages:
+        optional["settlement_stages"] = stages
     outbox = outbox_observation(report)
     if outbox:
         optional['outbox'] = outbox

@@ -3,12 +3,15 @@ package lease_test
 import (
 	"encoding/hex"
 	"errors"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/lease"
+	"github.com/songfei1983/open-ads/dsp/internal/dsp/observability"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/valkey"
 )
 
@@ -347,14 +350,33 @@ func TestRuntimeDualScopeBatchAndRollback(t *testing.T) {
 		}
 		batch[i] = p
 	}
+	var metrics observability.Metrics
+	store.SettlementMetrics = &metrics.Settlements
+	db.SetMaxOpenConns(1)
 	if err := store.SettleReservation(ctx, batch[0]); err != nil {
 		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	metrics.Handler(rec, nil)
+	for _, want := range []string{
+		`open_ads_dsp_settlement_duration_seconds_count{outcome="billable",stage="runtime_pair"} 1`,
+		`open_ads_dsp_settlement_duration_seconds_count{outcome="billable",stage="lease_lock"} 0`,
+	} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Fatalf("normal pair did not use procedure, missing %s", want)
+		}
+	}
+	broken := batch[1]
+	broken.LeaseIDs = map[string]string{line + ":daily": ids[line+":daily"], line + ":lifetime": randomUUIDString(t)}
+	if err := store.SettleReservation(ctx, broken); !errors.Is(err, lease.ErrInvalidSettlement) {
+		t.Fatalf("second scope failure: %v", err)
 	}
 	collision := batch[0]
 	collision.ReservationID = randomUUIDString(t)
 	if err := store.SettleReservation(ctx, collision); err == nil {
 		t.Fatal("duplicate source must roll back both accounts")
 	}
+	db.SetMaxOpenConns(16)
 	done := make(chan error, count)
 	start := time.Now()
 	for _, p := range batch {

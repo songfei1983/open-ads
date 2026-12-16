@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -77,6 +78,7 @@ type LeaseRecord struct {
 
 // SQLBudgetStore manages persistent budget accounts, leases, and settlements in MariaDB.
 type SQLBudgetStore struct {
+	pairUnavailable   atomic.Bool
 	SettlementMetrics *observability.SettlementMetrics // Optional, set before serving.
 	db                *sql.DB
 	tenantID          []byte
@@ -282,8 +284,19 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 			defer release()
 		}
 	}
-	sourceKeyBytes := normalize32Bytes(params.SourceEventKey)
+	if !s.pairUnavailable.Load() {
+		if pair := pairFor(params); pair != nil {
+			err := s.settleTx(ctx, params, resBytes, pair, &trace)
+			if !errors.Is(err, errIndividualChecks) {
+				return err
+			}
+		}
+	}
+	return s.settleTx(ctx, params, resBytes, nil, &trace)
+}
 
+func (s *SQLBudgetStore) settleTx(ctx context.Context, params SettlementParams, resBytes []byte, pair *runtimePair, trace *observability.SettlementTrace) error {
+	sourceKeyBytes := normalize32Bytes(params.SourceEventKey)
 	conn, err := s.db.Conn(ctx)
 	trace.Mark(observability.Connection)
 	if err != nil {
@@ -312,7 +325,22 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 	}
 
 	var settledLineItem []byte
-	for i, demand := range params.Demands {
+	demands := params.Demands
+	if pair != nil {
+		err := s.applyPair(ctx, tx, params, pair, resBytes, sourceKeyBytes, currency, now)
+		trace.Mark(observability.RuntimePair)
+		if err != nil {
+			if errors.Is(err, errIndividualChecks) {
+				if rb := tx.Rollback(); rb != nil {
+					return fmt.Errorf("rollback runtime pair: %w", rb)
+				}
+			}
+			return err
+		}
+		settledLineItem = pair.item
+		demands = nil
+	}
+	for i, demand := range demands {
 		if params.ActualAmount > demand.AmountMicros {
 			return fmt.Errorf("%w: actual amount exceeds reserved risk", ErrInvalidSettlement)
 		}

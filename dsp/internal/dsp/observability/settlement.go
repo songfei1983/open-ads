@@ -23,10 +23,11 @@ const (
 	Delivery
 	Ledger
 	Commit
+	RuntimePair
 	stageCount
 )
 
-var stageNames = [stageCount]string{"queue", "connection", "begin", "replay", "lease_lock", "lease_write", "account_write", "receipt", "attribution", "delivery", "ledger", "commit"}
+var stageNames = [stageCount]string{"queue", "connection", "begin", "replay", "lease_lock", "lease_write", "account_write", "receipt", "attribution", "delivery", "ledger", "commit", "runtime_pair"}
 
 type settlementStageStats struct{ calls, nanos, slow atomic.Uint64 }
 type SettlementMetrics [2][stageCount]settlementStageStats

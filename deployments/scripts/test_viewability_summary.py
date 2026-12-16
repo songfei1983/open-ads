@@ -1,6 +1,6 @@
 import unittest
 
-from viewability_summary import contention, decision_errors, loss_settlements, outbox_observation
+from viewability_summary import contention, decision_errors, loss_settlements, outbox_observation, settlement_stages
 
 
 def metrics(waits, seconds, active):
@@ -43,6 +43,18 @@ class ContentionTest(unittest.TestCase):
         self.report['metrics_after']['dspa'][key] = 1
         with self.assertRaisesRegex(ValueError, 'counter reset'):
             loss_settlements(self.report)
+
+    def test_stage_deltas(self):
+        self.assertEqual(settlement_stages(self.report), {})
+        for suffix in ('duration_seconds_count', 'duration_seconds_sum', 'slow_total'):
+            key = f'open_ads_dsp_settlement_{suffix}{{outcome="loss",stage="queue"}}'
+            self.report['metrics_before']['dspa'][key] = 4
+            self.report['metrics_after']['dspa'][key] = 10
+        self.assertEqual(settlement_stages(self.report)['dspa']['loss']['queue'],
+                         dict(calls=6, seconds=6, slow_25ms=6))
+        self.report['metrics_after']['dspa'][key] = 1
+        with self.assertRaisesRegex(ValueError, 'counter reset'):
+            settlement_stages(self.report)
 
     def test_decision_categories_exclude_warmup(self):
         self.assertEqual(decision_errors(self.report), {})
