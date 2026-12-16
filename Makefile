@@ -60,6 +60,8 @@ migration-check:
 	@test -s ssp/migrations/000004_ssp_ledger_audit.down.sql
 	@test -s ssp/migrations/000005_ssp_click.up.sql
 	@test -s ssp/migrations/000005_ssp_click.down.sql
+	@test -s ssp/migrations/000006_ssp_outbox_observation.up.sql
+	@test -s ssp/migrations/000006_ssp_outbox_observation.down.sql
 	@test -s dsp/migrations/000001_init_dsp_schema.up.sql
 	@test -s dsp/migrations/000001_init_dsp_schema.down.sql
 	@test -s dsp/migrations/000002_add_dsp_creative_asset_registry.up.sql

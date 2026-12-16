@@ -60,8 +60,8 @@ def database_snapshot(sandbox, fixture, tenant, *, full=False):
           FROM dsp_db.budget_account WHERE tenant_id={tenant} AND line_item_id={line}""",
         f"""SELECT JSON_OBJECT('underflow',COUNT(*)) FROM dsp_db.dsp_notice_quarantine
           WHERE tenant_id={tenant} AND reason_code='leased_underflow'""",
-        f"""SELECT JSON_OBJECT('pending',COUNT(*),'oldest_pending_seconds',COALESCE(MAX(TIMESTAMPDIFF(SECOND,o.occurred_at,UTC_TIMESTAMP())),0))
-          FROM ssp_db.ssp_billable_outbox o WHERE o.tenant_id={tenant} AND o.published_at IS NULL AND o.status IN ('pending','sending')""",
+        f"""SELECT JSON_OBJECT('pending',COUNT(*),'oldest_pending_seconds',COALESCE(TIMESTAMPDIFF(SECOND,MIN(o.occurred_at),UTC_TIMESTAMP()),0))
+          FROM ssp_db.ssp_billable_outbox o FORCE INDEX (idx_billable_outbox_observe) WHERE o.tenant_id={tenant} AND o.published_at IS NULL AND o.status IN ('pending','sending')""",
         f"""SELECT JSON_OBJECT('quarantined',COUNT(*)) FROM ssp_db.ssp_billable_outbox
           WHERE tenant_id={tenant}{unpublished} AND status IN ('quarantined','rejected')""",
         "SELECT JSON_OBJECT('db_status',JSON_OBJECTAGG(VARIABLE_NAME,VARIABLE_VALUE)) FROM information_schema.GLOBAL_STATUS WHERE VARIABLE_NAME IN ('THREADS_CONNECTED','THREADS_RUNNING','INNODB_ROW_LOCK_WAITS','INNODB_ROW_LOCK_TIME','INNODB_ROW_LOCK_TIME_MAX')"]

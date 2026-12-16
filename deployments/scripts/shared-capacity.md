@@ -41,3 +41,9 @@ python3 -B deployments/scripts/viewability_summary.py "$RUN/capacity-report.json
 只在 SDK 返回 filled 后发送带 measure_viewability 的曝光，只有客户端确认 202 accepted 后才发送两次观测。按发压序号奇偶交替模拟 true 和 false，仅在首次回传明确返回 202 accepted 后重放相反的值，否则计为 skipped_unconfirmed 并判定未通过。完整操作计时包含 SDK、曝光、首次回传与重放。300 QPS 指主请求，若全部成交则约 1,200 个客户端 HTTP 请求/秒，另有内部竞价和结算。没有运行浏览器计时或渲染逻辑，不代表真实可见率。浏览器语义另由 console/tests/viewability.test.mjs 与 demo-tag.mjs 验证。
 
 预热、正式窗口分别验证所有确认曝光的首次回传都返回 202 accepted，第二次都返回 200 unmatched。按 SSP 指标增量核对两种结果和重放计数，要求每次重放都计入 unmatched，缺失、容量溢出及期末待处理均为零。原有预算、账务、延迟和成功率条件均保留。失败时仍可从已结束的正式窗口导出摘要，导出成功不代表门禁通过。报告只保留聚合计数，不要提交原始沙箱目录。
+
+### Outbox 观测与升级
+
+已有 SSP 数据库需先应用 `ssp/migrations/000006_ssp_outbox_observation.up.sql`，新建共享沙箱自动加载。监控的待发统计明确使用覆盖索引，回滚数据库前先切回旧版采样脚本。旧的到期领取索引保留。数据库快照仍在同一只读一致性事务中执行，采样期限 8 秒不变。
+
+在 SSP 的 /metrics 查看 open_ads_ssp_outbox_calls_total、open_ads_ssp_outbox_failures_total、open_ads_ssp_outbox_duration_seconds_sum。stage 为 claim（一次领取，含空批）、callback（逐条 HTTP）、ack（成功后的数据库回写）。阶段平均耗时等于时间增量除以调用增量。回调并发执行，各阶段累计秒数不能直接相加推算排空时间。

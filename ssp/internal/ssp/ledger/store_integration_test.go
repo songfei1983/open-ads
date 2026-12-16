@@ -428,3 +428,58 @@ func TestClicksBeforeImpression(t *testing.T) {
 		t.Fatalf("matched: %d %v", n, err)
 	}
 }
+
+func TestClaimBatchSkipsLockedAndReclaimsOnlyAfterExpiry(t *testing.T) {
+	store, db, tenant := newStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var locked string
+	for range 33 {
+		imp := sampleImpression(t)
+		imp.AuctionID = randomID(t)
+		result, err := store.RecordImpression(ctx, imp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		locked = result.EventID
+	}
+	blocker, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Rollback()
+	var attempts int
+	if err := blocker.QueryRowContext(ctx, "SELECT attempt_count FROM ssp_billable_outbox WHERE tenant_id=UNHEX(?) AND event_id=UNHEX(?) FOR UPDATE", tenant, locked).Scan(&attempts); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Add(time.Second)
+	start := time.Now()
+	items, err := store.ClaimDue(ctx, now, 32, time.Minute)
+	t.Logf("32 claims %d us", time.Since(start).Microseconds())
+	if err != nil || len(items) != 32 {
+		t.Fatalf("claim count=%d err=%v", len(items), err)
+	}
+	seen := map[string]bool{}
+	for _, item := range items {
+		if item.EventID == locked || item.AttemptCount != 0 || seen[item.EventID] {
+			t.Fatal("locked or repeated claim")
+		}
+		seen[item.EventID] = true
+	}
+	if err := blocker.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	remaining, err := store.ClaimDue(ctx, now, 32, time.Minute)
+	if err != nil || len(remaining) != 1 || remaining[0].EventID != locked || remaining[0].AttemptCount != 0 {
+		t.Fatalf("unexpected remainder %d %v", len(remaining), err)
+	}
+	again, err := store.ClaimDue(ctx, now.Add(time.Minute), 200, time.Minute)
+	if err != nil || len(again) != 33 {
+		t.Fatalf("expired count=%d err=%v", len(again), err)
+	}
+	for _, item := range again {
+		if item.AttemptCount != 1 {
+			t.Fatalf("attempt=%d", item.AttemptCount)
+		}
+	}
+}

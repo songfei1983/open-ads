@@ -7,12 +7,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/ledger"
+	"github.com/songfei1983/open-ads/ssp/internal/ssp/observability"
 )
 
 type recordedCall struct {
@@ -238,4 +240,52 @@ func TestSenderDrainsBacklogWithoutWaitingForNextTick(t *testing.T) {
 	if got := peak.Load(); got < 2 || got > 8 {
 		t.Fatalf("peak callbacks = %d, want 2..8", got)
 	}
+}
+
+func TestSenderSlowCallbackDoesNotBlockLaterItems(t *testing.T) {
+	release := make(chan struct{})
+	sender, store := senderFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("slow") == "1" {
+			<-release
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	first := store.items[0]
+	store.items[0].BURLTarget += "?slow=1"
+	for range 31 {
+		store.items = append(store.items, first)
+	}
+	sender.Metrics = &observability.Metrics{}
+	store.deliveries = make(chan struct{}, 32)
+	done := make(chan int, 1)
+	go func() {
+		count, err := sender.Drain(t.Context())
+		if err != nil {
+			t.Error(err)
+		}
+		done <- count
+	}()
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	for range 31 {
+		select {
+		case <-store.deliveries:
+		case <-timer.C:
+			close(release)
+			<-done
+			t.Fatal("fast deliveries blocked by the first callback")
+		}
+	}
+	close(release)
+	if count := <-done; count != 32 {
+		t.Fatalf("sent %d", count)
+	}
+	w := httptest.NewRecorder()
+	sender.Metrics.Handler(w, nil)
+	for _, counter := range []string{`{stage="claim"} 1`, `{stage="callback"} 32`, `{stage="ack"} 32`} {
+		if !strings.Contains(w.Body.String(), "open_ads_ssp_outbox_calls_total"+counter+"\n") {
+			t.Errorf("missing stage: %s", counter)
+		}
+	}
+
 }

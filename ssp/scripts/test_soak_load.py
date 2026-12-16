@@ -47,6 +47,8 @@ class SoakLoadTests(unittest.TestCase):
         soak.database_snapshot(db,{"line_item":"a"*32,"placement":"b"*32},"0"*31+"1",full=True)
         self.assertIn("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY",db.query)
         self.assertTrue(db.query.endswith("COMMIT"))
+        self.assertIn("FORCE INDEX (idx_billable_outbox_observe)", db.query)
+        self.assertIn("MIN(o.occurred_at)", db.query)
         self.assertIn("r.outcome='billable'",db.query)
         with self.assertRaises(ValueError):
             soak.database_snapshot(db,{"line_item":"'; DROP TABLE x","placement":"b"*32},"0"*31+"1")

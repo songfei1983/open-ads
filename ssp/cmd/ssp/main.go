@@ -74,8 +74,9 @@ func main() {
 		}
 		server.SetLedger(ledgerStore)
 		billableOutbox := &ledger.Sender{
-			Store:  ledgerStore,
-			Logger: logger,
+			Metrics: server.Metrics(),
+			Store:   ledgerStore,
+			Logger:  logger,
 			Client: &http.Client{
 				Timeout: 2 * time.Second,
 				CheckRedirect: func(*http.Request, []*http.Request) error {
