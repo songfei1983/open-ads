@@ -54,6 +54,7 @@ func (m *budgetOperation) write(w http.ResponseWriter, operation string) {
 
 // Metrics contains low-cardinality HTTP service metrics.
 type Metrics struct {
+	Settlements            SettlementMetrics
 	Shadow                 ShadowMetrics
 	databaseStats          atomic.Pointer[func() sql.DBStats]
 	requests               atomic.Uint64
@@ -209,6 +210,7 @@ func (m *Metrics) Handler(w http.ResponseWriter, _ *http.Request) {
 	m.budgetAvailable.write(w, "availability")
 	m.budgetReserve.write(w, "reserve")
 	m.budgetLoss.write(w, "loss_settlement")
+	m.Settlements.write(w)
 	fmt.Fprintf(w, "open_ads_dsp_snapshot_loads_total %d\n", m.snapshotLoadsTotal.Load())
 	fmt.Fprintf(w, "open_ads_dsp_snapshot_load_errors_total %d\n", m.snapshotLoadErrors.Load())
 	fmt.Fprintf(w, "open_ads_dsp_snapshot_staleness_seconds %.9f\n", float64(m.snapshotStalenessNanos.Load())/float64(time.Second))

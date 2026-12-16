@@ -78,6 +78,7 @@ func main() {
 			logger.Error("failed to initialize DSP settlement store", slog.Any("error", err))
 			os.Exit(1)
 		}
+		budgetStore.SettlementMetrics = &server.Metrics().Settlements
 		if cfg.AdminToken != "" {
 			assetStore, err := assets.NewFileStore(cfg.AssetStoreRoot)
 			if err != nil {
