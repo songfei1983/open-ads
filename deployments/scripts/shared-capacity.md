@@ -47,3 +47,9 @@ python3 -B deployments/scripts/viewability_summary.py "$RUN/capacity-report.json
 已有 SSP 数据库需先应用 `ssp/migrations/000006_ssp_outbox_observation.up.sql`，新建共享沙箱自动加载。监控的待发统计明确使用覆盖索引，回滚数据库前先切回旧版采样脚本。旧的到期领取索引保留。数据库快照仍在同一只读一致性事务中执行，采样期限 8 秒不变。
 
 在 SSP 的 /metrics 查看 open_ads_ssp_outbox_calls_total、open_ads_ssp_outbox_failures_total、open_ads_ssp_outbox_duration_seconds_sum。stage 为 claim（一次领取，含空批）、callback（逐条 HTTP）、ack（成功后的数据库回写）。阶段平均耗时等于时间增量除以调用增量。回调并发执行，各阶段累计秒数不能直接相加推算排空时间。
+
+### DSP 双预算结算与观测
+
+已有 MariaDB 先用支持 DELIMITER 的 MariaDB 客户端在 dsp_db 执行 `dsp/migrations/000009_runtime_settlement.up.sql`。迁移账号需能创建存储过程，DSP 运行账号需具备该过程的 EXECUTE 和原有表权限。新建共享沙箱自动加载。旧库若缺少过程，实例检测到错误 1305 会停用快速路径直至重启。升级后重启 DSP，验证符合条件的双范围请求有 runtime_pair 增量。降级先回退 DSP，再执行对应 down.sql。
+
+按 outcome 和 stage 查看 `open_ads_dsp_settlement_duration_seconds_sum`、`open_ads_dsp_settlement_duration_seconds_count` 与 `open_ads_dsp_settlement_slow_total`。均值为同一窗口的耗时增量除以调用增量，slow 表示单阶段 ≥25 ms。queue 是获取数据库连接前的租约排队，connection 为获取连接。runtime_pair 合并租约锁定、租约更新、账户更新与回执写入；原路径的 lease_lock、lease_write、account_write、receipt 按范围计数。二者均包含网络往返，不能直接当作数据库内部锁等待。提交单独计为 commit。用 viewability_summary.py 导出聚合结果，比较时核对窗口时长及过程命中情况。
