@@ -266,31 +266,6 @@ func (s *SQLBudgetStore) checkSettlementReplay(ctx context.Context, tx *sql.Tx, 
 	return false, nil
 }
 
-// updateRuntimeBalance requires the lease row lock. A missing or
-// underfunded account leaves both rows unchanged for the drift checks.
-func (s *SQLBudgetStore) updateRuntimeBalance(ctx context.Context, tx *sql.Tx, leaseID []byte, held int64, reserved, spend domain.Micros) (bool, error) {
-	remaining := held - int64(reserved)
-	result, err := tx.ExecContext(ctx, `UPDATE budget_lease l
-        JOIN budget_account a ON a.tenant_id = l.tenant_id AND a.line_item_id = l.line_item_id
-          AND a.budget_scope = l.budget_scope AND a.period_start = l.period_start
-        SET l.held_micros = ?, l.status = IF(? > 0, 'active', 'settled'),
-            a.leased_micros = a.leased_micros - ?, a.spent_micros = a.spent_micros + ?,
-            a.version = a.version + 1, a.updated_at = NOW(6)
-        WHERE l.tenant_id = ? AND l.lease_id = ? AND a.leased_micros >= ?`,
-		remaining, remaining, reserved, spend, s.tenantID, leaseID, reserved)
-	if err != nil {
-		return false, fmt.Errorf("settle funded lease: %w", err)
-	}
-	changed, err := result.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("count funded lease updates: %w", err)
-	}
-	if changed != 0 && changed != 2 {
-		return false, fmt.Errorf("incomplete funded settlement: %d rows", changed)
-	}
-	return changed == 2, nil
-}
-
 func (s *SQLBudgetStore) settleReservation(ctx context.Context, params SettlementParams, resBytes []byte) error {
 	// Queue before BeginTx so hot leases cannot occupy the entire pool
 	// waiting on the first FOR UPDATE. SQL remains authoritative across replicas.
@@ -324,11 +299,6 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 	}
 
 	var settledLineItem []byte
-	var receipts []any
-	var spend domain.Micros
-	if params.Outcome == OutcomeBillable {
-		spend = params.ActualAmount
-	}
 	for i, demand := range params.Demands {
 		if params.ActualAmount > demand.AmountMicros {
 			return fmt.Errorf("%w: actual amount exceeds reserved risk", ErrInvalidSettlement)
@@ -349,7 +319,6 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 		var periodStart time.Time
 		var graceUntil time.Time
 		var runtimeManaged bool
-		var funded bool
 		var held int64
 		var leaseStatus string
 		err = tx.QueryRowContext(ctx, `SELECT line_item_id, budget_scope, period_start,
@@ -389,78 +358,67 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 			if runtimeManaged && held < int64(demand.AmountMicros) {
 				return fmt.Errorf("%w: runtime lease remaining amount is insufficient", ErrInvalidSettlement)
 			}
-			// The first SELECT already locked this lease. Update its account
-			// in the same round trip for a fully funded runtime grant. Compute
-			// status from the locked value, independent of SQL assignment order.
-			if runtimeManaged && demand.AmountMicros > 0 {
-				funded, err = s.updateRuntimeBalance(ctx, tx, leaseBytes, held, demand.AmountMicros, spend)
-				if err != nil {
-					return err
-				}
-			}
-			if !funded {
-				// Persisted leases may contain holds for multiple reservations.
-				if _, err := tx.ExecContext(ctx, `UPDATE budget_lease
+			// Persisted leases may contain holds for multiple reservations.
+			if _, err := tx.ExecContext(ctx, `UPDATE budget_lease
 				SET held_micros = GREATEST(0, held_micros - ?),
 				    status = IF(runtime_managed AND held_micros > 0, 'active', 'settled')
 				WHERE tenant_id = ? AND lease_id = ?`,
-					demand.AmountMicros, s.tenantID, leaseBytes); err != nil {
-					return fmt.Errorf("update lease held micros: %w", err)
-				}
+				demand.AmountMicros, s.tenantID, leaseBytes); err != nil {
+				return fmt.Errorf("update lease held micros: %w", err)
 			}
-
 		}
 		if settledLineItem == nil {
 			settledLineItem = lineItemBytes
 		}
 
-		// Legacy leases, materialized holds and drift still require the
-		// existing account checks and underflow quarantine.
-		if !funded {
-			const updateAccount = `UPDATE budget_account
+		// Keep the common path to one locking statement per account.
+		// Version always changes, even for a zero spend or a released hold.
+		var spend domain.Micros
+		if params.Outcome == OutcomeBillable {
+			spend = params.ActualAmount
+		}
+		const updateAccount = `UPDATE budget_account
             SET leased_micros = GREATEST(0, leased_micros - ?),
                 spent_micros = spent_micros + ?, version = version + 1, updated_at = NOW(6)
             WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = ? AND period_start = ?`
-			args := []any{demand.AmountMicros, spend, s.tenantID, lineItemBytes, scope, periodStart}
-			result, err := tx.ExecContext(ctx, updateAccount+" AND leased_micros >= ?", append(args, demand.AmountMicros)...)
-			if err != nil {
-				return fmt.Errorf("update budget account balance: %w", err)
-			}
-			affected, err := result.RowsAffected()
-			if err != nil {
-				return fmt.Errorf("read budget account update count: %w", err)
-			}
-			if affected == 0 {
-				// READ COMMITTED may release a nonmatching row. Lock and recheck
-				// before recording drift, then charge exactly once under that lock.
-				var accountLeased int64
-				if err := tx.QueryRowContext(ctx, `SELECT leased_micros FROM budget_account
+		args := []any{demand.AmountMicros, spend, s.tenantID, lineItemBytes, scope, periodStart}
+		result, err := tx.ExecContext(ctx, updateAccount+" AND leased_micros >= ?", append(args, demand.AmountMicros)...)
+		if err != nil {
+			return fmt.Errorf("update budget account balance: %w", err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("read budget account update count: %w", err)
+		}
+		if affected == 0 {
+			// READ COMMITTED may release a nonmatching row. Lock and recheck
+			// before recording drift, then charge exactly once under that lock.
+			var accountLeased int64
+			if err := tx.QueryRowContext(ctx, `SELECT leased_micros FROM budget_account
 			WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = ? AND period_start = ? FOR UPDATE`,
-					s.tenantID, lineItemBytes, scope, periodStart).Scan(&accountLeased); err != nil {
-					if errors.Is(err, sql.ErrNoRows) {
-						return fmt.Errorf("%w: budget account missing for scope %q", ErrInvalidSettlement, demand.ScopeID)
-					}
-					return fmt.Errorf("query budget account: %w", err)
+				s.tenantID, lineItemBytes, scope, periodStart).Scan(&accountLeased); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return fmt.Errorf("%w: budget account missing for scope %q", ErrInvalidSettlement, demand.ScopeID)
 				}
-				if accountLeased < int64(demand.AmountMicros) {
-					if err := s.recordUnderflowQuarantine(ctx, tx, params, demand.ScopeID, accountLeased); err != nil {
-						return err
-					}
+				return fmt.Errorf("query budget account: %w", err)
+			}
+			if accountLeased < int64(demand.AmountMicros) {
+				if err := s.recordUnderflowQuarantine(ctx, tx, params, demand.ScopeID, accountLeased); err != nil {
+					return err
 				}
+			}
 
-				if _, err := tx.ExecContext(ctx, updateAccount, args...); err != nil {
-					return fmt.Errorf("update rechecked budget account: %w", err)
-				}
+			if _, err := tx.ExecContext(ctx, updateAccount, args...); err != nil {
+				return fmt.Errorf("update rechecked budget account: %w", err)
 			}
 		}
-		receipts = append(receipts, s.tenantID, resBytes, scope, periodStart, leaseBytes, sourceKeyBytes, string(params.Outcome), demand.AmountMicros, params.ActualAmount, currency, settledAt)
-	}
-	// Insert all scopes atomically in one parameterized statement.
-	if len(receipts) > 0 {
-		const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+
+		// Record settlement row
 		_, err = tx.ExecContext(ctx, `INSERT INTO budget_reservation_settlement
-            (tenant_id, reservation_id, budget_scope, period_start, lease_id, source_event_key, outcome, reserved_max_micros, actual_amount_micros, currency, settled_at)
-            VALUES `+strings.Repeat(row+",", len(params.Demands)-1)+row, receipts...)
+			(tenant_id, reservation_id, budget_scope, period_start, lease_id, source_event_key, outcome, reserved_max_micros, actual_amount_micros, currency, settled_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			s.tenantID, resBytes, scope, periodStart, leaseBytes, sourceKeyBytes, string(params.Outcome),
+			demand.AmountMicros, params.ActualAmount, currency, settledAt)
 		if err != nil {
 			// At READ COMMITTED both replicas can miss the first lookup.
 			// Roll back every scope before consulting the winning receipt.
