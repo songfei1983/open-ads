@@ -310,3 +310,69 @@ func TestPacedGrantsShareOneDailyLimit(t *testing.T) {
 		t.Fatalf("carry: %v %v", last, err)
 	}
 }
+
+func TestRuntimeDualScopeBatchAndRollback(t *testing.T) {
+	db := newIntegrationDB(t)
+	ctx := t.Context()
+	tenant, item := randomHex(t, 16), randomHex(t, 16)
+	seedLineItem(t, ctx, db, tenant, randomHex(t, 16), randomHex(t, 16), item, "USD")
+	id, line := hex.EncodeToString(tenant), hex.EncodeToString(item)
+	store, err := lease.NewSQLBudgetStore(db, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	const count = 64
+	for _, scope := range []string{"daily", "lifetime"} {
+		if err := store.EnsureAccount(ctx, line, scope, now, "USD", 1000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grants, err := store.AllocateRuntimeGrants(ctx, line, "owner", "batch", count*10, now)
+	if err != nil || len(grants) != 2 {
+		t.Fatalf("allocate: %v", err)
+	}
+	ids := map[string]string{}
+	var demands []lease.Demand
+	for _, g := range grants {
+		ids[g.ScopeID] = g.LeaseID
+		demands = append(demands, lease.Demand{ScopeID: g.ScopeID, AmountMicros: 10})
+	}
+	batch := make([]lease.SettlementParams, count)
+	for i := range batch {
+		p := lease.SettlementParams{TenantID: id, ReservationID: randomUUIDString(t), Outcome: lease.OutcomeLoss, Currency: "USD",
+			SourceEventKey: randomUUIDString(t), EventID: randomUUIDString(t), AuctionID: randomUUIDString(t), BidID: randomUUIDString(t), ImpID: "1", Demands: demands, LeaseIDs: ids}
+		if i%2 == 0 {
+			p.Outcome, p.ActualAmount = lease.OutcomeBillable, 7
+		}
+		batch[i] = p
+	}
+	if err := store.SettleReservation(ctx, batch[0]); err != nil {
+		t.Fatal(err)
+	}
+	collision := batch[0]
+	collision.ReservationID = randomUUIDString(t)
+	if err := store.SettleReservation(ctx, collision); err == nil {
+		t.Fatal("duplicate source must roll back both accounts")
+	}
+	done := make(chan error, count)
+	start := time.Now()
+	for _, p := range batch {
+		go func() { done <- store.SettleReservation(ctx, p) }()
+	}
+	for range count {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	t.Logf("dual scope batch %d us", time.Since(start).Microseconds())
+	var accounts, settled, receipts, spend int
+	err = db.QueryRowContext(ctx, `SELECT
+ (SELECT COUNT(*) FROM budget_account WHERE tenant_id=? AND leased_micros=0 AND spent_micros=?),
+ (SELECT COUNT(*) FROM budget_lease WHERE tenant_id=? AND held_micros=0 AND status='settled'),
+ (SELECT COUNT(*) FROM budget_reservation_settlement WHERE tenant_id=?),
+ (SELECT SUM(amount_micros) FROM advertiser_spend_ledger WHERE tenant_id=?)`, tenant, count/2*7, tenant, tenant, tenant).Scan(&accounts, &settled, &receipts, &spend)
+	if err != nil || accounts != 2 || settled != 2 || receipts != count*2 || spend != count/2*7 {
+		t.Fatalf("accounts=%d settled=%d receipts=%d spend=%d err=%v", accounts, settled, receipts, spend, err)
+	}
+}

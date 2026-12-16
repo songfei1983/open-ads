@@ -1,6 +1,6 @@
 import unittest
 
-from viewability_summary import contention, decision_errors, loss_settlements
+from viewability_summary import contention, decision_errors, loss_settlements, outbox_observation
 
 
 def metrics(waits, seconds, active):
@@ -52,3 +52,19 @@ class ContentionTest(unittest.TestCase):
             self.report['metrics_before']['dspa'][key] = 7
             self.report['metrics_after']['dspa'][key] = 7 + value
         self.assertEqual(decision_errors(self.report), {'dspa': counts})
+
+    def test_outbox_excludes_warmup_and_reports_snapshot_cost(self):
+        start, end = {}, {}
+        report = dict(metrics_before={'ssp': start}, metrics_after={'ssp': end}, samples=[
+            {'observation_intervals': {'database': {'seconds': v}}} for v in (0.02, 0.3, 0.04)])
+        self.assertIsNone(outbox_observation(report))
+        for stage in ('claim', 'callback', 'ack'):
+            for suffix in ('calls_total', 'failures_total', 'duration_seconds_sum'):
+                key = f'open_ads_ssp_outbox_{suffix}{{stage="{stage}"}}'
+                start[key], end[key] = 5, 9
+        result = outbox_observation(report)
+        self.assertEqual(result['database_sample_ms'], dict(median=40, maximum=300))
+        self.assertEqual(result['callback'], dict(calls=4, failures=4, seconds=4))
+        end['open_ads_ssp_outbox_calls_total{stage="ack"}'] = 0
+        with self.assertRaisesRegex(ValueError, 'counter reset'):
+            outbox_observation(report)

@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import statistics
 from pathlib import Path
 
 
@@ -64,6 +65,29 @@ def decision_errors(report):
     return result
 
 
+def outbox_observation(report):
+    """Return only fixed stage totals and timings. Old releases lack stage counters."""
+    before, after = (report[key]['ssp'] for key in ('metrics_before', 'metrics_after'))
+    prefix = 'open_ads_ssp_outbox_'
+    if not any(key.startswith(prefix) for key in (*before, *after)):
+        return None
+    result = {}
+    for stage in ('claim', 'callback', 'ack'):
+        values = {}
+        for name, suffix in (('calls', 'calls_total'), ('failures', 'failures_total'),
+                             ('seconds', 'duration_seconds_sum')):
+            key = f'{prefix}{suffix}{{stage="{stage}"}}'
+            value = after[key] - before[key]
+            if value < 0:
+                raise ValueError(f'counter reset: {key}')
+            values[name] = round(value, 6) if name == 'seconds' else int(value)
+        result[stage] = values
+    durations = [s['observation_intervals']['database']['seconds'] for s in report['samples']]
+    result['database_sample_ms'] = dict(median=round(statistics.median(durations)*1000, 3),
+                                        maximum=round(max(durations)*1000, 3))
+    return result
+
+
 def summary(raw):
     report = json.loads(raw)
     if not report['window_completed'] or not report['samples']:
@@ -104,6 +128,9 @@ def summary(raw):
     losses = loss_settlements(report)
     decisions = decision_errors(report)
     optional = {}
+    outbox = outbox_observation(report)
+    if outbox:
+        optional['outbox'] = outbox
     if losses:
         optional['loss_settlements'] = losses
     if decisions:
