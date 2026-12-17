@@ -366,6 +366,11 @@ func TestRuntimeDualScopeBatchAndRollback(t *testing.T) {
 			t.Fatalf("normal pair did not use procedure, missing %s", want)
 		}
 	}
+	swapped := batch[1]
+	swapped.LeaseIDs = map[string]string{line + ":daily": ids[line+":lifetime"], line + ":lifetime": ids[line+":daily"]}
+	if err := store.SettleReservation(ctx, swapped); !errors.Is(err, lease.ErrInvalidSettlement) {
+		t.Fatalf("swapped daily and lifetime leases must be rejected: %v", err)
+	}
 	broken := batch[1]
 	broken.LeaseIDs = map[string]string{line + ":daily": ids[line+":daily"], line + ":lifetime": randomUUIDString(t)}
 	if err := store.SettleReservation(ctx, broken); !errors.Is(err, lease.ErrInvalidSettlement) {

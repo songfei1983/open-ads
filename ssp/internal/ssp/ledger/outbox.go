@@ -334,7 +334,8 @@ func (s *Sender) deliver(ctx context.Context, item OutboxItem) bool {
 		}
 		return true
 	case status == http.StatusTooManyRequests || status >= 500 || sendErr != nil:
-		if item.AttemptCount >= s.maxAttempts() {
+		// AttemptCount is the pre-claim value. This attempt consumes one slot.
+		if item.AttemptCount >= s.maxAttempts()-1 {
 			if err := s.Store.MarkQuarantined(ctx, item, status, "retry_budget_exhausted"); err != nil {
 				s.log().Warn("failed to quarantine billable notice", slog.String("event_id", item.EventID), slog.Any("error", err))
 			}

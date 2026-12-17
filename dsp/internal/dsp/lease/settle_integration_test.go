@@ -99,6 +99,22 @@ func seedLineItem(t *testing.T, ctx context.Context, db *sql.DB, tenant, adverti
 	})
 }
 
+func TestSettlementRejectsInvalidRiskBeforeStorage(t *testing.T) {
+	store := new(lease.SQLBudgetStore)
+	for _, tc := range []struct {
+		demands []lease.Demand
+		actual  domain.Micros
+	}{
+		{nil, 0}, {[]lease.Demand{{AmountMicros: 0}}, 0}, {[]lease.Demand{{AmountMicros: 10}}, -1},
+		{[]lease.Demand{{AmountMicros: 10}, {AmountMicros: 4}}, 5},
+	} {
+		err := store.SettleReservation(t.Context(), lease.SettlementParams{ReservationID: randomUUIDString(t), Outcome: lease.OutcomeBillable, ActualAmount: tc.actual, Demands: tc.demands})
+		if !errors.Is(err, lease.ErrInvalidSettlement) {
+			t.Fatalf("case %+v: %v", tc, err)
+		}
+	}
+}
+
 func TestSettleReservationPersistsBillableSpend(t *testing.T) {
 	db := newIntegrationDB(t)
 	ctx := context.Background()

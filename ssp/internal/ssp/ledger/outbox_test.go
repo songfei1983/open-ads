@@ -152,11 +152,30 @@ func TestSenderQuarantinesPermanentRejections(t *testing.T) {
 	}
 }
 
+func TestSenderLastRetryBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		prior, limit uint32
+		retries      int
+	}{
+		{0, 1, 0}, {0, 2, 1}, {1, 2, 0}, {6, 8, 1}, {8, 8, 0},
+	} {
+		sender, store := senderFixture(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) })
+		sender.MaxAttempts = tc.limit
+		store.items[0].AttemptCount = tc.prior
+		if _, err := sender.Drain(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if len(store.retried) != tc.retries || len(store.quarantine) != 1-tc.retries {
+			t.Fatalf("previous attempts=%d, max=%d: retries=%d, quarantines=%d", tc.prior, tc.limit, len(store.retried), len(store.quarantine))
+		}
+	}
+}
+
 func TestSenderQuarantinesWhenRetryBudgetIsExhausted(t *testing.T) {
 	sender, store := senderFixture(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	})
-	store.items[0].AttemptCount = 8
+	store.items[0].AttemptCount = 7 // The current claim is the eighth attempt.
 	if _, err := sender.Drain(context.Background()); err != nil {
 		t.Fatalf("drain: %v", err)
 	}

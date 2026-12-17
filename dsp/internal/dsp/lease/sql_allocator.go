@@ -213,17 +213,22 @@ func (s *SQLBudgetStore) AllocateLease(ctx context.Context, lineItemID, scope st
 // SettleReservation finalizes a reservation in MariaDB, updating lease held amounts,
 // account spent/leased balances, recording settlements, delivery events, and ledgers.
 func (s *SQLBudgetStore) SettleReservation(ctx context.Context, params SettlementParams) error {
-	if params.ReservationID == "" || (params.Outcome != OutcomeLoss && params.Outcome != OutcomeBillable) {
+	if params.ReservationID == "" || len(params.Demands) == 0 || params.ActualAmount < 0 || (params.Outcome != OutcomeLoss && params.Outcome != OutcomeBillable) {
 		return ErrInvalidSettlement
 	}
 	if params.Outcome == OutcomeLoss && params.ActualAmount != 0 {
 		return ErrInvalidSettlement
 	}
+	for _, demand := range params.Demands {
+		if demand.AmountMicros <= 0 || params.ActualAmount > demand.AmountMicros {
+			return fmt.Errorf("%w: invalid reserved or actual amount", ErrInvalidSettlement)
+		}
+	}
 	resBytes, err := normalizeUUIDBytes(params.ReservationID)
 	if err != nil {
 		return fmt.Errorf("invalid reservation ID: %w", err)
 	}
-	if s.settlementCache.client == nil || len(params.Demands) == 0 {
+	if s.settlementCache.client == nil {
 		return s.settleReservation(ctx, params, resBytes)
 	}
 	return s.settlementCache.settle(ctx, params, resBytes, s.settleReservation)
@@ -341,9 +346,6 @@ func (s *SQLBudgetStore) settleTx(ctx context.Context, params SettlementParams, 
 		demands = nil
 	}
 	for i, demand := range demands {
-		if params.ActualAmount > demand.AmountMicros {
-			return fmt.Errorf("%w: actual amount exceeds reserved risk", ErrInvalidSettlement)
-		}
 		leaseIDStr := params.LeaseIDs[demand.ScopeID]
 		if leaseIDStr == "" {
 			// Every applicable scope must settle together: leaving one behind
@@ -387,6 +389,10 @@ func (s *SQLBudgetStore) settleTx(ctx context.Context, params SettlementParams, 
 			}
 		} else if err != nil {
 			return fmt.Errorf("query lease: %w", err)
+		} else if runtimeManaged && demand.ScopeID != hex.EncodeToString(lineItemBytes)+":"+scope {
+			// The procedure can fall back here after rejecting an unmatched lease.
+			// Never debit a different line item or scope on the individual path.
+			return fmt.Errorf("%w: runtime lease scope mismatch", ErrInvalidSettlement)
 		} else if !time.Now().UTC().Before(graceUntil) || (runtimeManaged && leaseStatus == "expired") {
 			if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
 				return fmt.Errorf("rollback expired settlement: %w", err)
