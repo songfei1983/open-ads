@@ -1,0 +1,264 @@
+{
+  "revision": "fcb503b9685c1b8356b13b932bbf80ccd9fa69e3",
+  "report_sha256": "9c1f07ffb006b154ded4b50a67b9e047ef6158a90e24c682e6372aec63688666",
+  "profile": "local-dev",
+  "qps_target": 300,
+  "planned_seconds": 1800,
+  "warmup_seconds": 120,
+  "warmup_checks": {
+    "writes": true,
+    "classified_auction_results": true,
+    "all_impressions_written": true,
+    "all_first_impressions_accepted": true,
+    "no_http_failures": true,
+    "last_minute": true,
+    "components": true,
+    "view_first": true,
+    "view_replay": true,
+    "view_mixed": true,
+    "view_reconciled": true
+  },
+  "passed": false,
+  "window_completed": false,
+  "isolation": {
+    "inventory_period_seconds": 30,
+    "inventory_checks": 64,
+    "max_external_containers": 0,
+    "before_launch": 0,
+    "checks_with_eight_containers": 63
+  },
+  "failure": {
+    "at": "2026-12-17T13:12:56.651469+00:00",
+    "approx_second": 1720,
+    "step": "database_snapshot",
+    "code": 1040,
+    "message": "Too many connections"
+  },
+  "periodic_samples": {
+    "count": 172,
+    "last_second": 1710.154,
+    "max_observed_threads_connected": 48,
+    "peak_pending": 1180,
+    "max_database_seconds": 1.583574,
+    "notice_failures": 2058,
+    "decision_errors": 6689,
+    "loss_failures": 889,
+    "loss_mean_ms": {
+      "queue": 10.803,
+      "connection": 0.021,
+      "runtime_pair": 1.048,
+      "commit": 0.681
+    }
+  },
+  "intervals_with_notice_failures_or_backlog": [
+    {
+      "end_second": 330,
+      "pending": 9,
+      "threads_connected": 41,
+      "notice_failures": 42,
+      "decision_errors": 142,
+      "loss_failures": 0,
+      "loss_mean_ms": {
+        "queue": 32.597,
+        "connection": 0.081,
+        "runtime_pair": 1.618,
+        "commit": 0.995
+      }
+    },
+    {
+      "end_second": 1260,
+      "pending": 301,
+      "threads_connected": 42,
+      "notice_failures": 12,
+      "decision_errors": 1099,
+      "loss_failures": 6,
+      "loss_mean_ms": {
+        "queue": 39.62,
+        "connection": 0.028,
+        "runtime_pair": 3.367,
+        "commit": 1.634
+      }
+    },
+    {
+      "end_second": 1270,
+      "pending": 266,
+      "threads_connected": 42,
+      "notice_failures": 54,
+      "decision_errors": 388,
+      "loss_failures": 0,
+      "loss_mean_ms": {
+        "queue": 84.406,
+        "connection": 0.035,
+        "runtime_pair": 3.877,
+        "commit": 1.859
+      }
+    },
+    {
+      "end_second": 1280,
+      "pending": 528,
+      "threads_connected": 39,
+      "notice_failures": 1001,
+      "decision_errors": 1645,
+      "loss_failures": 695,
+      "loss_mean_ms": {
+        "queue": 609.522,
+        "connection": 0.796,
+        "runtime_pair": 11.247,
+        "commit": 4.521
+      }
+    },
+    {
+      "end_second": 1340,
+      "pending": 5,
+      "threads_connected": 41,
+      "notice_failures": 268,
+      "decision_errors": 1544,
+      "loss_failures": 182,
+      "loss_mean_ms": {
+        "queue": 208.471,
+        "connection": 0.173,
+        "runtime_pair": 6.432,
+        "commit": 3.809
+      }
+    },
+    {
+      "end_second": 1430,
+      "pending": 14,
+      "threads_connected": 41,
+      "notice_failures": 80,
+      "decision_errors": 211,
+      "loss_failures": 0,
+      "loss_mean_ms": {
+        "queue": 76.946,
+        "connection": 0.044,
+        "runtime_pair": 3.49,
+        "commit": 1.527
+      }
+    },
+    {
+      "end_second": 1590,
+      "pending": 746,
+      "threads_connected": 37,
+      "notice_failures": 0,
+      "decision_errors": 15,
+      "loss_failures": 0,
+      "loss_mean_ms": {
+        "queue": 12.676,
+        "connection": 0.022,
+        "runtime_pair": 2.306,
+        "commit": 1.1
+      }
+    },
+    {
+      "end_second": 1600,
+      "pending": 421,
+      "threads_connected": 40,
+      "notice_failures": 253,
+      "decision_errors": 85,
+      "loss_failures": 0,
+      "loss_mean_ms": {
+        "queue": 134.229,
+        "connection": 0.032,
+        "runtime_pair": 4.508,
+        "commit": 1.793
+      }
+    },
+    {
+      "end_second": 1620,
+      "pending": 373,
+      "threads_connected": 42,
+      "notice_failures": 76,
+      "decision_errors": 65,
+      "loss_failures": 0,
+      "loss_mean_ms": {
+        "queue": 66.978,
+        "connection": 0.035,
+        "runtime_pair": 3.952,
+        "commit": 1.598
+      }
+    },
+    {
+      "end_second": 1650,
+      "pending": 1180,
+      "threads_connected": 41,
+      "notice_failures": 151,
+      "decision_errors": 411,
+      "loss_failures": 6,
+      "loss_mean_ms": {
+        "queue": 132.291,
+        "connection": 0.062,
+        "runtime_pair": 4.825,
+        "commit": 2.569
+      }
+    },
+    {
+      "end_second": 1660,
+      "pending": 66,
+      "threads_connected": 42,
+      "notice_failures": 77,
+      "decision_errors": 114,
+      "loss_failures": 0,
+      "loss_mean_ms": {
+        "queue": 75.702,
+        "connection": 0.031,
+        "runtime_pair": 4.265,
+        "commit": 1.481
+      }
+    },
+    {
+      "end_second": 1680,
+      "pending": 110,
+      "threads_connected": 41,
+      "notice_failures": 27,
+      "decision_errors": 112,
+      "loss_failures": 0,
+      "loss_mean_ms": {
+        "queue": 46.762,
+        "connection": 0.023,
+        "runtime_pair": 3.345,
+        "commit": 1.469
+      }
+    },
+    {
+      "end_second": 1710,
+      "pending": 679,
+      "threads_connected": 39,
+      "notice_failures": 17,
+      "decision_errors": 209,
+      "loss_failures": 0,
+      "loss_mean_ms": {
+        "queue": 59.562,
+        "connection": 0.053,
+        "runtime_pair": 4.976,
+        "commit": 1.728
+      }
+    }
+  ],
+  "partial_snapshot": {
+    "pending": 2381,
+    "oldest_pending_seconds": 9,
+    "budget_errors": 0,
+    "underflow": 0,
+    "quarantined": 0,
+    "ledger_delta": {
+      "payable_count": 512004,
+      "payable_micros": 2150416800,
+      "spend_count": 509625,
+      "spend_micros": 2140425000
+    }
+  },
+  "restored": {
+    "original_containers": 10,
+    "same_ids_ports_and_health": true,
+    "http_status": {
+      "8080/readyz": "200",
+      "8081/readyz": "200",
+      "8082/readyz": "200",
+      "8083/readyz": "200",
+      "9095/": "200",
+      "3000/api/health": "200",
+      "9090/-/ready": "200",
+      "8123/ping": "200"
+    }
+  }
+}
