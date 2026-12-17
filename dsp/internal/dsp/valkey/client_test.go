@@ -158,3 +158,63 @@ func TestColdConnectionBurstReusesAuthenticatedSockets(t *testing.T) {
 		t.Fatalf("burst did not reuse sockets: %d", opened.Load())
 	}
 }
+
+// A delayed handshake may replenish the pool, but the expired reservation
+// must never be written, even if the server eventually accepts AUTH.
+func TestExpiredBidLeavesOnlyAuthenticatedSocket(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	client := &Client{Address: ln.Addr().String(), Password: "sample", Timeout: time.Second}
+	defer client.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { _, err := client.Do(ctx, "EVAL", "expired"); result <- err }()
+	conn, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	reader := bufio.NewReader(conn)
+	auth, err := readValue(reader)
+	if err != nil || auth.([]any)[0] != "AUTH" {
+		t.Fatalf("auth=%v err=%v", auth, err)
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if err == nil {
+			t.Fatal("expired request succeeded")
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("canceled caller blocked behind AUTH")
+	}
+	if _, err := io.WriteString(conn, "+OK\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for len(client.dialing) != 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	client.mu.Lock()
+	idle := len(client.idle)
+	client.mu.Unlock()
+	if idle != 1 {
+		t.Fatalf("recovered connections=%d, want one", idle)
+	}
+	go func() { _, err := client.Do(t.Context(), "PING"); result <- err }()
+	next, err := readValue(reader)
+	if err != nil || next.([]any)[0] != "PING" {
+		t.Fatalf("next command=%v err=%v", next, err)
+	}
+	if _, err := io.WriteString(conn, "+PONG\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+}

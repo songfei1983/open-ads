@@ -56,30 +56,35 @@ func (c *Client) Do(ctx context.Context, args ...string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	reused := conn != nil
-	if !reused {
-		dialCtx, cancel := context.WithDeadline(ctx, deadline)
+	if conn == nil {
+		waitCtx, cancel := context.WithDeadline(ctx, deadline)
 		defer cancel()
 		select {
 		case c.dialing <- struct{}{}:
-		case <-dialCtx.Done():
-			return nil, dialCtx.Err()
+		case <-waitCtx.Done():
+			return nil, waitCtx.Err()
 		}
-		// Another request may have returned an authenticated connection while we waited.
+		// Another caller may have returned a socket while we waited.
 		conn, err = c.takeIdle()
-		reused = conn != nil
-		if reused || err != nil {
-			<-c.dialing
-		} else {
-			// Release the permit after publishing or discarding the first connection.
-			defer func() { <-c.dialing }()
-			conn, err = c.dial(dialCtx, timeout)
+		if err == nil && conn == nil {
+			err = waitCtx.Err()
 		}
 		if err != nil {
+			<-c.dialing
 			return nil, err
 		}
+		if conn != nil {
+			<-c.dialing
+		} else {
+			conn, err = c.connectFor(waitCtx, timeout)
+			if err != nil {
+				return nil, err
+			}
+			// Let queued requests reuse the first successful connection.
+			defer func() { <-c.dialing }()
+		}
 	}
-	reusable := false
+	reusable := true
 	defer func() {
 		if reusable {
 			c.release(conn)
@@ -93,6 +98,7 @@ func (c *Client) Do(ctx context.Context, args ...string) (any, error) {
 	if requestDeadline, ok := ctx.Deadline(); ok && requestDeadline.Before(deadline) {
 		deadline = requestDeadline
 	}
+	reusable = false
 	if err := conn.SetDeadline(deadline); err != nil {
 		return nil, fmt.Errorf("set valkey deadline: %w", err)
 	}
@@ -106,18 +112,6 @@ func (c *Client) Do(ctx context.Context, args ...string) (any, error) {
 		}
 	}()
 	reader := conn.reader
-	if !reused && (c.Password != "" || c.Username != "") {
-		auth := []string{"AUTH", c.Username, c.Password}
-		if c.Username == "" {
-			auth = []string{"AUTH", c.Password}
-		}
-		if err := writeCommand(conn, auth); err != nil {
-			return nil, err
-		}
-		if _, err := readValue(reader); err != nil {
-			return nil, fmt.Errorf("authenticate to valkey: %w", err)
-		}
-	}
 	if err := writeCommand(conn, args); err != nil {
 		return nil, err
 	}
@@ -127,6 +121,70 @@ func (c *Client) Do(ctx context.Context, args ...string) (any, error) {
 	}
 	reusable = true
 	return value, nil
+}
+
+// connectFor decouples pool setup from short bid deadlines. Only connection
+// setup and AUTH may outlive the caller. The unbuffered handoff transfers
+// the dial permit to Do on success. No application command is ever retried.
+func (c *Client) connectFor(wait context.Context, timeout time.Duration) (*pooledConnection, error) {
+	type result struct {
+		conn *pooledConnection
+		err  error
+	}
+	ready := make(chan result)
+	go func() {
+		conn, err := c.connect(timeout)
+		select {
+		case ready <- result{conn, err}:
+			if err == nil {
+				return
+			}
+		case <-wait.Done():
+			if conn != nil {
+				c.release(conn)
+			}
+		}
+		<-c.dialing
+	}()
+	select {
+	case r := <-ready:
+		return r.conn, r.err
+	case <-wait.Done():
+		return nil, wait.Err()
+	}
+}
+
+func (c *Client) connect(timeout time.Duration) (*pooledConnection, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	conn, err := c.dial(ctx, timeout)
+	if err != nil {
+		return nil, err
+	}
+	if c.Password == "" && c.Username == "" {
+		return conn, nil
+	}
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	auth := []string{"AUTH", c.Username, c.Password}
+	if c.Username == "" {
+		auth = []string{"AUTH", c.Password}
+	}
+	if err := writeCommand(conn, auth); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	if reply, err := readValue(conn.reader); err != nil || reply != "OK" {
+		if err == nil {
+			err = errors.New("unexpected AUTH reply")
+		}
+		_ = conn.Close()
+		return nil, fmt.Errorf("authenticate to valkey: %w", err)
+	}
+	return conn, nil
 }
 
 func (c *Client) takeIdle() (*pooledConnection, error) {
