@@ -645,7 +645,7 @@
       return (
         title(
           "持续压测对比",
-          "每秒 300 次 SDK 请求 · 预热单独计数 · 结果以原始报告为准",
+          "目标 QPS 按每轮 SDK 主请求计算 · 预热单独计数 · 结果以原始报告为准",
           controls,
         ) +
         "<section>" +
@@ -653,6 +653,7 @@
           [
             "测试轮次",
             "结论",
+            "目标 QPS",
             "窗口 (秒)",
             "实发",
             "接受曝光",
@@ -664,6 +665,7 @@
           runs.map((o) => [
             nameOf(o),
             status(o),
+            fmt(o.qps),
             fmt(o.duration),
             fmt(o.written),
             fmt(o.accepted),

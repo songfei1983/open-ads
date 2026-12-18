@@ -69,8 +69,8 @@ class SharedCapacityTests(unittest.TestCase):
             self.assertEqual(report['error_diagnostic'], {'private':'metadata'})
             self.assertEqual(set(report['error_metrics']), set(capacity.APPLICATIONS))
 
-    def report(self, duration=20):
-        target = 300 * duration
+    def report(self, duration=20, qps=300):
+        target = qps * duration
         state = {'budget_errors': 0, 'underflow': 0, 'pending': 0, 'oldest_pending_seconds': 0,
                  'quarantined': 0, 'budget_spent_errors': 0, 'payable_count': 0, 'payable_micros': 0,
                  'spend_count': 0, 'spend_micros': 0, 'db_status': {k: '0' for k in (
@@ -88,9 +88,9 @@ class SharedCapacityTests(unittest.TestCase):
         for role in ('dspa', 'dspb'):
             after[role]['open_ads_dsp_decision_duration_seconds_count'] = target
         after['ssp']['open_ads_ssp_dsp_calls_total'] = 2 * target
-        minutes = [{'minute': i, 'sdk': {'count': min(60, duration-i*60)*300, 'p99_ms': 3},
-                    'operation': {'p99_ms': 4}, 'outcomes': {'accepted': min(60, duration-i*60)*300},
-                    'stage_outcomes':{'impression':{'accepted':min(60,duration-i*60)*300}},'stage_transport_errors':{}}
+        minutes = [{'minute': i, 'sdk': {'count': min(60, duration-i*60)*qps, 'p99_ms': 3},
+                    'operation': {'p99_ms': 4}, 'outcomes': {'accepted': min(60, duration-i*60)*qps},
+                    'stage_outcomes':{'impression':{'accepted':min(60,duration-i*60)*qps}},'stage_transport_errors':{}}
                    for i in range((duration+59)//60)]
         return {'passed': True, 'revision': 'a'*40, 'notice_routing':'per-instance', 'duration_seconds': duration, 'warmup_seconds': 120 if duration in (600, 1800) else 5,
                 'amount_micros': 4200, 'baseline': state,
@@ -101,7 +101,7 @@ class SharedCapacityTests(unittest.TestCase):
                 'sample_errors': [], 'metrics_before': metrics, 'metrics_after': after,
                 'containers_before': copy.deepcopy(containers), 'containers_after': copy.deepcopy(containers), 'drain_seconds': 1,
                 'host': {'loader_system': 'Linux', 'loader_architecture': 'arm64', 'docker_cpus': 4, 'docker_memory_bytes': 10**9},
-                'load': {'target': target, 'window_seconds': duration, 'target_qps': 300, 'sent': target,
+                'load': {'target': target, 'window_seconds': duration, 'target_qps': qps, 'sent': target,
                          'written_in_window': target, 'not_sent': 0, 'written_after_window': 0,
                          'not_written': 0, 'missed_schedule': 0, 'concurrency_limited': 0,
                          'outcomes': {'accepted': target}, 'transport_errors': {}, 'p95_ms': 3, 'p99_ms': 4,
@@ -111,8 +111,9 @@ class SharedCapacityTests(unittest.TestCase):
                                       'impression':{'count':target},'impression_http_status':{'202':target},
                                       'stage_outcomes':{'impression':{'accepted':target}},'stage_transport_errors':{}}}}
 
-    def local_report(self, count=0, *, spread=True, timeout=False):
-        report=self.report(1800)
+    def local_report(self, count=0, *, spread=True, timeout=False, qps=300):
+        report=self.report(1800, qps)
+        report['capacity_scope']='local' if qps == 100 else 'release'
         report['acceptance_profile']='local-dev'
         load=report['load'];target=load['target'];accepted=target-count
         key='transport_error' if timeout else 'no_fill'
@@ -131,7 +132,16 @@ class SharedCapacityTests(unittest.TestCase):
         report['final'].update(payable_count=accepted,spend_count=accepted,payable_micros=accepted*4200,spend_micros=accepted*4200)
         return report
 
-    def test_local_failure_budget_and_minute_boundaries(self):
+    def test_local_100_qps_failure_budget_and_minute_boundaries(self):
+        for count, spread, expected in [(180,True,True), (181,True,False), (60,False,True), (61,False,False)]:
+            for timeout in (False, True):
+                with self.subTest(count=count, spread=spread, timeout=timeout):
+                    report = self.local_report(count, spread=spread, timeout=timeout, qps=100)
+                    self.assertEqual(all(capacity.checks(report,4200).values()), expected)
+                    if expected:
+                        self.assertEqual(capacity.public_summary(report)['both_ledger_deltas'], 180000-count)
+
+    def test_release_local_dev_failure_budget_and_minute_boundaries(self):
         for count,spread,expected in [(0,True,True),(540,True,True),(541,True,False),(180,False,True),(181,False,False)]:
             for timeout in (False,True):
                 with self.subTest(count=count,spread=spread,timeout=timeout):
@@ -269,6 +279,29 @@ class SharedCapacityTests(unittest.TestCase):
             report['warmup_checks']['components'] = True
             del report['triggered_component_errors']
             self.assertTrue(all(capacity.checks(report, 4200).values()))
+
+    def test_local_windows_and_release_are_not_interchangeable(self):
+        for seconds in (20, 600, 1800):
+            local = self.report(seconds, 100)
+            local.update(acceptance_profile='local-dev', capacity_scope='local')
+            summary = capacity.public_summary(local)
+            self.assertEqual((summary['capacity_scope'], summary['qps']), ('local', 100))
+            self.assertEqual(summary['primary_writes'], 100 * seconds)
+            with self.assertRaises(RuntimeError):
+                capacity.public_summary(local | {'capacity_scope':'release'})
+            with self.assertRaises(RuntimeError):
+                capacity.public_summary(local | {'acceptance_profile':'strict'})
+            with self.assertRaises(RuntimeError):
+                capacity.public_summary(self.report(seconds) | {'acceptance_profile':'local-dev', 'capacity_scope':'local'})
+
+    def test_local_timeout_budget_scales_but_cancellation_is_not_allowed(self):
+        local = self.report(1800, 100)
+        local.update(acceptance_profile='local-dev', capacity_scope='local')
+        dsp = local['metrics_after']['dspb']
+        for errors, timeouts, allowed in [(180,180,True), (181,181,False), (13,10,False)]:
+            dsp['open_ads_dsp_decision_errors_total'] = errors
+            dsp['open_ads_dsp_decision_timeouts_total'] = timeouts
+            self.assertEqual(all(capacity.checks(local,4200).values()), allowed)
 
     def test_short_and_formal_counts_are_distinct_and_summary_is_safe(self):
         for duration, target in ((20, 6000), (600, 180000), (1800, 540000)):

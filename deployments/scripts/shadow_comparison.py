@@ -27,7 +27,8 @@ def bidder(report, role, digest):
     no_bids = delta('decision_no_bids_total')
     scored, invalid, cold, seconds, ctr, cvr = (delta(f'shadow_{k}_total') for k in
         ('scored', 'invalid_tag', 'cold', 'duration_seconds', 'pctr', 'pcvr'))
-    if decisions != report['duration_seconds'] * 300 or no_bids > decisions:
+    qps = report['load']['target_qps']
+    if qps not in (100, 300) or decisions != report['duration_seconds'] * qps or no_bids > decisions:
         raise ValueError(f'incomplete {role} decisions')
     if digest and (scored <= 0 or scored != decisions - no_bids or seconds <= 0):
         raise ValueError(f'incomplete {role} shadow coverage')
@@ -55,7 +56,7 @@ def summarize(path, duration, digest):
               ('payable_count', 'payable_micros', 'spend_count', 'spend_micros')}
     known = any(step['step'] == 'synthetic-shadow-fixture' and step.get('sha256') == digest
                 and step.get('known_placement_verified') is True for step in sandbox['steps'])
-    result = dict(known_probe=known, revision=report['revision'], capacity_sha256=hashlib.sha256(raw).hexdigest(),
+    result = dict(qps=load['target_qps'], known_probe=known, revision=report['revision'], capacity_sha256=hashlib.sha256(raw).hexdigest(),
                   start=load['window_started_at'], duration_seconds=duration, model_sha256=digest or None,
                   warmup_seconds=report['warmup_seconds'], written=load['written_in_window'],
                   impression_writes=load['billable']['impression_written'],
@@ -83,9 +84,9 @@ def compare(control, enabled, sustained, probe=None):
         runs['probe'] = summarize(probe,20,digest)
         if not runs['probe']['known_probe']:
             raise ValueError('missing known-placement verification')
-    if len({(r['revision'],r['amount_micros']) for r in runs.values()}) != 1:
-        raise ValueError('different revisions or prices')
-    return dict(profile='local-dev', qps=300, synthetic=True, runs=runs,
+    if len({(r['revision'],r['amount_micros'],r['qps']) for r in runs.values()}) != 1:
+        raise ValueError('different revisions, prices or rates')
+    return dict(profile='local-dev', qps=runs['control']['qps'], synthetic=True, runs=runs,
                 passed=all(r['reconciled'] and r['sandbox_passed'] and r['capacity_passed'] and not r['failed_checks']
                            for r in runs.values()))
 

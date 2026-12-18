@@ -154,6 +154,11 @@ def summary(raw):
     losses = loss_settlements(report)
     decisions = decision_errors(report)
     optional = {}
+    if report.get('capacity_scope') in ('local', 'release'):
+        optional['capacity_scope'] = report['capacity_scope']
+    if 'warmup_metrics_before' in report:
+        optional['warmup_decision_errors'] = decision_errors({
+            'metrics_before': report['warmup_metrics_before'], 'metrics_after': report['metrics_before']})
     stages = settlement_stages(report)
     if stages:
         optional["settlement_stages"] = stages

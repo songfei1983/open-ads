@@ -35,6 +35,23 @@ def run(args, **options):
     return subprocess.check_output(args, **options)
 
 
+def wait_clickhouse(dexec, service, required_tables):
+    # The 24.3 image serves localhost during init scripts, then terminates that
+    # server before exec'ing the permanent one. Never write into the init server.
+    required = set(required_tables)
+    for _ in range(120):
+        try:
+            cmd = dexec(service, 'cat', '/proc/1/cmdline', timeout=5)
+            if cmd.split(b'\0', 1)[0].split(b'/')[-1] == b'clickhouse-server':
+                tables = dexec(service, 'clickhouse-client', '--query', 'SHOW TABLES FROM dmp', timeout=5)
+                if required and required.issubset(tables.decode().split()):
+                    return
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            pass
+        time.sleep(.5)
+    raise RuntimeError(service+' readiness deadline exceeded')
+
+
 def verify_restore(seal, backup, journal, now=None):
     now=now or datetime.datetime.now(datetime.timezone.utc)
     created=datetime.datetime.fromisoformat(seal['backup_created_at'])
@@ -85,6 +102,8 @@ def argument_parser():
     parser.add_argument('--sustained', nargs='?', type=int, choices=(10, 30), const=10,
                         help='minutes after 120s warmup (default 10 when specified, otherwise 20s smoke)')
     parser.add_argument('--acceptance-profile',choices=('strict','local-dev'),default='strict')
+    parser.add_argument('--release-capacity', action='store_true',
+                        help='require 300 QPS even with local-dev error limits (standalone local-dev uses 100)')
     parser.add_argument('--rotate-certificates',action='store_true',help='exercise controlled CA/leaf rotation before independent recovery')
     parser.add_argument('--concentrated-notices',action='store_true',help='diagnostic stress profile: route all notices to DSP B')
     return parser
@@ -93,6 +112,7 @@ def argument_parser():
 def main():
     parser = argument_parser()
     args = parser.parse_args()
+    scope = 'local' if args.acceptance_profile == 'local-dev' and not args.release_capacity else 'release'
     if args.shadow_fixture and args.acceptance_profile != 'local-dev':
         parser.error('--shadow-fixture requires local-dev')
     if not re.fullmatch('[a-z0-9-]{1,25}',args.label):parser.error('invalid label')
@@ -202,7 +222,7 @@ def main():
     composefile=root/'compose.json';composefile.write_text(json.dumps(compose,indent=2))
     dc=['docker','compose','-p',base,'-f',str(composefile)]
     routing='concentrated-dspb' if args.concentrated_notices else 'per-instance'
-    report={'revision':manifest['revision'],'notice_routing':routing,'acceptance_profile':args.acceptance_profile,'steps':[],'passed':False}
+    report={'revision':manifest['revision'],'notice_routing':routing,'acceptance_profile':args.acceptance_profile,'capacity_scope':scope,'steps':[],'passed':False}
     def record(step,**details):
         report['steps'].append({'step':step,'at':datetime.datetime.now(datetime.timezone.utc).isoformat(),**details})
         (root/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(step,flush=True)
@@ -246,7 +266,9 @@ def main():
     def wait_data():
         for _ in range(120):
             try:
-                sql('SELECT COUNT(*) FROM dsp_db.tenant;');ch('SELECT COUNT(*) FROM dmp.dmp_snapshot_import');return
+                sql('SELECT COUNT(*) FROM dsp_db.tenant;')
+                wait_clickhouse(dexec, 'clickhouse', ['dmp_snapshot_import'])
+                return
             except subprocess.CalledProcessError:time.sleep(.5)
         raise RuntimeError('data readiness deadline exceeded')
     try:
@@ -364,7 +386,7 @@ def main():
             else:
                 _,proof=bid(role)
             assert proof['burl'].startswith(notice_url(role,args.concentrated_notices)+'/')
-        # Keep the same 300 QPS release gate with native workload TLS.
+        # Measure the selected capacity scope with native workload TLS.
         sender=root/'sdk-load'
         subprocess.run(['go','build','-o',str(sender),'./ssp/scripts/sdk-load'],cwd=REPO,check=True)
         tls_env=os.environ|{'OPENADS_SDK_LOAD_ALT_PORTS': '1' if args.alternate_ports else '0',
@@ -380,13 +402,14 @@ def main():
             record('synthetic-shadow-fixture',sha256=SHADOW_DIGEST,known_placement_verified=True)
         duration = 60 * args.sustained if args.sustained else 20
         summary=capacity.measure(root,manifest['revision'],fixture,sender,tls_env,
-            {service:container(service) for service in ('ssp','dspa','dspb','dmp','console','mariadb','valkey','clickhouse')},metrics,sql,duration,routing,diagnostic=diagnostic,profile=args.acceptance_profile,viewability=args.viewability)
+            {service:container(service) for service in ('ssp','dspa','dspb','dmp','console','mariadb','valkey','clickhouse')},metrics,sql,duration,routing,diagnostic=diagnostic,profile=args.acceptance_profile,viewability=args.viewability,scope=scope)
         observation=json.loads((root/'capacity-report.json').read_text())
         metric_deltas={svc:{key:value-observation['metrics_before'][svc].get(key,0) for key,value in values.items()}
                        for svc,values in observation['metrics_after'].items()}
         (root/'TLS-component-metrics.json').write_text(json.dumps(metric_deltas,indent=2)+'\n')
         record('TLS-capacity-observation',outcomes=observation['load']['outcomes'],p99_ms=summary['operation_p99_ms'],components=metric_deltas)
-        record('TLS-300-QPS-release-gate',actual_primary_writes=summary['primary_writes'],accepted_impressions=summary['accepted_impressions'],
+        record('TLS-100-QPS-local-gate' if scope == 'local' else 'TLS-300-QPS-release-gate',
+               qps=summary['qps'],actual_primary_writes=summary['primary_writes'],accepted_impressions=summary['accepted_impressions'],
                p95_ms=summary['operation_p95_ms'],p99_ms=summary['operation_p99_ms'],both_ledger_deltas=summary['both_ledger_deltas'],duration_seconds=duration)
         if args.rotate_certificates:
             spec=importlib.util.spec_from_file_location('certificate_rotation',REPO/'deployments/scripts/certificate-rotation.py')
@@ -483,9 +506,7 @@ def main():
         compose['services']['dmp-restore']=dmp_restore
         composefile.write_text(json.dumps(compose,indent=2))
         run(dc+['up','-d','--no-deps','clickhouse-restore','valkey-restore'])
-        for _ in range(120):
-            try:ch('SHOW TABLES FROM dmp',service='clickhouse-restore');break
-            except subprocess.CalledProcessError:time.sleep(.5)
+        wait_clickhouse(dexec, 'clickhouse-restore', tables)
         unpack=root/'unpack';unpack.mkdir()
         with tarfile.open(backup) as archive:archive.extractall(unpack,filter='data')
         for table in tables:

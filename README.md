@@ -88,6 +88,8 @@ SSP 与 DSP 分别使用 MariaDB 的 `ssp_db`、`dsp_db` 保存业务事实；DM
 
 ## 当前验收
 
+[共享压测操作指南](deployments/scripts/shared-capacity.md) · 本地回归 **100 QPS**，日常跑 10 分钟，验收跑 30 分钟。正式发布 **300 QPS × 30 分钟**，要求窗口内实发 540,000 次 SDK 主请求。
+
 **Iteration 10 已完成并合并到 `main`。** 控制台已补齐操作反馈、真实广告位测试和只读账务查询；30项界面回归、12项逻辑测试及3项真实服务E2E通过。[查看I10验收与发布前复跑 →](docs/plan/iteration-10/acceptance-2026-12-09.md)
 
 **Iteration 9 已完成并合并到 `main`。** 以下结果来自同一固定候选的一次完整验收：

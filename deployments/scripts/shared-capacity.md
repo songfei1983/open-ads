@@ -1,12 +1,16 @@
 # 共享压测的持续观测模式
 
-共享沙箱保持 300 QPS。以下参数追加到原有 `shared-sandbox.py` 命令，发布包、镜像和沙箱参数照旧。
+本地回归用 **100 QPS**，正式发布用 **300 QPS**。以下参数追加到 `shared-sandbox.py`，发布包、镜像和沙箱参数照旧。
 
-| 用途 | 时长参数 | 预热 | 正式窗口 | SDK 目标实发 |
-|---|---|---:|---:|---:|
-| 冒烟 | 省略 | 5 秒 | 20 秒 | 6,000 |
-| 日常性能对比 | `--sustained` 或 `--sustained 10` | 120 秒 | 10 分钟 | 180,000 |
-| 长时间稳定性 | `--sustained 30` | 120 秒 | 30 分钟 | 540,000 |
+| 用途 | 时长参数 | 预热 | 计量窗口 | 本地目标实发 | 发布速率下目标实发 |
+|---|---|---:|---:|---:|---:|
+| 冒烟 | 省略 | 5 秒 | 20 秒 | 2,000 | 6,000 |
+| 日常回归 | `--sustained` 或 `--sustained 10` | 120 秒 | 10 分钟 | 60,000 | 180,000 |
+| 持续验收 | `--sustained 30` | 120 秒 | 30 分钟 | 180,000 | 540,000 |
+
+- 直接调用沙箱并使用 `--acceptance-profile local-dev` 时，报告标记 `capacity_scope=local`，预热与计量均为 100 QPS。30 分钟内至少接受 179,820 次，每分钟接受率至少 99%。每个 DSP 最多允许 180 次已分类的决策超时，取消、未知错误以及通知失败仍不放行。
+- 默认的 `strict` 保持 300 QPS。需要在本机复现发布压力时，给 `local-dev` 追加 `--release-capacity`。两个入口均标记 `capacity_scope=release`，仅表示负载规格。
+- 统一发布入口 `release-gate.py` 始终指定发布速率，即使选择 `local-dev` 错误判定也要求 300 QPS。它核验两份报告的用途、预热和计量的时长、目标速率及实发量。本地结果不能代替发布验收。12 项独立发布组件仍为 300 QPS × 20 秒。
 
 此前直接调用沙箱的 30 分钟脚本需改用 `--sustained 30`。统一发布入口 `release-gate.py --sustained` 保持原用法，固定调用 30 分钟窗口并校验时长。10 分钟结果不能满足 I9-03 发布门禁。两种持续窗口均保留 8 GiB 数据库可用空间预检，预热和排空时间另计。
 
@@ -38,7 +42,7 @@ python3 -Bu deployments/scripts/shared-sandbox.py --label "$LABEL" --output "$RU
 python3 -B deployments/scripts/viewability_summary.py "$RUN/capacity-report.json"
 ```
 
-只在 SDK 返回 filled 后发送带 measure_viewability 的曝光，只有客户端确认 202 accepted 后才发送两次观测。按发压序号奇偶交替模拟 true 和 false，仅在首次回传明确返回 202 accepted 后重放相反的值，否则计为 skipped_unconfirmed 并判定未通过。完整操作计时包含 SDK、曝光、首次回传与重放。300 QPS 指主请求，若全部成交则约 1,200 个客户端 HTTP 请求/秒，另有内部竞价和结算。没有运行浏览器计时或渲染逻辑，不代表真实可见率。浏览器语义另由 console/tests/viewability.test.mjs 与 demo-tag.mjs 验证。
+只在 SDK 返回 filled 后发送带 measure_viewability 的曝光，只有客户端确认 202 accepted 后才发送两次观测。按发压序号奇偶交替模拟 true 和 false，仅在首次回传明确返回 202 accepted 后重放相反的值，否则计为 skipped_unconfirmed 并判定未通过。完整操作计时包含 SDK、曝光、首次回传与重放。QPS 指主请求，若全部成交，本地和发布速率分别约为每秒 400 和 1,200 个客户端 HTTP 请求，另有内部竞价和结算。没有运行浏览器计时或渲染逻辑，不代表真实可见率。浏览器语义另由 console/tests/viewability.test.mjs 与 demo-tag.mjs 验证。
 
 预热、正式窗口分别验证所有确认曝光的首次回传都返回 202 accepted，第二次都返回 200 unmatched。按 SSP 指标增量核对两种结果和重放计数，要求每次重放都计入 unmatched，缺失、容量溢出及期末待处理均为零。原有预算、账务、延迟和成功率条件均保留。失败时仍可从已结束的正式窗口导出摘要，导出成功不代表门禁通过。报告只保留聚合计数，不要提交原始沙箱目录。
 

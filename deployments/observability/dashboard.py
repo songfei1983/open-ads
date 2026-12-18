@@ -110,6 +110,7 @@ def capacity(path):
     totals = d.get('component_error_totals', {}).get('ssp', {})
     failures = [k for k, ok in d.get('checks', {}).items() if ok is False and re.fullmatch('[a-z0-9_]+', k)]
     return dict(phase=d['phase'], duration=number(d['duration_seconds']), samples=rows,
+                qps=number(load.get('target_qps', d.get('warmup', {}).get('target_qps'))),
                 passed=d.get('passed') is True, failed_checks=failures,
                 written=number(load.get('written_in_window')), accepted=number(load.get('outcomes', {}).get('accepted')),
                 sdk_p99_ms=number(load.get('billable', {}).get('sdk', {}).get('p99_ms')),
