@@ -58,6 +58,9 @@ func (e *Engine) Notify(ctx context.Context, outcome Outcome) {
 						e.Metrics.ObserveNoticeRetry()
 					}
 					ok, _, err = sendNotice(client, request, timeout)
+					if ok && e.Logger != nil {
+						e.Logger.Info("DSP notice retry delivered", "notice_id", notice.NoticeID)
+					}
 				}
 			}
 			e.observeNotice(ok, notice.NoticeID, err)

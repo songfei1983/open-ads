@@ -50,6 +50,7 @@ type Server struct {
 	tokenCodec        *lease.TokenCodec
 	assetStore        *assets.FileStore
 	settlementStore   SettlementStore
+	noticeWrites      noticeWrites
 	isReady           atomic.Bool
 }
 
@@ -250,11 +251,29 @@ func (s *Server) handleOpenRTBBid(w http.ResponseWriter, r *http.Request) {
 		Segments:        trustedSegments(s.cfg, body, req.User, r.Header.Get(audience.Header)),
 	})
 	decisionErr := err
-	if decisionErr == nil && r.Context().Err() == context.DeadlineExceeded {
-		decisionErr = context.DeadlineExceeded
+	if decisionErr == nil {
+		decisionErr = r.Context().Err()
+		// The deadline timer may still be queued after a scheduler stall.
+		if d, ok := r.Context().Deadline(); ok && decisionErr == nil && !time.Now().Before(d) {
+			decisionErr = context.DeadlineExceeded
+		}
 	}
-	s.metrics.ObserveDecision(result.Candidate, err != nil || result.NoBid, decisionErr, time.Since(decisionStarted))
-	if err != nil || result.NoBid {
+	duration := time.Since(decisionStarted)
+	s.metrics.ObserveDecision(result.Candidate, decisionErr != nil || result.NoBid, decisionErr, duration)
+	if errors.Is(decisionErr, context.Canceled) {
+		deadline, _ := r.Context().Deadline()
+		s.logger.WarnContext(r.Context(), "bid decision canceled", "request_id", reqID,
+			"candidate", result.Candidate, "held", result.ReservationID != "",
+			"decision_us", duration.Microseconds(), "remaining_us", time.Until(deadline).Microseconds())
+	}
+	if decisionErr != nil || result.NoBid {
+		// The bid has never been published, so no downstream loss notice
+		// can release a successful hold that raced the request deadline.
+		if err == nil && !result.NoBid && result.ReservationID != "" && s.reserver != nil {
+			if _, releaseErr := s.reserver.Settle(result.ReservationID, lease.OutcomeLoss, 0, time.Now().UTC()); releaseErr != nil {
+				s.logger.Warn("unpublished bid release failed", "request_id", reqID)
+			}
+		}
 		nbr := result.NoBidReason
 		if nbr == 0 {
 			nbr = 2
@@ -415,15 +434,20 @@ func (s *Server) handleWinNotice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if recorder, ok := s.settlementStore.(WinNoticeRecorder); ok {
-			if err := recorder.RecordWinNotice(r.Context(), lease.WinNotice{
+			ctx, cancel := noticeContext(r.Context())
+			defer cancel()
+			notice := lease.WinNotice{
 				ReservationID: claims.ReservationID,
 				LineItemID:    claims.LineItemID,
 				AuctionID:     claims.AuctionID,
 				BidID:         bidID,
 				ImpID:         claims.ImpressionID,
 				Currency:      claims.Currency,
+			}
+			if err := s.noticeWrites.commit(ctx, "win", bidID, ref, func() error {
+				return recorder.RecordWinNotice(ctx, notice)
 			}); err != nil {
-				s.logger.Warn("failed to record win notice", slog.String("bid_id", bidID), slog.Any("error", err))
+				s.logger.Warn("failed to record win notice", "caller_canceled", r.Context().Err() != nil, "deadline_exceeded", errors.Is(err, context.DeadlineExceeded))
 				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "win_record_failed"})
 				return
 			}
@@ -487,17 +511,14 @@ func (s *Server) handleLossNotice(w http.ResponseWriter, r *http.Request) {
 			AuctionID:      claims.AuctionID,
 			ImpID:          claims.ImpressionID,
 		}
-		// Once a signed loss is accepted, a caller disconnect must not
-		// abort the durable release. Keep the handler synchronous and bounded.
-		deadline := time.Now().Add(time.Second)
-		if d, ok := r.Context().Deadline(); ok && d.Before(deadline) {
-			deadline = d
-		}
-		settlementCtx, cancel := context.WithDeadline(context.WithoutCancel(r.Context()), deadline)
+		settlementCtx, cancel := noticeContext(r.Context())
 		defer cancel()
-		started := time.Now()
-		err = s.settlementStore.SettleReservation(settlementCtx, params)
-		s.metrics.ObserveLossSettlement(time.Since(started), err)
+		err = s.noticeWrites.commit(settlementCtx, "loss", bidID, refToken, func() error {
+			started := time.Now()
+			storeErr := s.settlementStore.SettleReservation(settlementCtx, params)
+			s.metrics.ObserveLossSettlement(time.Since(started), storeErr)
+			return storeErr
+		})
 		if err != nil {
 			switch {
 			case errors.Is(err, lease.ErrReservationConflict):

@@ -26,6 +26,9 @@ if existing then
 end
 local clock = redis.call('TIME')
 local now_ms = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
+-- A timed-out client may already have written the command. Only a
+-- previously committed reservation can be returned after the cutoff.
+if now_ms >= tonumber(ARGV[2]) then return redis.error_reply('BID_DEADLINE_EXCEEDED') end
 local count = tonumber(ARGV[3])
 local server_run_id = nil
 for i = 1, count do
@@ -200,7 +203,11 @@ func (a *ValkeyBudgetAllocator) Reserve(ctx context.Context, id string, demands 
 	}
 	reservation := Reservation{ID: id, Demands: canonical, LeaseIDs: make(map[string]string, len(canonical))}
 	keys := []string{a.reservationKey(id)}
-	args := []string{strconv.FormatInt(time.Now().UnixMilli(), 10), strconv.Itoa(len(canonical))}
+	cutoff := expiresAt
+	if deadline, ok := ctx.Deadline(); ok && deadline.Before(cutoff) {
+		cutoff = deadline
+	}
+	args := []string{strconv.FormatInt(cutoff.UnixMilli(), 10), strconv.Itoa(len(canonical))}
 	for _, demand := range canonical {
 		if demand.AmountMicros > maxLuaSafeMicros {
 			return Reservation{}, ErrInvalidReservation
@@ -229,6 +236,9 @@ func (a *ValkeyBudgetAllocator) Reserve(ctx context.Context, id string, demands 
 	command = append(command, args...)
 	result, err := a.client.Do(ctx, command...)
 	if err != nil {
+		if strings.Contains(err.Error(), "BID_DEADLINE_EXCEEDED") {
+			return Reservation{}, fmt.Errorf("Valkey rejected late budget hold: %w", context.DeadlineExceeded)
+		}
 		if strings.Contains(err.Error(), "RESERVATION_CONFLICT") {
 			return Reservation{}, ErrReservationConflict
 		}

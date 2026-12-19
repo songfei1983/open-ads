@@ -3,6 +3,7 @@ package auction_test
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -36,7 +37,9 @@ func TestNoticeRetryContract(t *testing.T) {
 			defer cancel()
 			var calls int
 			m := &observability.Metrics{}
-			e := &auction.Engine{Metrics: m, NoticeTimeout: 10 * time.Millisecond}
+			var output strings.Builder
+			e := &auction.Engine{Metrics: m, NoticeTimeout: 10 * time.Millisecond,
+				Logger: slog.New(slog.NewJSONHandler(&output, nil))}
 			e.NoticeClient = &http.Client{Transport: noticeTransport(func(r *http.Request) (*http.Response, error) {
 				calls++
 				if r.Header.Get("X-Notice-ID") != "stable" || r.URL.String() != "https://dsp.test/win?ref=token" {
@@ -63,6 +66,9 @@ func TestNoticeRetryContract(t *testing.T) {
 			w := httptest.NewRecorder()
 			m.Handler(w, nil)
 			sent, failed, retries := "0", "1", "0"
+			if strings.Contains(output.String(), "ref=token") || strings.Contains(output.String(), "DSP notice retry delivered") != tc.success {
+				t.Fatalf("unexpected retry log: %s", output.String())
+			}
 			if tc.success {
 				sent, failed = "1", "0"
 			}
