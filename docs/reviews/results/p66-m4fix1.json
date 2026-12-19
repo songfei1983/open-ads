@@ -1,0 +1,582 @@
+{
+  "notices": {
+    "sent": 359952,
+    "failed": 0,
+    "retries": 1
+  },
+  "capacity_scope": "local",
+  "warmup_decision_errors": {
+    "dspa": {
+      "errors": 1,
+      "timeouts": 1,
+      "canceled": 0,
+      "other_errors": 0
+    },
+    "dspb": {
+      "errors": 1,
+      "timeouts": 1,
+      "canceled": 0,
+      "other_errors": 0
+    }
+  },
+  "settlement_stages": {
+    "dspa": {
+      "loss": {
+        "queue": {
+          "calls": 89998,
+          "seconds": 6.064295,
+          "slow_25ms": 64
+        },
+        "connection": {
+          "calls": 89998,
+          "seconds": 0.931702,
+          "slow_25ms": 0
+        },
+        "begin": {
+          "calls": 89998,
+          "seconds": 15.601265,
+          "slow_25ms": 0
+        },
+        "replay": {
+          "calls": 89998,
+          "seconds": 12.69251,
+          "slow_25ms": 1
+        },
+        "lease_lock": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "lease_write": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "account_write": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "receipt": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "attribution": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "delivery": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "ledger": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "commit": {
+          "calls": 89998,
+          "seconds": 29.081706,
+          "slow_25ms": 11
+        },
+        "runtime_pair": {
+          "calls": 89998,
+          "seconds": 28.416203,
+          "slow_25ms": 15
+        }
+      },
+      "billable": {
+        "queue": {
+          "calls": 89972,
+          "seconds": 6.138753,
+          "slow_25ms": 34
+        },
+        "connection": {
+          "calls": 89972,
+          "seconds": 0.780546,
+          "slow_25ms": 0
+        },
+        "begin": {
+          "calls": 89972,
+          "seconds": 11.376569,
+          "slow_25ms": 1
+        },
+        "replay": {
+          "calls": 89972,
+          "seconds": 9.878178,
+          "slow_25ms": 0
+        },
+        "lease_lock": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "lease_write": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "account_write": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "receipt": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "attribution": {
+          "calls": 89972,
+          "seconds": 7.201052,
+          "slow_25ms": 0
+        },
+        "delivery": {
+          "calls": 89972,
+          "seconds": 8.886962,
+          "slow_25ms": 1
+        },
+        "ledger": {
+          "calls": 89972,
+          "seconds": 8.539509,
+          "slow_25ms": 2
+        },
+        "commit": {
+          "calls": 89972,
+          "seconds": 23.184787,
+          "slow_25ms": 11
+        },
+        "runtime_pair": {
+          "calls": 89972,
+          "seconds": 41.631248,
+          "slow_25ms": 10
+        }
+      }
+    },
+    "dspb": {
+      "loss": {
+        "queue": {
+          "calls": 89971,
+          "seconds": 5.077569,
+          "slow_25ms": 62
+        },
+        "connection": {
+          "calls": 89971,
+          "seconds": 0.966644,
+          "slow_25ms": 0
+        },
+        "begin": {
+          "calls": 89971,
+          "seconds": 15.715186,
+          "slow_25ms": 1
+        },
+        "replay": {
+          "calls": 89971,
+          "seconds": 12.610096,
+          "slow_25ms": 0
+        },
+        "lease_lock": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "lease_write": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "account_write": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "receipt": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "attribution": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "delivery": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "ledger": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "commit": {
+          "calls": 89971,
+          "seconds": 28.459882,
+          "slow_25ms": 12
+        },
+        "runtime_pair": {
+          "calls": 89971,
+          "seconds": 28.47963,
+          "slow_25ms": 10
+        }
+      },
+      "billable": {
+        "queue": {
+          "calls": 90011,
+          "seconds": 6.258352,
+          "slow_25ms": 29
+        },
+        "connection": {
+          "calls": 90011,
+          "seconds": 0.814294,
+          "slow_25ms": 0
+        },
+        "begin": {
+          "calls": 90011,
+          "seconds": 11.405853,
+          "slow_25ms": 2
+        },
+        "replay": {
+          "calls": 90011,
+          "seconds": 9.886992,
+          "slow_25ms": 1
+        },
+        "lease_lock": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "lease_write": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "account_write": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "receipt": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "attribution": {
+          "calls": 90011,
+          "seconds": 7.234472,
+          "slow_25ms": 0
+        },
+        "delivery": {
+          "calls": 90011,
+          "seconds": 8.986477,
+          "slow_25ms": 2
+        },
+        "ledger": {
+          "calls": 90011,
+          "seconds": 8.589623,
+          "slow_25ms": 1
+        },
+        "commit": {
+          "calls": 90011,
+          "seconds": 23.290454,
+          "slow_25ms": 11
+        },
+        "runtime_pair": {
+          "calls": 90011,
+          "seconds": 42.143005,
+          "slow_25ms": 17
+        }
+      }
+    }
+  },
+  "outbox": {
+    "claim": {
+      "calls": 159485,
+      "failures": 0,
+      "seconds": 101.77555
+    },
+    "callback": {
+      "calls": 179983,
+      "failures": 0,
+      "seconds": 325.836773
+    },
+    "ack": {
+      "calls": 179983,
+      "failures": 0,
+      "seconds": 68.746372
+    },
+    "database_sample_ms": {
+      "median": 168.692,
+      "maximum": 1678.438
+    }
+  },
+  "loss_settlements": {
+    "dspa": {
+      "calls": 89998,
+      "failures": 0,
+      "timeouts": 0,
+      "seconds": 106.806526
+    },
+    "dspb": {
+      "calls": 89972,
+      "failures": 0,
+      "timeouts": 0,
+      "seconds": 105.405182
+    }
+  },
+  "decision_errors": {
+    "dspa": {
+      "errors": 15,
+      "timeouts": 14,
+      "canceled": 1,
+      "other_errors": 0
+    },
+    "dspb": {
+      "errors": 17,
+      "timeouts": 15,
+      "canceled": 2,
+      "other_errors": 0
+    }
+  },
+  "viewability": true,
+  "revision": "94e7701e0e33825e485e540a011b32afde448260",
+  "report_sha256": "29e21063138840123fed54d5c7de28e56a2afd401eb4550e4dea473bd6453712",
+  "profile": "local-dev",
+  "passed": false,
+  "failed_checks": [
+    "observed_components_healthy",
+    "no_unclassified_component_failures",
+    "warmup_and_window_components"
+  ],
+  "warmup_checks": {
+    "writes": true,
+    "classified_auction_results": true,
+    "all_impressions_written": true,
+    "all_first_impressions_accepted": true,
+    "no_http_failures": true,
+    "last_minute": true,
+    "components": true,
+    "view_first": true,
+    "view_replay": true,
+    "view_mixed": true,
+    "view_reconciled": true
+  },
+  "qps": 100,
+  "duration_seconds": 1800,
+  "warmup_seconds": 120,
+  "warmup": {
+    "target": 12000,
+    "concurrency_limited": 0,
+    "not_sent": 0,
+    "written": 12000,
+    "accepted": 11999,
+    "no_fill": 1,
+    "outcomes": {
+      "accepted": 11999,
+      "no_fill": 1
+    },
+    "impression_writes": 11999,
+    "impression_http_status": {
+      "202": 11999
+    },
+    "transport": {},
+    "sdk_p99_ms": 4.243917,
+    "operation_p95_ms": 6.25875,
+    "operation_p99_ms": 12.860083,
+    "first": {
+      "accepted": 11999
+    },
+    "replay": {
+      "unmatched": 11999
+    },
+    "synthetic_visible": 5999,
+    "synthetic_below": 6000,
+    "view_latency": {
+      "count": 11999,
+      "p50_ms": 0.352417,
+      "p95_ms": 0.75475,
+      "p99_ms": 1.406791
+    }
+  },
+  "warmup_component_errors": {
+    "ssp": {
+      "open_ads_ssp_dsp_timeouts_total": 2.0
+    },
+    "dspa": {
+      "open_ads_dsp_decision_errors_total": 1.0,
+      "open_ads_dsp_decision_timeouts_total": 1.0
+    },
+    "dspb": {
+      "open_ads_dsp_decision_errors_total": 1.0,
+      "open_ads_dsp_decision_timeouts_total": 1.0
+    }
+  },
+  "warmup_minutes": [
+    {
+      "sdk_count": 6000,
+      "sdk_p99_ms": 4.103833,
+      "accepted": 6000
+    },
+    {
+      "sdk_count": 6000,
+      "sdk_p99_ms": 4.439709,
+      "accepted": 5999
+    }
+  ],
+  "window": {
+    "target": 180000,
+    "concurrency_limited": 0,
+    "not_sent": 0,
+    "written": 180000,
+    "accepted": 179983,
+    "no_fill": 17,
+    "outcomes": {
+      "accepted": 179983,
+      "no_fill": 17
+    },
+    "impression_writes": 179983,
+    "impression_http_status": {
+      "202": 179983
+    },
+    "transport": {},
+    "sdk_p99_ms": 2.85925,
+    "operation_p95_ms": 5.094375,
+    "operation_p99_ms": 9.350583,
+    "first": {
+      "accepted": 179983
+    },
+    "replay": {
+      "unmatched": 179983
+    },
+    "synthetic_visible": 89992,
+    "synthetic_below": 89991,
+    "view_latency": {
+      "count": 179983,
+      "p50_ms": 0.316541,
+      "p95_ms": 0.617541,
+      "p99_ms": 1.007375
+    }
+  },
+  "samples": 181,
+  "contention": {
+    "dsp_pools": {
+      "dspa": {
+        "limit": 16,
+        "sampled_peak_in_use": 3,
+        "waits": 0,
+        "wait_seconds": 0.0
+      },
+      "dspb": {
+        "limit": 16,
+        "sampled_peak_in_use": 3,
+        "waits": 0,
+        "wait_seconds": 0.0
+      }
+    },
+    "innodb_row_lock_waits": 92260,
+    "innodb_row_lock_ms": 6240
+  },
+  "server": {
+    "viewable": 89992,
+    "below_threshold": 89991,
+    "unmatched": 179983,
+    "overflow": 0,
+    "missing": 0
+  },
+  "sdk_impressions": {
+    "accepted": 179983,
+    "duplicate": 0,
+    "rejected": 0,
+    "unavailable": 0
+  },
+  "view_pending": 0.0,
+  "view_peak_pending": 1.0,
+  "ssp_memory_peak_bytes": 16651387,
+  "ssp_heap_peak_bytes": 2926400,
+  "outbox_peak_pending": 3,
+  "outbox_oldest_seconds": 0,
+  "drain_seconds": 0.10181470913812518,
+  "final_pending": 0,
+  "quarantined": 0,
+  "budget_errors": 0,
+  "underflow": 0,
+  "amount_micros": 4200,
+  "ledger_delta": {
+    "payable_count": 179983,
+    "spend_count": 179983,
+    "payable_micros": 755928600,
+    "spend_micros": 755928600
+  },
+  "component_errors": {
+    "ssp": {
+      "open_ads_ssp_dsp_timeouts_total": 24.0
+    },
+    "dspa": {
+      "open_ads_dsp_decision_errors_total": 15.0,
+      "open_ads_dsp_decision_timeouts_total": 14.0
+    },
+    "dspb": {
+      "open_ads_dsp_decision_errors_total": 17.0,
+      "open_ads_dsp_decision_timeouts_total": 15.0
+    }
+  },
+  "window_observations": {
+    "samples": 181,
+    "checks_passed": 33,
+    "checks_total": 36,
+    "min_minute_accepted": 5983,
+    "reserve_canceled_logs": 0,
+    "with_earlier_ssp_bid_timeout_same_auction": 0,
+    "notice_failure_classes": {},
+    "notice_failure_intervals": []
+  },
+  "including_setup_and_warmup": {
+    "max_connections": 151,
+    "sampled_max_used_connections": 36,
+    "sampled_connection_limit_errors": 0,
+    "host_swapins_pages": 155040,
+    "host_swapouts_pages": 131854,
+    "host_busy_pct_median_p95_max": [
+      23,
+      42,
+      63
+    ],
+    "host_wakeup_max_ms": 38.059,
+    "guest_wakeup_max_ms": 48.579
+  },
+  "sandbox_passed": false,
+  "steps": [
+    "verified-immutable-runtime-identities",
+    "mutual-TLS-filled-path",
+    "TLS-and-role-refusals",
+    "console-TLS-backend",
+    "storage-network-isolation",
+    "real-replica-cross-owner-and-replacement"
+  ],
+  "window_log_observations": {
+    "notice_retries_delivered": 1,
+    "unique_retry_deliveries": 1,
+    "unpublished_release_errors": 0,
+    "win_record_errors": 0,
+    "decision_canceled": 3,
+    "before_candidate": 3,
+    "with_reservation": 0,
+    "observed_after_deadline": 3,
+    "with_same_auction_ssp_timeout": 3,
+    "with_prior_ssp_timeout": 3,
+    "decision_us_min_max": [
+      0,
+      2
+    ],
+    "remaining_us_min_max": [
+      -33250,
+      -4463
+    ],
+    "host_wake_lag_near_cancel_max_ms": 2.286,
+    "guest_wake_lag_near_cancel_max_ms": 48.579
+  }
+}
