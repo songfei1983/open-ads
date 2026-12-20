@@ -362,17 +362,21 @@ func (e *Engine) Run(ctx context.Context, manifest *snapshot.Manifest, request R
 }
 
 func (e *Engine) callBidder(ctx context.Context, endpoint snapshot.DSPEndpoint, body []byte, request Request, deadline time.Time) (result bidderResult) {
-	budget := time.Until(deadline)
-	endpointBudget := time.Duration(endpoint.TimeoutMS) * time.Millisecond
-	if endpointBudget <= 0 || endpointBudget > budget {
-		endpointBudget = budget
+	// Keep an absolute cutoff even if this goroutine stalls before installing
+	// its timer. A parent deadline can be earlier than the auction deadline.
+	started := time.Now()
+	if parent, ok := ctx.Deadline(); ok && parent.Before(deadline) {
+		deadline = parent
 	}
+	if limit := time.Duration(endpoint.TimeoutMS) * time.Millisecond; limit > 0 && started.Add(limit).Before(deadline) {
+		deadline = started.Add(limit)
+	}
+	endpointBudget := deadline.Sub(started)
 	if endpointBudget < minRenderBudget {
 		return bidderResult{endpoint: endpoint, err: context.DeadlineExceeded, outcome: "timeout"}
 	}
-	callCtx, cancel := context.WithTimeout(ctx, endpointBudget)
+	callCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	started := time.Now()
 	var connected, written, firstByte atomic.Int64
 	var reused atomic.Bool
 	callCtx = httptrace.WithClientTrace(callCtx, &httptrace.ClientTrace{
@@ -407,6 +411,10 @@ func (e *Engine) callBidder(ctx context.Context, endpoint snapshot.DSPEndpoint, 
 	httpRequest.Header.Set("X-Request-ID", request.AuctionID)
 	// Include time spent dialing and transmitting the request in the bidder budget.
 	if until, ok := callCtx.Deadline(); ok {
+		// Do not send a bid that cannot fit even the minimum DSP response margin.
+		if time.Until(time.UnixMilli(until.UnixMilli())) <= 2*time.Millisecond {
+			return bidderResult{endpoint: endpoint, err: context.DeadlineExceeded, outcome: "timeout"}
+		}
 		httpRequest.Header.Set(securehttp.BidDeadlineHeader, strconv.FormatInt(until.UnixMilli(), 10))
 	}
 	client := e.Client
