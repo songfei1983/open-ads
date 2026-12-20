@@ -4,6 +4,27 @@
 
 **阅读范围**　SSP、DSP、DMP 与 Console 已在沙箱实现。本文第 1～4 节与第 6～7 节保留最初的设计约束和目标。生产供给授权、跨站身份同步及设计峰值仍需独立验证。第 5 节展示当前代码的服务与存储边界。
 
+## 设计与实现对照
+
+核对基线为 [a242fc4](https://github.com/songfei1983/open-ads/tree/a242fc4)。下表按功能能否参与一次真实沙箱请求区分范围。**已实现**说明有对应代码或可执行工具，容量和发布结论另见[验收台账](../reviews/p6-p13.md)。
+
+| 能力 | 当前实现 | 使用边界 |
+|---|---|---|
+| 媒体接入 | [Web Tag 与 SDK](LLD.md#媒体页加载与可见性)支持按需加载、动态广告位、曝光和点击 | 只投图片横幅。iOS、Android 与广告聚合不在本轮范围 |
+| 询价与出价 | [索引召回](../reviews/p3-delivery.md)、可信受众、预算预占、可选回退及按小时释放 | 线上实际报价仍由投放单元的 CPM 决定 |
+| 胜负及结算 | [通知分流](HLD.md#两类通知如何恢复)、[结算并发与重放](LLD.md#结算并发与重放) | 胜负通知可能丢失。只有计费通知进入持久化 Outbox |
+| 订单与退款 | [广告主签名回传](API.md#33-购买与退款)，完整版本可乱序抵达 | 需配置回传凭据。订单入库不保证能归因 |
+| 效果分析 | [点击归因、成熟 CVR 与 ROAS](LLD.md#指标如何计算)，可选 90 天贡献分析 | 本地批量生成，Console 展示最近一次成功快照 |
+| 预测与策略 | [CTR/CVR 影子推理和实验](HLD.md#预测与实验的运行边界) | 影子评分只记指标。目标 CPA、ROAS 和分组预算只在离线回放中使用 |
+| 管理与财务 | [Console 代理、两侧审计和冲正](API.md#控制台与财务接口) | 沙箱有独立服务凭据，完整组织权限和审批流仍属设计目标 |
+| 数据与运维 | [DMP 快照、撤回与维护](API.md#4-dmp-api)、[监控及流量复核](../../deployments/observability/README.md)、[证书轮换与恢复](../plan/iteration-9/release-gate.md) | 运行脚本与监控证据不能代替生产签核 |
+
+### 只读检查覆盖到哪里
+
+[平台检查脚本](../../deployments/demo/platform_checks.py)按指定租户执行 [P8～P13 查询](../../deployments/demo/checks/)。P8 看预算占用，P9 查素材注册一致性，P10 查标签定义状态，P11 核对点击和成熟转化，P12 检查租户关联，P13 按事件和币种对账。P10 读取 ClickHouse，其他检查使用 MariaDB 只读事务。脚本输出 JSON，不自动更新预算、封禁流量、审批素材或修复账目。
+
+流量复核和实验分组另见 [P6～P7 验收记录](../reviews/p6-p13.md)。重复曝光可能来自客户端重试或双端上报，需要结合来源与时间窗口复核。
+
 ## 0. 文档职责与阅读顺序
 
 | 想弄清的问题 | 阅读入口 | 核对实现 |
@@ -70,25 +91,25 @@
 
 | 应用 | 自己负责的业务事实 | 不负责 |
 |---|---|---|
-| SSP | Publisher、Property、Placement、SupplyEndpoint、AuctionPolicy、Deal、Auction、PublisherScopedSubject、PartnerIdentityLink、DeliveryLog、PublisherPayableLedger | DSP 广告主/预算事实、DMP 用户画像事实 |
-| DSP | Advertiser、Campaign、LineItem、Creative、Targeting、Budget、BidDecision、DeliveryLog、AdvertiserSpendLedger | SSP 库存和拍卖事实、DMP 原始用户画像 |
+| SSP | Publisher、Property、Placement、SupplyEndpoint、AuctionPolicy、Auction、点击、计费 Outbox、DeliveryLog、PublisherPayableLedger | DSP 广告主/预算事实、DMP 用户画像事实 |
+| DSP | Advertiser、Campaign、LineItem、Creative、Targeting、Budget、BidDecision、DeliveryLog、AdvertiserSpendLedger、订单版本 | SSP 库存和拍卖事实、DMP 原始用户画像 |
 | DMP | DataProvider、IdentityNamespace、ConsentEvent、SegmentDefinition、MembershipSnapshot、AudienceResolution | SSP/DSP 的账号、广告投放、竞价和预算事实 |
 
 跨服务标识符在接收方是外部引用值，不是共享实体或数据库外键。每个 bounded context 自己校验外部引用并处理其不存在/过期情况。
 
 ## 4. 关键设计决定
 
-1. **实时边界**：SSP 并发调用 DMP 与多个 DSP，并以 OpenRTB `tmax` 为总截止时间；DMP 查询和 DSP 调用各自有更短的可配置超时。预算耗尽时不等待完整超时，立即按配置降级。
-2. **DMP 降级**：无标识、无授权、缓存未命中且 DMP 超时等情况下，不发送受众数据；SSP 是否继续竞价由 Placement 的隐私/受众策略决定，默认继续无受众竞价。任何策略都不得绕过 consent。
+1. **实时边界**　SDK 路径先按广告位策略判断是否需要解析受众，再并发询价各 DSP。直连 Supply 路径不经过 SDK 的受众解析。参见 [SSP 处理器](../../ssp/internal/ssp/adapter/http/server.go)。
+2. **DMP 分支**　广告位为 `no_identity`、缺少测试身份或未启用适配器时跳过解析。已发起的解析若出错，SSP 返回 `no_fill`，原因为 `audience_unavailable`，不再询价。解析成功且标签为空时仍可走上下文竞价。
 3. **SSP/DSP 热路径**：MariaDB 是各自业务事实源；配置变更经版本化刷新到 Valkey 和进程内只读快照。RTB 请求只读缓存/内存，不回源 MariaDB；缓存未预热或超过新鲜度上限时，实例不就绪或对受影响业务 no-bid。
-4. **DSP 预算**：第一期仅支持 LineItem 的 daily/lifetime 预算，不设独立 Campaign 总预算。竞价决策不在每个 bid request 上读取 MariaDB；预算以后台预分配的有界额度租约供实例使用。节点发送 bid 前在本地从租约可用额扣留最大计费风险，DSP 在 notice URL 中携带 AEAD 加密认证的 reservation reference。loss 与 billable notice 都通过 MariaDB 事务按 reservation ID 幂等结算：loss 释放全局预留，billable 将预留转为实际 spend 并释放差额；已释放额度只进入全局可用池，不补回旧实例租约。实例失联时，未结算额度继续占用预算到结算宽限期结束；迟到 notice 隔离对账。
+4. **DSP 预算**：第一期仅支持 LineItem 的 daily/lifetime 预算，不设独立 Campaign 总预算。竞价决策不在每个 bid request 上读取 MariaDB；预算以后台预分配的有界额度租约供实例使用。启用运行时租约时，DSP 在出价前通过 Valkey 原子预占额度，DSP 在 notice URL 中携带 AEAD 加密认证的 reservation reference。loss 与 billable notice 都通过 MariaDB 事务按 reservation ID 幂等结算：loss 释放全局预留，billable 将预留转为实际 spend 并释放差额；已释放额度只进入全局可用池，不补回旧实例租约。实例失联时，未结算额度继续占用预算到结算宽限期结束；迟到 notice 隔离对账。
 5. **DMP 查询模型**：ClickHouse 保存追加式事件和不可变受众快照。先完整写入并校验快照，再追加发布标记；解析只读已发布版本，不依赖跨表事务或 `FINAL`。
 6. **缓存职责**　Valkey 支撑 DSP 预算预占和 DMP 在线检查。SSP 应付与计费 Outbox 同事务写入 MariaDB，DSP 在独立事务中结算消耗。各服务的热状态与持久数据见第 5 节。
-7. **事件与财务分层**：账务事实及必须可靠传播的领域事件在各自 MariaDB 事务中写入账本/outbox；普通竞价诊断和 DMP 分析事件可经 Valkey Stream at-least-once 批量投递，必须定义保留、积压、丢弃和允许丢失目标。SSP 账本表达 publisher 应付，DSP 账本表达 advertiser 消耗；不跨库共享账务模型。
+7. **事件与财务分层**　曝光计费使用 MariaDB 事务与持久化 Outbox。运行指标、可见性和流量复核属于观测数据。Valkey Stream 分发诊断事件仍是预留方案。
 8. **计费语义**：OpenRTB `nurl` 是赢标通知，不代表已展示或可计费；DSP spend 以经验证的 `burl`/双方约定 billable event 入账。Publisher payable 由 SSP 的 publisher 合同计费策略计算。
 9. **投放审计**：实时接口只保留必要的去敏事件字段。敏感标识使用受控的伪名化 token；原始 IP、完整 user ID、consent string 和完整 BidRequest 不写普通日志。
 10. **测试入口**：门户使用独立的测试租户/fixture；测试环境与生产环境隔离。
-11. **身份隔离**：SSP 是 exchange identity mapping 的拥有者；为每个 publisher/partner 建 pairwise alias。DMP 只用 tenant/namespace-scoped HMAC token 查受众，DSP 只接收自身 `buyeruid` 和明确授权的 `eids`；无同意/无映射时不传身份，不做 fingerprinting。
+11. **身份隔离（扩展目标）**　SSP 是 exchange identity mapping 的拥有者；为每个 publisher/partner 建 pairwise alias。DMP 只用 tenant/namespace-scoped HMAC token 查受众，DSP 只接收自身 `buyeruid` 和明确授权的 `eids`；无同意/无映射时不传身份，不做 fingerprinting。
 12. **投放控制范围**　预算租约限制可用额度，`targeting.pace_daily` 决定日预算何时释放。两者均不限制单个用户看到广告的次数。
 
 ### 4.1 首期 MVP 范围
@@ -139,7 +160,7 @@ flowchart TB
 
 以上是本轮确认的产品/工程目标，不代表法律合规评审结论（本轮不评审该事项）。开发前仍须确认请求体大小、具体部署地域与网络拓扑、未列明数据（包括 SSP/DSP delivery event 与账本）的技术保留规则、撤回完成 SLA、OpenRTB profile、超支容忍度及预算舍入/结算策略、reservation 最大有效窗口、publisher payable 与 advertiser billable 的业务依据、生产供给授权/透明度范围、缓存最大陈旧时间、DMP 数据新鲜度，以及非账务事件允许丢失目标。MariaDB 首期最低版本为 10.6，以满足 `SELECT ... FOR UPDATE SKIP LOCKED` 的实现约束。所有 `*_micros` 金额字段固定表示百万分之一主币单位；预算和账本按币种分别记账，最终结算到 ISO-4217 最小单位时按已约定规则舍入。随后用目标规模压测验证 SSP 总延迟分配、Valkey 缓存命中/内存、MariaDB 控制面/账务写入与后台预算租约、ClickHouse 受众查询 P95/P99；另验证重复/冲突 notice、迟到 billable notice 与租约回收竞争、跨节点撤回屏障、事件积压/丢失目标、缓存冷启动和 MariaDB 故障期间的行为。
 
-特别注意：ClickHouse 面向分析和批量写入，不是传统 OLTP。若 DMP 逐用户查询的吞吐/尾延迟无法通过快照布局、SSP 短 TTL 缓存和压测目标，需在开发前重新评估“DMP 仅使用 ClickHouse”这一约束，不能通过掩盖查询延迟来宣称满足在线服务等级。
+当前 DMP 用 ClickHouse 存储快照和撤回事实，Valkey 协调在线准入与撤回。SSP 端跨请求受众缓存不属于当前流程，见 [DMP 并发时序](HLD.md#44-在线解析与撤回如何并发)。
 
 ## 7. 实施前一致性要求
 
@@ -148,11 +169,11 @@ flowchart TB
 ### 7.1 预算与结算一致性
 
 - 预算账户/租约与单次 reservation 是不同粒度：账户额度由全局可租、已租额度及已花费额度约束；租约到期停止新出价，未结算额度保留至 grace 结束。
-- 单次 reservation 在出价前从本地租约可用额中原子扣留最大计费风险。收到 `nurl` 只记录非计费 win，不改变 reservation 或 held 额度。
+- 单次 reservation 在出价前通过 Valkey 从实例租约可用额中原子扣留最大计费风险。收到 `nurl` 只记录非计费 win，不改变 reservation 或 held 额度。
 - 同一 reservation 的 `lurl` loss 与 `burl` billable 是互斥终态：loss 释放全部预留额；billable 将实际金额转为 spend 并释放差额。grace 后未结算 reservation 才可回收；迟到或冲突结果隔离对账。
-- 预算租约首期参数：每实例/LineItem/预算范围初始最多租取该范围可租余额的 10%，单次租额上限为预算限额的 5%；租约 TTL 为 30 秒，剩余可用额度低于租额的 25% 或租约剩余 TTL 低于 10 秒时异步续租。续租只能从全局可租余额分配；失联租额在 held 风险结算/宽限后回收。运营压测可调小但不得扩大配置定义的上限。
+- 预算租约初版参数（当前实现见 [运行时授额](../../dsp/internal/dsp/lease/runtime_grants.go)）为每实例/LineItem/预算范围初始最多租取该范围可租余额的 10%，单次租额上限为预算限额的 5%；租约 TTL 为 30 秒，剩余可用额度低于租额的 25% 或租约剩余 TTL 低于 10 秒时异步续租。续租只能从全局可租余额分配；失联租额在 held 风险结算/宽限后回收。运营压测可调小但不得扩大配置定义的上限。
 - 租约按 `daily` 与 `lifetime` scope 分别建立 `budget_account`；daily 账户在 UTC 日期首次租额申请时以唯一键惰性创建。lifetime 的 `period_start` 是 LineItem 生效起点 UTC 日期（LineItem 可继承 Campaign 起止时间，也可定义更窄的起止时间）。下调限额若低于已花费金额则拒绝；若 `spent + leased` 高于新限额，提交后暂停新租额/出价，已持有 reservation 仍按原状态结算，直至余额回到限额内。
-- 通知去重与账务幂等使用不同标识：`notice_id` 去重 notice 投递/记录，`reservation_id` 标识预算预留，`source_event_key` 标识账务事件。各自必须跨重试稳定，但不得混作同一个幂等键；账务事务按 reservation 与 source event 规则共同校验。
+- `X-Notice-ID` 用于关联胜负通知的两次尝试。`reservation_id` 标识 DSP 预算预占，`source_event_key` 关联两侧曝光账务，`event_id` 标识具体事件。各标识的作用域不同。
 - 账务冲正必须以新分录记录，不允许直接更新历史金额。
 - 授权的部分冲正必须关联原分录；同一原分录累计冲正绝对值不得超过原金额，币种相同且方向相反，并在锁定原分录的事务中校验。
 
@@ -164,7 +185,7 @@ flowchart TB
 
 ### 7.3 缓存与事件边界
 
-- Valkey 承担热配置缓存、短期可重建缓存、有界事件缓冲及安全协调状态；不作为财务或广告投放事实源。deny gate/lease 的持久权威记录必须在 SSP/DMP 各自事实源中，Valkey 使用 no-eviction 策略并可按 epoch 重建。
+- Valkey 协调配置分发、预算预占、可选结算回执缓存和 DMP 在线门禁。配置、持久结算及撤回记录分别有数据库依据。预算与撤回状态不确定时停止对应操作，恢复期间不能假定所有热状态都可安全清空。
 - 缓存丢失必须可恢复，不能造成业务事实丢失。
 - 账务事实必须写入事务账本或事务 outbox；非账务事件可使用有界缓冲并允许在积压时丢弃或裁剪。
 

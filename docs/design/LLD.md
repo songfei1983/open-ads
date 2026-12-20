@@ -6,6 +6,10 @@
 
 | 代码问题 | 图解与入口 |
 |---|---|
+| 哪些失败会补发通知 | [胜负通知](#胜负通知的实际规则) |
+| 日预算和总预算如何一起结算 | [结算并发与重放](#结算并发与重放) |
+| 为什么展示量多于可见量 | [媒体页加载与可见性](#媒体页加载与可见性) |
+| 退款如何影响 ROAS | [指标如何计算](#指标如何计算) |
 | 领取后进程崩溃怎么办 | [计费 Outbox 状态机](#计费-outbox-状态机) |
 | 请求对象如何变为出价 | [决策类图](#决策类图) |
 | 哪一步真的扣款 | [预占与结算](#预占与结算) |
@@ -84,14 +88,11 @@ type ID interface {
 }
 ```
 
-**ID 生成统一方案：RFC 9562 UUID v7（时间有序）+ big-endian 字节序。** 禁止使用 UUID v1（MAC 泄漏）、v4（无序导致 B 树索引写放大）或自增 INT（枚举风险 & 跨库合并困难）。
+**ID 的存储与传输**
 
-- UUID v7 结构：前 48 bits 为毫秒级 Unix 时间戳（UTC，单调时钟防回拨），中间 12 bits 随机（版本 0x7），后 62 bits 随机（variant RFC 4122 Leach-Salz = `10`）。
-- **MariaDB 存储**：始终使用 `BINARY(16)` + 大端字节序（把 UUID v7 原始 128 bits 按网络字节序写入；不使用 MySQL `UUID_TO_BIN(,1)` 的"时间高位翻转"格式，避免迁移到其他 DB/programming language 时产生 byte order bug）。
-- **ClickHouse 存储**：使用原生 `UUID` 列类型（ClickHouse UUID 是 RFC 4122 大端 16-byte，与 MariaDB BINARY(16) big-endian 逐字节等价；`toString(uuid_col)` 输出的是带 `-` 的 UUID 文本，跨系统传输时统一用 `replaceRegexpAll(toString(uuid), '-', '')` 产出 32-hex 无连字符版本，保证所有服务 wire 格式一致）。
-- **字符串化约定**：所有对外 JSON DTO、HTTP path/query 参数、日志关联 ID、测试输出一律输出 **32 hex 字符、无连字符、全小写**（例如 `018f7a3b2c9d7e1fa3b4c5d6e7f89012`）。解析时同时兼容带连字符（8-4-4-4-12）的 UUID 文本与 32-hex 无连字符两种，但输出永远是无连字符 32-hex。
-- **零值**：全零 16 字节 = `00000000000000000000000000000000`，语义等同于 `NULL`；业务表主键不允许零值，外键允许零值表示"无关联"。
-- **单调性保证**：同一实例、同一毫秒内若产生多 ID，使用每 ID 递增的 counter 填充后 62 bits 的最低若干位，保证同一毫秒生成的 ID 在实例内严格单调；跨实例不要求全局有序。
+- [SSP](../../ssp/internal/ssp/domain/uuid.go) 和 [DSP](../../dsp/internal/dsp/domain/uuid.go) 的 `NewUUIDv7` 将毫秒时间戳与随机位组合，输出 32 位无连字符的小写十六进制。时间戳提供粗略顺序，同一毫秒没有递增计数器。业务排序应使用事件时间、版本和明确的平局规则。
+- 两侧 MariaDB 的租户和主要资源 ID 多用 `BINARY(16)`。不要把所有标识都按 UUID 解析。`order_key`、来源事件键和请求关联标识各有格式。
+- [DMP OpenAPI](../../dmp/docs/openapi.yaml) 中 `snapshot_id` 等 UUID 字段使用带连字符的形式。数据面 `tenant_id` 另有绑定校验，不能由调用方任意切换租户。
 
 每个服务的 repository/client 接口使用自己的 domain 类型；不创建通用 `Repository[T]` 或 `common.Entity`。
 
@@ -462,11 +463,11 @@ ClickHouse 表不声明主键或外键；图中的 DMP 连线都是查询/版本
 
 ### 1.5 租户（Tenant）模型
 
-`tenant_id` 是所有业务表的主键前缀，代表一个数据隔离域。首期 MVP 中：
-- SSP 的 `ssp_db` 中存在一个 `tenant` 表，描述 SSP 侧的租户元数据；管理 API 请求必须明确提供 `tenant_id`，Publisher、Property、Placement、DSP Endpoint 等资源查询均将其作为行级过滤条件。
-- DSP 的 `dsp_db` 中同样存在一个独立的 `tenant` 表；管理 API 请求必须明确提供 `tenant_id`，Advertiser、Campaign、LineItem、Creative 等资源查询均将其作为行级过滤条件。
-- DMP 使用 ClickHouse 的 `tenant_id` 列做逻辑分区过滤，不单独建租户表。
-- 跨服务调用时，SSP 将自身解析出的 `tenant_id` 放入内部服务请求 DTO（如 `audiences:resolve` 的 `tenant_id` 字段）。SSP 发往 DSP 的 OpenRTB BidRequest 不携带 SSP `tenant_id`；DSP 的 `tenant_id` 来自其自身 bidder 接入 profile 中预先配置的 SSP partner→DSP tenant 映射。首期 MVP 两个 DB 中的 sandbox tenant 使用相同的 fixture UUID，便于本地联调。
+当前沙箱按服务配置绑定租户。一个租户可以包含多个媒体、广告主和投放单元，服务副本数与租户数无关。
+
+- SSP 和 DSP 管理存储分别使用 `SSP_ADMIN_TENANT_ID`、`DSP_ADMIN_TENANT_ID`。普通资源创建与查询使用服务端作用域，浏览器无需为每个管理请求指定 `tenant_id`。见 [SSP 控制存储](../../ssp/internal/ssp/control/store.go)和 [DSP 控制存储](../../dsp/internal/dsp/control/sql_store.go)。
+- DMP 控制面绑定 `DMP_ADMIN_TENANT_ID`。SSP 调用内部解析接口时使用 `SSP_DMP_TENANT_ID`，开发 Compose 配置的 `tenant-default` 由 DMP 解析为绑定租户。控制面与内部解析的字段要求不同。
+- 租户字段参与预算、账务、订单和受众的作用域约束。一个部署能否由不同用户切换组织、分配角色和审批变更，仍需独立的用户授权设计。
 
 两个 `tenant` 表结构相同但互相独立（不同数据库、不同迁移周期、不同连接池、最小权限授权）：
 
@@ -484,11 +485,7 @@ CREATE TABLE tenant (
 ) ENGINE=InnoDB;
 ```
 
-首期 sandbox 预置一条 fixture 租户，由数据库迁移脚本插入：
-- `tenant_id = 018f7a3b2c9d7e1fa3b4c5d6e7f89012`（符合本文无连字符 UUID v7 线格式的固定 sandbox fixture，不得用于生产）
-- `display_name = 'Sandbox Demo Tenant'`
-- `default_currency = 'USD'`
-- `status = 'active'`
+[开发 Compose](../../deployments/docker-compose.yml)配置租户 `00000000-0000-0000-0000-000000000001`，MariaDB 二进制列显示为 `00000000000000000000000000000001`。DSP 由[初始化脚本](../../deployments/mariadb-init/03-seed-sandbox-tenant.sql)插入，SSP 在[启动时](../../ssp/cmd/ssp/main.go)调用 `EnsureTenant`。示例中的广告位 ID 不能当作租户 ID。
 
 管理操作应记录审计事件，并对敏感字段脱敏。写操作使用 body 中的 `version` 字段进行乐观锁校验，不使用 HTTP `ETag` / `If-Match`。
 
@@ -521,109 +518,26 @@ Auction 是短生命周期对象，默认只存在于请求上下文中；竞价
 - PublisherPayable 由 SSP 的 publisher 合同策略计算，可基于有效展示或合同定义的其他 billable event；金额以主币微单位表达，币种独立记录，并记录策略版本和最终货币最小单位舍入结果。
 - 不支持的 `ext` 忽略或按 profile 拒绝；不把私有字段放入标准字段。
 
-#### SSP 拍卖编排：Bid 候选校验 + 胜者选择（AuctionPolicy）+ Loss Notice 触发时序
+#### 竞价校验与胜者选择
 
-本节补充：从并发的 N 个 DSP 返回的 M 个 Bid 中，如何**先做合法性/一致性校验**，再**按 AuctionPolicy 规则选出唯一胜者**，以及**对落选者与胜者的 loss/win notice 何时、以什么失败语义触发**。热路径不读 MariaDB，只读写预热到进程/Valkey 的 Placement、AuctionPolicy、DSP Endpoint 快照。
+[拍卖引擎](../../ssp/internal/ssp/auction/engine.go)并发请求已选端点，在预算内汇集每个 DSP 的响应。每个响应最多读取 1 MiB，正常响应读到末尾以便复用连接。响应 ID 与拍卖不一致时，整份响应被丢弃。
 
-##### 2.2.0.1 Bid 合法性校验（每个 Bid 独立执行；已收到的 bid 均形成可通知的 outcome）
-
-对每个 DSP endpoint 返回的 OpenRTB BidResponse（不区分成功/超时）做以下 8 步：
-
-| # | 校验项 | 失败语义 |
+| 顺序 | 有效候选的条件 | 不满足时的处理 |
 |---|---|---|
-| 1 | `BidResponse.id == BidRequest.id`（精确 byte-wise 匹配） | 整个 BidResponse 丢弃 |
-| 2 | `seatbid[].bid[].impid` 存在且精确等于请求中某个 imp.id（首期 MVP 只 1 imp，因此必须 == 该 imp.id） | 该 bid 丢弃 |
-| 3 | **币种**：`BidResponse.cur == placement.currency`（首期 MVP 不做汇率换算；请求时 SSP 已把 `BidRequest.cur[] = [placement.currency]` 发给 DSP；仍需防御性校验） | 该 bid 丢弃；若该 DSP 所有 bid 币种不符，记一次 `dsp_currency_mismatch` 指标，并尽力按 profile 调用受信 callback host 上的 bid `lurl`，loss code `101`（exchange filtered） |
-| 4 | **Floor**：把 wire `bid.price`（十进制 CPM）以定点/有理数转换为有符号整数微单位 `bid_cpm_micros = round_half_even_to_int64(bid.price * 1_000_000)`，并检查溢出；校验 `bid_cpm_micros >= placement.floor_cpm_micros`（floor 为 placement 域的权威值）；低于 floor → 该 bid 丢弃 | 记 `below_floor_discarded` 指标；对已登记 host 的该 bid `lurl` 发 loss code `100`，按 callback profile 异步重试 |
-| 5 | **尺寸/格式**：bid.w/h == placement 的实际 imp 尺寸（请求里的 banner 宽高）；若 bid 未带 w/h 则从 DSP 的 `ext.openads.asset_width_px/asset_height_px` 读取，仍缺失则丢弃 | 该 bid 丢弃；已登记 host 的 bid `lurl` 收到 loss code `101` |
-| 6 | **Creative 元数据一致性**：标准字段 `bid.crid` 必须匹配白名单中的 `creative_id`；`bid.ext.openads` 必须含 `asset_ref`、`asset_sha256`、`asset_width_px`、`asset_height_px`、`landing_url`，并与该 endpoint 下对应 creative 记录完全一致。`mime_type` 由 SSP 白名单记录提供，不接受 bidder 覆盖；`landing_url` 的 host 必须等于白名单 `landing_url_host`。首期 MVP 采用 DSP 注册后同步 creative 元数据到 SSP 的显式白名单模型；缺少记录或任一字段不匹配则丢弃该 bid。 | 该 bid 丢弃，记 `creative_not_whitelisted`；仅向已登记、校验通过的 callback host 发送 loss code `101`，不调用 bid 自报的任意 URL |
-| 7 | **Win/Loss/Bill notice URL host**：bid 返回的 `nurl` / `lurl` / `burl` 的 host 必须精确命中 DSP endpoint profile 的 `callback_host_allowlist`，未命中则用该 DSP 默认回调模板覆盖或（默认策略）**丢弃该 bid**，防止 SSP 被利用为 SSRF 代理。 | 该 bid 丢弃 |
-| 8 | **Deadline 剩余时间**：距 `tmax` 剩余 < `config.min_render_token_sanity_ms`（默认 1ms）时，该 bid 不进入候选；winner 选择必须有足够时间构造 render token、写可重建 telemetry 缓冲、序列化响应。 | 该 bid 丢弃；已登记 host 的 bid `lurl` 收到 loss code `2` |
+| 1 | `impid` 为 `"1"`，币种与广告位一致。未返回币种时使用广告位币种 | 过滤，原因码 101 |
+| 2 | [CPM 解析](../../ssp/internal/ssp/auction/price.go)成功，且微单位报价达到底价 | 价格非法为 101，低于底价为 100 |
+| 3 | bid ID 与 `reservation_ref` 非空，素材已激活，素材引用、摘要、落地页、尺寸和格式通过校验 | 过滤，原因码 101 |
+| 4 | 所有非空通知地址均符合端点的回调策略 | 过滤，原因码 101。不得向未授权地址发送通知 |
+| 5 | 校验时距拍卖截止至少还剩 1 ms | 机会过期，原因码 2 |
 
-每个已收到且含 bid 级 `lurl` 的 bid 均须产生终态通知；按具体拒绝原因使用 OpenRTB loss reason code：100=Bid was below the auction floor；102=Lost to a higher bid；2=Impression opportunity expired。若 BidResponse/request 无法关联、回调 host 无法认证或 URL 违反安全策略，不访问该 URL；reservation 由签名 TTL/grace 到期回收并计入卡住额度指标。不得因本地校验失败而默默丢弃可安全通知的 reservation。
+通过校验的候选按 CPM 降序排列。同价时先比较端点 `priority`（值小优先），再比较拍卖 ID 与端点 ID 生成的散列，最后按端点 ID 打破平局。第一名以自己的报价获胜，其余合格候选的落败码为 102。规则及边界用例见[引擎测试](../../ssp/internal/ssp/auction/engine_test.go)。
 
-##### 2.2.0.2 胜者选择算法（AuctionPolicy，first-price CPM + tie-break + AuctionPolicy 全局规则）
+##### 胜负通知的实际规则
 
-对所有通过上节校验的 bids，按 **AuctionPolicy** 选出 1 个胜者（首期 MVP 每个 imp 只选出 1 个胜者；Deal/多 winner 后续再扩展）。AuctionPolicy 在 Placement 上关联，publish 时编译进 SSP 配置快照。
-
-输入：通过校验的 valid_bids[]、placement_snap、auction_policy_snap、placement.floor_cpm_micros。
-
-Go 风格伪代码（简化核心逻辑）：
-
-```go
-// AuctionPolicy.at = 1 首期 MVP，first-price；字段存在 ext 中但不支持 at=2，直接拒绝 publish。
-if auction_policy.at != 1 || auctionPolicy.TieBreaker != "dsp_priority_then_ssp_hash" {
-    return NO_FILL // publish 已拒绝；运行时快照损坏时 fail closed
-}
-
-if len(valid_bids) == 0 {
-    // —— 全落选：触发所有「实际提交了 BidResponse 且 seatbid 非空」 DSP 的 loss notice（见下节）——
-    return NO_FILL
-}
-
-// 排序：先按 bid_cpm_micros DESC（first-price，谁出价高谁赢）；同分后严格按配置执行：
-//   "dsp_priority_then_ssp_hash"：先按 SSP 配置的 DSP endpoint priority INT ASC，再按
-//       HMAC/哈希(auction_id, dsp_endpoint_id) 的字节序 ASC。
-//
-// 所有 tie-break 仅在价格相同时生效，保证结果稳定且可重复。
-sort.SliceStable(valid_bids, func(i, j int) bool {
-    a, b := valid_bids[i], valid_bids[j]
-    if a.BidCpmMicros != b.BidCpmMicros { return a.BidCpmMicros > b.BidCpmMicros }
-    switch auctionPolicy.TieBreaker {
-    case "dsp_priority_then_ssp_hash":
-      if a.DSPPriority != b.DSPPriority { return a.DSPPriority < b.DSPPriority }
-      hashOrder := bytes.Compare(SSPTieHash(auctionID, a.DSPEndpointID), SSPTieHash(auctionID, b.DSPEndpointID))
-      if hashOrder != 0 { return hashOrder < 0 }
-      return bytes.Compare(a.DSPEndpointID[:], b.DSPEndpointID[:]) < 0
-    }
-    return false // 仅在上方已验证的 tie-breaker 分支之外可达
-})
-winner := valid_bids[0]
-losers := valid_bids[1:]
-
-// 注：first-price 的成交价 = 胜者自报 bid price，不做「二价 + 0.01$」之类的让步。
-// 这是 README §2 中明确的 MVP at=1 first-price CPM。
-settle_price_cpm_micros := winner.BidCpmMicros
-
-// 后续：
-//  - 对 winner 调用 bid.nurl（Win Notice）
-//  - 对所有 losers（含「提交了 BidResponse 且 seatbid 非空但最终没赢的 DSP 全部 bids 集合」中的每个 Bid）调用其 bid.lurl（Loss Notice）
-//  - 构造 OpenRTB BidResponse 给 Supply / SDK，并绑定 render_token / click_token / event_token
-```
-
-AuctionPolicy 快照字段（首期 MVP 只暴露少量可配置字段；其余按默认）：
-
-| 字段 | 类型 | 默认值 | 说明 |
-|---|---|---|---|
-| `at` | INT | `1` | 仅允许 `1`（first-price）；publish 时拒绝 `2`（second-price）及其他 |
-| `tie_breaker` | STRING | `"dsp_priority_then_ssp_hash"` | SSP endpoint priority 后按 SSP 生成的 `hash(auction_id, dsp_endpoint_id)`；DSP 自选 bid ID 不参与 tie-break；非法 → publish 返回 `422` |
-| `floor_enforcement` | STRING | `"strict"` | 仅 `"strict"`（低于 floor 的 Bid 丢弃，不进入候选）；后续可加 `"soft"` 但 MVP 不支持 |
-| `currency_policy` | STRING | `"exact_match"` | 仅 `"exact_match"`；不支持汇率换算 |
-
-##### 2.2.0.3 Loss Notice 触发时序、并发与失败语义
-
-**触发范围：** 每个合法提交的 Bid（即该 DSP endpoint 成功返回了 HTTP 200 且 seatbid 数组非空）都分配一个最终状态：
-- 被 §2.2.0.1 校验阶段丢弃、但可关联到受信 DSP 且 `lurl` host 通过 profile 校验的 Bid → **触发 loss**（`lurl`），按原因码报告：低于 floor `100`，impression opportunity expired `2`，其他 exchange-side filter `101`；不得将 higher-bid code `102` 用于非竞价落败原因，也不得调用未验证 URL
-- 通过校验进入了 valid_bids[] 但不是 winner 的 Bid → **触发 loss**（`lurl`），`loss_code = 102`（Lost to a higher bid）
-- valid_bids[] 为空但某 DSP 实际提交了非空 seatbid → 每个可安全关联的 bid 仍按拒绝原因触发 bid 级 loss；首期不处理 BidResponse 根 lurl
-- Winner → **触发 win**（`nurl`）；不触发 loss。
-
-**触发时机：** 不阻塞 OpenRTB 响应的 HTTP 返回。**先把 Supply/SDK 的 BidResponse 发出去**，再在独立的 goroutine 池里异步触发 win/loss notice（以及后续 billable outbox 流程）。原因：调用 DSP notice 的网络延迟会拖慢 Supply 的 tmax deadline，违反 HLD §2.1 中 SSP 总 tmax 截止的不变量。
-
-```
-时序摘要：
-  并发 fan-out DSP bid → 收集响应 → valid_bids 校验/排序 → 选中 winner
-    → （立即）构造 SSP → Supply BidResponse（包含 winner 的 adm / nurl / price）并发送 HTTP 响应
-    → （异步、独立 worker pool）对 winner 调 nurl；对每个 loser bid 调对应 lurl；
-    → （异步、Valkey telemetry 缓冲）记录诊断数据；impression tracker 的金额/currency/reservation/burl 从 AEAD event token 解封还原，不依赖该缓冲
-```
-
-**Win/Loss Notice 的失败语义：**
-- 方法、宏展开（如 `${AUCTION_PRICE}` 精确替换为 `settle_price_cpm_micros / 1_000_000.0` 的十进制字符串，half-even 舍入到 micro 精度）按双方接入 profile 执行。
-- 超时、5xx、429（含 Retry-After）：**最多重试 `max_notice_retries`（默认 3）次，带抖动指数退避，最长重试窗口不超过该 DSP notice grace window；超过仍失败的条目写入 `ssp_delivery_event` 中一条 `notice_delivery_failed` 审计事件，不无限阻塞也不重复到账务层**。notice 投递状态与 reservation 结算状态分离；`nurl` 不记账、不扣预算，reservation 只由 `lurl` loss 或 `burl` billable 终态结算（见 LLD §3.3），因此 win notice 失败不改变账务结果。
-- `lurl` 失败：该 bid 对应 reservation 在 DSP 侧将按 `settlement_grace_until` 到期由 lease 回收逻辑自动释放（见 LLD §3.3），因此 SSP 侧 `lurl` 失败不做告警级 P0，只做指标 `lost_loss_notice_delivery_failed`；连续失败率超阈值时升级告警。
-
-**去重保证：** 每个 `nurl`/`lurl` 调用带稳定 `notice_id = SHA256("openads.notice.v1" || LP(tenant_id) || LP(dsp_endpoint_id) || LP(auction_id) || LP(bid_id) || LP(outcome))`，其中 `LP(x)` 是长度前缀编码；不得用未定界分隔符拼接。通过 `X-Notice-ID` header 去重 notice 投递/记录；该 ID 不用于账务幂等。账务使用 reservation reference 中的 `reservation_id` 及 billable `source_event_key` 独立校验，按 README §7.1 处理。
+1. 引擎为有 `nurl` 的胜者和有可用 `lurl` 的落败候选准备通知。**收集到通知与实际发出是两个步骤**。[两个 HTTP 入口](../../ssp/internal/ssp/adapter/http/server.go)均在有胜者且 `mintAd` 成功后才异步调用 `Notify`。全被过滤或签发失败会提前返回，不能假定此时 DSP 已收到 loss。
+2. [发送逻辑](../../ssp/internal/ssp/auction/notices.go)对每次 `Notify` 最多并发 8 个 GET，展开价格与落败原因宏，单次默认超时 300 ms。`X-Notice-ID` 来自拍卖、端点、bid 与结果码，补发沿用同一标识。
+3. 只有 `ext.notice_replay_safe` 为真、预占引用和通知 ID 非空、上下文仍有效，且首次发生截止超时或 HTTP 500、502、503、504 时，才在短暂延迟后**再试一次**。429、其他 HTTP 错误和一般传输故障不走这条补发路径。参见[重试测试](../../ssp/internal/ssp/auction/notices_retry_test.go)。
+4. 最终失败记录指标与脱敏错误类别，没有胜负通知的持久化重放队列。落败通知未到时，预占可能继续占用预算，直至后续结算或符合回收条件。`burl` 的持久化投递另见[计费 Outbox](#计费-outbox-状态机)。
 
 ### 2.2.1 SSP Client API 与 JavaScript SDK
 
@@ -723,6 +637,28 @@ SDK 最小能力：request/timeout/abort、no-fill/error 状态、请求 ID、�
 - key rotation 撤回必须覆盖该 namespace 所有仍被 membership snapshot 或在线查询使用的 token key versions；deny/tombstone key 是 `(tenant, namespace, key_version, token)`。`completed` 仅当所有版本的 tombstone 持久、deny gate 生效、相关 admission 全部 drain 且 tokenization key version 清理状态已登记后返回；历史 snapshot 物理删除另行报告。
 - OpenRTB request 的 consent 字段按适用协议传递；原始 consent string 不写普通日志。没有有效身份或 consent 时删除 `user.id`/`buyeruid`/相关 EID 后继续 no-ID auction，或按 placement policy no-bid。
 - 跨 SSP 实例使用共享 identity gate 对 subject admission 加锁。含 subject 的 auction 原子取得有界 lease，并持有到 DMP 结果已使用/丢弃且所有 DSP fan-out 已完成或取消；撤回先阻止新 lease，再等待旧 lease drain，持久标记 subject revoked 并完成 DMP 屏障后才返回 `completed`。lease/gate 不可用时不做 identity lookup 或 identity-bearing bid；placement 允许时只能继续 no-ID auction。所有节点在发送受众/身份前复核 gate，pending 期间保持 deny。
+
+#### 媒体页加载与可见性
+
+[Web Tag](../../ssp/internal/ssp/adapter/http/sdk/openads-tag.js)扫描 `data-openads-placement`，校验 32 位小写十六进制广告位 ID 和宽高。每个节点有独立 SDK 与取消信号。节点从 DOM 移除时取消在途请求、销毁 iframe，过期响应不能覆盖新挂载。渲染前检查目标与模块同源且路径以 `/render/v1/` 开头。
+
+```mermaid
+flowchart TD
+    A["发现有效广告位"] --> B["接近视口时请求"]
+    B --> C{"filled？"}
+    C -->|否| D["记录 no_fill 或错误"]
+    C -->|是| E["托管 iframe 中的图片加载成功"]
+    E --> F["提交曝光并开始观察"]
+    F --> G{"首次曝光返回 202？"}
+    G -->|否| H["不追加可见性报告"]
+    G -->|是| I["有观测结果才上报 visible"]
+```
+
+没有 `IntersectionObserver` 时 Tag 会直接请求，iframe 仍可报曝光，但没有可见性样本。两个观察器的目标不同。
+
+- **加载**　外页使用上下 200 px 的预加载范围。提前请求是为了减少等待，进入预加载区不计曝光。
+- **可见性**　[iframe 脚本](../../ssp/internal/ssp/render/viewability.js)在图片加载后观察 5 秒。页面可见且图片至少 50% 连续可见 1 秒，才上报 `true`。有采样但未达标可上报 `false`。页面提前离开或没有采样时，结果未知。
+- **关联**　[SSP 进程内观察记录](../../ssp/internal/ssp/observability/viewability.go)只保存凭据摘要等必要状态，上限 16,384 条，有效期 30 秒。请求落到另一实例、超时或重复时可能返回 `unmatched`。没有匹配结果不能推断曝光无效，更不能据此冲正。
 
 ### 2.2.2 Test Portal
 
@@ -1058,6 +994,9 @@ delivery event 是高写入量数据，需批量落库、定义保留/归档周�
 ### 计费 Outbox 状态机
 
 [发送器](../../ssp/internal/ssp/ledger/outbox.go)按租户领取已到期且未发布的记录。图中的租期指发送器对任务的占用时间，与 DSP 预算租约不同。
+
+- **领取**　事务通过 `FOR UPDATE SKIP LOCKED` 领取最多 32 条，租期 1 分钟。批次上下文最长 30 秒，最多 8 个工作协程按空闲情况取下一条。只要上一批领到记录就继续领取，空闲时才退避轮询。
+- **投递**　单次回调上限 2 秒，默认尝试上限 8 次。发送器分别计量领取、回调、确认阶段。收到 2xx 后若本地确认失败，记录仍可能被重新领取，DSP 必须按预占和事件识别重放。
 
 ```mermaid
 stateDiagram-v2
@@ -1700,22 +1639,22 @@ Campaign `starts_at`/`ends_at` 给出可投放外边界；LineItem 的 nullable 
 
 上面是概念 schema；字符集、外键级联策略、LineItem 生命周期删除方式和结算舍入时点需迁移设计评审，不直接视为可执行最终迁移。`dsp_delivery_event` 是投放/回调事件日志，`advertiser_spend_ledger` 是 DSP advertiser 的费用事实；两者不可互相替代。`entry_type` 限于 `billable`、`reversal`、`adjustment`；冲正引用原 entry ID、允许部分冲正，但按原分录行锁定并验证同币种累计反向金额绝对值不超过原金额，完整冲正写入精确相反金额。settlement 表按 reservation ID 与预算范围保存终态；同一 reservation 的所有范围必须在同一事务插入和更新。
 
-实例只可使用绑定自身唯一进程 incarnation 的租约。本地原子扣留每笔 bid 的最大 billable 风险后，生成包含 reservation ID 及所有适用 lease/scope 引用的 AEAD reservation token，并放入双方 profile 约定的 notice URL；token 绑定 auction/bid/imp、最大金额、币种、expiry 和 key version，不含用户标识。此操作不访问 MariaDB。
+实例只可使用绑定自身唯一进程 incarnation 的租约。通过 Valkey 原子扣留每笔 bid 的最大 billable 风险后，生成包含 reservation ID 及所有适用 lease/scope 引用的 AEAD reservation token，并放入双方 profile 约定的 notice URL；token 绑定 auction/bid/imp、最大金额、币种、expiry 和 key version，不含用户标识。此操作不访问 MariaDB。
 
 `budget_lease.held_micros` 是数据库尚未结算的总额度，包含节点本地未用额度和在途风险。合法 loss 或 billable notice 均在一个 MariaDB 事务内插入 `budget_reservation_settlement`，按 reservation ID 幂等校验结果，并对所有适用 scope 执行 `leased_micros -= reserved_max_micros`、`held_micros -= reserved_max_micros`；billable 另执行 `spent_micros += actual_amount_micros`，loss 的实际金额为零。实际账单不得超过 token 中的预留上限；所有 scope 更新必须整体成功。已释放金额只回到全局可租额度，不恢复旧实例本地额度。相同 reservation 的相同终态重放返回幂等成功；AEAD 认证失败、未知 key version、绑定/币种/金额不匹配、终态冲突或超出 grace 的 notice 隔离并对账。实例重启使用新的 `owner_instance` incarnation，不得重新消费旧租约。
 
-DSP 收到超过 grace 的有效 notice 或同 reservation 冲突时，不写 spend/settlement，而是将 `payload_hash`、reservation、reason 和到达时间写入 `dsp_notice_quarantine`，不持久保存用户数据或未加密完整回调 token。条目保持 `pending` 并暴露给 finance-operator。sandbox reconciliation 必须把 SSP outbox 的 `quarantined` 事件与 DSP quarantine 对齐：授权接受时，仅在原 scope/currency/amount 复核通过后追加迟到结算及所需 ledger entry（如已回收额度则账户标记超限并暂停新 bid，绝不静默超预算）；拒绝时 DSP 明确拒收并由 SSP finance-operator 追加 payable reversal 或确认 sandbox 测试差异。所有决定记录 actor、理由和关联分录 ID，不得自动丢弃或伪装为成功。
+DSP 对迟到或冲突的通知按校验结果拒绝或隔离。当前 [ResolveQuarantine](../../dsp/internal/dsp/control/sql_store.go)只记录处置状态、时间和原因。关闭隔离项不会补记迟到消耗，也不会调用 SSP 冲正。需要对照原始分录核实差异，分别处理两侧的隔离和账务。
 
 DSP 的 spend 幂等键优先继承双方 profile 约定的稳定 billable event ID；若协议接入没有该字段，DSP 与交易对手必须共同约定基于 auction ID、bid ID、imp ID 和 billable sequence 的确定性规则。不能直接以 `nurl` 调用次数或任意重试次数当收费次数。
 
 ### 3.3 预算并发与竞价
 
-1. 配置变更由 MariaDB 事务提交并增加版本；DSP 节点通过轮询变更版本/管理 API 获取完整一致快照，校验后原子替换本地只读快照。
+1. MariaDB 事务保存发布版本与配置 Outbox，发布器更新 Valkey。DSP 实例校验版本和内容后原子激活只读快照。
 2. 节点出价只使用尚未过期的本地快照和预算 lease。lease 由 MariaDB 条件更新/事务分配，实例不得使用超过剩余额度的租约金额。
 3. 收到 `nurl` win notice 后记录非计费 `win` delivery event，不结算预算 reservation。`lurl` loss 和 `burl` billing 是同一 reservation 的互斥终态，均需带 AEAD reservation reference；只允许一个终态事务成功。
 4. loss 在一个 InnoDB 事务中插入 outcome=loss 的 settlement，并从所有适用预算账户/lease 释放 `reserved_max_micros`；不恢复旧实例的本地额度。billing 在同一事务边界插入 outcome=billable 的 settlement、billable event 和 `advertiser_spend_ledger`，扣除同一预留额并将 `actual_amount_micros` 计入 spend。按 reservation ID 去重；重复相同终态幂等成功，冲突终态隔离。
-5. reservation TTL 至少为 `render_token_ttl + max_display_delay`；首期 render token TTL ≤5 分钟、最大展示延迟按 profile 固定为 5 分钟，reservation TTL 默认至少 10 分钟。`settlement_grace_until` 至少覆盖 `max(lease.expires_at, reservation.expires_at, render_token.expires_at + max_display_delay) + max_notice_delay + max_notice_retry_window + clock_skew_margin`。`max_notice_delay`、重试窗口和时钟偏差须配置在接入 profile 并纳入 reservation reference；未收到 DSP 响应/notice 的 reservation 仍由 TTL/grace 到期释放。窗口结束后以行锁/条件版本释放未结算余额；notice 事务与回收事务必须串行化。窗口后的 notice 进入 quarantine。
-6. 报告 `dsp_stuck_held_micros`、`dsp_stuck_held_ratio = reservations past expected notice delay / all held reservation amount` 和最老 held age；连续 5 分钟比例 >5% 或最老 age 超过 profile 的 expected notice delay 告警。压测必须制造丢失 `lurl`、丢失 `burl`、Supply timeout 和从未展示的胜出 bid，验证 held 额度最终到期回收且不会超预算。
+5. [运行时授额](../../dsp/internal/dsp/lease/runtime_grants.go)新建或续期时，租约过期点取当前时刻加 30 秒与 UTC 次日零点中的较早者，结算宽限期再延长 15 分钟。[启动参数](../../dsp/cmd/dsp/main.go)将 Valkey 预占的结算时长设为 11 分钟。租约到期、预占过期和数据库回收是不同事件。
+6. 按[结算阶段](HLD.md#7-可观测性和部署)定位等待原因。宽限期内仍占用的额度不能仅凭出价阶段已结束就认定为泄漏。
 7. 出价热路径不得等待慢 SQL。快照过旧、lease 不可用或预算状态不确定时，该 line item no-bid。
 
 ### 预占与结算
@@ -1734,6 +1673,29 @@ flowchart TB
 
 图中按通知类型分流，win 可与后续计费并存，loss 与 billable 互斥。迟到或缺失通知还受结算宽限期和回收规则约束。符合条件的日预算与总预算组合由 [双范围结算](../../dsp/internal/dsp/lease/runtime_pair.go)调用 [000009 存储过程](../../dsp/migrations/000009_runtime_settlement.up.sql)。只看 Valkey 剩余额度无法确认最终消耗。
 
+#### 结算并发与重放
+
+以下为配置 MariaDB 持久结算的运行路径。[启动装配](../../dsp/cmd/dsp/main.go)区分持久结算和仅 Valkey 模式，后者不能作为账本验收依据。
+
+```mermaid
+flowchart TD
+    A["通知解析与预占参数校验"] --> B{"命中已提交回执？"}
+    B -->|同一预占、结果与金额| C["返回成功"]
+    B -->|未启用、未命中或不一致| D["按首个租约在进程内排队"]
+    D --> E["开启事务，检查历史结算"]
+    E --> F{"存在回执？"}
+    F -->|一致| C
+    F -->|冲突| G["拒绝冲突，核查差异"]
+    F -->|无| H["更新适用租约与账户，按结果入账"]
+    H -->|提交成功| I["按配置缓存回执，返回成功"]
+```
+
+1. [回执缓存](../../dsp/internal/dsp/lease/settlement_cache.go)仅在配置 `DSP_SETTLEMENT_CACHE_EPOCH` 且具备对应存储时启用。键区分租户、恢复代次与预占 ID，值比对终态与实付金额。读写各限 10 ms，TTL 60 秒。只有持久化成功才写回。同库副本要使用一致的代次，恢复旧备份后更换代次，避免沿用恢复点以后的回执。
+2. [并发限制](../../dsp/internal/dsp/lease/settlement_limiter.go)在 `BeginTx` 之前执行。首个租约 ID 可用时，每个进程对该 ID 最多同时放行两个结算，避免大量请求占用连接后再争抢同一行。跨实例一致性仍由 [SQL 事务](../../dsp/internal/dsp/lease/sql_allocator.go)保证。
+3. [双范围识别](../../dsp/internal/dsp/lease/runtime_pair.go)要求同一投放单元的日预算与总预算按序、等额预占。符合条件时可使用 [000009 存储过程](../../dsp/migrations/000009_runtime_settlement.up.sql)处理，其他组合走逐项校验。loss 只释放预占，billable 记录一次实际消耗，不能把两个预算范围相加作为扣费额。
+
+排查时先看是否在获取连接前排队，再看数据库事务和回调响应。见[分阶段复验](../reviews/p6-p13.md#p66g-dsp-结算分阶段复验)。
+
 ### 3.4 DSP HTTP 契约
 
 - `POST /openrtb2/bid`：OpenRTB 2.6 BidRequest，返回标准 BidResponse 或标准 no-bid。解析/评估受请求 deadline 限制。
@@ -1749,6 +1711,28 @@ flowchart TB
 - 预算租约在后台批量申请，事务预留 MariaDB 中每个适用预算范围的可用金额；RTB 只消费已预留的本地额度。Notice profile 必须携带可验证的预留引用。有效 Billing Notice 使用 MariaDB 事务幂等地从租额转为实际 spend；Win Notice 只记 win，不扣费。租约退出后仍需保留到 billable 延迟窗口结束，之后再回收余额并异步补足租约。
 - 发布配置时监控实例已加载版本；过期实例从流量池摘除或只禁用相关 line item，不能继续使用无限期旧快照。
 - 缓存重建由 `dsp_db` 权威数据驱动。Valkey 故障时，已有有效进程内快照可按上限继续服务；节点重启后未完成预热前不 ready。
+
+### 3.6 点击、订单与归因
+
+[SSP 点击记录](../../ssp/internal/ssp/ledger/click.go)按租户和曝光来源键去重，同一曝光重复点击返回首次引用。[跳转处理器](../../ssp/internal/ssp/render/renderer.go)对带引用的有效 GET 最多等待 50 ms 写点击。成功时才把 `oa_click` 加到落地地址。有效的 HEAD 探测、旧凭据或写入失败仍可跳转，不能仅凭 302 推断点击已入库。
+
+[订单处理器](../../dsp/internal/dsp/conversion/handler.go)以租户、广告主、订单键和版本区分记录。相同订单的点击引用、购买时刻、币种及原价必须一致，累计退款随版本号单调不减。允许先收到第 2 版再补第 1 版，报表选最高版本，不按到达顺序累加。
+
+#### 指标如何计算
+
+[报表 SQL](../../deployments/demo/performance.sql)先汇总同来源的消耗分录，通过 DSP 的 billable 事件和 `source_event_key` 找到 SSP 曝光。点击按 `impression_key` 关联，购买按 `click_ref` 关联。租户、广告主和币种需匹配。购买时间必须在点击时刻及之后、点击满 7 天之前。日维度按 UTC 曝光日归组。
+
+| 指标 | 计算口径 | 容易误读的地方 |
+|---|---|---|
+| CTR | 有点击的曝光数 ÷ 已关联计费曝光数 | 同一次曝光重复点击只算一次 |
+| CVR | 至少有一笔合格订单的成熟点击数 ÷ 成熟点击数 | 点击满 7 天才成熟，一次点击可有多笔订单 |
+| eCPM / CPC / CPA | 消耗换算为主币后，分别按千次曝光、点击、合格订单计 | CPA 分母是订单数，和 CVR 的分子不同 |
+| ROAS | 归因净收入 ÷ 消耗 | 全额退款时该订单的净收入为零，订单仍计数。消耗非正时结果为空 |
+| 90 天贡献 | 成熟客户首购起 90 天内的原价减退款及成本，再按成熟客户数求平均 | 单独导入完整订单历史，按首购活动分组。只反映固定观察期 |
+
+**算例**　同币种下，1,000 次计费曝光产生 20 次点击，消耗 10 元。10 次点击已满 7 天，其中 2 次共带来 3 笔订单，退款后净收入 25 元。则 CTR 为 2%，成熟 CVR 为 20%，eCPM 为 10 元，CPC 为 0.50 元，CPA 约为 3.33 元，ROAS 为 2.5。未满 7 天的点击尚不进入 CVR 分母。
+
+[分析脚本](../../deployments/demo/analytics.py)按广告主、活动、币种、日期和数据类别生成版本化聚合，读回核对后原子替换 JSON。可选的 `--orders` 数据与内置合成样例分开。刷新后的快照面向能访问控制台的用户，不包含客户键。
 
 ## 4. DMP LLD
 
@@ -1780,6 +1764,8 @@ flowchart LR
 导入和发布分开。先用 [DMP OpenAPI](../../dmp/docs/openapi.yaml) 核对任务、行数与校验结果，再查发布记录。撤回门禁仍适用于新快照。
 
 ### 4.2 ClickHouse 表草案
+
+> 下文保留候选表结构与分析事件设计。当前 DMP 没有通用事件批量采集 API。效果报表使用独立的 `ads_local.daily`，见[当前归因流程](HLD.md#45-从点击到效果看板)。
 
 ClickHouse 存储以追加写、批量写和不可变版本为主。以下键为访问模式的起点，最终 `PARTITION BY`/`ORDER BY` 必须用真实基数和查询压测校正。
 
@@ -1980,6 +1966,8 @@ ORDER BY (tenant_id, occurred_at, audit_id);
 
 ## 5. OpenRTB 与内部契约测试
 
+> 以下是设计验收清单，含尚未接入的身份同步等扩展场景。当前测试入口包括 [SSP 拍卖](../../ssp/internal/ssp/auction/)、[DSP 预算](../../dsp/internal/dsp/lease/)、[DMP 契约](../../dmp/internal/dmp/adapter/http/)及 [Console 测试](../../console/tests/)。
+
 每个服务各自维护规范样例和独立测试，不引用另一个服务的领域类型：
 
 - OpenRTB 2.6 bid request/response 样例的 JSON encode/decode round-trip。
@@ -1988,7 +1976,7 @@ ORDER BY (tenant_id, occurred_at, audit_id);
 - Renderer 测试覆盖恶意 markup、跨域 iframe sandbox/CSP、destroy 清理和过期 render URL；合法 sandbox impression 最多生成一条 payable/spend 账务链路，伪造/过期/重放 impression 与任意 click 不生成财务分录。
 - AEAD token 测试覆盖密文篡改、错误 audience/用途、跨 endpoint 重放、过期和未知 key version；SDK 与 Supply audience 的不同 token 绑定同一 event key 时，账务只能成功一次。
 - Ledger reversal 测试覆盖部分/全额冲正、重复冲正、并发冲正、累计超原金额、币种/符号错误及 `reverses_entry_id` 缺失/多余；超限或不匹配事务必须回滚。
-- Billable outbox 测试覆盖固定 allowlisted target、429/5xx/网络故障退避重试、4xx 隔离、grace 到期仍保留并告警，以及 HTTP 状态和脱敏错误记录。
+- Billable Outbox 验证允许的目标地址、429 和 5xx 及网络故障的有界重试、尝试用尽或不可重试错误的隔离、超时重领和迟到确认。
 - Asset upload/render 测试覆盖伪造 MIME、损坏图片、尺寸/大小限制、hash 不匹配、上传宽高与 creative/`ext.openads` 宽高不一致、未授权 asset_ref 和对象存储不可用；DSP bidder 引用只允许映射到该 DSP 已发布 creative。
 - 并发撤回测试覆盖 gate admission 与 revoke 原子竞争、已登记 lookup/auction drain、迟到 DMP response 丢弃、Valkey epoch 丢失及从 MariaDB 重建 SSP deny gate；`completed` 后不得有该 subject 的受众/身份进入 DSP 请求。
 - DSP billable notice 测试覆盖事务提交后才返回 204、相同 event 重放、相同 ID 不同 body 冲突、5xx/timeout 重试及 grace 到期隔离。
