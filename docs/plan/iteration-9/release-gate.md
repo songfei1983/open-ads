@@ -49,6 +49,8 @@ python3 deployments/scripts/release-gate.py \
 
 ## 本机开发验收档位（负责人已确认）
 
+2026-12-18 起，单独运行 [共享沙箱](../../../deployments/scripts/shared-capacity.md) 的 `local-dev` 默认采用 100 QPS。以下统一发布命令始终使用 300 QPS，两者独立验收。
+
 2026-12-03 新增显式 `--acceptance-profile local-dev`，默认仍为 `strict`。完整运行示例：
 
 ```sh

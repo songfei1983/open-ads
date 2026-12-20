@@ -3,12 +3,15 @@ package lease_test
 import (
 	"encoding/hex"
 	"errors"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/lease"
+	"github.com/songfei1983/open-ads/dsp/internal/dsp/observability"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/valkey"
 )
 
@@ -269,5 +272,134 @@ func TestRuntimeGrantRetryRetainsOriginalBudgetPeriod(t *testing.T) {
 	next, err := store.AllocateRuntimeGrants(ctx, lineID, "owner", "next-day", 80, now.Add(2*time.Second))
 	if err != nil || !next[0].PeriodStart.Equal(day.Add(24*time.Hour)) || next[0].Available != 20 {
 		t.Fatalf("new day lost original lifetime risk or legacy policy: grants=%v error=%v", next, err)
+	}
+}
+
+func TestPacedGrantsShareOneDailyLimit(t *testing.T) {
+	db := newIntegrationDB(t)
+	ctx := t.Context()
+	tenant, line := randomHex(t, 16), randomHex(t, 16)
+	seedLineItem(t, ctx, db, tenant, randomHex(t, 16), randomHex(t, 16), line, "USD")
+	store, err := lease.NewSQLBudgetStore(db, hex.EncodeToString(tenant))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := hex.EncodeToString(line)
+	day := time.Now().UTC().Truncate(24 * time.Hour)
+	for _, scope := range []string{"daily", "lifetime"} {
+		if err := store.EnsureAccount(ctx, id, scope, day, "USD", 2400); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var wg sync.WaitGroup
+	for _, owner := range []string{"one", "two"} {
+		wg.Go(func() {
+			grants, err := store.AllocatePacedRuntimeGrants(ctx, id, owner, owner, 80, day)
+			if err != nil || len(grants) != 2 || grants[0].Available != grants[1].Available {
+				t.Errorf("pair: %v %v", grants, err)
+			}
+		})
+	}
+	wg.Wait()
+	if _, err := store.AllocatePacedRuntimeGrants(ctx, id, "third", "third", 100, day.Add(59*time.Minute)); !errors.Is(err, lease.ErrInsufficientBudget) {
+		t.Fatalf("hourly ceiling: %v", err)
+	}
+	next, err := store.AllocatePacedRuntimeGrants(ctx, id, "third", "third", 200, day.Add(time.Hour))
+	if err != nil || next[0].Available != 100 {
+		t.Fatalf("second hour: %v %v", next, err)
+	}
+	last, err := store.AllocatePacedRuntimeGrants(ctx, id, "end", "end", 2400, day.Add(23*time.Hour))
+	if err != nil || last[0].Available != 2200 {
+		t.Fatalf("carry: %v %v", last, err)
+	}
+}
+
+func TestRuntimeDualScopeBatchAndRollback(t *testing.T) {
+	db := newIntegrationDB(t)
+	ctx := t.Context()
+	tenant, item := randomHex(t, 16), randomHex(t, 16)
+	seedLineItem(t, ctx, db, tenant, randomHex(t, 16), randomHex(t, 16), item, "USD")
+	id, line := hex.EncodeToString(tenant), hex.EncodeToString(item)
+	store, err := lease.NewSQLBudgetStore(db, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	const count = 64
+	for _, scope := range []string{"daily", "lifetime"} {
+		if err := store.EnsureAccount(ctx, line, scope, now, "USD", 1000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grants, err := store.AllocateRuntimeGrants(ctx, line, "owner", "batch", count*10, now)
+	if err != nil || len(grants) != 2 {
+		t.Fatalf("allocate: %v", err)
+	}
+	ids := map[string]string{}
+	var demands []lease.Demand
+	for _, g := range grants {
+		ids[g.ScopeID] = g.LeaseID
+		demands = append(demands, lease.Demand{ScopeID: g.ScopeID, AmountMicros: 10})
+	}
+	batch := make([]lease.SettlementParams, count)
+	for i := range batch {
+		p := lease.SettlementParams{TenantID: id, ReservationID: randomUUIDString(t), Outcome: lease.OutcomeLoss, Currency: "USD",
+			SourceEventKey: randomUUIDString(t), EventID: randomUUIDString(t), AuctionID: randomUUIDString(t), BidID: randomUUIDString(t), ImpID: "1", Demands: demands, LeaseIDs: ids}
+		if i%2 == 0 {
+			p.Outcome, p.ActualAmount = lease.OutcomeBillable, 7
+		}
+		batch[i] = p
+	}
+	var metrics observability.Metrics
+	store.SettlementMetrics = &metrics.Settlements
+	db.SetMaxOpenConns(1)
+	if err := store.SettleReservation(ctx, batch[0]); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	metrics.Handler(rec, nil)
+	for _, want := range []string{
+		`open_ads_dsp_settlement_duration_seconds_count{outcome="billable",stage="runtime_pair"} 1`,
+		`open_ads_dsp_settlement_duration_seconds_count{outcome="billable",stage="lease_lock"} 0`,
+	} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Fatalf("normal pair did not use procedure, missing %s", want)
+		}
+	}
+	swapped := batch[1]
+	swapped.LeaseIDs = map[string]string{line + ":daily": ids[line+":lifetime"], line + ":lifetime": ids[line+":daily"]}
+	if err := store.SettleReservation(ctx, swapped); !errors.Is(err, lease.ErrInvalidSettlement) {
+		t.Fatalf("swapped daily and lifetime leases must be rejected: %v", err)
+	}
+	broken := batch[1]
+	broken.LeaseIDs = map[string]string{line + ":daily": ids[line+":daily"], line + ":lifetime": randomUUIDString(t)}
+	if err := store.SettleReservation(ctx, broken); !errors.Is(err, lease.ErrInvalidSettlement) {
+		t.Fatalf("second scope failure: %v", err)
+	}
+	collision := batch[0]
+	collision.ReservationID = randomUUIDString(t)
+	if err := store.SettleReservation(ctx, collision); err == nil {
+		t.Fatal("duplicate source must roll back both accounts")
+	}
+	db.SetMaxOpenConns(16)
+	done := make(chan error, count)
+	start := time.Now()
+	for _, p := range batch {
+		go func() { done <- store.SettleReservation(ctx, p) }()
+	}
+	for range count {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	t.Logf("dual scope batch %d us", time.Since(start).Microseconds())
+	var accounts, settled, receipts, spend int
+	err = db.QueryRowContext(ctx, `SELECT
+ (SELECT COUNT(*) FROM budget_account WHERE tenant_id=? AND leased_micros=0 AND spent_micros=?),
+ (SELECT COUNT(*) FROM budget_lease WHERE tenant_id=? AND held_micros=0 AND status='settled'),
+ (SELECT COUNT(*) FROM budget_reservation_settlement WHERE tenant_id=?),
+ (SELECT SUM(amount_micros) FROM advertiser_spend_ledger WHERE tenant_id=?)`, tenant, count/2*7, tenant, tenant, tenant).Scan(&accounts, &settled, &receipts, &spend)
+	if err != nil || accounts != 2 || settled != 2 || receipts != count*2 || spend != count/2*7 {
+		t.Fatalf("accounts=%d settled=%d receipts=%d spend=%d err=%v", accounts, settled, receipts, spend, err)
 	}
 }

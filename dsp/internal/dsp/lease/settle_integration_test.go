@@ -99,6 +99,22 @@ func seedLineItem(t *testing.T, ctx context.Context, db *sql.DB, tenant, adverti
 	})
 }
 
+func TestSettlementRejectsInvalidRiskBeforeStorage(t *testing.T) {
+	store := new(lease.SQLBudgetStore)
+	for _, tc := range []struct {
+		demands []lease.Demand
+		actual  domain.Micros
+	}{
+		{nil, 0}, {[]lease.Demand{{AmountMicros: 0}}, 0}, {[]lease.Demand{{AmountMicros: 10}}, -1},
+		{[]lease.Demand{{AmountMicros: 10}, {AmountMicros: 4}}, 5},
+	} {
+		err := store.SettleReservation(t.Context(), lease.SettlementParams{ReservationID: randomUUIDString(t), Outcome: lease.OutcomeBillable, ActualAmount: tc.actual, Demands: tc.demands})
+		if !errors.Is(err, lease.ErrInvalidSettlement) {
+			t.Fatalf("case %+v: %v", tc, err)
+		}
+	}
+}
+
 func TestSettleReservationPersistsBillableSpend(t *testing.T) {
 	db := newIntegrationDB(t)
 	ctx := context.Background()
@@ -791,5 +807,143 @@ func TestSettleReservationQuarantinesLeaseUnderflow(t *testing.T) {
 	}
 	if spent != 2500 {
 		t.Fatalf("spent_micros = %d, want 2500 (money must still be recorded)", spent)
+	}
+}
+
+func TestConcurrentSettlementSharedAccount(t *testing.T) {
+	db := newIntegrationDB(t)
+	db.SetMaxOpenConns(8)
+	ctx := t.Context()
+	tenant, item := randomHex(t, 16), randomHex(t, 16)
+	seedLineItem(t, ctx, db, tenant, randomHex(t, 16), randomHex(t, 16), item, "USD")
+	id, line := hex.EncodeToString(tenant), hex.EncodeToString(item)
+	store, err := lease.NewSQLBudgetStore(db, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	const count = 64
+	if err := store.EnsureAccount(ctx, line, "daily", now, "USD", count*2500); err != nil {
+		t.Fatal(err)
+	}
+	var batch []lease.SettlementParams
+	for i := range count {
+		grant, err := store.AllocateLease(ctx, line, "daily", now, "shared", 2500, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := lease.SettlementParams{
+			TenantID:       id,
+			ReservationID:  randomUUIDString(t),
+			Outcome:        lease.OutcomeBillable,
+			ActualAmount:   2000,
+			Currency:       "USD",
+			SourceEventKey: hex.EncodeToString(randomHex(t, 32)),
+			Demands:        []lease.Demand{{ScopeID: grant.ScopeID, AmountMicros: 2500}},
+			LeaseIDs:       map[string]string{grant.ScopeID: grant.LeaseID},
+			EventID:        randomUUIDString(t),
+			AuctionID:      randomUUIDString(t),
+			BidID:          randomUUIDString(t),
+			ImpID:          "1",
+			OccurredAt:     now,
+		}
+		if i%2 == 0 {
+			p.Outcome, p.ActualAmount = lease.OutcomeLoss, 0
+		}
+		batch = append(batch, p)
+	}
+	done := make(chan error, count)
+	start := time.Now()
+	for _, p := range batch {
+		go func() { done <- store.SettleReservation(ctx, p) }()
+	}
+	for range count {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	t.Logf("settlement batch %d us", time.Since(start).Microseconds())
+	for _, p := range batch[:2] {
+		if err := store.SettleReservation(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var held, spent, entries, drift int64
+	if err := db.QueryRowContext(ctx, `SELECT leased_micros, spent_micros,
+ (SELECT COUNT(*) FROM advertiser_spend_ledger WHERE tenant_id=?),
+ (SELECT COUNT(*) FROM dsp_notice_quarantine WHERE tenant_id=?)
+ FROM budget_account WHERE tenant_id=?`, tenant, tenant, tenant).Scan(&held, &spent, &entries, &drift); err != nil {
+		t.Fatal(err)
+	}
+	if held != 0 || spent != count/2*2000 || entries != count/2 || drift != 0 {
+		t.Fatalf("held=%d spent=%d entries=%d drift=%d", held, spent, entries, drift)
+	}
+}
+
+func TestConcurrentLossReplayAcrossStores(t *testing.T) {
+	db := newIntegrationDB(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	tenant, item := randomHex(t, 16), randomHex(t, 16)
+	seedLineItem(t, ctx, db, tenant, randomHex(t, 16), randomHex(t, 16), item, "USD")
+	id, line := hex.EncodeToString(tenant), hex.EncodeToString(item)
+	a, err := lease.NewSQLBudgetStore(db, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := lease.NewSQLBudgetStore(db, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := a.EnsureAccount(ctx, line, "daily", now, "USD", 10000); err != nil {
+		t.Fatal(err)
+	}
+	grant, err := a.AllocateLease(ctx, line, "daily", now, "replay", 5000, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := lease.SettlementParams{TenantID: id, ReservationID: randomUUIDString(t), Outcome: lease.OutcomeLoss, Currency: "USD",
+		SourceEventKey: "loss:" + randomUUIDString(t), Demands: []lease.Demand{{ScopeID: grant.ScopeID, AmountMicros: 2500}},
+		LeaseIDs: map[string]string{grant.ScopeID: grant.LeaseID}}
+	// Hold the row until both replicas have opened their transactions.
+	blocker, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Rollback()
+	var held int64
+	if err := blocker.QueryRowContext(ctx, "SELECT held_micros FROM budget_lease WHERE tenant_id=? AND lease_id=UNHEX(?) FOR UPDATE", tenant, grant.LeaseID).Scan(&held); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 2)
+	for _, store := range []*lease.SQLBudgetStore{a, b} {
+		go func() { done <- store.SettleReservation(ctx, p) }()
+	}
+	for db.Stats().InUse < 3 && ctx.Err() == nil {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(30 * time.Millisecond)
+	if err := blocker.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	// The same source event for a different reservation is a collision,
+	// not a replay. Its attempted lease and account updates must roll back.
+	collision := p
+	collision.ReservationID = randomUUIDString(t)
+	if err := b.SettleReservation(ctx, collision); err == nil {
+		t.Fatal("source collision accepted as replay")
+	}
+	var leased, spent, count int64
+	if err := db.QueryRowContext(ctx, `SELECT leased_micros,spent_micros,(SELECT COUNT(*) FROM budget_reservation_settlement WHERE tenant_id=?) FROM budget_account WHERE tenant_id=?`, tenant, tenant).Scan(&leased, &spent, &count); err != nil {
+		t.Fatal(err)
+	}
+	if leased != 2500 || spent != 0 || count != 1 {
+		t.Fatalf("leased=%d spent=%d count=%d", leased, spent, count)
 	}
 }

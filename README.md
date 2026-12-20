@@ -30,14 +30,49 @@
 ```sh
 git clone https://github.com/songfei1983/open-ads.git
 cd open-ads
-docker compose -f deployments/docker-compose.yml up -d --build
+OPENADS_SNAPSHOT_GID=$(id -g) docker compose -f deployments/docker-compose.yml up -d --build
 ```
 
-打开 **[Sandbox 控制台 →](http://127.0.0.1:8083)**，进入 SSP、DSP 或 DMP 的管理界面。测试广告位、素材和发布配置可通过控制台及集成脚本准备。
+打开 **[Sandbox 控制台 →](http://127.0.0.1:8083)**，进入 SSP、DSP 或 DMP 管理界面。
+
+### 用真实广告试跑
+
+首次使用空白开发库时，在仓库根目录运行 `make demo`。需要 Docker Compose、Python 3 和 curl。命令会启动本地服务，检查已有配置，上传两张图片，导入 [demo-seed.sql](deployments/demo/demo-seed.sql)，再通过服务 API 发布配置、同步素材、导入受众并验证计费。已有业务配置时会停止，不会清库。
+
+进入 **[连接 API →](http://127.0.0.1:8083/?mode=live)**，选择投放示例，点击「发送广告请求」。默认网站为 `https://publisher.test`，两种素材的出价均为 4.20 USD CPM。
+
+| 广告位 | 尺寸 | 预期结果 |
+| --- | --- | --- |
+| demo 01 / 02 | 728×90 / 300×250 | 底价 1 USD，展示横幅或矩形素材 |
+| demo 03 | 728×90 | 底价 9 USD，高于出价，返回 `no_fill` |
+| demo 04 | 320×50 | 没有匹配该尺寸的投放单元，返回 `no_fill` |
+| demo 05 | 728×90 | [广告位管理](http://127.0.0.1:8083/ssp.html#placements) 中的草稿，不出现在已发布列表 |
+
+一次有效曝光计入 4,200 微美元。安装时会产生两笔曝光并重放，检查 [SSP 应付](http://127.0.0.1:8083/ledger.html?view=payable)、[通知送达](http://127.0.0.1:8083/ledger.html?view=outbox) 和 [DSP 消耗](http://127.0.0.1:8083/ledger.html?view=spend)。浏览器再次展示会产生新的演示账务。另有一条手工构造的已拒绝迟到通知，不参与结算。
+
+[DMP 快照](http://127.0.0.1:8083/dmp.html#snapshots) 包含两名合成读者，其中一名已撤回。广告位采用匿名投放，不依赖受众匹配。演示名称以 `demo` 开头，二进制主键和事件引用保留协议格式。没有名称列的 DSP 资源由控制台按固定 ID 显示别名。SQL 只负责关系库配置，完整试跑请使用 `make demo`。
 
 本机单独运行 Go 服务、查看端口和执行投放冒烟，见 [本地开发指南](docs/guides/local-development.md)。
 
 > 本仓库面向隔离 Sandbox 与合成测试数据。Compose 中的示例凭据、演示账务与本机验收结果均限定于这一范围。
+
+### 测试媒体接入与效果计量
+
+在 [SSP 广告位](http://127.0.0.1:8083/ssp.html#placements) 选择「获取 Tag」，把嵌入代码放到允许的媒体站点。使用 demo 数据可运行 `cd console && node tests/demo-tag.mjs`，测试前需安装 Playwright 及 Chromium。脚本会产生合成曝光和点击，不会访问外部落地页。
+
+在仓库根目录运行 `make demo-report` 查看本地活动的 CTR、eCPM、CPC 和转化指标。订单回传默认关闭，未成熟的 CVR 显示 NULL。已有开发库需按顺序应用 SSP 000005、000006 和 DSP 000008、000009 迁移。详见[接口、验收结果及限制](docs/reviews/measurement-web-tag-progress.md)。
+
+### 查看投放效果
+
+运行 `make analytics`，打开 [投放效果看板](http://127.0.0.1:8083/performance.html)。页面按活动和币种展示每日曝光、点击、花费与归因结果。新投放后再次运行命令，然后点击「重新读取快照」。
+
+本地快照以 `0640` 原子替换。`make demo` 和 `make infra-up` 默认将当前用户的主组加入开发版 Console。已有 Linux 环境若看不到快照，用上方启动命令更新容器，再运行 `make analytics`。目录继承其他组时，将 `OPENADS_SNAPSHOT_GID` 设为快照实际的数字组 ID。看板访问者仍可读取汇总数据，请勿对公网开放。
+
+选择「demo · LTV 合成订单 · USD」可查看首购、复购和退款后的 90 天贡献。样例与投放账本分开。详见[本地同步与订单 CSV 格式](docs/reviews/measurement-web-tag-progress.md#p15-90-天贡献-ltv)。看板仅用于默认租户的本地沙箱。
+
+### 调整投放规则
+
+在 [DSP 投放单元](http://127.0.0.1:8083/dsp.html#line-items) 可配置受众包含、排除和按 UTC 小时释放日预算。普通匿名演示不需要改动。受众规则需要 SSP、DSP 共同启用签名，未收到可信标签时不会选择依赖受众的投放单元。遇到无填充可在 [预算与租约](http://127.0.0.1:8083/dsp.html#budgets) 检查实际消耗和到期额度。[配置、回退及验证说明](docs/reviews/p3-delivery.md)
 
 ## 系统能力
 
@@ -54,6 +89,8 @@ docker compose -f deployments/docker-compose.yml up -d --build
 SSP 与 DSP 分别使用 MariaDB 的 `ssp_db`、`dsp_db` 保存业务事实；DMP 使用 ClickHouse。Valkey 承载热状态与跨实例协调，按应用划分 keyspace 和 ACL。服务交互与数据边界见 [系统架构](docs/design/HLD.md)。
 
 ## 当前验收
+
+[共享压测操作指南](deployments/scripts/shared-capacity.md) · 本地回归 **100 QPS**，日常跑 10 分钟，验收跑 30 分钟。正式发布 **300 QPS × 30 分钟**，要求窗口内实发 540,000 次 SDK 主请求。
 
 **Iteration 10 已完成并合并到 `main`。** 控制台已补齐操作反馈、真实广告位测试和只读账务查询；30项界面回归、12项逻辑测试及3项真实服务E2E通过。[查看I10验收与发布前复跑 →](docs/plan/iteration-10/acceptance-2026-12-09.md)
 

@@ -9,6 +9,10 @@ import (
 
 // probeBillable obtains a fresh token, so a long run never reuses an old reservation.
 func probeBillable(client *http.Client, body, origin string) sample {
+	return probeWithView(client, body, origin, false, false)
+}
+
+func probeWithView(client *http.Client, body, origin string, measure, visible bool) sample {
 	started := time.Now()
 	result, data := probeHTTP(client, "sdk", loadCase{Body: json.RawMessage(body)}, origin)
 	result.sdkElapsed = time.Since(started)
@@ -37,7 +41,8 @@ func probeBillable(client *http.Client, body, origin string) sample {
 	}
 	payload, err := json.Marshal(struct {
 		EventToken string `json:"event_token"`
-	}{ad.Ad.EventToken})
+		Measure    bool   `json:"measure_viewability,omitempty"`
+	}{ad.Ad.EventToken, measure})
 	if err != nil {
 		result.outcome = "request_error"
 		return result
@@ -50,6 +55,9 @@ func probeBillable(client *http.Client, body, origin string) sample {
 	result.impressionStatus = impression.status
 	result.outcome = impression.outcome
 	result.transport = impression.transport
+	if measure && result.outcome == "accepted" {
+		result.view = sendViews(client, ad.Ad.EventToken, visible)
+	}
 	return result
 }
 
@@ -130,4 +138,48 @@ func stageCounts(results []sample) (map[string]map[string]int, map[string]map[st
 		}
 	}
 	return outcomes, transports
+}
+
+// viewSample never retains an event token or response body.
+type viewSample struct {
+	visible       bool
+	first, replay string
+	latency       time.Duration
+}
+
+func sendViews(client *http.Client, token string, visible bool) *viewSample {
+	send := func(value bool) string {
+		body, _ := json.Marshal(struct {
+			Token   string `json:"event_token"`
+			Visible bool   `json:"visible"`
+		}{token, value})
+		return probeCase(client, "viewability", loadCase{Body: body}, "").outcome
+	}
+	started := time.Now()
+	v := &viewSample{visible: visible, first: send(visible)}
+	v.latency = time.Since(started)
+	// A lost first response leaves acceptance unknown. Never introduce
+	// a contradictory first verdict while trying to test deduplication.
+	v.replay = "skipped_unconfirmed"
+	if v.first == "accepted" {
+		v.replay = send(!visible)
+	}
+	return v
+}
+
+func summarizeViews(results []sample) map[string]any {
+	first, replay := map[string]int{}, map[string]int{}
+	visible := 0
+	var times []time.Duration
+	for _, s := range results {
+		if v := s.view; v != nil {
+			first[v.first]++
+			replay[v.replay]++
+			if v.visible {
+				visible++
+			}
+			times = append(times, v.latency)
+		}
+	}
+	return map[string]any{"visible": visible, "below": len(times) - visible, "first": first, "replay": replay, "latency": latencySummary(times)}
 }

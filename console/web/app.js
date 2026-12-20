@@ -34,12 +34,88 @@ function clearResult() {
   setView(emptyState, "等待请求", "idle");
 }
 
+const liveCase = document.querySelector("#live-case");
+const caseField = document.querySelector("#live-case-field");
+const livePlacement = document.querySelector("#live-placement");
+function describeCase() {
+  const option = liveCase.selectedOptions[0];
+  const hint = document.querySelector("#live-case-hint");
+  if (!option?.value) {
+    hint.textContent = "选择示例自动填入广告位和尺寸，也可手动输入。";
+    return;
+  }
+  const floor = Number(option.dataset.floor) / 1000000;
+  const price = Number.isFinite(floor) ? `底价 ${floor.toFixed(2)} ${option.dataset.currency} CPM。` : "";
+  hint.textContent = `${option.dataset.width} × ${option.dataset.height} px · ${price}发送后查看实际竞价结果。`;
+}
+
+liveCase.addEventListener("change", () => {
+  requestGeneration++;
+  activeController?.abort();
+  sendButton.disabled = false;
+  const option = liveCase.selectedOptions[0];
+  describeCase();
+  livePlacement.value = option.value;
+  if (option.value) {
+    widthInput.value = option.dataset.width;
+    heightInput.value = option.dataset.height;
+    document.querySelector("#size-label").textContent = `${widthInput.value} × ${heightInput.value} px`;
+  }
+  clearResult();
+});
+for (const field of [widthInput, heightInput, livePlacement, endpointInput, document.querySelector("#origin")]) {
+  field.addEventListener("input", () => {
+    liveCase.value = "";
+    describeCase();
+    if (field === endpointInput || field.id === "origin") caseField.classList.add("hidden");
+  });
+}
+
+async function prefillPlacement() {
+  const input = livePlacement;
+  caseField.classList.add("hidden");
+  if (endpointInput.value !== endpointInput.defaultValue) return;
+  const generation = requestGeneration;
+  try {
+    const response = await fetch("/api/ssp/admin/v1/placements", { cache: "no-store" });
+    if (!response.ok) return;
+    const placements = await response.json();
+    if (!Array.isArray(placements) || generation !== requestGeneration ||
+        endpointInput.value !== endpointInput.defaultValue) return;
+    const origin = document.querySelector("#origin").value.trim();
+    // The SSP checks the browser Origin header before the payload's page.origin.
+    const eligible = placements.filter(p => p?.status === "active" && p.published_version > 0 &&
+      p.published_version === p.version &&
+      /^[0-9a-f]{32}$/.test(p.id) && Array.isArray(p.allowed_origins) &&
+      p.allowed_origins.includes(location.origin) && p.allowed_origins.includes(origin));
+    const demos = eligible.filter(p => /^demo /i.test(p.name)).sort((a, b) => a.name.localeCompare(b.name));
+    liveCase.length = 1;
+    for (const item of demos) {
+      const option = new Option(item.name, item.id);
+      option.dataset.width = item.width;
+      option.dataset.height = item.height;
+      option.dataset.floor = item.floor_cpm_micros;
+      option.dataset.currency = item.currency;
+      liveCase.add(option);
+    }
+    caseField.classList.toggle("hidden", !demos.length);
+    const matchesSize = p => p.width === Number(widthInput.value) && p.height === Number(heightInput.value);
+    const match = demos.find(matchesSize) || eligible.find(matchesSize);
+    if (match && !input.value) input.value = match.id;
+    liveCase.value = demos.find(p => p.id === input.value && matchesSize(p))?.id || "";
+    describeCase();
+  } catch {
+    // The portal also runs standalone without the console proxy.
+  }
+}
+
 function setMode(nextMode) {
   requestGeneration++;
   activeController?.abort();
   activeController = undefined;
   sendButton.disabled = false;
   mode = nextMode;
+  if (mode === "live") void prefillPlacement();
   document.querySelector("#mode-indicator").textContent = mode === "live" ? "真实API模式" : "模拟响应模式";
   clearResult();
   for (const button of modeButtons) {
@@ -48,6 +124,7 @@ function setMode(nextMode) {
     button.setAttribute("aria-pressed", String(selected));
   }
   endpointField.classList.toggle("hidden", mode !== "live");
+  document.querySelector(".scenario-fieldset").classList.toggle("hidden", mode === "live");
   document.querySelector("#scenario").disabled = mode !== "simulate";
   document.querySelector("#demo-placement-field").classList.toggle("hidden", mode === "live");
   document.querySelector("#live-placement-field").classList.toggle("hidden", mode !== "live");
@@ -233,7 +310,7 @@ async function requestLive(payload) {
     return result;
   } catch (error) {
     if (error.name === "AbortError") throw new Error("请求超过 1 秒超时，请检查 Sandbox 服务。");
-    if (error instanceof TypeError) throw new Error("无法连接 SSP Sandbox，请检查地址、服务状态和 CORS 配置。");
+    if (error instanceof TypeError) throw new Error(`无法读取 SSP 响应。请检查服务地址，并确认已发布广告位允许当前浏览器来源 ${location.origin}。修改表单中的页面 Origin 不会改变浏览器来源。`);
     throw error;
   } finally {
     window.clearTimeout(timeout);
@@ -283,6 +360,8 @@ function showResult(payload, result) {
     mockFrame.classList.toggle("hidden", Boolean(liveRender));
     renderFrame.classList.toggle("hidden", !liveRender);
     if (liveRender) {
+      renderFrame.style.height = `${payload.slot.height + 2}px`;
+      renderFrame.style.maxWidth = `${payload.slot.width + 2}px`;
       renderFrame.src = new URL(result.response.ad.render_url).href;
       document.querySelector("#preview-caption-text").textContent = "Sandbox creative · 隔离 iframe";
     } else {
@@ -420,5 +499,7 @@ if (initial.has("placement")) {
     if (Number.isInteger(value) && value > 0 && value <= 10000) document.querySelector(`#${key}`).value = value;
   }
   if (initial.has("origin")) document.querySelector("#origin").value = initial.get("origin");
+  setMode("live");
+} else if (initial.get("mode") === "live") {
   setMode("live");
 }

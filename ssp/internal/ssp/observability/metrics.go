@@ -13,11 +13,15 @@ var metricBuckets = [...]float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25}
 // Metrics contains low-cardinality SSP metrics. Labels are fixed so a hostile
 // request cannot create unbounded series.
 type Metrics struct {
-	requests      atomic.Uint64
-	errors        atomic.Uint64
-	audienceCalls atomic.Uint64
-	durationNanos atomic.Uint64
-	buckets       [len(metricBuckets) + 1]atomic.Uint64
+	OutboxClaim, OutboxCallback, OutboxAck OutboxStage
+	Views                                  Views
+	impressions                            [2][4]atomic.Uint64
+	clicks, duplicateClicks, failedClicks  atomic.Uint64
+	requests                               atomic.Uint64
+	errors                                 atomic.Uint64
+	audienceCalls                          atomic.Uint64
+	durationNanos                          atomic.Uint64
+	buckets                                [len(metricBuckets) + 1]atomic.Uint64
 
 	auctions          atomic.Uint64
 	filled            atomic.Uint64
@@ -31,6 +35,7 @@ type Metrics struct {
 	creativeRejected  atomic.Uint64
 	deadlineExpired   atomic.Uint64
 	noticesSent       atomic.Uint64
+	noticeRetries     atomic.Uint64
 	noticesFailed     atomic.Uint64
 	rendersServed     atomic.Uint64
 	rendersFailed     atomic.Uint64
@@ -100,6 +105,9 @@ func (m *Metrics) ObserveBidRejected(reason string) {
 	}
 }
 
+// ObserveNoticeRetry counts additional attempts independently of final delivery.
+func (m *Metrics) ObserveNoticeRetry() { m.noticeRetries.Add(1) }
+
 // ObserveNotice records win/loss notice delivery.
 func (m *Metrics) ObserveNotice(ok bool) {
 	if ok {
@@ -107,6 +115,39 @@ func (m *Metrics) ObserveNotice(ok bool) {
 		return
 	}
 	m.noticesFailed.Add(1)
+}
+
+// ObserveImpression only exports fixed labels. Storage failures are not invalid traffic.
+func (m *Metrics) ObserveImpression(supply bool, status int) {
+	if m == nil {
+		return
+	}
+	source := 0
+	if supply {
+		source = 1
+	}
+	outcome := 3
+	switch status {
+	case http.StatusAccepted:
+		outcome = 0
+	case http.StatusOK:
+		outcome = 1
+	case http.StatusBadRequest:
+		outcome = 2
+	}
+	m.impressions[source][outcome].Add(1)
+}
+
+// ObserveClick counts measurement outcomes independently from billable events.
+func (m *Metrics) ObserveClick(replay bool, err error) {
+	switch {
+	case err != nil:
+		m.failedClicks.Add(1)
+	case replay:
+		m.duplicateClicks.Add(1)
+	default:
+		m.clicks.Add(1)
+	}
 }
 
 // ObserveRender records renderer outcomes.
@@ -152,7 +193,11 @@ func (m *Metrics) SetSnapshotStaleness(staleness time.Duration) {
 
 // Handler exposes metrics in Prometheus text format.
 func (m *Metrics) Handler(w http.ResponseWriter, _ *http.Request) {
+	m.OutboxClaim.write(w, "claim")
+	m.OutboxCallback.write(w, "callback")
+	m.OutboxAck.write(w, "ack")
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+	m.Views.write(w)
 	var memory runtime.MemStats
 	runtime.ReadMemStats(&memory)
 	fmt.Fprintf(w, "open_ads_go_heap_alloc_bytes %d\n", memory.HeapAlloc)
@@ -182,8 +227,15 @@ func (m *Metrics) Handler(w http.ResponseWriter, _ *http.Request) {
 	fmt.Fprintf(w, "open_ads_ssp_bids_currency_mismatch_total %d\n", m.currencyMismatch.Load())
 	fmt.Fprintf(w, "open_ads_ssp_bids_creative_rejected_total %d\n", m.creativeRejected.Load())
 	fmt.Fprintf(w, "open_ads_ssp_bids_deadline_expired_total %d\n", m.deadlineExpired.Load())
+	fmt.Fprintf(w, "open_ads_ssp_notice_retries_total %d\n", m.noticeRetries.Load())
 	fmt.Fprintf(w, "open_ads_ssp_notices_sent_total %d\n", m.noticesSent.Load())
 	fmt.Fprintf(w, "open_ads_ssp_notices_failed_total %d\n", m.noticesFailed.Load())
+	for i, source := range []string{"sdk", "supply"} {
+		for j, outcome := range []string{"accepted", "duplicate", "rejected", "unavailable"} {
+			fmt.Fprintf(w, "open_ads_ssp_impression_reports_total{source=%q,outcome=%q} %d\n", source, outcome, m.impressions[i][j].Load())
+		}
+	}
+	fmt.Fprintf(w, "open_ads_ssp_clicks_total %d\nopen_ads_ssp_click_duplicates_total %d\nopen_ads_ssp_click_failures_total %d\n", m.clicks.Load(), m.duplicateClicks.Load(), m.failedClicks.Load())
 	fmt.Fprintf(w, "open_ads_ssp_renders_served_total %d\n", m.rendersServed.Load())
 	fmt.Fprintf(w, "open_ads_ssp_renders_failed_total %d\n", m.rendersFailed.Load())
 	fmt.Fprintf(w, "open_ads_ssp_assets_tampered_total %d\n", m.assetsTampered.Load())

@@ -39,7 +39,7 @@ python3 -B deployments/observability/dashboard.py --export /tmp/open-ads.html
 
 已有 Prometheus 可挂载此目录下 prometheus.yml 与 alerts.yml 到 /etc/prometheus/ 对应位置，15 秒采样一次。默认目标为 Docker Desktop 的 host.docker.internal，需先从采集器确认目标可达。其他部署按实际受控网络修改 targets。mTLS 服务须使用有权限的采集身份，不能关闭鉴权。Grafana 选择该 Prometheus 为默认数据源后导入 grafana-dashboard.json。
 
-12 个面板覆盖采集、吞吐、5xx、HTTP P95/P99、通知失败、调用与决策超时、连接池占用和等待、堆内存及协程。HTTP 分位数来自服务端直方图，和客户端完整操作 P99 不同。Outbox 与账务目前仅在压测报告中提供。后台长期保存、告警通知渠道及数据库专用 exporter 需要另行部署。
+18 个面板覆盖流量复核、可见性、采集、吞吐、5xx、HTTP P95/P99、通知失败、调用与决策超时、连接池占用和等待、堆内存及协程。HTTP 分位数来自服务端直方图，和客户端完整操作 P99 不同。Outbox 与账务目前仅在压测报告中提供。后台长期保存、告警通知渠道及数据库专用 exporter 需要另行部署。
 
 | 告警 | 条件 | 首查 |
 |---|---|---|
@@ -47,5 +47,68 @@ python3 -B deployments/observability/dashboard.py --export /tmp/open-ads.html
 | OpenAdsHTTPErrorRateHigh | 5 分钟错误率超过 5%，持续 5 分钟 | 具体服务的 5xx 和 P99 |
 | OpenAdsNoticeDeliveryFailed | 近 5 分钟出现通知失败 | 对应时刻的 DSP 错误、连接等待和账务 |
 | OpenAdsDSPConnectionPressure | 连接池占用超过 90% 且近 2 分钟新增等待，持续 2 分钟 | 事务和锁等待、数据库 I/O、连接池配置 |
+| OpenAdsImpressionRejectionsHigh | 每来源 5 分钟拒绝 ≥20 次且占比 >5%，持续 2 分钟 | 令牌、时间同步和接入参数 |
+| OpenAdsClickReplayHigh | 5 分钟重复点击 ≥20 次且占比 >30%，持续 2 分钟 | 页面重复绑定、重试及重定向 |
+| OpenAdsViewabilityMissingHigh | 5 分钟缺失 ≥50 次且缺失率 >25%，持续 2 分钟 | 页面退出、跨实例路由、浏览器支持 |
+| OpenAdsViewabilityOverflow | 5 分钟有采样队列溢出 | 实例容量和采样请求量 |
+| OpenAdsTrafficReviewPriority | 同实例双信号得分 100 持续 2 分钟 | 先核查采集质量，再对照两个来源的拒绝率及重复点击率 |
 
 本地页面直接读取指标，不依赖 Prometheus 或 Grafana。告警规则须加载到 Prometheus 才会计算。回归命令为 `python3 -B -m unittest discover -s deployments/scripts -p 'test_observability*.py'`。
+
+## SSP 流量复核
+
+打开 [Grafana 流量复核面板](http://127.0.0.1:3000/d/open-ads-services/open-ads-services?viewPanel=13)。使用 job 为 open-ads-ssp 的采集配置，每分钟计算最近 5 分钟的增量。实例分数只帮助安排排查顺序，不关联个人、广告位或租户，也不会更改结算。
+
+1. 先看评分数据状态。0 表示采集异常或所需序列不完整，1 表示样本不足，2 表示已计算。无状态时检查目标与规则加载。每条输入序列需当前存在且窗口内至少有 4 个采样点。曝光接受加拒绝或点击首次加重复至少一项达到 20 次才评分。
+2. 拒绝计数除以接受加拒绝，按 SDK、Supply 分别判断。任一来源达到拒绝告警的计数与比例条件加 50 分，两来源同时命中也只加一次。点击重复计数除以首次加重复，达到重复点击告警条件加 50 分。单项均以 5 分钟窗口为准，持续时间仅用于告警。计数使用 Prometheus increase，可能因外推出现小数。
+3. 零分仅表示未达到阈值。100 分意味着同一实例的两类异常同时出现，无法证明两者来自同一批流量。可见率只统计有观测结论的样本。缺失、缓存溢出、重复曝光和账本不可用均不参与加分。未接入自动处置。
+
+在仓库根目录执行规则测试，使用本地已有的 Prometheus 镜像。
+
+```sh
+docker run --rm --network none -v "$PWD/deployments/observability:/rules:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules /rules/traffic-quality.test.yml /rules/risk.test.yml
+```
+
+## 本地复核与审计
+
+在受信运维账号下，从仓库根目录运行。要求 Python 3.10+ 和支持文件锁的本地 Unix 文件系统。命令只访问本机 127.0.0.1:9090，不需要服务管理密钥。没有常驻进程或自动封禁。评分按实例聚合，禁止据此对个人、广告位或租户作处罚。
+
+```sh
+traffic_review() { python3 -B deployments/observability/traffic_review.py "$@"; }
+traffic_review sync --minutes 60
+traffic_review list
+traffic_review verify
+```
+
+默认回查 30 分钟，可选 5、15、30、60 或 1440 分钟。按 Prometheus 的实际评估时刻回查每个实例，不插值。incomplete 表示采集缺失，insufficient 表示未形成有效评分，clear 表示零分，flagged 表示有信号的窗口，created 表示新增记录。没有任何序列时命令失败，不将断采当成低风险。连续命中的相邻五分钟窗口可能重叠，不宜按独立事故累加。
+
+只为 50、100 分窗口建档，短时命中也会建档，不要求已触发两分钟告警。证据仅包括实例、UTC 起止时间、分值、原因及对应五分钟聚合计数。Prometheus increase 可能返回小数。重复同步以实例及窗口结束时刻去重，证据变化时停止并提示核对。不会覆盖已有结论。
+
+从 list 选择 case_id，将其赋给 CASE_ID。先读历史，对照 Grafana 同一时段核查。以下动作按实际复核结果选择，不要批量执行。
+
+| 命令 | 状态变化 | 适用场景 |
+|---|---|---|
+| `traffic_review history "$CASE_ID"` | 只读 | 查看原始触发原因与复核历史 |
+| `traffic_review review "$CASE_ID" start follow_up` | open → reviewing | 开始核查 |
+| `traffic_review review "$CASE_ID" dismiss client_retry` | reviewing → dismissed | 确认为正常重试 |
+| `traffic_review review "$CASE_ID" escalate unexpected_traffic` | reviewing → escalated | 需要进一步调查，仅登记，不向外发送 |
+| `traffic_review review "$CASE_ID" resolve corrected` | escalated → resolved | 已核实问题得到处理 |
+| `traffic_review review "$CASE_ID" reopen follow_up` | dismissed 或 resolved → open | 新证据需要复核 |
+
+原因只允许固定枚举，也支持 integration_error、insufficient_evidence、monitoring_error。操作人来自进程有效系统账号，不能由命令参数指定。共享系统账号无法区分实际操作者。无租户级权限控制，不可对外开放或用作多人审批系统。
+
+默认文件为 tmp/traffic-review/events.jsonl，运行目录权限 0700，文件 0600。可在子命令前加 `--journal 路径` 指向专用持久目录。保留此目录，不随临时文件清理。每次读取重放并校验 SHA-256 链，写入持排他文件锁并同步落盘。历史完整性取决于独立保存的检查点。将 verify 返回的非空日志 head 保存在独立受控位置，之后执行 `traffic_review verify --checkpoint "$HEAD_HASH"` 核验历史前缀。没有外部检查点时，无法识别完整尾部删除或整链重写。该文件不具备数字签名或防管理员改写能力。此实现仅适用于小规模本地审计。
+
+## P6.6 复核评分的独立评估
+
+复核队列只有已经触发的窗口，不能用它估算误报率。以下命令从本地 Prometheus 按实例和时间顺序抽取最近一小时的有效评分，包括零分。每个实例保留首个可评分窗口，后续仅选取与上个已选窗口不重叠的五分钟窗口。不能将同一实例的连续窗口当作独立用户样本。
+
+```sh
+OUT="tmp/review-evaluation-$(date +%s)"
+python3 -B deployments/observability/evaluate_review.py export "$OUT" --minutes 60
+python3 -B deployments/observability/evaluate_review.py evaluate "$OUT"
+```
+
+在导出与评估之间，使用独立证据盲标 labels.csv 的 label 列。样本单位是一个实例的五分钟窗口，normal 表示确认正常，anomaly 表示独立确认异常，unknown 或留空表示证据不足。不向标注者提供 scores.json，不用模型分数、复核状态或重复计数自身作为真值。不要删除条目或修改窗口标识。导出目录必须是新目录，包含内部实例名，不提交原始文件。
+
+按 ≥50、≥100 两档报告 TP、FP、TN、FN。误报率为 FP / (FP + TN)，精确率为 TP / (TP + FP)，召回率为 TP / (TP + FN)。分母为零返回 null。100 分档是单个评分时间点的判断，不含 2 分钟告警保持条件。样本不足、断采及未标注不计为正常。仅依据可评分、已标注窗口估算，报告时同步说明筛选和未知比例。

@@ -1,6 +1,7 @@
 package render_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
@@ -143,4 +144,37 @@ func TestClickRedirectsWithoutClientControlledURL(t *testing.T) {
 		t.Fatalf("click must ignore client redirect parameters: %s", location)
 	}
 	_, _ = io.Copy(io.Discard, response.Body)
+}
+
+type clickStub struct{ calls int }
+
+func (s *clickStub) RecordClick(ctx context.Context, a, b, i, ref string) (string, bool, error) {
+	s.calls++
+	if s.calls > 1 {
+		return "", false, context.DeadlineExceeded
+	}
+	return ref, false, nil
+}
+
+func TestClickMeasurement(t *testing.T) {
+	r, c, _ := setup(t)
+	store := &clickStub{}
+	r.Clicks = store
+	const landing = "https://publisher.test/landing?a=1#offer"
+	raw, err := c.Seal(token.AudienceClick, token.ClickClaims{TenantID: testTenant, AuctionID: testAuction, BidID: "b", ImpID: "1", Ref: testAuction, LandingURL: landing, ExpiresAt: time.Now().Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ method, target string }{
+		{"HEAD", landing}, {"GET", "https://publisher.test/landing?a=1&oa_click=" + testAuction + "#offer"}, {"GET", landing},
+	} {
+		w := httptest.NewRecorder()
+		r.Click(w, httptest.NewRequest(tc.method, "/click/v1/test?oa_click=fake", nil), raw)
+		if w.Code != 302 || w.Header().Get("Location") != tc.target {
+			t.Fatalf("%d %v", w.Code, w.Header())
+		}
+	}
+	if store.calls != 2 {
+		t.Fatal(store.calls)
+	}
 }

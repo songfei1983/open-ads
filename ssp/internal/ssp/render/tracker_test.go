@@ -14,6 +14,7 @@ import (
 
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/domain"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/ledger"
+	"github.com/songfei1983/open-ads/ssp/internal/ssp/observability"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/render"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/token"
 )
@@ -184,4 +185,90 @@ func sdkTokenWithTamper(t *testing.T, codec *token.Codec) string {
 	}
 	wire[len(wire)-1] ^= 1
 	return base64.RawURLEncoding.EncodeToString(wire)
+}
+
+func TestTrafficQualityOutcomes(t *testing.T) {
+	codec := newCodec(t)
+	store := &fakeLedger{}
+	m := &observability.Metrics{}
+	tracker := &render.Tracker{Codec: codec, TenantID: tenantID, Store: store, Metrics: m}
+	c := claims(t, time.Now().Add(time.Minute))
+	for _, aud := range []string{token.AudienceEvent, token.AudienceSupplyEvent} {
+		raw, err := codec.Seal(aud, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		serve(t, tracker, aud, raw)
+	}
+	serve(t, tracker, token.AudienceEvent, "invalid")
+	tracker.Store = nil
+	serve(t, tracker, token.AudienceSupplyEvent, "invalid")
+	w := httptest.NewRecorder()
+	m.Handler(w, nil)
+	for _, label := range []string{`source="sdk",outcome="accepted"`, `source="supply",outcome="duplicate"`, `source="sdk",outcome="rejected"`, `source="supply",outcome="unavailable"`} {
+		if !strings.Contains(w.Body.String(), "open_ads_ssp_impression_reports_total{"+label+"} 1\n") {
+			t.Error(label)
+		}
+	}
+	if len(store.seen) != 1 || strings.Contains(w.Body.String(), c.AuctionID) {
+		t.Fatal("ledger or privacy regression")
+	}
+}
+
+func TestViewRequiresBookedSDKEvent(t *testing.T) {
+	codec := newCodec(t)
+	store := &fakeLedger{}
+	tracker := &render.Tracker{Codec: codec, TenantID: tenantID, Store: store, Metrics: &observability.Metrics{}}
+	c := claims(t, time.Now().Add(time.Minute))
+	seal := func(aud string) string {
+		raw, err := codec.Seal(aud, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	raw := seal(token.AudienceEvent)
+	view := func(tok string, visible any, want int) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"event_token": tok, "visible": visible})
+		w := httptest.NewRecorder()
+		tracker.HandleView(w, httptest.NewRequest("POST", "/sdk/v1/viewability", strings.NewReader(string(body))))
+		if w.Code != want {
+			t.Fatalf("got %d, want %d", w.Code, want)
+		}
+	}
+	view(raw, true, 200)
+	book := func() {
+		body, _ := json.Marshal(map[string]any{"event_token": raw, "measure_viewability": true})
+		tracker.Handle(httptest.NewRecorder(), httptest.NewRequest("POST", "/sdk/v1/impressions", strings.NewReader(string(body))), token.AudienceEvent)
+	}
+	book()
+	view(raw, nil, 400)
+	view(seal(token.AudienceSupplyEvent), true, 400)
+	c.TenantID = "wrong"
+	view(seal(token.AudienceEvent), true, 400)
+	c.TenantID = tenantID
+	c.ExpiresAt = time.Now().Add(-time.Minute)
+	view(seal(token.AudienceEvent), true, 400)
+	view(raw, false, 202)
+	book()
+	view(raw, true, 200)
+	if len(store.calls) != 2 || len(store.seen) != 1 {
+		t.Fatal("observation altered ledger")
+	}
+}
+
+func TestMalformedMeasurementOptionCannotRejectImpression(t *testing.T) {
+	codec := newCodec(t)
+	raw, err := codec.Seal(token.AudienceEvent, claims(t, time.Now().Add(time.Minute)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracker := render.Tracker{Codec: codec, TenantID: tenantID, Store: &fakeLedger{}, Metrics: &observability.Metrics{}}
+	body, _ := json.Marshal(map[string]any{"event_token": raw, "measure_viewability": "true"})
+	w := httptest.NewRecorder()
+	tracker.Handle(w, httptest.NewRequest("POST", "/sdk/v1/impressions", strings.NewReader(string(body))), token.AudienceEvent)
+	if w.Code != 202 || tracker.Metrics.Views.Finish(raw, true) {
+		t.Fatal("invalid option affected billing or enabled tracking")
+	}
 }

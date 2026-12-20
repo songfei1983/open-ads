@@ -1,0 +1,50 @@
+rule_files:
+  - alerts.yml
+evaluation_interval: 1m
+tests:
+  - name: sustained high replay and missing reports
+    interval: 1m
+    input_series:
+      - series: 'open_ads_ssp_click_duplicates_total{job="ssp",instance="a"}'
+        values: '0+10x10'
+      - series: 'open_ads_ssp_clicks_total{job="ssp",instance="a"}'
+        values: '0+10x10'
+      - series: 'open_ads_ssp_viewability_total{job="ssp",instance="a",outcome="missing"}'
+        values: '0+20x10'
+      - series: 'open_ads_ssp_viewability_total{job="ssp",instance="a",outcome="viewable"}'
+        values: '0+40x10'
+      - series: 'open_ads_ssp_viewability_total{job="ssp",instance="a",outcome="unmatched"}'
+        values: '0+500x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: OpenAdsClickReplayHigh
+        exp_alerts:
+          - exp_labels: {job: ssp, instance: a, severity: warning}
+            exp_annotations:
+              summary: Review duplicate clicks and client retries on a
+      - eval_time: 8m
+        alertname: OpenAdsViewabilityMissingHigh
+        exp_alerts:
+          - exp_labels: {job: ssp, instance: a, severity: warning}
+            exp_annotations:
+              summary: Review missing viewability reports and routing on a
+  - name: low volume or normal ratio
+    interval: 1m
+    input_series:
+      - series: 'open_ads_ssp_click_duplicates_total{job="ssp",instance="a"}'
+        values: '0+1x10'
+      - series: 'open_ads_ssp_clicks_total{job="ssp",instance="a"}'
+        values: '0+0x10'
+      - series: 'open_ads_ssp_viewability_total{job="ssp",instance="a",outcome="missing"}'
+        values: '0+1x10'
+      - series: 'open_ads_ssp_viewability_total{job="ssp",instance="b",outcome="missing"}'
+        values: '0+20x10'
+      - series: 'open_ads_ssp_viewability_total{job="ssp",instance="b",outcome="below_threshold"}'
+        values: '0+100x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: OpenAdsClickReplayHigh
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: OpenAdsViewabilityMissingHigh
+        exp_alerts: []

@@ -518,3 +518,143 @@ func TestOpenRTBBidDecisionTimeout(t *testing.T) {
 		t.Fatalf("expected metrics to record 1 timeout, got:\n%s", metricsText)
 	}
 }
+
+type failingWinStore struct{}
+
+func (failingWinStore) SettleReservation(context.Context, lease.SettlementParams) error { return nil }
+func (failingWinStore) RecordWinNotice(context.Context, lease.WinNotice) error {
+	return fmt.Errorf("private storage failure")
+}
+
+func TestWinPersistenceFailureIsNotAcknowledged(t *testing.T) {
+	codec, err := lease.NewTokenCodec("v1", make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := codec.Seal(lease.ReservationClaims{TenantID: "tenant", ReservationID: "res", AuctionID: "auction", BidID: "bid", ImpressionID: "1", Currency: "USD", ReservedMicros: 100, ExpiresAt: time.Now().Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := newTestServer()
+	srv.SetTokenCodec(codec)
+	srv.SetSettlementStore(failingWinStore{})
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/rtb/v1/win/bid?ref="+token, nil))
+	if w.Code != 503 || strings.Contains(w.Body.String(), "private") {
+		t.Fatalf("win response %d %s", w.Code, w.Body)
+	}
+}
+
+type lossStoreFunc func(context.Context, lease.SettlementParams) error
+
+func (f lossStoreFunc) SettleReservation(ctx context.Context, p lease.SettlementParams) error {
+	return f(ctx, p)
+}
+
+func signedLossFixture(t *testing.T) (*lease.TokenCodec, string) {
+	t.Helper()
+	codec, err := lease.NewTokenCodec("v1", make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := codec.Seal(lease.ReservationClaims{TenantID: "tenant", ReservationID: "res", AuctionID: "auction", BidID: "bid", ImpressionID: "1", Currency: "USD", ReservedMicros: 100, ExpiresAt: time.Now().Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return codec, token
+}
+func TestLossCommitSurvivesClientDisconnect(t *testing.T) {
+	codec, token := signedLossFixture(t)
+	srv := newTestServer()
+	srv.SetTokenCodec(codec)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	called := false
+	srv.SetSettlementStore(lossStoreFunc(func(tx context.Context, p lease.SettlementParams) error {
+		called = true
+		cancel()
+		if deadline, ok := tx.Deadline(); !ok || time.Until(deadline) > time.Second {
+			t.Error("missing transaction time bound")
+		}
+		return tx.Err()
+	}))
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "/rtb/v1/loss/bid?ref="+token, nil))
+	if !called || w.Code != 200 {
+		t.Fatalf("called=%v status=%d", called, w.Code)
+	}
+}
+
+func TestLossNoticeRejectsWrongBidAndReportsStorageFailure(t *testing.T) {
+	codec, token := signedLossFixture(t)
+	srv := newTestServer()
+	srv.SetTokenCodec(codec)
+	calls := 0
+	srv.SetSettlementStore(lossStoreFunc(func(ctx context.Context, p lease.SettlementParams) error {
+		calls++
+		return fmt.Errorf("private database detail")
+	}))
+	for _, bid := range []string{"other", "bid"} {
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/rtb/v1/loss/"+bid+"?ref="+token, nil))
+		if bid == "other" && (w.Code != 400 || calls != 0) {
+			t.Fatalf("mismatched bid status=%d calls=%d", w.Code, calls)
+		}
+		if bid == "bid" && (w.Code != 500 || calls != 1 || strings.Contains(w.Body.String(), "private")) {
+			t.Fatalf("storage failure status=%d calls=%d", w.Code, calls)
+		}
+	}
+	metrics := httptest.NewRecorder()
+	srv.Metrics().Handler(metrics, nil)
+	if !strings.Contains(metrics.Body.String(), `open_ads_dsp_budget_failures_total{operation="loss_settlement"} 1`) {
+		t.Error("missing durable loss failure metric")
+	}
+
+}
+
+type deadlineProbe struct {
+	deadline time.Time
+	err      error
+}
+
+func (p *deadlineProbe) Decide(ctx context.Context, req decision.Request) (decision.Response, error) {
+	p.deadline, _ = ctx.Deadline()
+	p.err = ctx.Err()
+	return decision.Response{NoBid: true}, p.err
+}
+
+func TestBidDeadlineOnlyShortensLocalBudget(t *testing.T) {
+	for _, input := range []string{"", "bad", "-1", "1", "9223372036854775807", "peer"} {
+		t.Run(input, func(t *testing.T) {
+			srv := newTestServer()
+			probe := &deadlineProbe{}
+			srv.SetDecisioner(probe)
+			req := httptest.NewRequest("POST", "/openrtb2/bid", strings.NewReader(`{"id":"a","imp":[{"id":"1"}]}`))
+			before := time.Now()
+			peer := before.Add(30 * time.Millisecond).Truncate(time.Millisecond)
+			if input == "peer" {
+				input = fmt.Sprint(peer.UnixMilli())
+			}
+			req.Header.Set("X-OpenAds-Bid-Deadline-Ms", input)
+			srv.Handler().ServeHTTP(httptest.NewRecorder(), req)
+			if probe.deadline.IsZero() || probe.deadline.After(time.Now().Add(50*time.Millisecond)) {
+				t.Fatal("local cap missing")
+			}
+			if input == "1" {
+				if probe.err != context.DeadlineExceeded {
+					t.Fatal("stale request received a fresh budget")
+				}
+				return
+			}
+			if input == fmt.Sprint(peer.UnixMilli()) {
+				if !probe.deadline.Equal(peer.Add(-2 * time.Millisecond)) {
+					t.Fatal("peer deadline ignored")
+				}
+				return
+			}
+			if probe.deadline.Before(before.Add(50 * time.Millisecond)) {
+				t.Fatal("invalid header changed configured budget")
+			}
+		})
+	}
+}

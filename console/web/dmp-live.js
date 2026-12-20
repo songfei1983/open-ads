@@ -8,12 +8,12 @@ const API = "/api/dmp";
 const app = document.querySelector("#app");
 
 const pages = {
-  overview: { label: "总览", icon: "▦", title: "DMP 总览", eyebrow: "Overview" },
-  providers: { label: "Provider", icon: "◫", title: "数据提供方", eyebrow: "Providers" },
-  segments: { label: "Segment", icon: "◈", title: "受众定义", eyebrow: "Segments" },
-  snapshots: { label: "Snapshot", icon: "⇪", title: "快照导入与发布", eyebrow: "Snapshots" },
-  revocations: { label: "撤回", icon: "⚑", title: "撤回与门禁", eyebrow: "Revocations" },
-  retention: { label: "保留策略", icon: "⌛", title: "保留与物理删除", eyebrow: "Retention" },
+  overview: { description: "从数据来源到受众发布，检查最新快照和撤回状态。无身份广告请求不会使用受众数据。", label: "总览", icon: "▦", title: "DMP 总览", eyebrow: "Overview" },
+  providers: { description: "登记提供方及授权版本。命名空间决定哪些身份标识可以在一起匹配。", label: "Provider", icon: "◫", title: "数据提供方", eyebrow: "Providers" },
+  segments: { description: "定义受众标签，再通过快照导入成员。创建标签本身不会增加成员。", label: "Segment", icon: "◈", title: "受众定义", eyebrow: "Segments" },
+  snapshots: { description: "先核对行数和校验和，再发布快照。只有已发布的数据才能参与受众查询。", label: "Snapshot", icon: "⇪", title: "快照导入与发布", eyebrow: "Snapshots" },
+  revocations: { description: "查看撤回请求是否已阻止身份匹配。撤回生效和历史数据物理删除分开跟踪。", label: "撤回", icon: "⚑", title: "撤回与门禁", eyebrow: "Revocations" },
+  retention: { description: "核对数据保留期限和删除进度。排查历史记录时，先确认对应快照是否已过期。", label: "保留策略", icon: "⌛", title: "保留与物理删除", eyebrow: "Retention" },
 };
 const navOrder = Object.keys(pages);
 
@@ -203,7 +203,8 @@ function renderShell() {
 function pageHeader(pageKey, actionLabel, action) {
   const section = el("section", "page-header");
   const group = el("div");
-  group.append(el("div", "eyebrow", `DMP / ${pages[pageKey].eyebrow}`), el("h1", "", pages[pageKey].title));
+  group.append(el("div", "eyebrow", `DMP / ${pages[pageKey].eyebrow}`), el("h1", "", pages[pageKey].title),
+    el("p", "page-description", pages[pageKey].description));
   section.append(group);
   const actions = el("div", "header-actions");
   if (action) actions.append(makeButton(actionLabel, "button button-primary", action));

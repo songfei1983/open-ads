@@ -305,6 +305,207 @@
           "legendFormat": "{{job}} · {{instance}}"
         }
       ]
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "流量复核优先级 · 近 5 分钟",
+      "description": "0 无命中，50 单项，100 双项。空白表示样本不足或采集不完整。分数不代表作弊概率。",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 48
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false
+          },
+          "max": 100
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "open_ads:ssp_review_score:5m",
+          "legendFormat": "复核分 · {{instance}}"
+        },
+        {
+          "refId": "B",
+          "expr": "open_ads:ssp_review_points:5m{reason=\"click_replay\"} and on(job,instance) open_ads:ssp_review_score:5m",
+          "legendFormat": "重复点击 · {{instance}}"
+        },
+        {
+          "refId": "C",
+          "expr": "open_ads:ssp_review_points:5m{reason=\"impression_rejection\"} and on(job,instance) open_ads:ssp_review_score:5m",
+          "legendFormat": "曝光拒绝 · {{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "评分数据状态",
+      "description": "0 采集不完整，1 采集正常但样本量不足，2 已评分。无序列时先查看采集状态与规则加载情况。",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 48
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false
+          },
+          "max": 2
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(open_ads:ssp_quality_complete:bool + on(job,instance) (open_ads:ssp_review_score:5m >= bool 0)) or open_ads:ssp_quality_complete:bool",
+          "legendFormat": "状态 · {{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "曝光拒绝率 · 近 5 分钟",
+      "description": "分母仅计接受与拒绝。按来源排查令牌过期、接入参数与异常请求。",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 56
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false
+          },
+          "max": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "open_ads:ssp_rejected:increase5m / (open_ads:ssp_impression_attempts:increase5m > 0)",
+          "legendFormat": "{{source}} · {{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "重复点击率 · 近 5 分钟",
+      "description": "重复点击占首次与重复点击之和。先检查客户端重试和重定向。",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 56
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false
+          },
+          "max": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "open_ads:ssp_duplicate_clicks:increase5m / (open_ads:ssp_click_attempts:increase5m > 0)",
+          "legendFormat": "重复点击率 · {{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "广告可见率 · 近 5 分钟",
+      "description": "可见次数除以可见与未达标次数之和。缺失不计入分母。",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 64
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false
+          },
+          "max": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(job,instance)(increase(open_ads_ssp_viewability_total{outcome=\"viewable\"}[5m])) / (sum by(job,instance)(increase(open_ads_ssp_viewability_total{outcome=~\"viewable|below_threshold\"}[5m])) > 0)",
+          "legendFormat": "可见率 · {{instance}}"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "可见性信号 · 近 5 分钟",
+      "description": "missing 缺失，unmatched 重放或未匹配，overflow 缓存溢出。仅用于排查采样质量。",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 64
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "increase(open_ads_ssp_viewability_total{outcome=~\"missing|unmatched|overflow\"}[5m])",
+          "legendFormat": "{{outcome}} · {{instance}}"
+        }
+      ]
     }
   ],
   "uid": "open-ads-services",

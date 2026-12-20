@@ -11,8 +11,7 @@ import (
 )
 
 // Notify delivers win and loss notices after the auction response is written.
-// Iteration 5 keeps delivery best effort; durable retry/quarantine belongs to
-// the billable outbox iteration.
+// Only explicitly replay-safe callbacks can retry. Billable outbox delivery is separate.
 func (e *Engine) Notify(ctx context.Context, outcome Outcome) {
 	if len(outcome.Notices) == 0 {
 		return
@@ -37,29 +36,49 @@ func (e *Engine) Notify(ctx context.Context, outcome Outcome) {
 		go func() {
 			defer wg.Done()
 			defer func() { <-semaphore }()
-			deliveryCtx, cancel := context.WithTimeout(ctx, timeout)
-			defer cancel()
-			request, err := http.NewRequestWithContext(deliveryCtx, http.MethodGet, expandNoticeURL(notice.URL, notice), nil)
+			request, err := http.NewRequestWithContext(ctx, http.MethodGet, expandNoticeURL(notice.URL, notice), nil)
 			if err != nil {
 				e.observeNotice(false, notice.NoticeID, err)
 				return
 			}
 			request.Header.Set("X-Notice-ID", notice.NoticeID)
 			request.Header.Set("Accept", "application/json")
-			response, err := client.Do(request)
-			if err != nil {
-				e.observeNotice(false, notice.NoticeID, err)
-				return
+			ok, retry, err := sendNotice(client, request, timeout)
+			if retry && notice.ReplaySafe && notice.NoticeID != "" && ctx.Err() == nil {
+				// Spread simultaneous timeouts using the stable notice digest.
+				delay := time.Duration(25+notice.NoticeID[0]%50) * time.Millisecond
+				select {
+				case <-ctx.Done():
+					e.observeNotice(false, notice.NoticeID, ctx.Err())
+					return
+				case <-time.After(delay):
+				}
+				if ctx.Err() == nil {
+					if e.Metrics != nil {
+						e.Metrics.ObserveNoticeRetry()
+					}
+					ok, _, err = sendNotice(client, request, timeout)
+					if ok && e.Logger != nil {
+						e.Logger.Info("DSP notice retry delivered", "notice_id", notice.NoticeID)
+					}
+				}
 			}
-			defer response.Body.Close()
-			if response.StatusCode < 200 || response.StatusCode >= 300 {
-				e.observeNotice(false, notice.NoticeID, nil)
-				return
-			}
-			e.observeNotice(true, notice.NoticeID, nil)
+			e.observeNotice(ok, notice.NoticeID, err)
 		}()
 	}
 	wg.Wait()
+}
+
+func sendNotice(client *http.Client, request *http.Request, timeout time.Duration) (ok, retry bool, err error) {
+	ctx, cancel := context.WithTimeout(request.Context(), timeout)
+	defer cancel()
+	response, err := client.Do(request.Clone(ctx))
+	if err != nil {
+		return false, errors.Is(err, context.DeadlineExceeded), err
+	}
+	defer response.Body.Close()
+	code := response.StatusCode
+	return code >= 200 && code < 300, code == 500 || code == 502 || code == 503 || code == 504, nil
 }
 
 func (e *Engine) observeNotice(ok bool, noticeID string, err error) {

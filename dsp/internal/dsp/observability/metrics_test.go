@@ -93,3 +93,17 @@ func TestDecisionMetricsUseFixedOutcomeNames(t *testing.T) {
 		t.Fatal("decision metrics must not expose request identifiers")
 	}
 }
+
+func TestDecisionCancellationIsNotATimeout(t *testing.T) {
+	m := &Metrics{}
+	for _, err := range []error{context.Canceled, context.DeadlineExceeded, errors.New("storage")} {
+		m.ObserveDecision(false, true, err, time.Millisecond)
+	}
+	w := httptest.NewRecorder()
+	m.Handler(w, nil)
+	for _, metric := range []string{"errors_total 3", "canceled_total 1", "timeouts_total 1", "other_errors_total 1"} {
+		if !strings.Contains(w.Body.String(), "open_ads_dsp_decision_"+metric+"\n") {
+			t.Errorf("missing %s", metric)
+		}
+	}
+}

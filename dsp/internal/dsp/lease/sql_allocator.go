@@ -8,9 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
+
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/domain"
+	"github.com/songfei1983/open-ads/dsp/internal/dsp/observability"
 )
 
 // Reserver handles budget checks and holds for bids and settlement for notices.
@@ -74,9 +78,12 @@ type LeaseRecord struct {
 
 // SQLBudgetStore manages persistent budget accounts, leases, and settlements in MariaDB.
 type SQLBudgetStore struct {
-	db              *sql.DB
-	tenantID        []byte
-	settlementCache settlementCache
+	pairUnavailable   atomic.Bool
+	SettlementMetrics *observability.SettlementMetrics // Optional, set before serving.
+	db                *sql.DB
+	tenantID          []byte
+	settlementCache   settlementCache
+	settlements       settlementLimiter
 }
 
 // NewSQLBudgetStore creates a new MariaDB budget repository scoped to a tenant.
@@ -206,50 +213,47 @@ func (s *SQLBudgetStore) AllocateLease(ctx context.Context, lineItemID, scope st
 // SettleReservation finalizes a reservation in MariaDB, updating lease held amounts,
 // account spent/leased balances, recording settlements, delivery events, and ledgers.
 func (s *SQLBudgetStore) SettleReservation(ctx context.Context, params SettlementParams) error {
-	if params.ReservationID == "" || (params.Outcome != OutcomeLoss && params.Outcome != OutcomeBillable) {
+	if params.ReservationID == "" || len(params.Demands) == 0 || params.ActualAmount < 0 || (params.Outcome != OutcomeLoss && params.Outcome != OutcomeBillable) {
 		return ErrInvalidSettlement
 	}
 	if params.Outcome == OutcomeLoss && params.ActualAmount != 0 {
 		return ErrInvalidSettlement
 	}
+	for _, demand := range params.Demands {
+		if demand.AmountMicros <= 0 || params.ActualAmount > demand.AmountMicros {
+			return fmt.Errorf("%w: invalid reserved or actual amount", ErrInvalidSettlement)
+		}
+	}
 	resBytes, err := normalizeUUIDBytes(params.ReservationID)
 	if err != nil {
 		return fmt.Errorf("invalid reservation ID: %w", err)
 	}
-	if s.settlementCache.client == nil || len(params.Demands) == 0 {
+	if s.settlementCache.client == nil {
 		return s.settleReservation(ctx, params, resBytes)
 	}
 	return s.settlementCache.settle(ctx, params, resBytes, s.settleReservation)
 }
 
-func (s *SQLBudgetStore) settleReservation(ctx context.Context, params SettlementParams, resBytes []byte) error {
-	sourceKeyBytes := normalize32Bytes(params.SourceEventKey)
-
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-	if err != nil {
-		return fmt.Errorf("begin settlement tx: %w", err)
-	}
-	defer tx.Rollback()
-
-	// Check if already settled
+// checkSettlementReplay finishes the transaction on a matching or conflicting receipt.
+func (s *SQLBudgetStore) checkSettlementReplay(ctx context.Context, tx *sql.Tx, params SettlementParams, resBytes, sourceKeyBytes []byte) (bool, error) {
 	var existingOutcome string
 	var existingActual int64
-	err = tx.QueryRowContext(ctx, `SELECT outcome, actual_amount_micros
+	err := tx.QueryRowContext(ctx, `SELECT outcome, actual_amount_micros
 		FROM budget_reservation_settlement WHERE tenant_id = ? AND reservation_id = ? LIMIT 1 FOR UPDATE`,
 		s.tenantID, resBytes).Scan(&existingOutcome, &existingActual)
 	if err == nil {
 		if existingOutcome == string(params.Outcome) && existingActual == int64(params.ActualAmount) {
 			// Idempotent success
-			return tx.Commit()
+			return true, tx.Commit()
 		}
 		// Conflicting terminal outcome or amount
 		qID, err := domain.NewUUIDv7()
 		if err != nil {
-			return fmt.Errorf("create conflict quarantine id: %w", err)
+			return true, fmt.Errorf("create conflict quarantine id: %w", err)
 		}
 		qBytes, err := hex.DecodeString(qID)
 		if err != nil {
-			return fmt.Errorf("decode conflict quarantine id: %w", err)
+			return true, fmt.Errorf("decode conflict quarantine id: %w", err)
 		}
 		payloadHash := sha256.Sum256([]byte(fmt.Sprintf("%s:%d", params.Outcome, params.ActualAmount)))
 		_, err = tx.ExecContext(ctx, `INSERT INTO dsp_notice_quarantine
@@ -258,14 +262,64 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 			ON DUPLICATE KEY UPDATE reason_code = VALUES(reason_code)`,
 			s.tenantID, qBytes, resBytes, sourceKeyBytes, string(params.Outcome), payloadHash[:])
 		if err != nil {
-			return fmt.Errorf("persist conflict quarantine: %w", err)
+			return true, fmt.Errorf("persist conflict quarantine: %w", err)
 		}
 		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("commit conflict quarantine: %w", err)
+			return true, fmt.Errorf("commit conflict quarantine: %w", err)
 		}
-		return fmt.Errorf("%w: conflicting outcome %q for reservation %q", ErrReservationConflict, params.Outcome, params.ReservationID)
+		return true, fmt.Errorf("%w: conflicting outcome %q for reservation %q", ErrReservationConflict, params.Outcome, params.ReservationID)
 	} else if !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("check existing reservation settlement: %w", err)
+		return true, fmt.Errorf("check existing reservation settlement: %w", err)
+	}
+
+	return false, nil
+}
+
+func (s *SQLBudgetStore) settleReservation(ctx context.Context, params SettlementParams, resBytes []byte) error {
+	trace := s.SettlementMetrics.Start(params.Outcome == OutcomeBillable)
+	// Queue before BeginTx so hot leases cannot occupy the entire pool
+	// waiting on the first FOR UPDATE. SQL remains authoritative across replicas.
+	if len(params.Demands) > 0 {
+		if id := params.LeaseIDs[params.Demands[0].ScopeID]; id != "" {
+			release, err := s.settlements.acquire(ctx, id)
+			trace.Mark(observability.Queue)
+			if err != nil {
+				return err
+			}
+			defer release()
+		}
+	}
+	if !s.pairUnavailable.Load() {
+		if pair := pairFor(params); pair != nil {
+			err := s.settleTx(ctx, params, resBytes, pair, &trace)
+			if !errors.Is(err, errIndividualChecks) {
+				return err
+			}
+		}
+	}
+	return s.settleTx(ctx, params, resBytes, nil, &trace)
+}
+
+func (s *SQLBudgetStore) settleTx(ctx context.Context, params SettlementParams, resBytes []byte, pair *runtimePair, trace *observability.SettlementTrace) error {
+	sourceKeyBytes := normalize32Bytes(params.SourceEventKey)
+	conn, err := s.db.Conn(ctx)
+	trace.Mark(observability.Connection)
+	if err != nil {
+		return fmt.Errorf("acquire settlement connection: %w", err)
+	}
+	defer conn.Close()
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	trace.Mark(observability.Begin)
+	if err != nil {
+		return fmt.Errorf("begin settlement tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	// Keep the normal receipt read outside the hot lease lock.
+	done, err := s.checkSettlementReplay(ctx, tx, params, resBytes, sourceKeyBytes)
+	trace.Mark(observability.Replay)
+	if done || err != nil {
+		return err
 	}
 
 	now := time.Now().UTC()
@@ -276,10 +330,22 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 	}
 
 	var settledLineItem []byte
-	for _, demand := range params.Demands {
-		if params.ActualAmount > demand.AmountMicros {
-			return fmt.Errorf("%w: actual amount exceeds reserved risk", ErrInvalidSettlement)
+	demands := params.Demands
+	if pair != nil {
+		err := s.applyPair(ctx, tx, params, pair, resBytes, sourceKeyBytes, currency, now)
+		trace.Mark(observability.RuntimePair)
+		if err != nil {
+			if errors.Is(err, errIndividualChecks) {
+				if rb := tx.Rollback(); rb != nil {
+					return fmt.Errorf("rollback runtime pair: %w", rb)
+				}
+			}
+			return err
 		}
+		settledLineItem = pair.item
+		demands = nil
+	}
+	for i, demand := range demands {
 		leaseIDStr := params.LeaseIDs[demand.ScopeID]
 		if leaseIDStr == "" {
 			// Every applicable scope must settle together: leaving one behind
@@ -302,6 +368,14 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 			settlement_grace_until, runtime_managed, held_micros, status
 			FROM budget_lease WHERE tenant_id = ? AND lease_id = ? FOR UPDATE`,
 			s.tenantID, leaseBytes).Scan(&lineItemBytes, &scope, &periodStart, &graceUntil, &runtimeManaged, &held, &leaseStatus)
+		trace.Mark(observability.LeaseLock)
+		// A concurrent replica may have spent the last hold or completed
+		// just before expiry. Check its committed receipt before rejecting.
+		if i == 0 && err == nil && (!time.Now().UTC().Before(graceUntil) || (runtimeManaged && (leaseStatus == "expired" || held < int64(demand.AmountMicros)))) {
+			if done, replayErr := s.checkSettlementReplay(ctx, tx, params, resBytes, sourceKeyBytes); done || replayErr != nil {
+				return replayErr
+			}
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			if domain.ValidateUUID32(leaseIDStr) == nil {
 				return fmt.Errorf("%w: persistent lease missing", ErrInvalidSettlement)
@@ -315,10 +389,15 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 			}
 		} else if err != nil {
 			return fmt.Errorf("query lease: %w", err)
+		} else if runtimeManaged && demand.ScopeID != hex.EncodeToString(lineItemBytes)+":"+scope {
+			// The procedure can fall back here after rejecting an unmatched lease.
+			// Never debit a different line item or scope on the individual path.
+			return fmt.Errorf("%w: runtime lease scope mismatch", ErrInvalidSettlement)
 		} else if !time.Now().UTC().Before(graceUntil) || (runtimeManaged && leaseStatus == "expired") {
 			if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
 				return fmt.Errorf("rollback expired settlement: %w", err)
 			}
+			_ = conn.Close() // Release before opening a separate quarantine transaction.
 			if err := s.quarantineLateNotice(ctx, params, "grace_expired"); err != nil {
 				return err
 			}
@@ -329,11 +408,13 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 				return fmt.Errorf("%w: runtime lease remaining amount is insufficient", ErrInvalidSettlement)
 			}
 			// Persisted leases may contain holds for multiple reservations.
-			if _, err := tx.ExecContext(ctx, `UPDATE budget_lease
+			_, err = tx.ExecContext(ctx, `UPDATE budget_lease
 				SET held_micros = GREATEST(0, held_micros - ?),
 				    status = IF(runtime_managed AND held_micros > 0, 'active', 'settled')
 				WHERE tenant_id = ? AND lease_id = ?`,
-				demand.AmountMicros, s.tenantID, leaseBytes); err != nil {
+				demand.AmountMicros, s.tenantID, leaseBytes)
+			trace.Mark(observability.LeaseWrite)
+			if err != nil {
 				return fmt.Errorf("update lease held micros: %w", err)
 			}
 		}
@@ -341,50 +422,46 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 			settledLineItem = lineItemBytes
 		}
 
-		// The account is the money authority; a hold smaller than the settled
-		// risk means the Valkey lease and MariaDB drifted. The settlement still
-		// proceeds (money must be recorded) but the drift is parked for a
-		// finance operator instead of being hidden by GREATEST(0, ...).
-		var accountLeased int64
-		if err := tx.QueryRowContext(ctx, `SELECT leased_micros FROM budget_account
-			WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = ? AND period_start = ? FOR UPDATE`,
-			s.tenantID, lineItemBytes, scope, periodStart).Scan(&accountLeased); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("%w: budget account missing for scope %q", ErrInvalidSettlement, demand.ScopeID)
-			}
-			return fmt.Errorf("query budget account: %w", err)
-		}
-		if accountLeased < int64(demand.AmountMicros) {
-			if err := s.recordUnderflowQuarantine(ctx, tx, params, demand.ScopeID, accountLeased); err != nil {
-				return err
-			}
-		}
-
-		// Deduct leased amount from account, and record spend if billable
-		var accountResult sql.Result
+		// Keep the common path to one locking statement per account.
+		// Version always changes, even for a zero spend or a released hold.
+		var spend domain.Micros
 		if params.Outcome == OutcomeBillable {
-			accountResult, err = tx.ExecContext(ctx, `UPDATE budget_account
-				SET leased_micros = GREATEST(0, leased_micros - ?),
-				    spent_micros = spent_micros + ?,
-				    version = version + 1,
-				    updated_at = NOW(6)
-				WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = ? AND period_start = ?`,
-				demand.AmountMicros, params.ActualAmount, s.tenantID, lineItemBytes, scope, periodStart)
-		} else {
-			accountResult, err = tx.ExecContext(ctx, `UPDATE budget_account
-				SET leased_micros = GREATEST(0, leased_micros - ?),
-				    version = version + 1,
-				    updated_at = NOW(6)
-				WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = ? AND period_start = ?`,
-				demand.AmountMicros, s.tenantID, lineItemBytes, scope, periodStart)
+			spend = params.ActualAmount
 		}
+		const updateAccount = `UPDATE budget_account
+            SET leased_micros = GREATEST(0, leased_micros - ?),
+                spent_micros = spent_micros + ?, version = version + 1, updated_at = NOW(6)
+            WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = ? AND period_start = ?`
+		args := []any{demand.AmountMicros, spend, s.tenantID, lineItemBytes, scope, periodStart}
+		result, err := tx.ExecContext(ctx, updateAccount+" AND leased_micros >= ?", append(args, demand.AmountMicros)...)
+		trace.Mark(observability.AccountWrite)
 		if err != nil {
 			return fmt.Errorf("update budget account balance: %w", err)
 		}
-		if accountResult != nil {
-			affected, rowsErr := accountResult.RowsAffected()
-			if rowsErr == nil && affected == 0 {
-				return fmt.Errorf("%w: budget account missing for scope %q", ErrInvalidSettlement, demand.ScopeID)
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("read budget account update count: %w", err)
+		}
+		if affected == 0 {
+			// READ COMMITTED may release a nonmatching row. Lock and recheck
+			// before recording drift, then charge exactly once under that lock.
+			var accountLeased int64
+			if err := tx.QueryRowContext(ctx, `SELECT leased_micros FROM budget_account
+			WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = ? AND period_start = ? FOR UPDATE`,
+				s.tenantID, lineItemBytes, scope, periodStart).Scan(&accountLeased); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return fmt.Errorf("%w: budget account missing for scope %q", ErrInvalidSettlement, demand.ScopeID)
+				}
+				return fmt.Errorf("query budget account: %w", err)
+			}
+			if accountLeased < int64(demand.AmountMicros) {
+				if err := s.recordUnderflowQuarantine(ctx, tx, params, demand.ScopeID, accountLeased); err != nil {
+					return err
+				}
+			}
+
+			if _, err := tx.ExecContext(ctx, updateAccount, args...); err != nil {
+				return fmt.Errorf("update rechecked budget account: %w", err)
 			}
 		}
 
@@ -394,7 +471,26 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			s.tenantID, resBytes, scope, periodStart, leaseBytes, sourceKeyBytes, string(params.Outcome),
 			demand.AmountMicros, params.ActualAmount, currency, settledAt)
+		trace.Mark(observability.Receipt)
 		if err != nil {
+			// At READ COMMITTED both replicas can miss the first lookup.
+			// Roll back every scope before consulting the winning receipt.
+			// A source-key collision alone must never count as success.
+			var duplicate *mysql.MySQLError
+			if errors.As(err, &duplicate) && duplicate.Number == 1062 {
+				if rollbackErr := tx.Rollback(); rollbackErr != nil {
+					return fmt.Errorf("rollback duplicate settlement: %w", rollbackErr)
+				}
+				_ = conn.Close() // Verification must not wait for our own connection.
+				verify, beginErr := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+				if beginErr != nil {
+					return fmt.Errorf("begin settlement verification: %w", beginErr)
+				}
+				defer verify.Rollback()
+				if done, verifyErr := s.checkSettlementReplay(ctx, verify, params, resBytes, sourceKeyBytes); done || verifyErr != nil {
+					return verifyErr
+				}
+			}
 			return fmt.Errorf("insert budget reservation settlement: %w", err)
 		}
 	}
@@ -413,6 +509,7 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 			return fmt.Errorf("invalid event ID: %w", err)
 		}
 		advBytes, campBytes, liBytes, err := s.resolveAttribution(ctx, tx, params, settledLineItem)
+		trace.Mark(observability.Attribution)
 		if err != nil {
 			return err
 		}
@@ -429,6 +526,7 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 			ON DUPLICATE KEY UPDATE received_at = VALUES(received_at)`,
 			s.tenantID, eventBytes, sourceKeyBytes, params.AuctionID, params.BidID, params.ImpID,
 			advBytes, campBytes, liBytes, crBytes, currency, params.ActualAmount, occurredAt, now)
+		trace.Mark(observability.Delivery)
 		if err != nil {
 			return fmt.Errorf("insert dsp delivery event: %w", err)
 		}
@@ -445,12 +543,15 @@ func (s *SQLBudgetStore) settleReservation(ctx context.Context, params Settlemen
 			ON DUPLICATE KEY UPDATE entry_id = entry_id`,
 			s.tenantID, entryBytes, idempKey[:], eventBytes, advBytes, campBytes, liBytes,
 			params.ActualAmount, currency, occurredAt, now)
+		trace.Mark(observability.Ledger)
 		if err != nil {
 			return fmt.Errorf("insert advertiser spend ledger: %w", err)
 		}
 	}
 
-	return tx.Commit()
+	err = tx.Commit()
+	trace.Mark(observability.Commit)
+	return err
 }
 
 // resolveAttribution returns the advertiser, campaign and line item that own the

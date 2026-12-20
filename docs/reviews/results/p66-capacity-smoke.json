@@ -1,0 +1,88 @@
+[
+  {
+    "run": "local100smoke",
+    "capacity_scope": "local",
+    "qps": 100,
+    "application_revision": "fcb503b9685c1b8356b13b932bbf80ccd9fa69e3",
+    "profile": "local-dev",
+    "duration_seconds": 20,
+    "warmup_written": 500,
+    "written": 2000,
+    "accepted": 2000,
+    "capacity_passed": true,
+    "failed_checks": [],
+    "sandbox_passed": false,
+    "steps": [
+      "verified-immutable-runtime-identities",
+      "mutual-TLS-filled-path",
+      "TLS-and-role-refusals",
+      "console-TLS-backend",
+      "storage-network-isolation",
+      "real-replica-cross-owner-and-replacement",
+      "TLS-capacity-observation",
+      "TLS-100-QPS-local-gate",
+      "baseline-before-revocation-source-offline"
+    ],
+    "report_sha256": "fa1dc2c5a61bc8a9f1c4035ebd2c921523ae99702147ce9dcbdfba2fe216daac"
+  },
+  {
+    "run": "release300smoke",
+    "capacity_scope": "release",
+    "qps": 300,
+    "application_revision": "fcb503b9685c1b8356b13b932bbf80ccd9fa69e3",
+    "profile": "local-dev",
+    "duration_seconds": 20,
+    "warmup_written": 1500,
+    "written": 6000,
+    "accepted": 5946,
+    "capacity_passed": false,
+    "failed_checks": [
+      "sdk_latency",
+      "complete_operation_latency",
+      "both_bidders",
+      "warmup_healthy",
+      "observed_components_healthy",
+      "auction_availability",
+      "no_unclassified_component_failures",
+      "warmup_and_window_components"
+    ],
+    "sandbox_passed": false,
+    "steps": [
+      "verified-immutable-runtime-identities",
+      "mutual-TLS-filled-path",
+      "TLS-and-role-refusals",
+      "console-TLS-backend",
+      "storage-network-isolation",
+      "real-replica-cross-owner-and-replacement"
+    ],
+    "report_sha256": "288f1b316deafd5e55cbe98408bf805db1d50ad10dd6219c07f607d689b0481e"
+  },
+  {
+    "run": "local100verify",
+    "capacity_scope": "local",
+    "qps": 100,
+    "application_revision": "fcb503b9685c1b8356b13b932bbf80ccd9fa69e3",
+    "profile": "local-dev",
+    "duration_seconds": 20,
+    "warmup_written": 500,
+    "written": 2000,
+    "accepted": 2000,
+    "capacity_passed": true,
+    "failed_checks": [],
+    "sandbox_passed": true,
+    "steps": [
+      "verified-immutable-runtime-identities",
+      "mutual-TLS-filled-path",
+      "TLS-and-role-refusals",
+      "console-TLS-backend",
+      "storage-network-isolation",
+      "real-replica-cross-owner-and-replacement",
+      "TLS-capacity-observation",
+      "TLS-100-QPS-local-gate",
+      "baseline-before-revocation-source-offline",
+      "independent-incremental-restore",
+      "recovery-fails-closed"
+    ],
+    "report_sha256": "8558cbcd15e02acc4bb33edece77dc07acd83934e637972b1e991fae9348979f"
+  }
+]

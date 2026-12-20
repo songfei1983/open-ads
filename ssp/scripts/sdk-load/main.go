@@ -22,6 +22,7 @@ import (
 )
 
 type sample struct {
+	view                *viewSample
 	elapsed             time.Duration
 	dispatchDelay       time.Duration
 	dispatchAt          time.Time
@@ -139,7 +140,11 @@ func main() {
 	concurrency := flag.Int("concurrency", 512, "maximum simultaneous requests")
 	scenario := flag.String("scenario", "", "local workload JSON prepared by release-load")
 	billable := flag.Bool("billable", false, "report one fresh impression after each filled SDK response")
+	views := flag.Bool("viewability", false, "send synthetic viewability plus an opposite replay on each accepted impression")
 	flag.Parse()
+	if *views && !*billable {
+		log.Fatal("viewability requires billable mode")
+	}
 	if (*scenario == "" && (*placement == "" || *origin == "")) || *rate <= 0 || *rate%100 != 0 || *duration < time.Second || *duration%time.Second != 0 || *concurrency <= 0 {
 		log.Fatal("provide a scenario or placement and origin, positive qps (multiple of 100), whole-second duration and positive concurrency")
 	}
@@ -186,7 +191,7 @@ func main() {
 			for job := range jobs {
 				if *billable {
 					results[job.index] = schedule(job.scheduled, windowEnd, func() sample {
-						return probeBillable(client, body, *origin)
+						return probeWithView(client, body, *origin, *views, job.index%2 == 0)
 					})
 				} else if *scenario == "" {
 					results[job.index] = probeScheduled(client, body, *origin, job.scheduled, windowEnd)
@@ -307,6 +312,9 @@ func main() {
 	}
 	if *billable {
 		report["billable"] = summarizeBillable(results, start, *duration)
+		if *views {
+			report["viewability"] = summarizeViews(results)
+		}
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(report); err != nil {
 		log.Fatal(err)

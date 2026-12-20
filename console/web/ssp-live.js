@@ -6,15 +6,15 @@ const API = "/api/ssp";
 const app = document.querySelector("#app");
 
 const pages = {
-  overview: { label: "运营总览", icon: "⌂", title: "SSP 运营总览", eyebrow: "Overview" },
-  publishers: { label: "Publisher", icon: "◉", title: "Publisher", eyebrow: "Publishers" },
-  properties: { label: "Property", icon: "◈", title: "媒体资源", eyebrow: "Properties" },
-  policies: { label: "Auction Policy", icon: "⚖", title: "拍卖策略", eyebrow: "Auction policies" },
-  placements: { label: "Placement", icon: "▦", title: "广告位", eyebrow: "Placements" },
-  supply: { label: "Supply 接入", icon: "⇥", title: "Supply 接入", eyebrow: "Supply endpoints" },
-  "dsp-endpoints": { label: "DSP 连接", icon: "⇄", title: "DSP 连接", eyebrow: "DSP endpoints" },
-  outbox: { label: "配置发布", icon: "↻", title: "配置发布", eyebrow: "Config outbox" },
-  runtime: { label: "实例状态", icon: "◷", title: "实例与快照", eyebrow: "Runtime" },
+  overview: { description: "从媒体、网站到广告位，检查供给是否已发布。无填充时，先核对广告位和 DSP 连接。", label: "运营总览", icon: "⌂", title: "SSP 运营总览", eyebrow: "Overview" },
+  publishers: { description: "先建立媒体方，再为它添加网站或应用。曝光结算后，可在应付账本查看媒体收入。", label: "Publisher", icon: "◉", title: "Publisher", eyebrow: "Publishers" },
+  properties: { description: "把网站域名或应用标识关联到媒体方。网站域名应与 DSP 投放定向一致。", label: "Property", icon: "◈", title: "媒体资源", eyebrow: "Properties" },
+  policies: { description: "决定谁能赢得竞价。第一价格拍卖按赢家的出价成交，低于底价的出价会被过滤。", label: "Auction Policy", icon: "⚖", title: "拍卖策略", eyebrow: "Auction policies" },
+  placements: { description: "定义广告尺寸、底价和允许的来源。发布后可在测试页发送请求，比较不同条件下的结果。", label: "Placement", icon: "▦", title: "广告位", eyebrow: "Placements" },
+  supply: { description: "管理服务端流量入口。接入方需要凭据，浏览器测试请使用广告位 ID。", label: "Supply 接入", icon: "⇥", title: "Supply 接入", eyebrow: "Supply endpoints" },
+  "dsp-endpoints": { description: "设置竞价地址和响应时限。新增素材后同步白名单，确保 SSP 可以渲染获胜广告。", label: "DSP 连接", icon: "⇄", title: "DSP 连接", eyebrow: "DSP endpoints" },
+  outbox: { description: "跟踪配置从提交到分发的进度。若发布成功但请求仍使用旧配置，请查看实例加载的版本。", label: "配置发布", icon: "↻", title: "配置发布", eyebrow: "Config outbox" },
+  runtime: { description: "对比各实例的配置版本。实例加载最新快照后，新广告位和竞价规则才会生效。", label: "实例状态", icon: "◷", title: "实例与快照", eyebrow: "Runtime" },
 };
 const navOrder = Object.keys(pages);
 
@@ -204,7 +204,8 @@ function renderShell() {
 function pageHeader(key, actionLabel, action) {
   const section = el("section", "page-header");
   const group = el("div");
-  group.append(el("div", "eyebrow", `SSP / ${pages[key].eyebrow}`), el("h1", "", pages[key].title));
+  group.append(el("div", "eyebrow", `SSP / ${pages[key].eyebrow}`), el("h1", "", pages[key].title),
+    el("p", "page-description", pages[key].description));
   section.append(group);
   const actions = el("div", "header-actions");
   if (action) {
@@ -500,8 +501,49 @@ function actionCell(resource, item, extra) {
     link.href = `./index.html?${query}`;
     link.setAttribute("aria-label", `测试投放 ${item.name}`);
     actions.append(link);
+    if (property?.type === "site" && item.status === "active" && item.published_version === item.version) {
+      actions.append(makeButton("获取 Tag", "button button-small", () => openTag(item), `获取 Tag ${item.name}`));
+    }
   }
   return nodeCell(actions);
+}
+
+function openTag(item) {
+  const content = el("div", "tag-code");
+  const base = textInput("origin", "http://127.0.0.1:8080");
+  const code = el("textarea");
+  code.readOnly = true;
+  code.rows = 7;
+  const status = el("p");
+  status.setAttribute("role", "status");
+  const copy = makeButton("复制代码", "button button-primary", async () => {
+    try {
+      await navigator.clipboard.writeText(code.value);
+      status.textContent = "代码已复制";
+    } catch {
+      code.select();
+      status.textContent = "请手动复制选中的代码";
+    }
+  });
+  function update() {
+    code.value = "";
+    copy.disabled = true;
+    status.textContent = "请输入 HTTPS 来源或本机开发地址。";
+    let url;
+    try { url = new URL(base.value); } catch { return; }
+    if (url.origin !== base.value || !(url.protocol === "https:" ||
+        (url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname)))) return;
+    const { id, width, height } = item;
+    if (!/^[0-9a-f]{32}$/.test(id) || ![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 10000)) return;
+    code.value = `<div data-openads-placement="${id}" data-width="${width}" data-height="${height}" style="width:${width}px;max-width:100%;aspect-ratio:${width}/${height}"></div>
+<script type="module" src="${url.origin}/sdk/v1/openads-tag.js"></script>`;
+    copy.disabled = false;
+    status.textContent = "同一页面只需加载一次脚本。此代码使用匿名请求。";
+  }
+  base.addEventListener("input", update);
+  update();
+  content.append(field("SSP 来源", base), field("网页嵌入代码", code), status, copy);
+  openDialog("获取广告 Tag", "将代码放到媒体页面的广告位置。请先确认页面来源已获允许，网站域名符合投放定向。", content);
 }
 
 function renderResourcePage(main, resource) {

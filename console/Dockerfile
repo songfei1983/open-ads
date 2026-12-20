@@ -9,9 +9,13 @@ COPY console/ ./
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH GOWORK=off go build -trimpath -buildvcs=false -ldflags=-buildid= -o /console .
 
 FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
-# The upstream image predates these fixes; keep both the base and patch versions explicit.
-RUN apk add --no-cache --upgrade \
-    busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32 \
+# Alpine 3.24 publishes different BusyBox revisions per runtime architecture.
+RUN case "$(apk --print-arch)" in \
+      x86_64) bb=1.37.0-r35 ;; \
+      aarch64) bb=1.37.0-r32 ;; \
+      *) echo "Unreviewed Alpine architecture" >&2; exit 1 ;; \
+    esac && apk add --no-cache --upgrade \
+    "busybox=$bb" "busybox-binsh=$bb" "ssl_client=$bb" \
     libcrypto3=3.5.10-r0 libssl3=3.5.10-r0
 ARG VCS_REF
 LABEL org.opencontainers.image.revision=$VCS_REF

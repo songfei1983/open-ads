@@ -35,6 +35,23 @@ def run(args, **options):
     return subprocess.check_output(args, **options)
 
 
+def wait_clickhouse(dexec, service, required_tables):
+    # The 24.3 image serves localhost during init scripts, then terminates that
+    # server before exec'ing the permanent one. Never write into the init server.
+    required = set(required_tables)
+    for _ in range(120):
+        try:
+            cmd = dexec(service, 'cat', '/proc/1/cmdline', timeout=5)
+            if cmd.split(b'\0', 1)[0].split(b'/')[-1] == b'clickhouse-server':
+                tables = dexec(service, 'clickhouse-client', '--query', 'SHOW TABLES FROM dmp', timeout=5)
+                if required and required.issubset(tables.decode().split()):
+                    return
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            pass
+        time.sleep(.5)
+    raise RuntimeError(service+' readiness deadline exceeded')
+
+
 def verify_restore(seal, backup, journal, now=None):
     now=now or datetime.datetime.now(datetime.timezone.utc)
     created=datetime.datetime.fromisoformat(seal['backup_created_at'])
@@ -45,8 +62,39 @@ def verify_restore(seal, backup, journal, now=None):
             raise RuntimeError('restore inventory checksum mismatch')
 
 
+SHADOW_DIGEST = 'ad579c58801272cfb3264276b9681fdd0b96575484a94dfd7a92f1eaab777638'
+
+
+def sandbox_ports(alternate):
+    ports = {'ssp': 8080, 'dspa': 8081, 'dspb': 18081, 'dmp': 8082, 'console': 8083}
+    return {key: port + (20000 if alternate else 0) for key, port in ports.items()}
+
+
+def shadow_fixture(env, mounts, enabled):
+    # Never inherit a host's production model or pin in an isolated test.
+    env.update(DSP_SHADOW_MODEL='', DSP_SHADOW_SHA256='')
+    if enabled:
+        path = REPO / 'dsp/internal/dsp/prediction/testdata/tenant.json'
+        if hashlib.sha256(path.read_bytes()).hexdigest() != SHADOW_DIGEST:
+            raise RuntimeError('unexpected shadow test fixture')
+        mounts.append({'type': 'bind', 'source': str(path), 'target': '/shadow.json', 'read_only': True})
+        env.update(DSP_SHADOW_MODEL='/shadow.json', DSP_SHADOW_SHA256=SHADOW_DIGEST)
+
+
+def check_known_prediction(before, after):
+    # First placement in synthetic.tsv, from the float64 PyTorch parity fixture.
+    for key, expected in [('scored', 1), ('cold', 0), ('invalid_tag', 0),
+                          ('pctr', 0.050043183), ('pcvr', 0.098935815)]:
+        name = f'open_ads_dsp_shadow_{key}_total'
+        if not abs(after[name] - before[name] - expected) <= 1e-9:
+            raise RuntimeError('known placement shadow mismatch: ' + key)
+
+
 def argument_parser():
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--alternate-ports',action='store_true',help='offset host loopback ports by 20000')
+    parser.add_argument('--viewability',action='store_true',help='measure SDK viewability and replay after each accepted impression')
+    parser.add_argument('--shadow-fixture',action='store_true',help='local-dev only: load the pinned synthetic model on both bidders')
     parser.add_argument('--label',required=True)
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--image-tag',required=True)
@@ -54,6 +102,8 @@ def argument_parser():
     parser.add_argument('--sustained', nargs='?', type=int, choices=(10, 30), const=10,
                         help='minutes after 120s warmup (default 10 when specified, otherwise 20s smoke)')
     parser.add_argument('--acceptance-profile',choices=('strict','local-dev'),default='strict')
+    parser.add_argument('--release-capacity', action='store_true',
+                        help='require 300 QPS even with local-dev error limits (standalone local-dev uses 100)')
     parser.add_argument('--rotate-certificates',action='store_true',help='exercise controlled CA/leaf rotation before independent recovery')
     parser.add_argument('--concentrated-notices',action='store_true',help='diagnostic stress profile: route all notices to DSP B')
     return parser
@@ -62,6 +112,9 @@ def argument_parser():
 def main():
     parser = argument_parser()
     args = parser.parse_args()
+    scope = 'local' if args.acceptance_profile == 'local-dev' and not args.release_capacity else 'release'
+    if args.shadow_fixture and args.acceptance_profile != 'local-dev':
+        parser.error('--shadow-fixture requires local-dev')
     if not re.fullmatch('[a-z0-9-]{1,25}',args.label):parser.error('invalid label')
     if args.rotate_certificates:
         help_text=run(['openssl','ca','-help'],stderr=subprocess.STDOUT,text=True)
@@ -125,7 +178,7 @@ def main():
         'spiffe://sandbox/operator':{'Caller':'operator','Tenant':TENANT,'Scopes':['audiences:resolve','snapshots:read','snapshots:write','identity:revoke','retention:run']},
         'spiffe://sandbox/other':{'Caller':'other','Tenant':str(uuid.uuid4()),'Scopes':['audiences:resolve','snapshots:read']},
     }
-    ports={'ssp':8080,'dspa':8081,'dspb':18081,'dmp':8082,'console':8083}
+    ports=sandbox_ports(args.alternate_ports)
     (root/'journal-volume').mkdir()
     (root/'assets').mkdir()
     for name,source in [('ssp','ssp'),('dspa','dsp'),('dspb','dsp'),('dmp','dmp'),('console','console')]:
@@ -161,6 +214,7 @@ def main():
         mounts=[{'type':'bind','source':str(root/'certs'/identity),'target':'/tls','read_only':True},
                 {'type':'bind','source':str(root/'assets'),'target':'/assets','read_only':source!='dsp'}]
         if source not in ('ssp','dsp'):mounts=[v for v in mounts if v['target']!='/assets']
+        if source=='dsp':shadow_fixture(env,mounts,args.shadow_fixture)
         if name=='dmp':mounts.append({'type':'bind','source':str(root/'journal-volume'),'target':'/journal'})
         compose['services'][name]={'image':f'openads-i8-{source}:{args.image_tag}','networks':['mesh'] if source=='console' else ['mesh','data'],
             'user':f'{os.getuid()}:{os.getgid()}',
@@ -168,7 +222,7 @@ def main():
     composefile=root/'compose.json';composefile.write_text(json.dumps(compose,indent=2))
     dc=['docker','compose','-p',base,'-f',str(composefile)]
     routing='concentrated-dspb' if args.concentrated_notices else 'per-instance'
-    report={'revision':manifest['revision'],'notice_routing':routing,'acceptance_profile':args.acceptance_profile,'steps':[],'passed':False}
+    report={'revision':manifest['revision'],'notice_routing':routing,'acceptance_profile':args.acceptance_profile,'capacity_scope':scope,'steps':[],'passed':False}
     def record(step,**details):
         report['steps'].append({'step':step,'at':datetime.datetime.now(datetime.timezone.utc).isoformat(),**details})
         (root/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(step,flush=True)
@@ -191,7 +245,7 @@ def main():
         env=compose['services']['dmp' if service.startswith('dmp') else service]['environment']
         if token is None:
             token=credentials['dmp_admin'] if service.startswith('dmp') else credentials['ssp_admin'] if service=='ssp' else credentials['dsp_admin']
-        request=urllib.request.Request(f'https://127.0.0.1:{ports.get(service,8082)}'+path,
+        request=urllib.request.Request(f'https://127.0.0.1:{ports.get(service,ports["dmp"])}'+path,
             data=None if body is None else json.dumps(body).encode(),headers={'Content-Type':'application/json','Authorization':'Bearer '+token}|(headers or {}))
         try:
             with urllib.request.urlopen(request,context=contexts[identity],timeout=10) as response:status=response.status;raw=response.read()
@@ -212,7 +266,9 @@ def main():
     def wait_data():
         for _ in range(120):
             try:
-                sql('SELECT COUNT(*) FROM dsp_db.tenant;');ch('SELECT COUNT(*) FROM dmp.dmp_snapshot_import');return
+                sql('SELECT COUNT(*) FROM dsp_db.tenant;')
+                wait_clickhouse(dexec, 'clickhouse', ['dmp_snapshot_import'])
+                return
             except subprocess.CalledProcessError:time.sleep(.5)
         raise RuntimeError('data readiness deadline exceeded')
     try:
@@ -229,7 +285,7 @@ def main():
         fixture=root/'fixture.json'
         with (root/'filled-path.log').open('w') as log:
             subprocess.run(['bash',str(REPO/'ssp/scripts/filled-path.sh')],env=os.environ|{
-                'PATH':str(wrapper)+os.pathsep+os.environ['PATH'],'SSP_BASE_URL':'https://127.0.0.1:8080','DSP_BASE_URL':'https://127.0.0.1:8081',
+                'PATH':str(wrapper)+os.pathsep+os.environ['PATH'],'SSP_BASE_URL':f'https://127.0.0.1:{ports["ssp"]}','DSP_BASE_URL':f'https://127.0.0.1:{ports["dspa"]}',
                 'SSP_ADMIN_TOKEN':credentials['ssp_admin'],'DSP_ADMIN_TOKEN':credentials['dsp_admin'],
                 'SSP_DSP_BID_URL':'https://dspa:8081/openrtb2/bid','SSP_DSP_CALLBACK_HOST':'dspb' if args.concentrated_notices else 'dspa',
                 'FILLED_PATH_FIXTURE_FILE':str(fixture),'FILLED_PATH_SITE_DOMAIN':base+'.test',
@@ -277,9 +333,11 @@ def main():
         assert 'NOPERM' in result
         record('storage-network-isolation',cross_domain_key_denied=True,ACL_admin_denied=True,config_admin_denied=True,flush_denied=True,credentials_scoped_per_service=True)
         fixture=json.loads(fixture.read_text())
-        def bid(service):
+        def bid(service, tag=None):
             host=fixture['origin'].removeprefix('https://')
             request={'id':uuid.uuid4().hex,'imp':[{'id':'1','banner':{'w':728,'h':90}}],'site':{'domain':host,'page':fixture['origin']+'/test'},'cur':['USD'],'tmax':80}
+            if tag:
+                request['imp'][0]['tagid']=tag
             for _ in range(30):
                 response=api(service,'/openrtb2/bid',request)
                 if response.get('seatbid'):return request,response['seatbid'][0]['bid'][0]
@@ -311,7 +369,7 @@ def main():
         performance_fixture=root/'performance-fixture.json'
         with (root/'performance-fixture.log').open('w') as log:
             subprocess.run(['bash',str(REPO/'ssp/scripts/filled-path.sh')],env=os.environ|{
-                'PATH':str(wrapper)+os.pathsep+os.environ['PATH'],'SSP_BASE_URL':'https://127.0.0.1:8080','DSP_BASE_URL':'https://127.0.0.1:18081',
+                'PATH':str(wrapper)+os.pathsep+os.environ['PATH'],'SSP_BASE_URL':f'https://127.0.0.1:{ports["ssp"]}','DSP_BASE_URL':f'https://127.0.0.1:{ports["dspb"]}',
                 'SSP_ADMIN_TOKEN':credentials['ssp_admin'],'DSP_ADMIN_TOKEN':credentials['dsp_admin'],
                 'SSP_DSP_BID_URL':'https://dspb:8081/openrtb2/bid','SSP_DSP_CALLBACK_HOST':'dspb',
                 'FILLED_PATH_FIXTURE_FILE':str(performance_fixture),'FILLED_PATH_SITE_DOMAIN':base+'-perf.test',
@@ -321,24 +379,37 @@ def main():
         for endpoint in api('ssp','/admin/v1/dsp-endpoints'):
             api('dspa','/admin/v1/ssp/creative-registry/sync',{'dsp_endpoint_id':endpoint['id']},expected=(200,))
         for role in ('dspa','dspb'):
-            _,proof=bid(role)
+            if args.shadow_fixture:
+                prior = metrics(role)
+                _,proof=bid(role, '0'*31+'1')
+                check_known_prediction(prior, metrics(role))
+            else:
+                _,proof=bid(role)
             assert proof['burl'].startswith(notice_url(role,args.concentrated_notices)+'/')
-        # Keep the same 300 QPS release gate with native workload TLS.
+        # Measure the selected capacity scope with native workload TLS.
         sender=root/'sdk-load'
         subprocess.run(['go','build','-o',str(sender),'./ssp/scripts/sdk-load'],cwd=REPO,check=True)
-        tls_env=os.environ|{'OPENADS_TLS_CA_FILE':str(ca/'ca.pem'),
+        tls_env=os.environ|{'OPENADS_SDK_LOAD_ALT_PORTS': '1' if args.alternate_ports else '0',
+            'OPENADS_TLS_CA_FILE':str(ca/'ca.pem'),
             'OPENADS_TLS_CERT_FILE':str(root/'certs/operator/cert.pem'),'OPENADS_TLS_KEY_FILE':str(root/'certs/operator/key.pem')}
         spec=importlib.util.spec_from_file_location('shared_capacity',REPO/'deployments/scripts/shared-capacity.py')
         capacity=importlib.util.module_from_spec(spec);spec.loader.exec_module(capacity)
+        if args.shadow_fixture:
+            for role in ('dspa','dspb'):
+                key='open_ads_dsp_shadow_info{state="active",sha256="'+SHADOW_DIGEST+'"}'
+                if metrics(role).get(key)!=1:
+                    raise RuntimeError(role+' did not load the expected model')
+            record('synthetic-shadow-fixture',sha256=SHADOW_DIGEST,known_placement_verified=True)
         duration = 60 * args.sustained if args.sustained else 20
         summary=capacity.measure(root,manifest['revision'],fixture,sender,tls_env,
-            {service:container(service) for service in ('ssp','dspa','dspb','dmp','console','mariadb','valkey','clickhouse')},metrics,sql,duration,routing,diagnostic=diagnostic,profile=args.acceptance_profile)
+            {service:container(service) for service in ('ssp','dspa','dspb','dmp','console','mariadb','valkey','clickhouse')},metrics,sql,duration,routing,diagnostic=diagnostic,profile=args.acceptance_profile,viewability=args.viewability,scope=scope)
         observation=json.loads((root/'capacity-report.json').read_text())
         metric_deltas={svc:{key:value-observation['metrics_before'][svc].get(key,0) for key,value in values.items()}
                        for svc,values in observation['metrics_after'].items()}
         (root/'TLS-component-metrics.json').write_text(json.dumps(metric_deltas,indent=2)+'\n')
         record('TLS-capacity-observation',outcomes=observation['load']['outcomes'],p99_ms=summary['operation_p99_ms'],components=metric_deltas)
-        record('TLS-300-QPS-release-gate',actual_primary_writes=summary['primary_writes'],accepted_impressions=summary['accepted_impressions'],
+        record('TLS-100-QPS-local-gate' if scope == 'local' else 'TLS-300-QPS-release-gate',
+               qps=summary['qps'],actual_primary_writes=summary['primary_writes'],accepted_impressions=summary['accepted_impressions'],
                p95_ms=summary['operation_p95_ms'],p99_ms=summary['operation_p99_ms'],both_ledger_deltas=summary['both_ledger_deltas'],duration_seconds=duration)
         if args.rotate_certificates:
             spec=importlib.util.spec_from_file_location('certificate_rotation',REPO/'deployments/scripts/certificate-rotation.py')
@@ -435,9 +506,7 @@ def main():
         compose['services']['dmp-restore']=dmp_restore
         composefile.write_text(json.dumps(compose,indent=2))
         run(dc+['up','-d','--no-deps','clickhouse-restore','valkey-restore'])
-        for _ in range(120):
-            try:ch('SHOW TABLES FROM dmp',service='clickhouse-restore');break
-            except subprocess.CalledProcessError:time.sleep(.5)
+        wait_clickhouse(dexec, 'clickhouse-restore', tables)
         unpack=root/'unpack';unpack.mkdir()
         with tarfile.open(backup) as archive:archive.extractall(unpack,filter='data')
         for table in tables:

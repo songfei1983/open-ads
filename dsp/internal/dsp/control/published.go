@@ -168,6 +168,9 @@ func (s *SQLStore) publishedPayload(ctx context.Context, tx *sql.Tx, kind string
 		if endsAt.Valid {
 			value.EndsAt = &endsAt.Time
 		}
+		value.PaceDaily = target.PaceDaily
+		value.IncludeSegments = target.IncludeSegments
+		value.ExcludeSegments = target.ExcludeSegments
 		value.SiteDomains = append([]string(nil), target.SiteDomains...)
 		value.PagePathPrefixes = append([]string(nil), target.PagePathPrefixes...)
 		for _, size := range target.BannerSizes {

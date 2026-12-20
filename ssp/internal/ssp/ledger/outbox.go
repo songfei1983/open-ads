@@ -12,9 +12,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/songfei1983/open-ads/ssp/internal/ssp/observability"
 )
 
 // Outbox statuses.
@@ -84,6 +87,7 @@ func (s *Store) ClaimDue(ctx context.Context, now time.Time, limit int, lease ti
 		return nil, fmt.Errorf("select due outbox rows: %w", err)
 	}
 	items := []OutboxItem{}
+	args := []any{now.UTC().Add(lease), s.tenant}
 	for rows.Next() {
 		var item OutboxItem
 		var eventID, sourceKey, dspID, reservation []byte
@@ -98,6 +102,7 @@ func (s *Store) ClaimDue(ctx context.Context, now time.Time, limit int, lease ti
 		item.DSPID = hex.EncodeToString(dspID)
 		item.ReservationRef = string(reservation)
 		items = append(items, item)
+		args = append(args, eventID)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -105,15 +110,22 @@ func (s *Store) ClaimDue(ctx context.Context, now time.Time, limit int, lease ti
 	}
 	rows.Close()
 
-	for _, item := range items {
-		eventBytes, ok := encodeID(item.EventID)
-		if !ok {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE ssp_billable_outbox
+	// The locking read selected the exact IDs owned by this transaction.
+	// Bind every value and count the changed rows before exposing the batch.
+	if len(items) > 0 {
+		marks := strings.Repeat("?,", len(items)-1) + "?"
+		result, err := tx.ExecContext(ctx, `UPDATE ssp_billable_outbox
 			SET status = 'sending', attempt_count = attempt_count + 1, next_attempt_at = ?
-			WHERE tenant_id = ? AND event_id = ?`, now.UTC().Add(lease), s.tenant, eventBytes); err != nil {
-			return nil, fmt.Errorf("claim outbox row: %w", err)
+			WHERE tenant_id = ? AND event_id IN (`+marks+")", args...)
+		if err != nil {
+			return nil, fmt.Errorf("claim outbox batch: %w", err)
+		}
+		changed, err := result.RowsAffected()
+		if err != nil {
+			return nil, fmt.Errorf("count claimed outbox rows: %w", err)
+		}
+		if changed != int64(len(items)) {
+			return nil, fmt.Errorf("claimed %d outbox rows, expected %d", changed, len(items))
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -245,6 +257,7 @@ type OutboxStore interface {
 
 // Sender delivers due billable notices to the DSP callback.
 type Sender struct {
+	Metrics     *observability.Metrics
 	Store       OutboxStore
 	Client      *http.Client
 	Logger      *slog.Logger
@@ -271,7 +284,11 @@ func (s *Sender) drain(ctx context.Context) (sent, claimed int, err error) {
 	if err := ctx.Err(); err != nil {
 		return 0, 0, err
 	}
+	start := time.Now()
 	items, err := s.Store.ClaimDue(ctx, s.now(), outboxBatchSize, outboxClaimLease)
+	if s.Metrics != nil {
+		s.Metrics.OutboxClaim.Observe(start, err == nil)
+	}
 	if err != nil || len(items) == 0 {
 		return 0, 0, err
 	}
@@ -279,11 +296,16 @@ func (s *Sender) drain(ctx context.Context) (sent, claimed int, err error) {
 	// Keep the number of callbacks below the DSP's SQL connection limit.
 	batchCtx, cancel := context.WithTimeout(ctx, outboxClaimLease/2)
 	defer cancel()
-	var completed atomic.Int32
+	var completed, next atomic.Int32
 	var workers sync.WaitGroup
-	for worker := range min(outboxParallelism, len(items)) {
+	for range min(outboxParallelism, len(items)) {
 		workers.Go(func() {
-			for i := worker; i < len(items) && batchCtx.Err() == nil; i += outboxParallelism {
+			// A slow destination must not stall unrelated items on the same worker.
+			for batchCtx.Err() == nil {
+				i := int(next.Add(1) - 1)
+				if i >= len(items) {
+					return
+				}
 				if s.deliver(batchCtx, items[i]) {
 					completed.Add(1)
 				}
@@ -295,15 +317,25 @@ func (s *Sender) drain(ctx context.Context) (sent, claimed int, err error) {
 }
 
 func (s *Sender) deliver(ctx context.Context, item OutboxItem) bool {
+	start := time.Now()
 	status, sendErr := s.send(ctx, item)
+	if s.Metrics != nil {
+		s.Metrics.OutboxCallback.Observe(start, sendErr == nil && status >= 200 && status < 300)
+	}
 	switch {
 	case sendErr == nil && status >= 200 && status < 300:
-		if err := s.Store.MarkDelivered(ctx, item, status); err != nil {
+		start = time.Now()
+		err := s.Store.MarkDelivered(ctx, item, status)
+		if s.Metrics != nil {
+			s.Metrics.OutboxAck.Observe(start, err == nil)
+		}
+		if err != nil {
 			s.log().Warn("failed to mark billable notice delivered", slog.String("event_id", item.EventID), slog.Any("error", err))
 		}
 		return true
 	case status == http.StatusTooManyRequests || status >= 500 || sendErr != nil:
-		if item.AttemptCount >= s.maxAttempts() {
+		// AttemptCount is the pre-claim value. This attempt consumes one slot.
+		if item.AttemptCount >= s.maxAttempts()-1 {
 			if err := s.Store.MarkQuarantined(ctx, item, status, "retry_budget_exhausted"); err != nil {
 				s.log().Warn("failed to quarantine billable notice", slog.String("event_id", item.EventID), slog.Any("error", err))
 			}
@@ -323,20 +355,22 @@ func (s *Sender) deliver(ctx context.Context, item OutboxItem) bool {
 // Run drains due work without waiting between batches. The poll interval
 // limits idle and failed claim attempts, not delivery throughput.
 func (s *Sender) Run(ctx context.Context, interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	delay := interval
 	for ctx.Err() == nil {
 		_, claimed, err := s.drain(ctx)
 		if err != nil && ctx.Err() == nil {
 			s.log().Warn("billable outbox drain failed", slog.Any("error", err))
 		}
 		if claimed > 0 {
+			// Avoid a full second of backlog after a brief gap in steady traffic.
+			delay = min(interval, 25*time.Millisecond)
 			continue
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-time.After(delay):
+			delay = min(interval, 2*delay)
 		}
 	}
 }

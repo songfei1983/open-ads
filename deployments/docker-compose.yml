@@ -100,6 +100,11 @@ services:
       - valkey
     environment:
       DSP_PORT: "8081"
+      DSP_CONVERSION_SECRET_HEX: "${DSP_CONVERSION_SECRET_HEX:-}"
+      DSP_CONVERSION_ADVERTISER_ID: "${DSP_CONVERSION_ADVERTISER_ID:-}"
+      DSP_SHADOW_MODEL: "${DSP_SHADOW_MODEL:-}"
+      DSP_SHADOW_SHA256: "${DSP_SHADOW_SHA256:-}"
+      DSP_BUDGET_FALLBACK: "${DSP_BUDGET_FALLBACK:-false}"
       DSP_DB_HOST: "mariadb"
       DSP_DB_PORT: "3306"
       DSP_DB_USER: "dsp_user"
@@ -119,6 +124,7 @@ services:
       DSP_CONFIG_PUBLISHER: "true"
       # The DSP is the only writer of the SSP creative whitelist.
       SSP_INTERNAL_URL: "http://ssp:8080"
+      OPENADS_AUDIENCE_KEY: "${OPENADS_AUDIENCE_KEY:-}"
       SSP_INTERNAL_TOKEN: "ssp-internal-token-0123456789abcdef"
     ports:
       - "127.0.0.1:8081:8081"
@@ -137,6 +143,9 @@ services:
       dockerfile: console/Dockerfile
     image: open-ads-console:dev
     container_name: open-ads-console
+    # Read local analytics snapshots without making them world-readable.
+    group_add:
+      - "${OPENADS_SNAPSHOT_GID:-10004}"
     depends_on:
       - dsp
       - dmp
@@ -186,6 +195,7 @@ services:
       SSP_VALKEY_PASSWORD: "ssp_valkey_password"
       SSP_ADMIN_TENANT_ID: "00000000-0000-0000-0000-000000000001"
       SSP_ADMIN_TOKEN: "ssp-admin-token-0123456789abcdef"
+      OPENADS_AUDIENCE_KEY: "${OPENADS_AUDIENCE_KEY:-}"
       SSP_INTERNAL_TOKEN: "ssp-internal-token-0123456789abcdef"
       SSP_CONFIG_PUBLISHER: "true"
       # Sandbox render/click/event token key (32 bytes hex).

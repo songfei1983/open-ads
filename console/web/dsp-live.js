@@ -30,12 +30,12 @@ const bannerSizes = [
 ];
 
 const pages = {
-  dashboard: { title: "投放总览", eyebrow: "总览", icon: "⌂", label: "投放总览" },
-  campaigns: { title: "Campaign", eyebrow: "管理", icon: "▤", label: "Campaign", description: "广告主活动的投放时间窗草稿与发布状态；发布后由配置 manifest 扇出到 bidder。", apiPath: "campaigns", noun: "Campaign" },
-  "line-items": { title: "Line Item", eyebrow: "管理", icon: "◫", label: "Line Item", description: "Bid、预算、targeting 与素材关联；预算以 micros 记账（1 微 = 百万分之一 USD）。", apiPath: "line-items", noun: "Line Item" },
-  creatives: { title: "Creative 素材", eyebrow: "管理", icon: "▧", label: "Creative 素材", description: "上传静态图片素材（服务端校验格式/尺寸/hash），登记落地页并发布；仅 https 落地页可发布。", apiPath: "creatives", noun: "Creative" },
-  budgets: { title: "预算与租约", eyebrow: "账本", icon: "＄", label: "预算与租约", description: "来自 DSP 管理 API 的真实预算账户视图（daily / lifetime scope、spent 与租约占用）。", apiPath: "budgets", noun: "预算账户" },
-  quarantine: { title: "账务隔离", eyebrow: "对账", icon: "⚑", label: "账务隔离", description: "迟到、冲突或校验失败的 notice 记录；处置经由 DSP 管理 API 幂等确认。", apiPath: "quarantine", noun: "隔离记录" },
+  dashboard: { description: "从活动、投放单元到素材，确认各项配置都已发布。出价前还需有可用预算。", title: "投放总览", eyebrow: "总览", icon: "⌂", label: "投放总览" },
+  campaigns: { description: "活动规定投放时间。发布后，在投放单元中设置价格、定向和预算。", title: "Campaign", eyebrow: "管理", icon: "▤", label: "Campaign", apiPath: "campaigns", noun: "Campaign" },
+  "line-items": { description: "网站和尺寸都匹配时才有机会出价。CPM 表示每千次曝光的价格，100 万 micros 等于 1 个货币单位。", title: "Line Item", eyebrow: "管理", icon: "◫", label: "Line Item", apiPath: "line-items", noun: "Line Item" },
+  creatives: { description: "上传图片并配置落地页。发布后关联投放单元，再把素材同步到 SSP 白名单。", title: "Creative 素材", eyebrow: "管理", icon: "▧", label: "Creative 素材", apiPath: "creatives", noun: "Creative" },
+  budgets: { description: "对比每日和累计预算。租约是预留额度，已消耗金额可在 DSP 消耗账本核对。", title: "预算与租约", eyebrow: "账本", icon: "＄", label: "预算与租约", apiPath: "budgets", noun: "预算账户" },
+  quarantine: { description: "检查迟到或冲突的计费通知。处置前核对预留记录、原因和账本，避免重复计费。", title: "账务隔离", eyebrow: "对账", icon: "⚑", label: "账务隔离", apiPath: "quarantine", noun: "隔离记录" },
 };
 
 const navOrder = ["dashboard", "campaigns", "line-items", "creatives", "budgets", "quarantine"];
@@ -137,7 +137,9 @@ function renderShell() {
   }
   const ledgerLink = el("a", "nav-link", "只读账务查询");
   ledgerLink.href = "./ledger.html?view=spend";
-  nav.append(ledgerLink);
+  const performanceLink = el("a", "nav-link", "投放效果");
+  performanceLink.href = "./performance.html";
+  nav.append(performanceLink, ledgerLink);
   sidebar.append(nav, el("div", "sidebar-spacer"), el("div", "sidebar-separator"));
   const switcher = el("div", "service-switch");
   switcher.append(serviceLink("ssp", "SSP"), serviceLink("dsp", "DSP"), serviceLink("dmp", "DMP"));
@@ -256,7 +258,7 @@ function formatStamp(iso) {
 
 function localizeStatus(status) {
   const labels = {
-    active: "运行中", published: "已发布", healthy: "健康", complete: "已完成",
+    active: "运行中", published: "已发布", healthy: "健康", depleted: "无可分配额度", complete: "已完成",
     draft: "草稿", pending: "发布中", paused: "已暂停", open: "待处理",
     failed: "失败", resolved: "已处置",
   };
@@ -268,22 +270,36 @@ function shortHash(value) {
   return `${String(value).slice(0, 10)}…${String(value).slice(-4)}`;
 }
 
+// DSP resources have no name column. Keep the underlying IDs for API operations.
+const demoLabels = new Map([
+  ["01a26f9b7b9a7bc188521539c14fcbfb", "demo Open Ads"],
+  ["01a26f9b7ba07945862c707bc98e65fc", "demo 品牌推广"],
+  ["01a26f9b7bc47e529d0ac9548019fecf", "demo 横幅投放"],
+  ["01a26f9b7bd37742895d91200949d49a", "demo 矩形投放"],
+  ["01a26f9b7bc17748abd49b18a57ed2dc", "demo 横幅素材"],
+  ["01a26f9b7bd1712e961dd2b4c319f55b", "demo 矩形素材"],
+  ["de000000000070008000000000000001", "demo 迟到通知"],
+]);
+
 function advertiserName(id) {
   if (!id) return "—";
-  return `adv ${String(id).slice(0, 8)}`;
+  return demoLabels.get(id) ?? `adv ${String(id).slice(0, 8)}`;
 }
 
 function campaignName(id) {
   if (!id) return "—";
-  return `cmp ${String(id).slice(0, 8)}`;
+  return demoLabels.get(id) ?? `cmp ${String(id).slice(0, 8)}`;
 }
 
 function targetingSummary(lineItem) {
   const parts = [];
   if (lineItem.targeting?.site_domains?.length) parts.push(lineItem.targeting.site_domains.join(", "));
+  if (lineItem.targeting?.pace_daily) parts.push("按小时释放");
   const sizes = (lineItem.targeting?.banner_sizes ?? []).map((size) => `${size.w}×${size.h}`);
   if (sizes.length) parts.push(sizes.join(" · "));
   if (lineItem.targeting?.page_path_prefixes?.length) parts.push(`路径 ${lineItem.targeting.page_path_prefixes.join(", ")}`);
+  if (lineItem.targeting?.include_segments?.length) parts.push("包含 " + lineItem.targeting.include_segments.join(", "));
+  if (lineItem.targeting?.exclude_segments?.length) parts.push("排除 " + lineItem.targeting.exclude_segments.join(", "));
   return parts.length ? parts.join(" · ") : "不限";
 }
 
@@ -526,7 +542,10 @@ function cardHeader(title, linkText, linkAction, ariaLabel = title) {
 
 function renderResourcePage() {
   const section = el("section");
-  if (currentPage === "line-items") section.append(makeNote("首期边界", "支持 site.domain、page 路径前缀、banner 尺寸和预算；频控、pacing 与 segment targeting 暂不支持。", "ⓘ"));
+  if (currentPage === "budgets" && state.budgets.some(row => row.grace_held_micros > 0)) {
+    section.append(makeNote("部分额度等待回收", "下方租约占用包含已过期、仍需等待结算的额度。最早回收时间按本地时区显示，实际释放取决于迟到的计费通知和回收任务。", "◷"));
+  }
+  if (currentPage === "line-items") section.append(makeNote("受众定向", "包含任一标签即可，排除标签优先。未收到可信 DMP 标签时，只投放不依赖受众的广告。", "ⓘ"));
   if (currentPage === "creatives") section.append(makeNote("素材链路", "上传后文件内容寻址存储（sha256）；Creative 只引用已登记的 asset_ref，发布时再次复核完整性。决策期按部署侧白名单（landing host=MIME，沙箱为 example.com=image/png）过滤，落地页请使用白名单内的 host。", "◈"));
   if (currentPage === "quarantine" && state.quarantine.some((item) => item.status === "open")) {
     section.append(makeNote("对账提示", "隔离记录长期未处置会持续占用 dsp_notice_quarantine；确认业务侧无需重放后可标记 resolved。", "⚑"));
@@ -605,7 +624,7 @@ function currentColumns() {
       ["id", "Asset"], ["format", "格式 / 尺寸"], ["landing", "落地页（https）"], ["publish", "发布状态"],
     ];
     case "budgets": return [
-      ["lineItem", "Line Item"], ["scope", "Scope"], ["limit", "预算上限"], ["spent", "已消耗"], ["leased", "租约占用"], ["available", "可用"], ["status", "状态"],
+      ["lineItem", "Line Item"], ["scope", "Scope"], ["limit", "预算上限"], ["spent", "已消耗"], ["leased", "租约占用"], ["grace", "其中待回收"], ["reclaim", "最早回收"], ["available", "可分配"], ["status", "状态"],
     ];
     case "quarantine": return [
       ["id", "Reservation"], ["reason", "原因"], ["received", "接收时间"], ["status", "状态"],
@@ -632,10 +651,13 @@ function cellValue(key, row) {
     if (key === "id") return shortHash(row.asset_sha256);
   }
   if (currentPage === "budgets") {
+    if (key === "lineItem" && demoLabels.has(row.line_item_id)) return demoLabels.get(row.line_item_id);
     if (key === "lineItem") return row.line_item_id ? `${String(row.line_item_id).slice(0, 10)}…` : "—";
-    if (key === "scope") return row.budget_scope === "daily" ? `Daily · ${row.period_start}` : "Lifetime";
+    if (key === "scope") return row.budget_scope === "daily" ? `每日 · ${row.period_start?.slice(0, 10)}` : "累计";
     if (key === "limit") return formatMicros(row.budget_limit_micros, row.currency);
     if (key === "spent") return formatMicros(row.spent_micros, row.currency);
+    if (key === "grace") return row.grace_held_micros ? formatMicros(row.grace_held_micros, row.currency) : "—";
+    if (key === "reclaim") return formatStamp(row.first_reclaim_at);
     if (key === "leased") return formatMicros(row.leased_micros, row.currency);
     if (key === "available") return formatMicros(row.available_micros, row.currency);
   }
@@ -695,7 +717,7 @@ function makeTableRow(row, columns) {
         : currentPage === "creatives" ? shortHash(row.asset_sha256)
         : currentPage === "quarantine" ? `rsv ${shortHash(row.reservation_id || row.quarantine_id)}`
         : String(row.id).slice(0, 12);
-      td.append(el("div", "cell-main", display), el("div", "cell-sub mono", row.id ?? row.quarantine_id));
+      td.append(el("div", "cell-main", demoLabels.get(row.id ?? row.quarantine_id) ?? display), el("div", "cell-sub mono", row.id ?? row.quarantine_id));
     } else if (key === "publish") {
       const cell = publishCell(row);
       td.replaceChildren(...cell.childNodes);
@@ -739,7 +761,7 @@ const detailLabels = {
   lifetime_budget_micros: "Lifetime Budget (micros)", targeting: "Targeting", creative_ids: "关联创意",
   format: "格式", asset_ref: "Asset Ref", asset_sha256: "Asset SHA-256", width_px: "宽", height_px: "高",
   landing_url: "落地页", budget_scope: "预算 Scope", period_start: "Period Start",
-  budget_limit_micros: "预算上限", spent_micros: "已消耗", leased_micros: "租约占用", available_micros: "可用",
+  grace_held_micros: "待回收（微单位）", first_reclaim_at: "最早回收", budget_limit_micros: "预算上限", spent_micros: "已消耗", leased_micros: "租约占用", available_micros: "可用",
   quarantine_id: "隔离记录 ID", reservation_id: "Reservation", source_event_key: "Source Event Key",
   outcome: "Outcome", reason_code: "Reason Code", received_at: "接收时间", tenant_id: "Tenant",
   manifest_version: "Manifest 版本", outbox_pending_count: "Outbox 待确认", loaded_snapshot_version: "Bidder 加载版本",
@@ -785,7 +807,7 @@ function rawDetails(row) {
     campaigns: ["advertiser_id", "starts_at", "ends_at"],
     "line-items": ["campaign_id", "bid_cpm_micros", "currency", "daily_budget_micros", "lifetime_budget_micros", "targeting", "creative_ids"],
     creatives: ["format", "asset_ref", "asset_sha256", "width_px", "height_px", "landing_url"],
-    budgets: ["line_item_id", "budget_scope", "period_start", "currency", "budget_limit_micros", "spent_micros", "leased_micros", "available_micros", "status"],
+    budgets: ["line_item_id", "budget_scope", "period_start", "currency", "budget_limit_micros", "spent_micros", "leased_micros", "grace_held_micros", "first_reclaim_at", "available_micros", "status"],
     quarantine: ["quarantine_id", "reservation_id", "source_event_key", "outcome", "reason_code", "status", "received_at"],
   };
   for (const sourceKey of (keys.concat(typeKeys[currentPage] ?? []))) {
@@ -1181,6 +1203,13 @@ function openLineItemDialog(existing) {
   dailyInput.required = true;
   dailyField.append(dailyInput);
   grid.append(dailyField);
+  const pace = el("input");
+  pace.type = "checkbox";
+  pace.name = "pace_daily";
+  pace.checked = existing?.targeting?.pace_daily === true;
+  const paceLabel = el("label", "checkbox-item");
+  paceLabel.append(pace, el("span", "", "按 UTC 小时释放日预算，每小时开放 1/24，未用额度可累积。仅限制新租约。"));
+  grid.append(paceLabel);
 
   const lifetimeField = el("div", "form-field");
   lifetimeField.append(el("label", "", "Lifetime budget micros"));
@@ -1228,6 +1257,19 @@ function openLineItemDialog(existing) {
   prefixesInput.value = existing?.targeting?.page_path_prefixes?.join(", ") ?? "";
   prefixesField.append(prefixesInput);
   grid.append(prefixesField);
+  const segmentInput = (key, label) => {
+    const wrapper = el("div", "form-field");
+    const input = el("input");
+    input.name = key;
+    input.value = existing?.targeting?.[key]?.join(", ") ?? "";
+    input.placeholder = "demo-readers";
+    wrapper.append(el("label", "", label), input);
+    grid.append(wrapper);
+    return input;
+  };
+  const include = segmentInput("include_segments", "包含任一受众 ID（逗号分隔）");
+  const exclude = segmentInput("exclude_segments", "排除受众 ID（优先）");
+  grid.append(el("p", "form-field full", "需配置 SSP 与 DSP 的受众签名密钥。匿名流量无法命中受众条件。留空则使用上下文定向。"));
 
   grid.append(makeSectionLabel("素材关联"));
   const creativeField = el("div", "form-field full");
@@ -1284,6 +1326,9 @@ function openLineItemDialog(existing) {
       daily_budget_micros: Number(dailyInput.value),
       lifetime_budget_micros: Number(lifetimeInput.value),
       targeting: {
+        ...(pace.checked ? { pace_daily: true } : {}),
+        ...(include.value.trim() ? { include_segments: splitList(include.value) } : {}),
+        ...(exclude.value.trim() ? { exclude_segments: splitList(exclude.value) } : {}),
         ...(domains.length ? { site_domains: domains } : {}),
         ...(prefixes.length ? { page_path_prefixes: prefixes } : {}),
         ...(sizes.length ? { banner_sizes: sizes } : {}),

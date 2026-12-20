@@ -32,6 +32,15 @@ def require(condition):
         raise RuntimeError('shared capacity acceptance failed')
 
 
+def capacity_qps(profile, scope):
+    require(profile in PROFILES)
+    if scope == 'local':
+        require(profile == 'local-dev')
+        return 100
+    require(scope == 'release')
+    return 300
+
+
 def stamp():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
@@ -118,8 +127,9 @@ def local_load_checks(load, target):
 
 def checks(report, amount):
     profile = report.get('acceptance_profile','strict')
-    require(profile in PROFILES)
-    target = 300 * report['duration_seconds']
+    # Reports predating capacity scopes were all measured at 300 QPS.
+    qps = capacity_qps(profile, report.get('capacity_scope', 'release'))
+    target = qps * report['duration_seconds']
     load = report['load']
     base = dict(report, metrics_before={'8080': report['metrics_before']['ssp']},
                 metrics_after={'8080': report['metrics_after']['ssp']})
@@ -128,7 +138,7 @@ def checks(report, amount):
     elapsed = [s['elapsed_seconds'] for s in samples]
     minutes = load['billable']['minutes']
     result.update({
-        'declared_window': load['window_seconds'] == report['duration_seconds'] and load['target_qps'] == 300 and load['target'] == target,
+        'declared_window': load['window_seconds'] == report['duration_seconds'] and load['target_qps'] == qps and load['target'] == target,
         'no_schedule_loss': load['not_sent'] == load['written_after_window'] == load['not_written'] == load['missed_schedule'] == load['concurrency_limited'] == 0,
         'complete_operation_latency': load['p95_ms'] <= 100 and load['p99_ms'] <= 100,
         'minute_coverage': len(minutes) == math.ceil(report['duration_seconds'] / 60) and all(m['sdk']['count'] > 0 for m in minutes),
@@ -158,7 +168,7 @@ def checks(report, amount):
         result['payable_reconciled'] = report['final']['payable_count']-report['baseline']['payable_count'] == accepted and report['final']['payable_micros']-report['baseline']['payable_micros'] == accepted*amount
         result['spend_reconciled'] = report['final']['spend_count']-report['baseline']['spend_count'] == accepted and report['final']['spend_micros']-report['baseline']['spend_micros'] == accepted*amount
         result['no_unclassified_component_failures'] = not component_errors(report['metrics_before'],report['metrics_after'],profile,target)
-        result['warmup_and_window_components'] = not component_errors(report.get('warmup_metrics_before',report['metrics_before']),report['metrics_after'],profile,target+300*report['warmup_seconds'])
+        result['warmup_and_window_components'] = not component_errors(report.get('warmup_metrics_before',report['metrics_before']),report['metrics_after'],profile,target+qps*report['warmup_seconds'])
         timeouts = report['metrics_after']['ssp']['open_ads_ssp_dsp_timeouts_total']-report['metrics_before']['ssp']['open_ads_ssp_dsp_timeouts_total']
         result['both_bidders'] = all(target-target//1000 <= report['metrics_after'][svc]['open_ads_dsp_decision_duration_seconds_count']-report['metrics_before'][svc]['open_ads_dsp_decision_duration_seconds_count'] <= target
             and target-(report['metrics_after'][svc]['open_ads_dsp_decision_duration_seconds_count']-report['metrics_before'][svc]['open_ads_dsp_decision_duration_seconds_count']) <= timeouts for svc in ('dspa','dspb'))
@@ -197,9 +207,11 @@ def public_summary(report):
     require(report['notice_routing'] in ('per-instance','concentrated-dspb'))
     require(report['host']['docker_cpus'] > 0 and report['host']['docker_memory_bytes'] > 0)
     require(all(math.isfinite(m['operation']['p99_ms']) and m['operation']['p99_ms'] >= 0 for m in load['billable']['minutes']))
-    target = 300 * report['duration_seconds']
+    qps = load['target_qps']  # Verified against the selected scope by checks().
+    target = qps * report['duration_seconds']
     accepted = load['outcomes']['accepted']
-    result = {'revision': report['revision'], 'acceptance_profile':report.get('acceptance_profile','strict'), 'duration_seconds': report['duration_seconds'], 'qps': 300,
+    result = {'revision': report['revision'], 'acceptance_profile':report.get('acceptance_profile','strict'), 'duration_seconds': report['duration_seconds'], 'qps': qps,
+              'capacity_scope': report.get('capacity_scope', 'release'),
               'warmup_seconds': report['warmup_seconds'], 'primary_writes': load['written_in_window'],
               'accepted_impressions': load['outcomes']['accepted'], 'impression_writes': load['billable']['impression_written'],
               'impression_writes_after_primary_window': load['billable']['impression_written_after_window'],
@@ -256,14 +268,36 @@ def capture_database_diagnostic(root, sql):
     return {'database_diagnostic_captured': True, 'database_diagnostic_text_encoding': encoding}
 
 
-def measure(root, revision, fixture, sender, environment, containers, metrics, sql, duration, routing, diagnostic=None, profile='strict'):
-    require(profile in PROFILES)
+def view_checks(load, before, after):
+    observations = load.get('viewability', {})
+    accepted = load['outcomes'].get('accepted', 0)
+    expected = {'viewable': observations.get('visible', -1),
+                'below_threshold': observations.get('below', -1),
+                'unmatched': accepted, 'overflow': 0, 'missing': 0}
+    complete = True
+    for label, count in expected.items():
+        key = f'open_ads_ssp_viewability_total{{outcome="{label}"}}'
+        if key not in before or key not in after or after[key] - before[key] != count:
+            complete = False
+    return {
+        'view_first': accepted > 0 and observations.get('first') == {'accepted': accepted},
+        'view_replay': observations.get('replay') == {'unmatched': accepted},
+        'view_mixed': min(expected['viewable'], expected['below_threshold']) > 0
+            and expected['viewable'] + expected['below_threshold'] == accepted,
+        'view_reconciled': complete and after.get('open_ads_ssp_viewability_pending') == 0,
+    }
+
+
+def measure(root, revision, fixture, sender, environment, containers, metrics, sql, duration, routing, diagnostic=None, profile='strict', viewability=False, scope=None):
+    if scope is None:
+        scope = 'local' if profile == 'local-dev' else 'release'
+    qps = capacity_qps(profile, scope)
     require(duration in (20, 600, 1800))
     sustained = duration in (600, 1800)
     report = {'revision': revision, 'duration_seconds': duration, 'warmup_seconds': 120 if sustained else 5,
               'amount_micros': fixture['amount_micros'], 'passed': False, 'phase': 'preparing',
               'samples': [], 'sample_errors': [], 'started_at': stamp(), 'notice_routing': routing, 'acceptance_profile':profile}
-    report.update(observation_mode='continuous', window_completed=False)
+    report.update(capacity_scope=scope, observation_mode='continuous', window_completed=False)
     path = root / 'capacity-report.json'
 
     def save():
@@ -297,7 +331,7 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
         output = root / ('TLS-load.json' if monitored else 'TLS-warmup.json')
         with output.open('wb') as stream, (root / 'capacity-loader.log').open('ab') as log:
             process = subprocess.Popen([str(sender), '-placement', fixture['placement'], '-origin', fixture['origin'],
-                '-billable', '-qps', '300', '-duration', f'{seconds}s'], env=environment, stdout=stream, stderr=log, start_new_session=True)
+                '-billable', *(['-viewability'] if viewability else []), '-qps', str(qps), '-duration', f'{seconds}s'], env=environment, stdout=stream, stderr=log, start_new_session=True)
             started = time.monotonic()
             try:
                 while monitored and process.poll() is None:
@@ -316,7 +350,7 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
                         require(all(key in service_metrics[role] for role in APPLICATIONS for key in RUNTIME_KEYS))
                         previous = report['samples'][-1]['metrics'] if report['samples'] else report['metrics_before']
                         delta = component_errors(previous, service_metrics)
-                        changed = component_errors(report['metrics_before'], service_metrics, profile, 300*duration)
+                        changed = component_errors(report['metrics_before'], service_metrics, profile, qps*duration)
                         if changed and 'triggered_component_errors' not in report:
                             report['triggered_component_errors'] = changed
                             report['error_observed_at'] = stamp()
@@ -392,8 +426,9 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
         save()
         report['warmup'] = load(report['warmup_seconds'], False)
         warmup = report['warmup']
-        target = 300 * report['warmup_seconds']
-        warmup_checks = {'writes': warmup['written_in_window'] == target}
+        target = qps * report['warmup_seconds']
+        warmup_checks = {'writes': warmup['target_qps'] == qps and warmup['target'] == target
+                          and warmup['window_seconds'] == report['warmup_seconds'] and warmup['written_in_window'] == target}
         if profile == 'local-dev':
             warmup_checks.update({k: v for k, v in local_load_checks(warmup, target).items()
                                   if k not in ('auction_availability', 'minute_availability')})
@@ -408,6 +443,8 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
         warmup_metrics_after = {role: metrics(role) for role in APPLICATIONS}
         report['warmup_component_deltas'] = component_errors(warmup_metrics_before, warmup_metrics_after)
         warmup_checks['components'] = not component_errors(warmup_metrics_before, warmup_metrics_after, profile, target)
+        if viewability:
+            warmup_checks.update(view_checks(warmup, warmup_metrics_before['ssp'], warmup_metrics_after['ssp']))
         report['warmup_checks'] = warmup_checks
         drain()
         report['baseline'] = snapshot(full=True)
@@ -416,7 +453,7 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
             accepted = warmup['outcomes'].get('accepted',0)
             require(all(report['baseline'][key]-report['warmup_baseline'][key] == accepted*(fixture['amount_micros'] if key.endswith('micros') else 1)
                         for key in ('payable_count','payable_micros','spend_count','spend_micros')))
-        require(report['baseline']['budget_accounts'] and all(a['limit']-a['spent']-a['leased'] >= 300*duration*fixture['amount_micros'] for a in report['baseline']['budget_accounts']))
+        require(report['baseline']['budget_accounts'] and all(a['limit']-a['spent']-a['leased'] >= qps*duration*fixture['amount_micros'] for a in report['baseline']['budget_accounts']))
         report['metrics_before'] = {role: metrics(role) for role in APPLICATIONS}
         report['containers_before'] = states()
         report['phase'] = 'measuring'
@@ -436,6 +473,9 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
         report['component_error_totals'] = component_errors(report['metrics_before'], report['metrics_after'])
         report['containers_after'] = states()
         report['checks'] = checks(report, fixture['amount_micros'])
+        if viewability:
+            report['checks'].update(view_checks(report['load'], report['metrics_before']['ssp'], report['metrics_after']['ssp']))
+            report['checks']['view_warmup'] = all(warmup_checks[k] for k in warmup_checks if k.startswith('view_'))
         report['failed_checks'] = [key for key, passed in report['checks'].items() if not passed]
         if report['failed_checks']:
             print('Observation complete; failed checks: ' + ', '.join(report['failed_checks']), flush=True)

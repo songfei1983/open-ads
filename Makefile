@@ -1,10 +1,13 @@
-.PHONY: help build test vulnerability-check migration-check clean run-ssp run-dsp run-dmp infra-up infra-down retention-drills backup-expiry
+.PHONY: help demo build test vulnerability-check migration-check clean run-ssp run-dsp run-dmp infra-up infra-down retention-drills backup-expiry
 
 GOVULNCHECK ?= govulncheck
 
 help:
 	@printf '%s\n' \
 		'Open Ads Build & Run targets:' \
+		'  make analytics   Refresh the local ClickHouse dashboard' \
+		'  make demo-report Show local campaign performance' \
+		'  make demo        Start and seed a clean local sandbox' \
 		'  make build       Build all three Go applications (ssp, dsp, dmp) into bin/' \
 		'  make test        Run tests across all five Go modules' \
 		'  make vulnerability-check Verify module checksums and scan all five modules (including tests)' \
@@ -55,6 +58,10 @@ migration-check:
 	@test -s ssp/migrations/000003_ssp_ledger.down.sql
 	@test -s ssp/migrations/000004_ssp_ledger_audit.up.sql
 	@test -s ssp/migrations/000004_ssp_ledger_audit.down.sql
+	@test -s ssp/migrations/000005_ssp_click.up.sql
+	@test -s ssp/migrations/000005_ssp_click.down.sql
+	@test -s ssp/migrations/000006_ssp_outbox_observation.up.sql
+	@test -s ssp/migrations/000006_ssp_outbox_observation.down.sql
 	@test -s dsp/migrations/000001_init_dsp_schema.up.sql
 	@test -s dsp/migrations/000001_init_dsp_schema.down.sql
 	@test -s dsp/migrations/000002_add_dsp_creative_asset_registry.up.sql
@@ -69,6 +76,10 @@ migration-check:
 	@test -s dsp/migrations/000006_dsp_spend_audit.down.sql
 	@test -s dsp/migrations/000007_runtime_budget_leases.up.sql
 	@test -s dsp/migrations/000007_runtime_budget_leases.down.sql
+	@test -s dsp/migrations/000008_dsp_conversion.up.sql
+	@test -s dsp/migrations/000008_dsp_conversion.down.sql
+	@test -s dsp/migrations/000009_runtime_settlement.up.sql
+	@test -s dsp/migrations/000009_runtime_settlement.down.sql
 	@test -s dmp/migrations/000001_init_dmp_schema.up.sql
 	@test -s dmp/migrations/000001_init_dmp_schema.down.sql
 	@test -s dmp/migrations/000002_dmp_control_plane.up.sql
@@ -94,6 +105,7 @@ run-dsp:
 run-dmp:
 	cd dmp && go run ./cmd/dmp
 
+infra-up demo: export OPENADS_SNAPSHOT_GID ?= $(shell id -g)
 infra-up:
 	docker compose -f deployments/docker-compose.yml up -d
 
@@ -108,3 +120,16 @@ backup-expiry:
 
 clean:
 	rm -rf bin ssp/bin dsp/bin dmp/bin
+
+demo:
+	docker compose -f deployments/docker-compose.yml up -d
+	python3 -B deployments/demo/seed.py
+	python3 -B deployments/demo/analytics.py
+
+.PHONY: demo-report
+demo-report:
+	docker compose -f deployments/docker-compose.yml exec -T mariadb sh -c 'MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" mariadb -uroot --table' < deployments/demo/performance.sql
+
+.PHONY: analytics
+analytics:
+	python3 -B deployments/demo/analytics.py

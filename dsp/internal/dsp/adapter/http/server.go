@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/audience"
 	"github.com/songfei1983/open-ads/identity/securehttp"
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/domain"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/lease"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/observability"
+	"github.com/songfei1983/open-ads/dsp/internal/dsp/prediction"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/snapshot"
 )
 
@@ -35,17 +38,20 @@ type WinNoticeRecorder interface {
 
 // Server wraps the standard library http.Server for DSP.
 type Server struct {
-	server          *http.Server
-	logger          *slog.Logger
-	cfg             *config.Config
-	metrics         *observability.Metrics
-	decisioner      decision.Decisioner
-	adminHandler    http.Handler
-	reserver        lease.Reserver
-	tokenCodec      *lease.TokenCodec
-	assetStore      *assets.FileStore
-	settlementStore SettlementStore
-	isReady         atomic.Bool
+	shadow            *prediction.Model
+	conversionHandler http.Handler
+	server            *http.Server
+	logger            *slog.Logger
+	cfg               *config.Config
+	metrics           *observability.Metrics
+	decisioner        decision.Decisioner
+	adminHandler      http.Handler
+	reserver          lease.Reserver
+	tokenCodec        *lease.TokenCodec
+	assetStore        *assets.FileStore
+	settlementStore   SettlementStore
+	noticeWrites      noticeWrites
+	isReady           atomic.Bool
 }
 
 // NewServer initializes the HTTP server with router, middlewares, and probes.
@@ -57,6 +63,17 @@ func NewServer(cfg *config.Config, logger *slog.Logger) *Server {
 		decisioner: decision.NoBidDecisioner{},
 	}
 
+	if cfg.ShadowPath != "" || cfg.ShadowDigest != "" {
+		tenant := strings.ToLower(strings.ReplaceAll(cfg.AdminTenantID, "-", ""))
+		model, err := prediction.OpenShadow(cfg.ShadowPath, cfg.ShadowDigest, tenant, cfg.Environment == "development")
+		if err != nil {
+			logger.Warn("shadow prediction disabled", "reason", err.Error())
+			s.metrics.Shadow.Reject()
+		} else {
+			s.shadow = model
+			s.metrics.Shadow.Enable(cfg.ShadowDigest)
+		}
+	}
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
 
@@ -93,6 +110,13 @@ func (s *Server) Metrics() *observability.Metrics {
 }
 
 func (s *Server) registerRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /advertiser/v1/conversions", func(w http.ResponseWriter, r *http.Request) {
+		if s.conversionHandler == nil {
+			http.NotFound(w, r)
+			return
+		}
+		s.conversionHandler.ServeHTTP(w, r)
+	})
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.HandleFunc("GET /readyz", s.handleReadyz)
 	mux.HandleFunc("GET /metrics", s.metrics.Handler)
@@ -176,13 +200,15 @@ func (s *Server) handleOpenRTBBid(w http.ResponseWriter, r *http.Request) {
 		ID   string            `json:"id"`
 		Imp  []json.RawMessage `json:"imp"`
 		Cur  []string          `json:"cur"`
+		User json.RawMessage   `json:"user"`
 		Site *struct {
 			Domain string `json:"domain"`
 			Page   string `json:"page"`
 		} `json:"site"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
-	if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&req); err != nil || req.ID == "" || len(req.Imp) == 0 {
+	body, readErr := io.ReadAll(r.Body)
+	if readErr != nil || json.Unmarshal(body, &req) != nil || req.ID == "" || len(req.Imp) == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{
 			"code":       "invalid_request",
 			"message":    "invalid OpenRTB request",
@@ -222,13 +248,32 @@ func (s *Server) handleOpenRTBBid(w http.ResponseWriter, r *http.Request) {
 		BannerWidth:     bannerWidth,
 		BannerHeight:    bannerHeight,
 		Currencies:      req.Cur,
+		Segments:        trustedSegments(s.cfg, body, req.User, r.Header.Get(audience.Header)),
 	})
 	decisionErr := err
-	if decisionErr == nil && r.Context().Err() == context.DeadlineExceeded {
-		decisionErr = context.DeadlineExceeded
+	if decisionErr == nil {
+		decisionErr = r.Context().Err()
+		// The deadline timer may still be queued after a scheduler stall.
+		if d, ok := r.Context().Deadline(); ok && decisionErr == nil && !time.Now().Before(d) {
+			decisionErr = context.DeadlineExceeded
+		}
 	}
-	s.metrics.ObserveDecision(result.Candidate, err != nil || result.NoBid, decisionErr, time.Since(decisionStarted))
-	if err != nil || result.NoBid {
+	duration := time.Since(decisionStarted)
+	s.metrics.ObserveDecision(result.Candidate, decisionErr != nil || result.NoBid, decisionErr, duration)
+	if errors.Is(decisionErr, context.Canceled) {
+		deadline, _ := r.Context().Deadline()
+		s.logger.WarnContext(r.Context(), "bid decision canceled", "request_id", reqID,
+			"candidate", result.Candidate, "held", result.ReservationID != "",
+			"decision_us", duration.Microseconds(), "remaining_us", time.Until(deadline).Microseconds())
+	}
+	if decisionErr != nil || result.NoBid {
+		// The bid has never been published, so no downstream loss notice
+		// can release a successful hold that raced the request deadline.
+		if err == nil && !result.NoBid && result.ReservationID != "" && s.reserver != nil {
+			if _, releaseErr := s.reserver.Settle(result.ReservationID, lease.OutcomeLoss, 0, time.Now().UTC()); releaseErr != nil {
+				s.logger.Warn("unpublished bid release failed", "request_id", reqID)
+			}
+		}
 		nbr := result.NoBidReason
 		if nbr == 0 {
 			nbr = 2
@@ -240,14 +285,17 @@ func (s *Server) handleOpenRTBBid(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var tag json.RawMessage
 	impID := "1"
 	if len(req.Imp) > 0 {
 		var impHeader struct {
-			ID string `json:"id"`
+			Tag json.RawMessage `json:"tagid"`
+			ID  string          `json:"id"`
 		}
 		if err := json.Unmarshal(req.Imp[0], &impHeader); err == nil && impHeader.ID != "" {
 			impID = impHeader.ID
 		}
+		tag = impHeader.Tag
 	} else if result.ImpressionID != "" {
 		impID = result.ImpressionID
 	}
@@ -260,6 +308,9 @@ func (s *Server) handleOpenRTBBid(w http.ResponseWriter, r *http.Request) {
 	}
 	if result.ReservationToken != "" {
 		ext["reservation_ref"] = result.ReservationToken
+		if _, ok := s.settlementStore.(WinNoticeRecorder); ok && s.tokenCodec != nil {
+			ext["notice_replay_safe"] = true
+		}
 	}
 	// The SSP verifies these against its synced creative whitelist before the
 	// bid can win, so they must describe the immutable asset exactly.
@@ -299,6 +350,15 @@ func (s *Server) handleOpenRTBBid(w http.ResponseWriter, r *http.Request) {
 		"cur":   currency,
 	}
 	writeJSON(w, http.StatusOK, bidResponse)
+	if s.shadow != nil {
+		started := time.Now()
+		var id string
+		if len(tag) <= 194 {
+			_ = json.Unmarshal(tag, &id)
+		}
+		ctr, cvr, ok := s.shadow.Score(id)
+		s.metrics.Shadow.Observe(ctr, cvr, ok, s.shadow.Cold(id), time.Since(started))
+	}
 }
 
 // handleRender serves the underlying asset of an active published creative.
@@ -374,15 +434,22 @@ func (s *Server) handleWinNotice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if recorder, ok := s.settlementStore.(WinNoticeRecorder); ok {
-			if err := recorder.RecordWinNotice(r.Context(), lease.WinNotice{
+			ctx, cancel := noticeContext(r.Context())
+			defer cancel()
+			notice := lease.WinNotice{
 				ReservationID: claims.ReservationID,
 				LineItemID:    claims.LineItemID,
 				AuctionID:     claims.AuctionID,
 				BidID:         bidID,
 				ImpID:         claims.ImpressionID,
 				Currency:      claims.Currency,
+			}
+			if err := s.noticeWrites.commit(ctx, "win", bidID, ref, func() error {
+				return recorder.RecordWinNotice(ctx, notice)
 			}); err != nil {
-				s.logger.Warn("failed to record win notice", slog.String("bid_id", bidID), slog.Any("error", err))
+				s.logger.Warn("failed to record win notice", "caller_canceled", r.Context().Err() != nil, "deadline_exceeded", errors.Is(err, context.DeadlineExceeded))
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "win_record_failed"})
+				return
 			}
 		}
 	}
@@ -421,6 +488,10 @@ func (s *Server) handleLossNotice(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if claims.BidID != "" && (claims.BidID != bidID || claims.BidID != r.PathValue("bid_id")) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "invalid_request", "message": "bid_id does not match reservation token"})
+		return
+	}
 	resID := claims.ReservationID
 	if resID == "" {
 		resID = bidID
@@ -440,7 +511,15 @@ func (s *Server) handleLossNotice(w http.ResponseWriter, r *http.Request) {
 			AuctionID:      claims.AuctionID,
 			ImpID:          claims.ImpressionID,
 		}
-		if err := s.settlementStore.SettleReservation(r.Context(), params); err != nil {
+		settlementCtx, cancel := noticeContext(r.Context())
+		defer cancel()
+		err = s.noticeWrites.commit(settlementCtx, "loss", bidID, refToken, func() error {
+			started := time.Now()
+			storeErr := s.settlementStore.SettleReservation(settlementCtx, params)
+			s.metrics.ObserveLossSettlement(time.Since(started), storeErr)
+			return storeErr
+		})
+		if err != nil {
 			switch {
 			case errors.Is(err, lease.ErrReservationConflict):
 				writeJSON(w, http.StatusConflict, map[string]string{
@@ -455,9 +534,15 @@ func (s *Server) handleLossNotice(w http.ResponseWriter, r *http.Request) {
 					"code": "invalid_settlement", "message": err.Error(),
 				})
 			default:
-				writeJSON(w, http.StatusInternalServerError, map[string]string{
-					"code": "settlement_failed", "message": err.Error(),
-				})
+				kind := "storage"
+				switch {
+				case errors.Is(err, context.DeadlineExceeded), errors.Is(settlementCtx.Err(), context.DeadlineExceeded):
+					kind = "deadline"
+				case errors.Is(err, context.Canceled):
+					kind = "canceled"
+				}
+				s.logger.Warn("loss settlement failed", "error_class", kind, "caller_canceled", r.Context().Err() != nil)
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"code": "settlement_failed", "message": "loss settlement failed"})
 			}
 			return
 		}
@@ -640,7 +725,14 @@ func (s *Server) requestDeadlineMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), s.cfg.BidTimeout)
+		deadline := time.Now().Add(s.cfg.BidTimeout)
+		if ms, err := strconv.ParseInt(r.Header.Get(securehttp.BidDeadlineHeader), 10, 64); err == nil && ms > 0 {
+			// Leave a small window for the no-bid response before the SSP closes the connection.
+			if peer := time.UnixMilli(ms).Add(-2 * time.Millisecond); peer.Before(deadline) {
+				deadline = peer
+			}
+		}
+		ctx, cancel := context.WithDeadline(r.Context(), deadline)
 		defer cancel()
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
@@ -656,7 +748,7 @@ func (s *Server) loggingMiddleware(next http.Handler) http.Handler {
 		duration := time.Since(start)
 		reqID := observability.RequestIDFromContext(r.Context())
 
-		s.logger.Info("http request",
+		s.logger.Log(r.Context(), securehttp.AccessLevel(r.URL.Path, rw.statusCode, time.Since(start)), "http request",
 			slog.String("method", r.Method),
 			slog.String("path", r.URL.Path),
 			slog.Int("status", rw.statusCode),
@@ -713,4 +805,36 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(data)
+}
+
+// SetConversionHandler attaches the optional signed advertiser endpoint before startup.
+func (s *Server) SetConversionHandler(h http.Handler) { s.conversionHandler = h }
+
+func trustedSegments(cfg *config.Config, body, user []byte, sig string) map[string]bool {
+	if len(user) == 0 || !audience.Verify(cfg.AudienceKey, cfg.AdminTenantID, body, sig, time.Now()) {
+		return nil
+	}
+	var parsed struct {
+		Data []struct {
+			ID      string `json:"id"`
+			Segment []struct {
+				ID string `json:"id"`
+			} `json:"segment"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(user, &parsed) != nil || len(parsed.Data) != 1 {
+		return nil
+	}
+	source := parsed.Data[0]
+	if source.ID != "openads-dmp" || len(source.Segment) == 0 || len(source.Segment) > 100 {
+		return nil
+	}
+	ids := make(map[string]bool, len(source.Segment))
+	for _, seg := range source.Segment {
+		if !audience.Valid(seg.ID) {
+			return nil
+		}
+		ids[seg.ID] = true
+	}
+	return ids
 }

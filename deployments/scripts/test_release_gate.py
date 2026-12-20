@@ -27,6 +27,21 @@ guard = load('check-release')
 
 
 class ReleaseGateTests(unittest.TestCase):
+    def test_release_requires_300_qps_even_for_local_dev_error_limits(self):
+        def window(seconds, qps):
+            return dict(target_qps=qps, window_seconds=seconds, target=seconds*qps, written_in_window=seconds*qps)
+        for sustained, seconds, warm in [(False,20,5), (True,1800,120)]:
+            report = dict(capacity_scope='release', acceptance_profile='local-dev')
+            measured = dict(report, duration_seconds=seconds, warmup=window(warm,300), load=window(seconds,300))
+            gate.verify_release_capacity(report, measured, sustained)
+            for change in [dict(capacity_scope='local'), dict(load=window(seconds,100)),
+                           dict(warmup=window(warm,100)), dict(duration_seconds=600),
+                           dict(load=dict(measured['load'], written_in_window=100*seconds))]:
+                with self.assertRaises(RuntimeError):
+                    gate.verify_release_capacity(report, measured | change, sustained)
+            with self.assertRaises(RuntimeError):
+                gate.verify_release_capacity(dict(report, capacity_scope='local'), measured, sustained)
+
     def test_relaxed_dmp_profile_is_explicit_bounded_and_not_a_strict_pass(self):
         children = {name: {'passed': True, 'written_in_window': 6000, 'all_checks_passed': True,
             'p95_ms': 5, 'p99_ms': 20,

@@ -1,0 +1,527 @@
+{
+  "notices": {
+    "sent": 1062240,
+    "failed": 4849,
+    "retries": 5756
+  },
+  "settlement_stages": {
+    "dspa": {
+      "loss": {
+        "queue": {
+          "calls": 269308,
+          "seconds": 5845.130997,
+          "slow_25ms": 27370
+        },
+        "connection": {
+          "calls": 268579,
+          "seconds": 8.996818,
+          "slow_25ms": 27
+        },
+        "begin": {
+          "calls": 268228,
+          "seconds": 70.938621,
+          "slow_25ms": 40
+        },
+        "replay": {
+          "calls": 268109,
+          "seconds": 67.645555,
+          "slow_25ms": 109
+        },
+        "lease_lock": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "lease_write": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "account_write": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "receipt": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "attribution": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "delivery": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "ledger": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "commit": {
+          "calls": 266043,
+          "seconds": 245.113239,
+          "slow_25ms": 544
+        },
+        "runtime_pair": {
+          "calls": 266401,
+          "seconds": 397.833771,
+          "slow_25ms": 2003
+        }
+      },
+      "billable": {
+        "queue": {
+          "calls": 266883,
+          "seconds": 843.951071,
+          "slow_25ms": 5227
+        },
+        "connection": {
+          "calls": 266883,
+          "seconds": 4.531258,
+          "slow_25ms": 7
+        },
+        "begin": {
+          "calls": 266883,
+          "seconds": 52.525716,
+          "slow_25ms": 13
+        },
+        "replay": {
+          "calls": 266883,
+          "seconds": 48.985011,
+          "slow_25ms": 42
+        },
+        "lease_lock": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "lease_write": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "account_write": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "receipt": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "attribution": {
+          "calls": 266882,
+          "seconds": 40.057843,
+          "slow_25ms": 10
+        },
+        "delivery": {
+          "calls": 266882,
+          "seconds": 54.501634,
+          "slow_25ms": 138
+        },
+        "ledger": {
+          "calls": 266882,
+          "seconds": 48.846415,
+          "slow_25ms": 86
+        },
+        "commit": {
+          "calls": 266882,
+          "seconds": 175.455175,
+          "slow_25ms": 329
+        },
+        "runtime_pair": {
+          "calls": 266883,
+          "seconds": 457.974665,
+          "slow_25ms": 1383
+        }
+      }
+    },
+    "dspb": {
+      "loss": {
+        "queue": {
+          "calls": 268426,
+          "seconds": 5622.31906,
+          "slow_25ms": 26485
+        },
+        "connection": {
+          "calls": 267786,
+          "seconds": 9.543792,
+          "slow_25ms": 31
+        },
+        "begin": {
+          "calls": 267488,
+          "seconds": 72.702615,
+          "slow_25ms": 44
+        },
+        "replay": {
+          "calls": 267362,
+          "seconds": 66.625854,
+          "slow_25ms": 88
+        },
+        "lease_lock": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "lease_write": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "account_write": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "receipt": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "attribution": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "delivery": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "ledger": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "commit": {
+          "calls": 265354,
+          "seconds": 246.35231,
+          "slow_25ms": 574
+        },
+        "runtime_pair": {
+          "calls": 265678,
+          "seconds": 400.473656,
+          "slow_25ms": 2090
+        }
+      },
+      "billable": {
+        "queue": {
+          "calls": 267647,
+          "seconds": 819.739586,
+          "slow_25ms": 4984
+        },
+        "connection": {
+          "calls": 267647,
+          "seconds": 3.958228,
+          "slow_25ms": 5
+        },
+        "begin": {
+          "calls": 267647,
+          "seconds": 53.125582,
+          "slow_25ms": 20
+        },
+        "replay": {
+          "calls": 267647,
+          "seconds": 49.124426,
+          "slow_25ms": 45
+        },
+        "lease_lock": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "lease_write": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "account_write": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "receipt": {
+          "calls": 0,
+          "seconds": 0.0,
+          "slow_25ms": 0
+        },
+        "attribution": {
+          "calls": 267647,
+          "seconds": 39.894698,
+          "slow_25ms": 8
+        },
+        "delivery": {
+          "calls": 267647,
+          "seconds": 53.470706,
+          "slow_25ms": 130
+        },
+        "ledger": {
+          "calls": 267647,
+          "seconds": 47.392116,
+          "slow_25ms": 72
+        },
+        "commit": {
+          "calls": 267647,
+          "seconds": 174.923396,
+          "slow_25ms": 301
+        },
+        "runtime_pair": {
+          "calls": 267647,
+          "seconds": 458.94095,
+          "slow_25ms": 1396
+        }
+      }
+    }
+  },
+  "outbox": {
+    "claim": {
+      "calls": 114196,
+      "failures": 0,
+      "seconds": 151.304201
+    },
+    "callback": {
+      "calls": 534538,
+      "failures": 9,
+      "seconds": 3987.832407
+    },
+    "ack": {
+      "calls": 534529,
+      "failures": 0,
+      "seconds": 566.373611
+    },
+    "database_sample_ms": {
+      "median": 254.991,
+      "maximum": 1037.925
+    }
+  },
+  "loss_settlements": {
+    "dspa": {
+      "calls": 269564,
+      "failures": 1619,
+      "timeouts": 1611,
+      "seconds": 6771.47656
+    },
+    "dspb": {
+      "calls": 268612,
+      "failures": 1445,
+      "timeouts": 1440,
+      "seconds": 6552.926895
+    }
+  },
+  "decision_errors": {
+    "dspa": {
+      "errors": 4046,
+      "timeouts": 3908,
+      "canceled": 138,
+      "other_errors": 0
+    },
+    "dspb": {
+      "errors": 4191,
+      "timeouts": 3931,
+      "canceled": 260,
+      "other_errors": 0
+    }
+  },
+  "viewability": true,
+  "revision": "fcb503b9685c1b8356b13b932bbf80ccd9fa69e3",
+  "report_sha256": "9d5e9291f647e899d6d8bb13621ff75eac54255714e865df0d37916c26da3c1d",
+  "profile": "local-dev",
+  "passed": false,
+  "failed_checks": [
+    "all_sdk_written_in_window",
+    "all_impressions_written",
+    "all_first_impressions_accepted",
+    "payable_reconciled",
+    "spend_reconciled",
+    "no_schedule_loss",
+    "complete_operation_latency",
+    "steady_outbox",
+    "both_bidders",
+    "real_fanout",
+    "all_notices_delivered",
+    "observed_components_healthy",
+    "classified_auction_results",
+    "auction_availability",
+    "minute_availability",
+    "no_unclassified_component_failures",
+    "warmup_and_window_components",
+    "view_reconciled"
+  ],
+  "warmup_checks": {
+    "writes": true,
+    "classified_auction_results": true,
+    "all_impressions_written": true,
+    "all_first_impressions_accepted": true,
+    "no_http_failures": true,
+    "last_minute": true,
+    "components": true,
+    "view_first": true,
+    "view_replay": true,
+    "view_mixed": true,
+    "view_reconciled": true
+  },
+  "qps": 300,
+  "duration_seconds": 1800,
+  "warmup_seconds": 120,
+  "warmup": {
+    "target": 36000,
+    "concurrency_limited": 0,
+    "not_sent": 0,
+    "written": 36000,
+    "accepted": 36000,
+    "no_fill": 0,
+    "outcomes": {
+      "accepted": 36000
+    },
+    "impression_writes": 36000,
+    "impression_http_status": {
+      "202": 36000
+    },
+    "transport": {},
+    "sdk_p99_ms": 4.047084,
+    "operation_p95_ms": 6.981791,
+    "operation_p99_ms": 11.6975,
+    "first": {
+      "accepted": 36000
+    },
+    "replay": {
+      "unmatched": 36000
+    },
+    "synthetic_visible": 18000,
+    "synthetic_below": 18000,
+    "view_latency": {
+      "count": 36000,
+      "p50_ms": 0.446458,
+      "p95_ms": 0.830208,
+      "p99_ms": 1.328042
+    }
+  },
+  "warmup_component_errors": {},
+  "warmup_minutes": [
+    {
+      "sdk_count": 18000,
+      "sdk_p99_ms": 3.722625,
+      "accepted": 18000
+    },
+    {
+      "sdk_count": 18000,
+      "sdk_p99_ms": 4.38275,
+      "accepted": 18000
+    }
+  ],
+  "window": {
+    "target": 540000,
+    "concurrency_limited": 98,
+    "not_sent": 98,
+    "written": 539902,
+    "accepted": 534507,
+    "no_fill": 5281,
+    "outcomes": {
+      "accepted": 534507,
+      "no_fill": 5281,
+      "transport_error": 114
+    },
+    "impression_writes": 534549,
+    "impression_http_status": {
+      "0": 42,
+      "202": 534507
+    },
+    "transport": {
+      "impression": {
+        "timeout": 42
+      },
+      "sdk": {
+        "timeout": 72
+      }
+    },
+    "sdk_p99_ms": 98.099583,
+    "operation_p95_ms": 46.509084,
+    "operation_p99_ms": 171.704167,
+    "first": {
+      "accepted": 534507
+    },
+    "replay": {
+      "unmatched": 534507
+    },
+    "synthetic_visible": 267236,
+    "synthetic_below": 267271,
+    "view_latency": {
+      "count": 534507,
+      "p50_ms": 0.556834,
+      "p95_ms": 2.418708,
+      "p99_ms": 8.92575
+    }
+  },
+  "samples": 181,
+  "contention": {
+    "dsp_pools": {
+      "dspa": {
+        "limit": 16,
+        "sampled_peak_in_use": 11,
+        "waits": 570,
+        "wait_seconds": 17.058094
+      },
+      "dspb": {
+        "limit": 16,
+        "sampled_peak_in_use": 11,
+        "waits": 487,
+        "wait_seconds": 10.241804
+      }
+    },
+    "innodb_row_lock_waits": 1068922,
+    "innodb_row_lock_ms": 738300
+  },
+  "server": {
+    "viewable": 267236,
+    "below_threshold": 267271,
+    "unmatched": 534507,
+    "overflow": 0,
+    "missing": 22
+  },
+  "sdk_impressions": {
+    "accepted": 534529,
+    "duplicate": 0,
+    "rejected": 0,
+    "unavailable": 20
+  },
+  "view_pending": 0.0,
+  "view_peak_pending": 47.0,
+  "ssp_memory_peak_bytes": 41796239,
+  "ssp_heap_peak_bytes": 10814568,
+  "outbox_peak_pending": 3711,
+  "outbox_oldest_seconds": 15,
+  "drain_seconds": 0.09633349999785423,
+  "final_pending": 0,
+  "quarantined": 0,
+  "budget_errors": 0,
+  "underflow": 0,
+  "amount_micros": 4200,
+  "ledger_delta": {
+    "payable_count": 534529,
+    "spend_count": 534529,
+    "payable_micros": 2245021800,
+    "spend_micros": 2245021800
+  },
+  "component_errors": {
+    "ssp": {
+      "open_ads_http_errors_total": 20.0,
+      "open_ads_ssp_dsp_timeouts_total": 8916.0,
+      "open_ads_ssp_notices_failed_total": 4849.0
+    },
+    "dspa": {
+      "open_ads_http_errors_total": 1656.0,
+      "open_ads_dsp_decision_errors_total": 4046.0,
+      "open_ads_dsp_decision_timeouts_total": 3908.0
+    },
+    "dspb": {
+      "open_ads_http_errors_total": 1471.0,
+      "open_ads_dsp_decision_errors_total": 4191.0,
+      "open_ads_dsp_decision_timeouts_total": 3931.0
+    }
+  }
+}

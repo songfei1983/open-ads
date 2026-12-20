@@ -19,6 +19,7 @@ var (
 // Manifest is a versioned view of published ad configuration. Values returned
 // by Load are detached copies so callers cannot mutate the registered version.
 type Manifest struct {
+	index     *recallIndex
 	Version   string
 	Campaigns map[string]domain.Campaign
 	LineItems map[string]domain.LineItem
@@ -83,6 +84,7 @@ func Register(m *Manifest) error {
 		return err
 	}
 	immutable := clone(m)
+	immutable.index = buildIndex(immutable)
 	manifestStore.Lock()
 	defer manifestStore.Unlock()
 	if _, exists := manifestStore.byVersion[m.Version]; exists {
@@ -107,6 +109,7 @@ func Activate(m *Manifest) error {
 		return err
 	}
 	immutable := clone(m)
+	immutable.index = buildIndex(immutable)
 	manifestStore.Lock()
 	defer manifestStore.Unlock()
 	if isSortableVersion(manifestStore.current) && isSortableVersion(m.Version) && m.Version < manifestStore.current {
@@ -149,6 +152,7 @@ func Validate(m *Manifest) error {
 		return ErrEmptyVersion
 	}
 
+	linked := make(map[string]bool, len(m.LineItems))
 	campaignIDs := sortedKeys(m.Campaigns)
 	for _, campaignID := range campaignIDs {
 		campaign := m.Campaigns[campaignID]
@@ -161,6 +165,7 @@ func Validate(m *Manifest) error {
 				return fmt.Errorf("campaign %q references line item %q more than once", campaignID, lineItemID)
 			}
 			seen[lineItemID] = struct{}{}
+			linked[lineItemID] = true
 			lineItem, ok := m.LineItems[lineItemID]
 			if !ok || lineItem.CampaignID != campaignID {
 				return fmt.Errorf("campaign %q references invalid line item %q", campaignID, lineItemID)
@@ -183,8 +188,7 @@ func Validate(m *Manifest) error {
 			}
 			seenScopes[scope] = true
 		}
-		campaign, ok := m.Campaigns[lineItem.CampaignID]
-		if !ok || !contains(campaign.LineItemIDs, lineItemID) {
+		if !linked[lineItemID] {
 			return fmt.Errorf("line item %q is not linked from campaign %q", lineItemID, lineItem.CampaignID)
 		}
 		seen := make(map[string]struct{}, len(lineItem.CreativeIDs))
@@ -216,15 +220,6 @@ func sortedKeys[T any](values map[string]T) []string {
 	return keys
 }
 
-func contains(values []string, target string) bool {
-	for _, value := range values {
-		if value == target {
-			return true
-		}
-	}
-	return false
-}
-
 // Refresh registers and activates a fully constructed manifest. The version
 // must be new; callers should build and validate configuration before calling.
 func Refresh(version string) (*Manifest, error) {
@@ -251,14 +246,7 @@ func clone(m *Manifest) *Manifest {
 		copy.Campaigns[id] = campaign
 	}
 	for id, lineItem := range m.LineItems {
-		lineItem.CreativeIDs = append([]string(nil), lineItem.CreativeIDs...)
-		lineItem.BudgetScopes = append([]string(nil), lineItem.BudgetScopes...)
-		lineItem.SiteDomains = append([]string(nil), lineItem.SiteDomains...)
-		lineItem.PagePathPrefixes = append([]string(nil), lineItem.PagePathPrefixes...)
-		lineItem.BannerSizes = append([]domain.BannerSize(nil), lineItem.BannerSizes...)
-		lineItem.StartsAt = cloneTime(lineItem.StartsAt)
-		lineItem.EndsAt = cloneTime(lineItem.EndsAt)
-		copy.LineItems[id] = lineItem
+		copy.LineItems[id] = cloneLine(lineItem)
 	}
 	for id, creative := range m.Creatives {
 		copy.Creatives[id] = creative
@@ -272,4 +260,17 @@ func cloneTime(value *time.Time) *time.Time {
 	}
 	copy := *value
 	return &copy
+}
+
+func cloneLine(lineItem domain.LineItem) domain.LineItem {
+	lineItem.CreativeIDs = append([]string(nil), lineItem.CreativeIDs...)
+	lineItem.BudgetScopes = append([]string(nil), lineItem.BudgetScopes...)
+	lineItem.IncludeSegments = append([]string(nil), lineItem.IncludeSegments...)
+	lineItem.ExcludeSegments = append([]string(nil), lineItem.ExcludeSegments...)
+	lineItem.SiteDomains = append([]string(nil), lineItem.SiteDomains...)
+	lineItem.PagePathPrefixes = append([]string(nil), lineItem.PagePathPrefixes...)
+	lineItem.BannerSizes = append([]domain.BannerSize(nil), lineItem.BannerSizes...)
+	lineItem.StartsAt = cloneTime(lineItem.StartsAt)
+	lineItem.EndsAt = cloneTime(lineItem.EndsAt)
+	return lineItem
 }

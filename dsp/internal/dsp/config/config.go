@@ -14,11 +14,13 @@ import (
 
 // Config holds runtime configuration for the DSP service.
 type Config struct {
-	TLS           *securehttp.Config
-	ServiceName   string
-	Environment   string
-	ConfigVersion string
-	Port          int
+	ShadowPath, ShadowDigest string
+	BudgetFallback           bool
+	TLS                      *securehttp.Config
+	ServiceName              string
+	Environment              string
+	ConfigVersion            string
+	Port                     int
 
 	// Database configuration (MariaDB dsp_db)
 	DBHost     string
@@ -28,6 +30,7 @@ type Config struct {
 	DBName     string
 
 	// Admin API is enabled only when both fields are configured.
+	AudienceKey   string
 	AdminTenantID string
 	AdminToken    string
 	// FinanceToken optionally authorises the spend ledger surface. When unset
@@ -79,6 +82,10 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	fallback, err := getEnvBool("DSP_BUDGET_FALLBACK", false)
+	if err != nil {
+		return nil, err
+	}
 	valkeyTLS, err := getEnvBool("DSP_VALKEY_TLS", false)
 	if err != nil {
 		return nil, err
@@ -114,6 +121,10 @@ func Load() (*Config, error) {
 		DBUser:               getEnv("DSP_DB_USER", "dsp_user"),
 		DBPassword:           getEnv("DSP_DB_PASSWORD", "dsp_pass"),
 		DBName:               getEnv("DSP_DB_NAME", "dsp_db"),
+		BudgetFallback:       fallback,
+		ShadowPath:           os.Getenv("DSP_SHADOW_MODEL"),
+		ShadowDigest:         os.Getenv("DSP_SHADOW_SHA256"),
+		AudienceKey:          getEnv("OPENADS_AUDIENCE_KEY", ""),
 		AdminTenantID:        getEnv("DSP_ADMIN_TENANT_ID", ""),
 		AdminToken:           getEnv("DSP_ADMIN_TOKEN", ""),
 		FinanceToken:         getEnv("DSP_FINANCE_TOKEN", ""),
@@ -148,6 +159,9 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("bid timeout must be positive")
 	}
 	adminEnabled := cfg.AdminToken != ""
+	if cfg.AudienceKey != "" && (len(cfg.AudienceKey) < 32 || cfg.AdminTenantID == "") {
+		return nil, fmt.Errorf("OPENADS_AUDIENCE_KEY requires tenant and at least 32 bytes")
+	}
 	if cfg.AdminTenantID != "" {
 		if err := domain.ValidateUUID32(strings.ToLower(strings.ReplaceAll(cfg.AdminTenantID, "-", ""))); err != nil {
 			return nil, fmt.Errorf("invalid DSP_ADMIN_TENANT_ID: %w", err)

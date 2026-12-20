@@ -58,6 +58,16 @@ def read_report(path, profile=None):
     return value
 
 
+def verify_release_capacity(report, measured, sustained):
+    require(report.get('capacity_scope') == measured.get('capacity_scope') == 'release')
+    duration = 1800 if sustained else 20
+    require(measured['duration_seconds'] == duration)
+    for key, seconds in (('warmup', 120 if sustained else 5), ('load', duration)):
+        window = measured[key]
+        require(window['target_qps'] == 300 and window['window_seconds'] == seconds)
+        require(window['target'] == window['written_in_window'] == 300 * seconds)
+
+
 def completed_milestones(sustained, rotation, profile, component_profile='standard'):
     require(profile in ('strict','local-dev'))
     require(component_profile in component_latency.PROFILES)
@@ -302,7 +312,7 @@ def execute(args, gate):
         output = root / 'shared'
         gate.sandbox_command([sys.executable, source / 'deployments/scripts/shared-sandbox.py',
                               '--release', root / 'candidate-a', '--image-tag', image_tag, '--label', args.label, '--output', output,
-                              '--acceptance-profile',args.acceptance_profile,
+                              '--acceptance-profile',args.acceptance_profile,'--release-capacity',
                               *(['--rotate-certificates'] if args.rotate_certificates else []),
                               *(['--sustained', '30'] if args.sustained else [])],
                              source, [('openads-i8-shared-' + args.label, output / 'compose.json')])
@@ -315,9 +325,11 @@ def execute(args, gate):
         capacity = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(capacity)
         measured = read_report(output / 'capacity-report.json',args.acceptance_profile)
-        require(measured['revision'] == identities['candidate']['revision'] and measured['duration_seconds'] == (1800 if args.sustained else 20))
+        require(measured['revision'] == identities['candidate']['revision'])
+        verify_release_capacity(report, measured, args.sustained)
         require(measured['notice_routing'] == report['notice_routing'])
         summary = capacity.public_summary(measured)
+        require(summary['qps'] == 300 and summary['capacity_scope'] == 'release')
         result={'report_sha256': sha(output / 'report.json'), 'native_mtls': True, 'real_dsp_replicas': True,
                 'qps': 300, 'duration_seconds': measured['duration_seconds'], 'incremental_revocation_restore': True,
                 'capacity_report_sha256': sha(output / 'capacity-report.json'), 'capacity': summary}

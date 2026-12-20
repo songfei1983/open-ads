@@ -247,3 +247,26 @@ func TestFixtureDecisionerWithBudgetReservation(t *testing.T) {
 		}
 	})
 }
+
+func TestAudience(t *testing.T) {
+	item := domain.LineItem{IncludeSegments: []string{"readers", "writers"}, ExcludeSegments: []string{"blocked"}}
+	for _, tc := range []struct {
+		ids  []string
+		want bool
+	}{{nil, false}, {[]string{"writers"}, true}, {[]string{"other"}, false}, {[]string{"readers", "blocked"}, false}} {
+		segments := map[string]bool{}
+		for _, id := range tc.ids {
+			segments[id] = true
+		}
+		if matchesAudience(item, segments) != tc.want {
+			t.Fatal(tc)
+		}
+	}
+	item.IncludeSegments = nil
+	if matchesAudience(item, nil) || !matchesAudience(item, map[string]bool{"readers": true}) {
+		t.Fatal("exclusion-only audience mismatch")
+	}
+	if !matchesAudience(domain.LineItem{}, nil) {
+		t.Fatal("anonymous contextual ad blocked")
+	}
+}

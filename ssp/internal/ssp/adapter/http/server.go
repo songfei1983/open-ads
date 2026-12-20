@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,6 +58,9 @@ func NewServer(cfg *config.Config, logger *slog.Logger) *Server {
 		engineOptions = append(engineOptions, auction.AllowPrivateTargets())
 	}
 	s.engine = auction.NewEngine(s.metrics, logger, engineOptions...)
+	s.engine.AudienceKey = cfg.AudienceKey
+	s.engine.AudienceTenant = cfg.AdminTenantID
+	s.engine.AudienceURL = cfg.DSPURL + "/openrtb2/bid"
 
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
@@ -81,7 +85,10 @@ func (s *Server) SetReady(ready bool) { s.isReady.Store(ready) }
 // SetTokenCodec installs the AEAD codec used for render, click and event tokens.
 func (s *Server) SetTokenCodec(codec *token.Codec) {
 	s.codec = codec
-	s.tracker = &render.Tracker{Codec: codec, TenantID: s.cfg.AdminTenantID, Store: s.ledger}
+	s.tracker = &render.Tracker{Codec: codec, TenantID: s.cfg.AdminTenantID, Metrics: s.metrics}
+	if s.ledger != nil {
+		s.tracker.Store = s.ledger
+	}
 	if s.renderer != nil {
 		s.renderer.Codec = codec
 	}
@@ -92,7 +99,10 @@ func (s *Server) SetTokenCodec(codec *token.Codec) {
 func (s *Server) SetLedger(store *ledger.Store) {
 	s.ledger = store
 	if s.tracker != nil {
-		s.tracker.Store = store
+		s.tracker.Store = nil
+		if store != nil {
+			s.tracker.Store = store
+		}
 	}
 }
 
@@ -121,11 +131,13 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /openrtb2/auction", s.handleOpenRTBAuction)
 	mux.HandleFunc("/sdk/v1/ad-requests", s.handleAdRequests)
 	mux.HandleFunc("POST /sdk/v1/impressions", s.handleImpression)
+	mux.HandleFunc("POST /sdk/v1/viewability", func(w http.ResponseWriter, r *http.Request) { s.tracker.HandleView(w, r) })
 	mux.HandleFunc("POST /internal/v1/supply/impressions", s.handleSupplyImpression)
 	mux.HandleFunc("GET /render/v1/assets/{token}", s.handleRenderAsset)
 	mux.HandleFunc("GET /render/v1/{token}", s.handleRender)
 	mux.HandleFunc("GET /click/v1/{token}", s.handleClick)
 	mux.HandleFunc("GET /sdk/v1/openads-sdk.js", s.handleSDK)
+	mux.HandleFunc("GET /sdk/v1/openads-tag.js", s.handleSDK)
 	mux.Handle("/admin/v1/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.adminHandler == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "admin_unavailable", "message": "management API is not configured"})
@@ -482,9 +494,13 @@ func (s *Server) mintAd(r *http.Request, manifest *snapshot.Manifest, placement 
 	if err != nil {
 		return adTokens{}, err
 	}
+	var clickRef [16]byte
+	if _, err := rand.Read(clickRef[:]); err != nil {
+		return adTokens{}, err
+	}
 	clickToken, err := s.codec.Seal(token.AudienceClick, token.ClickClaims{
 		TenantID: s.cfg.AdminTenantID, AuctionID: outcome.AuctionID, BidID: winner.BidID,
-		LandingURL: winner.Creative.LandingURL, ExpiresAt: expires,
+		ImpID: winner.ImpID, Ref: fmt.Sprintf("%x", clickRef), LandingURL: winner.Creative.LandingURL, ExpiresAt: expires,
 	})
 	if err != nil {
 		return adTokens{}, err
@@ -588,7 +604,11 @@ func (s *Server) handleClick(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) logAuction(reqID, auctionID, placementID, outcome string, started time.Time) {
-	s.logger.Info("auction completed",
+	level := slog.LevelInfo
+	if outcome == "filled" && time.Since(started) < 50*time.Millisecond {
+		level = slog.LevelDebug
+	}
+	s.logger.Log(context.Background(), level, "auction completed",
 		slog.String("request_id", reqID),
 		slog.String("auction_id", auctionID),
 		slog.String("placement_id", placementID),
@@ -647,7 +667,7 @@ func (s *Server) loggingMiddleware(next http.Handler) http.Handler {
 		start := time.Now()
 		rw := &responseWriter{ResponseWriter: w, statusCode: http.StatusOK}
 		next.ServeHTTP(rw, r)
-		s.logger.Info("http request",
+		s.logger.Log(r.Context(), securehttp.AccessLevel(r.URL.Path, rw.statusCode, time.Since(start)), "http request",
 			slog.String("method", r.Method),
 			slog.String("route", safeRoute(r.URL.Path)),
 			slog.Int("status", rw.statusCode),

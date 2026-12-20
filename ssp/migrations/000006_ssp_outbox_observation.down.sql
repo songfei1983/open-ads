@@ -1,0 +1,1 @@
+ALTER TABLE ssp_billable_outbox DROP INDEX idx_billable_outbox_observe;

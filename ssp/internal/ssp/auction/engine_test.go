@@ -3,6 +3,7 @@ package auction_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -12,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/songfei1983/open-ads/identity/audience"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/auction"
+	"github.com/songfei1983/open-ads/ssp/internal/ssp/dmp"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/snapshot"
 )
 
@@ -70,7 +73,7 @@ func bidder(t *testing.T, price float64, mutate func(map[string]any)) (*httptest
 			"id": "bid-1", "impid": "1", "price": price, "crid": creativeID, "cid": "campaign-1",
 			"w": 728, "h": 90, "nurl": "http://127.0.0.1/win", "lurl": "http://127.0.0.1/loss", "burl": "http://127.0.0.1/bill",
 			"ext": map[string]any{
-				"reservation_ref": "reservation-token",
+				"reservation_ref": "reservation-token", "notice_replay_safe": true,
 				"openads": map[string]any{
 					"asset_ref": creative.AssetRef, "asset_sha256": creative.AssetSHA256,
 					"asset_width_px": 728, "asset_height_px": 90, "landing_url": creative.LandingURL,
@@ -113,6 +116,9 @@ func TestHighestPriceWinsAndLoserIsNotified(t *testing.T) {
 	}
 	losses := 0
 	for _, notice := range outcome.Notices {
+		if !notice.ReplaySafe {
+			t.Fatal("missing replay capability")
+		}
 		if notice.Reason == auction.LossHigherBid {
 			losses++
 		}
@@ -240,4 +246,63 @@ func contains(values []string, target string) bool {
 		}
 	}
 	return false
+}
+
+func TestOnlyConfiguredBidderReceivesAudienceSignature(t *testing.T) {
+	e := engine()
+	e.AudienceKey = strings.Repeat("k", 32)
+	e.AudienceTenant = placementID
+	var signed, other atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		sig := r.Header.Get(audience.Header)
+		if r.URL.Path == "/openrtb2/bid" {
+			if !audience.Verify(e.AudienceKey, e.AudienceTenant, body, sig, time.Now()) || !strings.Contains(string(body), "demo-readers") {
+				t.Error("missing signed segments")
+			}
+			signed.Add(1)
+		} else {
+			if sig != "" || strings.Contains(string(body), "demo-readers") {
+				t.Error("unexpected audience material")
+			}
+			other.Add(1)
+		}
+		w.WriteHeader(204)
+	}))
+	defer server.Close()
+	e.AudienceURL = server.URL + "/openrtb2/bid"
+	req := request()
+	req.Segments = []dmp.Segment{{ID: "demo-readers"}}
+	e.Run(t.Context(), manifestFor(endpoint("018f7a3b2c9d7e1fa3b4c5d6e7f89010", 10, e.AudienceURL), endpoint("018f7a3b2c9d7e1fa3b4c5d6e7f89011", 20, server.URL+"/other")), req)
+	if signed.Load() != 1 || other.Load() != 1 {
+		t.Fatal("unexpected fanout")
+	}
+}
+
+func TestBidderDeadlineUsesParentBudget(t *testing.T) {
+	until := time.Now().Add(300 * time.Millisecond)
+	ctx, cancel := context.WithDeadline(t.Context(), until)
+	defer cancel()
+	received := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received <- r.Header.Get("X-OpenAds-Bid-Deadline-Ms")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	ep := endpoint("018f7a3b2c9d7e1fa3b4c5d6e7f89010", 10, server.URL)
+	ep.TimeoutMS = 1000
+	req := request()
+	req.TMax = time.Second
+	engine().Run(ctx, manifestFor(ep), req)
+	select {
+	case got := <-received:
+		if got != fmt.Sprint(until.UnixMilli()) {
+			t.Errorf("wrong deadline %s", got)
+		}
+	case <-ctx.Done():
+		t.Fatal("no bid received")
+	}
 }

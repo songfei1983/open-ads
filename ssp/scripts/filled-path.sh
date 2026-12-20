@@ -240,7 +240,8 @@ print("spend", rows[0]["entry_id"], rows[0]["amount_micros"])
 
 echo "==> click redirects to the allowlisted landing page"
 location="$(curl -s -o /dev/null -w '%{redirect_url}' "$click_url")"
-test "$location" = "https://example.com/landing"
+[[ "$location" =~ ^https://example[.]com/landing[?]oa_click=[0-9a-f]{32}$ ]]
+test "$(curl -s -o /dev/null -w '%{redirect_url}' "$click_url")" = "$location"
 
 echo "==> supply ingress returns a seat bid"
 supply_body="{\"id\":\"filled-path-supply-1\",\"imp\":[{\"id\":\"1\",\"tagid\":\"$placement\",\"banner\":{\"w\":728,\"h\":90}}],\"site\":{\"domain\":\"$SITE_DOMAIN\",\"page\":\"$SITE_ORIGIN/demo\"},\"tmax\":120,\"cur\":[\"USD\"]}"

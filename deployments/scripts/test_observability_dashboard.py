@@ -12,6 +12,16 @@ spec.loader.exec_module(dashboard)
 
 
 class DashboardTest(unittest.TestCase):
+    def test_shared_rate_comes_from_each_window(self):
+        with tempfile.TemporaryDirectory() as folder:
+            p = Path(folder) / 'capacity-report.json'
+            raw = dict(phase='measuring', duration_seconds=1800, warmup=dict(target_qps=100))
+            p.write_text(json.dumps(raw))
+            self.assertEqual(dashboard.capacity(p)['qps'], 100)
+            raw.update(load=dict(target_qps=300))
+            p.write_text(json.dumps(raw))
+            self.assertEqual(dashboard.capacity(p)['qps'], 300)
+
     def test_archive_matches_traces(self):
         data = dashboard.payload([])
         self.assertEqual(len(data['components']), 12)

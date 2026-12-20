@@ -907,9 +907,15 @@ func encodeTargeting(value Targeting) ([]byte, error) {
 }
 
 func (s *SQLStore) ListBudgets(ctx context.Context) ([]BudgetSummary, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT line_item_id, budget_scope, period_start, currency,
-		budget_limit_micros, spent_micros, leased_micros
-		FROM budget_account WHERE tenant_id = ? ORDER BY line_item_id, budget_scope`, s.tenantID)
+	rows, err := s.db.QueryContext(ctx, `SELECT a.line_item_id, a.budget_scope, a.period_start, a.currency,
+  a.budget_limit_micros, a.spent_micros, a.leased_micros, COALESCE(g.held,0), g.first_reclaim
+ FROM budget_account a LEFT JOIN (
+  SELECT line_item_id,budget_scope,period_start,SUM(held_micros) AS held,MIN(settlement_grace_until) AS first_reclaim
+  FROM budget_lease WHERE tenant_id=? AND runtime_managed=TRUE AND status='active'
+   AND held_micros>0 AND expires_at<=UTC_TIMESTAMP(6)
+  GROUP BY line_item_id,budget_scope,period_start
+ ) g ON g.line_item_id=a.line_item_id AND g.budget_scope=a.budget_scope AND g.period_start=a.period_start
+ WHERE a.tenant_id=? ORDER BY a.line_item_id,a.budget_scope,a.period_start DESC`, s.tenantID, s.tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("list budgets: %w", err)
 	}
@@ -920,8 +926,9 @@ func (s *SQLStore) ListBudgets(ctx context.Context) ([]BudgetSummary, error) {
 		var liBytes []byte
 		var scope, currency string
 		var period time.Time
-		var limit, spent, leased int64
-		if err := rows.Scan(&liBytes, &scope, &period, &currency, &limit, &spent, &leased); err != nil {
+		var limit, spent, leased, held int64
+		var reclaim *time.Time
+		if err := rows.Scan(&liBytes, &scope, &period, &currency, &limit, &spent, &leased, &held, &reclaim); err != nil {
 			return nil, fmt.Errorf("scan budget: %w", err)
 		}
 		avail := limit - (spent + leased)
@@ -933,6 +940,7 @@ func (s *SQLStore) ListBudgets(ctx context.Context) ([]BudgetSummary, error) {
 			status = "depleted"
 		}
 		items = append(items, BudgetSummary{
+			GraceHeldMicros: held, FirstReclaimAt: reclaim,
 			LineItemID:        hex.EncodeToString(liBytes),
 			BudgetScope:       scope,
 			PeriodStart:       period.Format(time.RFC3339),

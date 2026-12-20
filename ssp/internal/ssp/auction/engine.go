@@ -11,12 +11,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/audience"
 	"github.com/songfei1983/open-ads/identity/securehttp"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptrace"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -58,24 +60,26 @@ type Request struct {
 
 // Bid is a validated candidate.
 type Bid struct {
-	EndpointID   string
-	EndpointName string
-	Priority     int
-	BidID        string
-	ImpID        string
-	CampaignID   string
-	CreativeID   string
-	CPMMicros    int64
-	Currency     string
-	Reservation  string
-	BURL         string
-	NURL         string
-	LURL         string
-	Creative     snapshot.Creative
+	NoticeReplaySafe bool
+	EndpointID       string
+	EndpointName     string
+	Priority         int
+	BidID            string
+	ImpID            string
+	CampaignID       string
+	CreativeID       string
+	CPMMicros        int64
+	Currency         string
+	Reservation      string
+	BURL             string
+	NURL             string
+	LURL             string
+	Creative         snapshot.Creative
 }
 
 // Notice is one deferred win or loss callback.
 type Notice struct {
+	ReplaySafe  bool
 	URL         string
 	Reason      int
 	PriceMicros int64
@@ -95,13 +99,14 @@ type Outcome struct {
 
 // Engine runs auctions against a manifest.
 type Engine struct {
-	ClientTLS     *tls.Config
-	Client        *http.Client
-	NoticeClient  *http.Client
-	NoticeTimeout time.Duration
-	Metrics       *observability.Metrics
-	Logger        *slog.Logger
-	Now           func() time.Time
+	AudienceKey, AudienceTenant, AudienceURL string
+	ClientTLS                                *tls.Config
+	Client                                   *http.Client
+	NoticeClient                             *http.Client
+	NoticeTimeout                            time.Duration
+	Metrics                                  *observability.Metrics
+	Logger                                   *slog.Logger
+	Now                                      func() time.Time
 	// AllowPrivateTargets disables the private-address guard on outbound
 	// DSP/DMP traffic. Sandbox deployments set it because every service lives
 	// on a private Docker network; it must stay false when the callback
@@ -221,8 +226,9 @@ type wireBid struct {
 	LURL  string      `json:"lurl,omitempty"`
 	BURL  string      `json:"burl,omitempty"`
 	Ext   struct {
-		ReservationRef string      `json:"reservation_ref"`
-		OpenADS        *openADSExt `json:"openads"`
+		ReservationRef   string      `json:"reservation_ref"`
+		NoticeReplaySafe bool        `json:"notice_replay_safe"`
+		OpenADS          *openADSExt `json:"openads"`
 	} `json:"ext"`
 }
 
@@ -263,11 +269,23 @@ func (e *Engine) Run(ctx context.Context, manifest *snapshot.Manifest, request R
 		e.observeAuction("no_fill")
 		return outcome
 	}
-	body, err := json.Marshal(buildWireRequest(request))
+	wire := buildWireRequest(request)
+	body, err := json.Marshal(wire)
 	if err != nil {
 		outcome.Rejections = append(outcome.Rejections, "request_encode_failed")
 		e.observeAuction("no_fill")
 		return outcome
+	}
+	// When audience signing is enabled, other bidders only get context.
+	contextual := body
+	if e.AudienceKey != "" && wire.User != nil {
+		wire.User = nil
+		contextual, err = json.Marshal(wire)
+		if err != nil {
+			outcome.Rejections = append(outcome.Rejections, "request_encode_failed")
+			e.observeAuction("no_fill")
+			return outcome
+		}
 	}
 	deadline := started.Add(request.TMax)
 	if request.TMax <= 0 {
@@ -279,7 +297,11 @@ func (e *Engine) Run(ctx context.Context, manifest *snapshot.Manifest, request R
 		wg.Add(1)
 		go func(endpoint snapshot.DSPEndpoint) {
 			defer wg.Done()
-			results <- e.callBidder(ctx, endpoint, body, request, deadline)
+			payload := contextual
+			if endpoint.BidURL == e.AudienceURL {
+				payload = body
+			}
+			results <- e.callBidder(ctx, endpoint, payload, request, deadline)
 		}(endpoint)
 	}
 	wg.Wait()
@@ -308,12 +330,12 @@ func (e *Engine) Run(ctx context.Context, manifest *snapshot.Manifest, request R
 	outcome.Losers = candidates[1:]
 	for _, loser := range outcome.Losers {
 		if loser.LURL != "" {
-			outcome.Notices = append(outcome.Notices, Notice{URL: loser.LURL, Reason: LossHigherBid,
+			outcome.Notices = append(outcome.Notices, Notice{URL: loser.LURL, ReplaySafe: loser.NoticeReplaySafe, Reason: LossHigherBid,
 				PriceMicros: loser.CPMMicros, NoticeID: noticeID(request.AuctionID, loser.EndpointID, loser.BidID, LossHigherBid)})
 		}
 	}
 	if outcome.Winner.NURL != "" {
-		outcome.Notices = append(outcome.Notices, Notice{URL: outcome.Winner.NURL, Reason: 0,
+		outcome.Notices = append(outcome.Notices, Notice{URL: outcome.Winner.NURL, ReplaySafe: outcome.Winner.NoticeReplaySafe, Reason: 0,
 			PriceMicros: outcome.Winner.CPMMicros, NoticeID: noticeID(request.AuctionID, outcome.Winner.EndpointID, outcome.Winner.BidID, 0)})
 	}
 	outcome.Filled = true
@@ -359,7 +381,16 @@ func (e *Engine) callBidder(ctx context.Context, endpoint snapshot.DSPEndpoint, 
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Accept", "application/json")
+	if len(request.Segments) > 0 && endpoint.BidURL == e.AudienceURL {
+		if sig := audience.Sign(e.AudienceKey, e.AudienceTenant, body, time.Now()); sig != "" {
+			httpRequest.Header.Set(audience.Header, sig)
+		}
+	}
 	httpRequest.Header.Set("X-Request-ID", request.AuctionID)
+	// Include time spent dialing and transmitting the request in the bidder budget.
+	if until, ok := callCtx.Deadline(); ok {
+		httpRequest.Header.Set(securehttp.BidDeadlineHeader, strconv.FormatInt(until.UnixMilli(), 10))
+	}
 	client := e.Client
 	if client == nil {
 		client = http.DefaultClient
@@ -412,13 +443,13 @@ func (e *Engine) validateResponse(endpoint snapshot.DSPEndpoint, request Request
 		for _, wire := range seat.Bid {
 			bid := Bid{EndpointID: endpoint.ID, EndpointName: endpoint.Name, Priority: endpoint.Priority,
 				BidID: wire.ID, ImpID: wire.ImpID,
-				CampaignID: wire.CID, CreativeID: wire.Crid, Currency: currency, Reservation: wire.Ext.ReservationRef,
+				CampaignID: wire.CID, CreativeID: wire.Crid, Currency: currency, Reservation: wire.Ext.ReservationRef, NoticeReplaySafe: wire.Ext.NoticeReplaySafe && wire.Ext.ReservationRef != "",
 				BURL: wire.BURL, NURL: wire.NURL, LURL: wire.LURL}
 			reject := func(reason string, lossCode int) {
 				e.observeBidRejected(reason)
 				rejected = append(rejected, reason)
 				if wire.LURL != "" && endpoint.CallbackAllowed(wire.LURL) {
-					notices = append(notices, Notice{URL: wire.LURL, Reason: lossCode, PriceMicros: bid.CPMMicros,
+					notices = append(notices, Notice{URL: wire.LURL, ReplaySafe: bid.NoticeReplaySafe, Reason: lossCode, PriceMicros: bid.CPMMicros,
 						NoticeID: noticeID(request.AuctionID, endpoint.ID, wire.ID, lossCode)})
 				}
 			}

@@ -6,6 +6,7 @@ import "context"
 // Request is the minimal validated input needed by a bidder decisioner.
 // Protocol-specific OpenRTB DTOs stay in the HTTP adapter.
 type Request struct {
+	Segments        map[string]bool
 	ID              string
 	ImpressionCount int
 	SiteDomain      string

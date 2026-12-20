@@ -23,6 +23,7 @@ import (
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/assets"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/config"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/control"
+	"github.com/songfei1983/open-ads/dsp/internal/dsp/conversion"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/decision"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/domain"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/lease"
@@ -59,6 +60,14 @@ func main() {
 		}
 		defer db.Close()
 		server.Metrics().SetDatabaseStats(db.Stats)
+		if key, adv := os.Getenv("DSP_CONVERSION_SECRET_HEX"), os.Getenv("DSP_CONVERSION_ADVERTISER_ID"); key != "" || adv != "" {
+			handler, err := conversion.New(db, tenantID, adv, key)
+			if err != nil {
+				logger.Error("invalid advertiser conversion configuration")
+				os.Exit(1)
+			}
+			server.SetConversionHandler(handler)
+		}
 		store, err = control.NewSQLStore(db, tenantID)
 		if err != nil {
 			logger.Error("failed to initialize DSP management store", slog.Any("error", err))
@@ -69,6 +78,7 @@ func main() {
 			logger.Error("failed to initialize DSP settlement store", slog.Any("error", err))
 			os.Exit(1)
 		}
+		budgetStore.SettlementMetrics = &server.Metrics().Settlements
 		if cfg.AdminToken != "" {
 			assetStore, err := assets.NewFileStore(cfg.AssetStoreRoot)
 			if err != nil {
@@ -138,17 +148,18 @@ func main() {
 			logger.Warn("DSP settlement persistence is disabled; notices settle in Valkey only")
 		}
 		server.SetDecisioner(decision.FixtureDecisioner{
-			Whitelist:     cfg.CreativeWhitelist,
-			Reserver:      reserver,
-			TokenCodec:    codec,
-			BaseNoticeURL: cfg.BaseNoticeURL,
-			TenantID:      tenantID,
+			BudgetFallback: cfg.BudgetFallback,
+			Whitelist:      cfg.CreativeWhitelist,
+			Reserver:       reserver,
+			TokenCodec:     codec,
+			BaseNoticeURL:  cfg.BaseNoticeURL,
+			TenantID:       tenantID,
 		})
 		workerCtx, cancel := context.WithCancel(context.Background())
 		stopConfigWorker = cancel
 		go refreshPublishedConfig(workerCtx, server, store, valkeyClient, tenantID, instanceID, cfg.ConfigPublisher || cfg.AdminToken != "", logger)
 		if store != nil && budgetStore != nil {
-			go superviseBudgetLeases(workerCtx, store, budgetStore, reserver, instanceID, logger)
+			go superviseBudgetLeases(workerCtx, store, budgetStore, reserver, instanceID, logger, cfg.Environment == "development")
 		}
 	} else {
 		logger.Warn("DSP config refresh is disabled; configure DSP_ADMIN_TENANT_ID")

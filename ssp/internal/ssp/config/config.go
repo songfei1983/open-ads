@@ -37,6 +37,7 @@ type Config struct {
 
 	// Control plane. The management API is tenant scoped: one ssp process
 	// serves exactly one tenant and never trusts a tenant from the request.
+	AudienceKey   string
 	AdminTenantID string
 	AdminToken    string
 	InternalToken string
@@ -153,6 +154,7 @@ func Load() (*Config, error) {
 		ValkeyTLS:       valkeyTLS,
 		DMPURL:          strings.TrimRight(getEnv("DMP_URL", ""), "/"),
 		DSPURL:          strings.TrimRight(getEnv("DSP_URL", ""), "/"),
+		AudienceKey:     getEnv("OPENADS_AUDIENCE_KEY", ""),
 		AdminTenantID:   getEnv("SSP_ADMIN_TENANT_ID", ""),
 		AdminToken:      getEnv("SSP_ADMIN_TOKEN", ""),
 		FinanceToken:    getEnv("SSP_FINANCE_TOKEN", ""),
@@ -211,6 +213,9 @@ func Load() (*Config, error) {
 		if err != nil || len(key) < 32 {
 			return nil, fmt.Errorf("SSP_SUBJECT_HMAC_KEY must be at least 32 bytes of hex")
 		}
+	}
+	if cfg.AudienceKey != "" && (len(cfg.AudienceKey) < 32 || cfg.AdminTenantID == "") {
+		return nil, fmt.Errorf("OPENADS_AUDIENCE_KEY requires tenant and at least 32 bytes")
 	}
 	if cfg.AdminTenantID != "" {
 		tenant := strings.ToLower(strings.ReplaceAll(cfg.AdminTenantID, "-", ""))

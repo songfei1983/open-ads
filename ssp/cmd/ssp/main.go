@@ -74,8 +74,9 @@ func main() {
 		}
 		server.SetLedger(ledgerStore)
 		billableOutbox := &ledger.Sender{
-			Store:  ledgerStore,
-			Logger: logger,
+			Metrics: server.Metrics(),
+			Store:   ledgerStore,
+			Logger:  logger,
 			Client: &http.Client{
 				Timeout: 2 * time.Second,
 				CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -111,7 +112,7 @@ func main() {
 				logger.Error("failed to initialize the SSP creative asset store", slog.Any("error", err))
 				os.Exit(1)
 			}
-			server.SetRenderer(&render.Renderer{Codec: codec, Store: readStore, TenantID: cfg.AdminTenantID, Metrics: server.Metrics()})
+			server.SetRenderer(&render.Renderer{Clicks: ledgerStore, Codec: codec, Store: readStore, TenantID: cfg.AdminTenantID, Metrics: server.Metrics()})
 		} else {
 			logger.Warn("SSP render tokens are disabled; configure SSP_TOKEN_KEY to serve filled ads")
 		}

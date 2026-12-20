@@ -1,0 +1,165 @@
+{
+  "viewability": true,
+  "revision": "cb0e75499f23fadd400272bba0cd0127b756571a",
+  "report_sha256": "4bbc54a4f0ba3f8a283dbb5f1d280cc720d447f044ec8552a0dd424f8e844dfb",
+  "profile": "local-dev",
+  "passed": false,
+  "failed_checks": [
+    "all_notices_delivered",
+    "observed_components_healthy",
+    "no_unclassified_component_failures",
+    "warmup_and_window_components"
+  ],
+  "warmup_checks": {
+    "writes": true,
+    "classified_auction_results": true,
+    "all_impressions_written": true,
+    "all_first_impressions_accepted": true,
+    "no_http_failures": true,
+    "last_minute": true,
+    "components": true,
+    "view_first": true,
+    "view_replay": true,
+    "view_mixed": true,
+    "view_reconciled": true
+  },
+  "qps": 300,
+  "duration_seconds": 20,
+  "warmup_seconds": 5,
+  "warmup": {
+    "target": 1500,
+    "concurrency_limited": 0,
+    "not_sent": 0,
+    "written": 1500,
+    "accepted": 1500,
+    "no_fill": 0,
+    "outcomes": {
+      "accepted": 1500
+    },
+    "impression_writes": 1500,
+    "impression_http_status": {
+      "202": 1500
+    },
+    "transport": {},
+    "sdk_p99_ms": 9.451459,
+    "operation_p95_ms": 16.294958,
+    "operation_p99_ms": 26.554917,
+    "first": {
+      "accepted": 1500
+    },
+    "replay": {
+      "unmatched": 1500
+    },
+    "synthetic_visible": 750,
+    "synthetic_below": 750,
+    "view_latency": {
+      "count": 1500,
+      "p50_ms": 0.679167,
+      "p95_ms": 1.588292,
+      "p99_ms": 3.495375
+    }
+  },
+  "warmup_component_errors": {},
+  "warmup_minutes": [
+    {
+      "sdk_count": 1500,
+      "sdk_p99_ms": 9.451459,
+      "accepted": 1500
+    }
+  ],
+  "window": {
+    "target": 6000,
+    "concurrency_limited": 0,
+    "not_sent": 0,
+    "written": 6000,
+    "accepted": 6000,
+    "no_fill": 0,
+    "outcomes": {
+      "accepted": 6000
+    },
+    "impression_writes": 6000,
+    "impression_http_status": {
+      "202": 6000
+    },
+    "transport": {},
+    "sdk_p99_ms": 33.698875,
+    "operation_p95_ms": 22.715959,
+    "operation_p99_ms": 93.355417,
+    "first": {
+      "accepted": 6000
+    },
+    "replay": {
+      "unmatched": 6000
+    },
+    "synthetic_visible": 3000,
+    "synthetic_below": 3000,
+    "view_latency": {
+      "count": 6000,
+      "p50_ms": 0.753166,
+      "p95_ms": 2.625125,
+      "p99_ms": 9.346917
+    }
+  },
+  "samples": 3,
+  "contention": {
+    "dsp_pools": {
+      "dspa": {
+        "limit": 16,
+        "sampled_peak_in_use": 3,
+        "waits": 365,
+        "wait_seconds": 20.964966
+      },
+      "dspb": {
+        "limit": 16,
+        "sampled_peak_in_use": 4,
+        "waits": 457,
+        "wait_seconds": 14.819108
+      }
+    },
+    "innodb_row_lock_waits": 19374,
+    "innodb_row_lock_ms": 124885
+  },
+  "server": {
+    "viewable": 3000,
+    "below_threshold": 3000,
+    "unmatched": 6000,
+    "overflow": 0,
+    "missing": 0
+  },
+  "sdk_impressions": {
+    "accepted": 6000,
+    "duplicate": 0,
+    "rejected": 0,
+    "unavailable": 0
+  },
+  "view_pending": 0.0,
+  "view_peak_pending": 0.0,
+  "ssp_memory_peak_bytes": 23372759,
+  "ssp_heap_peak_bytes": 3306672,
+  "outbox_peak_pending": 550,
+  "outbox_oldest_seconds": 1,
+  "drain_seconds": 0.09937320789322257,
+  "final_pending": 0,
+  "quarantined": 0,
+  "budget_errors": 0,
+  "underflow": 0,
+  "amount_micros": 4200,
+  "ledger_delta": {
+    "payable_count": 6000,
+    "spend_count": 6000,
+    "payable_micros": 25200000,
+    "spend_micros": 25200000
+  },
+  "component_errors": {
+    "ssp": {
+      "open_ads_ssp_dsp_timeouts_total": 3.0,
+      "open_ads_ssp_notices_failed_total": 25.0
+    },
+    "dspa": {
+      "open_ads_http_errors_total": 16.0
+    },
+    "dspb": {
+      "open_ads_http_errors_total": 2.0
+    }
+  }
+}

@@ -1,12 +1,16 @@
 # 共享压测的持续观测模式
 
-共享沙箱保持 300 QPS。以下参数追加到原有 `shared-sandbox.py` 命令，发布包、镜像和沙箱参数照旧。
+本地回归用 **100 QPS**，正式发布用 **300 QPS**。以下参数追加到 `shared-sandbox.py`，发布包、镜像和沙箱参数照旧。
 
-| 用途 | 时长参数 | 预热 | 正式窗口 | SDK 目标实发 |
-|---|---|---:|---:|---:|
-| 冒烟 | 省略 | 5 秒 | 20 秒 | 6,000 |
-| 日常性能对比 | `--sustained` 或 `--sustained 10` | 120 秒 | 10 分钟 | 180,000 |
-| 长时间稳定性 | `--sustained 30` | 120 秒 | 30 分钟 | 540,000 |
+| 用途 | 时长参数 | 预热 | 计量窗口 | 本地目标实发 | 发布速率下目标实发 |
+|---|---|---:|---:|---:|---:|
+| 冒烟 | 省略 | 5 秒 | 20 秒 | 2,000 | 6,000 |
+| 日常回归 | `--sustained` 或 `--sustained 10` | 120 秒 | 10 分钟 | 60,000 | 180,000 |
+| 持续验收 | `--sustained 30` | 120 秒 | 30 分钟 | 180,000 | 540,000 |
+
+- 直接调用沙箱并使用 `--acceptance-profile local-dev` 时，报告标记 `capacity_scope=local`，预热与计量均为 100 QPS。30 分钟内至少接受 179,820 次，每分钟接受率至少 99%。每个 DSP 最多允许 180 次已分类的决策超时，取消、未知错误以及通知失败仍不放行。
+- 默认的 `strict` 保持 300 QPS。需要在本机复现发布压力时，给 `local-dev` 追加 `--release-capacity`。两个入口均标记 `capacity_scope=release`，仅表示负载规格。
+- 统一发布入口 `release-gate.py` 始终指定发布速率，即使选择 `local-dev` 错误判定也要求 300 QPS。它核验两份报告的用途、预热和计量的时长、目标速率及实发量。本地结果不能代替发布验收。12 项独立发布组件仍为 300 QPS × 20 秒。
 
 此前直接调用沙箱的 30 分钟脚本需改用 `--sustained 30`。统一发布入口 `release-gate.py --sustained` 保持原用法，固定调用 30 分钟窗口并校验时长。10 分钟结果不能满足 I9-03 发布门禁。两种持续窗口均保留 8 GiB 数据库可用空间预检，预热和排空时间另计。
 
@@ -25,3 +29,31 @@ HTTP 500、通知失败、竞价错误及超时会记录在报告中。第一次
 - `final` 为窗口结束后的完整快照。提前中止时尽量保存 `partial_final`。原始报告和诊断留在私有输出目录。
 
 回归测试使用模拟时钟和发压器注入故障。执行 `python3 -B -m unittest discover -s deployments/scripts -p 'test_shared*.py'`。
+
+## 可见性回传专项（P6.6）
+
+对 shared-sandbox.py 增加 `--viewability`，可与 `--sustained 10`、`--alternate-ports` 和 `--acceptance-profile local-dev` 组合。缺省行为不变。使用匹配的应用镜像与发布包，按项目分配新标签及私有输出目录。
+
+```sh
+umask 077
+python3 -Bu deployments/scripts/shared-sandbox.py --label "$LABEL" --output "$RUN" \
+  --release "$RELEASE" --image-tag "$TAG" --alternate-ports \
+  --acceptance-profile local-dev --viewability --sustained 10
+python3 -B deployments/scripts/viewability_summary.py "$RUN/capacity-report.json"
+```
+
+只在 SDK 返回 filled 后发送带 measure_viewability 的曝光，只有客户端确认 202 accepted 后才发送两次观测。按发压序号奇偶交替模拟 true 和 false，仅在首次回传明确返回 202 accepted 后重放相反的值，否则计为 skipped_unconfirmed 并判定未通过。完整操作计时包含 SDK、曝光、首次回传与重放。QPS 指主请求，若全部成交，本地和发布速率分别约为每秒 400 和 1,200 个客户端 HTTP 请求，另有内部竞价和结算。没有运行浏览器计时或渲染逻辑，不代表真实可见率。浏览器语义另由 console/tests/viewability.test.mjs 与 demo-tag.mjs 验证。
+
+预热、正式窗口分别验证所有确认曝光的首次回传都返回 202 accepted，第二次都返回 200 unmatched。按 SSP 指标增量核对两种结果和重放计数，要求每次重放都计入 unmatched，缺失、容量溢出及期末待处理均为零。原有预算、账务、延迟和成功率条件均保留。失败时仍可从已结束的正式窗口导出摘要，导出成功不代表门禁通过。报告只保留聚合计数，不要提交原始沙箱目录。
+
+### Outbox 观测与升级
+
+已有 SSP 数据库需先应用 `ssp/migrations/000006_ssp_outbox_observation.up.sql`，新建共享沙箱自动加载。监控的待发统计明确使用覆盖索引，回滚数据库前先切回旧版采样脚本。旧的到期领取索引保留。数据库快照仍在同一只读一致性事务中执行，采样期限 8 秒不变。
+
+在 SSP 的 /metrics 查看 open_ads_ssp_outbox_calls_total、open_ads_ssp_outbox_failures_total、open_ads_ssp_outbox_duration_seconds_sum。stage 为 claim（一次领取，含空批）、callback（逐条 HTTP）、ack（成功后的数据库回写）。阶段平均耗时等于时间增量除以调用增量。回调并发执行，各阶段累计秒数不能直接相加推算排空时间。
+
+### DSP 双预算结算与观测
+
+已有 MariaDB 先用支持 DELIMITER 的 MariaDB 客户端在 dsp_db 执行 `dsp/migrations/000009_runtime_settlement.up.sql`。迁移账号需能创建存储过程，DSP 运行账号需具备该过程的 EXECUTE 和原有表权限。新建共享沙箱自动加载。旧库若缺少过程，实例检测到错误 1305 会停用快速路径直至重启。升级后重启 DSP，验证符合条件的双范围请求有 runtime_pair 增量。降级先回退 DSP，再执行对应 down.sql。
+
+按 outcome 和 stage 查看 `open_ads_dsp_settlement_duration_seconds_sum`、`open_ads_dsp_settlement_duration_seconds_count` 与 `open_ads_dsp_settlement_slow_total`。均值为同一窗口的耗时增量除以调用增量，slow 表示单阶段 ≥25 ms。queue 是获取数据库连接前的租约排队，connection 为获取连接。runtime_pair 合并租约锁定、租约更新、账户更新与回执写入；原路径的 lease_lock、lease_write、account_write、receipt 按范围计数。二者均包含网络往返，不能直接当作数据库内部锁等待。提交单独计为 commit。用 viewability_summary.py 导出聚合结果，比较时核对窗口时长及过程命中情况。

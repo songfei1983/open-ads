@@ -1,0 +1,55 @@
+{
+  "currency": "USD",
+  "results": [
+    {
+      "Strategy": "fixed",
+      "Bids": 3,
+      "Wins": 3,
+      "Purchases": 1,
+      "Spend": 11900,
+      "Revenue": 1800000,
+      "CPA": 0.0119,
+      "ROAS": 151.26050420168067,
+      "Winners": [
+        "a",
+        "a",
+        "b",
+        ""
+      ]
+    },
+    {
+      "Strategy": "cpa",
+      "Bids": 2,
+      "Wins": 2,
+      "Purchases": 1,
+      "Spend": 8841,
+      "Revenue": 1200000,
+      "CPA": 0.008841,
+      "ROAS": 135.7312521208008,
+      "Winners": [
+        "b",
+        "b",
+        "",
+        ""
+      ]
+    },
+    {
+      "Strategy": "roas",
+      "Bids": 2,
+      "Wins": 2,
+      "Purchases": 1,
+      "Spend": 8992,
+      "Revenue": 1800000,
+      "CPA": 0.008992,
+      "ROAS": 200.1779359430605,
+      "Winners": [
+        "a",
+        "a",
+        "",
+        ""
+      ]
+    }
+  ],
+  "sha256": "ad579c58801272cfb3264276b9681fdd0b96575484a94dfd7a92f1eaab777638",
+  "simulation": true
+}

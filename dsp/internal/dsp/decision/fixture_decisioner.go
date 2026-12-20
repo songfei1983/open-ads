@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
-	"sort"
 	"strings"
 	"time"
 
@@ -26,21 +25,12 @@ type FixtureDecisioner struct {
 	TokenCodec      *lease.TokenCodec
 	BaseNoticeURL   string
 	TenantID        string
+	BudgetFallback  bool
 }
 
 func (f FixtureDecisioner) Decide(ctx context.Context, req Request) (Response, error) {
 	if err := ctx.Err(); err != nil {
 		return Response{}, err
-	}
-	var man *snapshot.Manifest
-	var err error
-	if f.ManifestVersion == "" {
-		man, _, err = snapshot.LoadCurrent()
-	} else {
-		man, err = snapshot.Load(f.ManifestVersion)
-	}
-	if err != nil {
-		return noBid(req.ID), nil
 	}
 	if req.ImpressionCount != 1 || req.BannerWidth <= 0 || req.BannerHeight <= 0 {
 		return noBid(req.ID), nil
@@ -48,16 +38,14 @@ func (f FixtureDecisioner) Decide(ctx context.Context, req Request) (Response, e
 
 	domainName := normalizeDomain(req.SiteDomain)
 	now := time.Now().UTC()
-	lineItemIDs := make([]string, 0, len(man.LineItems))
-	for id := range man.LineItems {
-		lineItemIDs = append(lineItemIDs, id)
-	}
-	sort.Strings(lineItemIDs)
-	var best domain.LineItem
-	for _, lineItemID := range lineItemIDs {
-		lineItem := man.LineItems[lineItemID]
-		campaign, ok := man.Campaigns[lineItem.CampaignID]
-		if !ok || !campaign.Active || !withinSchedule(now, campaign.StartsAt, campaign.EndsAt) {
+	var rejected Response
+	size := domain.BannerSize{Width: req.BannerWidth, Height: req.BannerHeight}
+	for recalled := range snapshot.Recall(f.ManifestVersion, domainName, size, req.Segments) {
+		if err := ctx.Err(); err != nil {
+			return Response{}, err
+		}
+		lineItem, campaign := recalled.Item, recalled.Campaign
+		if !campaign.Active || !withinSchedule(now, campaign.StartsAt, campaign.EndsAt) {
 			continue
 		}
 		lineItemStartsAt := time.Time{}
@@ -67,14 +55,10 @@ func (f FixtureDecisioner) Decide(ctx context.Context, req Request) (Response, e
 		if !lineItem.Active || !withinSchedule(now, lineItemStartsAt, lineItem.EndsAt) || !currencyMatches(lineItem.Currency, req.Currencies) {
 			continue
 		}
-		if !matchesTargeting(lineItem, domainName, req.SitePage, req.BannerWidth, req.BannerHeight) || !hasValidCreative(man, lineItem, f.Whitelist) {
+		if !matchesAudience(lineItem, req.Segments) || !matchesTargeting(lineItem, domainName, req.SitePage, req.BannerWidth, req.BannerHeight) || !hasValidCreative(recalled.Creatives, lineItem, f.Whitelist) {
 			continue
 		}
-		if best.ID == "" || lineItem.BidCPMMicros > best.BidCPMMicros || lineItem.BidCPMMicros == best.BidCPMMicros && lineItem.ID < best.ID {
-			best = lineItem
-		}
-	}
-	if best.ID != "" {
+		best := lineItem
 		if f.Reserver == nil {
 			// A valid bid remains forbidden until the budget reservation succeeds.
 			return Response{RequestID: req.ID, NoBid: true, NoBidReason: 2, Candidate: true,
@@ -97,19 +81,17 @@ func (f FixtureDecisioner) Decide(ctx context.Context, req Request) (Response, e
 			slog.WarnContext(ctx, "DSP budget reservation failed", slog.String("request_id", observability.RequestIDFromContext(ctx)),
 				slog.String("line_item", best.ID),
 				slog.Duration("budget_reserve_duration", time.Since(reserveStarted)), slog.Any("error", err))
-			if errors.Is(err, lease.ErrInsufficientBudget) {
-				err = nil
+			failure := Response{RequestID: req.ID, NoBid: true, NoBidReason: 2, Candidate: true, CandidateLineItemID: best.ID, CandidateBidCPMMicros: best.BidCPMMicros}
+			if !errors.Is(err, lease.ErrInsufficientBudget) {
+				return failure, err
 			}
-			return Response{
-				RequestID:             req.ID,
-				NoBid:                 true,
-				NoBidReason:           2,
-				Candidate:             true,
-				CandidateLineItemID:   best.ID,
-				CandidateBidCPMMicros: best.BidCPMMicros,
-			}, err
+			deadline, bounded := ctx.Deadline()
+			if !f.BudgetFallback || rejected.Candidate || (bounded && time.Until(deadline) < 2*time.Millisecond) {
+				return failure, nil
+			}
+			rejected = failure
+			continue
 		}
-
 		bidUUID, _ := domain.NewUUIDv7()
 		bidID := "bid-" + bidUUID
 		impID := "1"
@@ -117,7 +99,7 @@ func (f FixtureDecisioner) Decide(ctx context.Context, req Request) (Response, e
 		crid := ""
 		var chosen domain.Creative
 		for _, creativeID := range best.CreativeIDs {
-			candidate, ok := man.Creatives[creativeID]
+			candidate, ok := recalled.Creatives[creativeID]
 			if !ok || !candidate.Active || candidate.AssetMeta.Hash == "" {
 				continue
 			}
@@ -199,6 +181,9 @@ func (f FixtureDecisioner) Decide(ctx context.Context, req Request) (Response, e
 			AssetHeight:           chosen.AssetMeta.Height,
 			LandingURL:            chosen.AssetMeta.LandingURL,
 		}, nil
+	}
+	if rejected.Candidate {
+		return rejected, nil
 	}
 	return noBid(req.ID), nil
 }
@@ -284,9 +269,9 @@ func matchesTargeting(lineItem domain.LineItem, siteDomain, sitePage string, wid
 	return true
 }
 
-func hasValidCreative(manifest *snapshot.Manifest, lineItem domain.LineItem, whitelist []domain.WhiteListEntry) bool {
+func hasValidCreative(creatives map[string]domain.Creative, lineItem domain.LineItem, whitelist []domain.WhiteListEntry) bool {
 	for _, creativeID := range lineItem.CreativeIDs {
-		creative, ok := manifest.Creatives[creativeID]
+		creative, ok := creatives[creativeID]
 		if !ok || !creative.Active {
 			continue
 		}
@@ -333,4 +318,24 @@ func NewFixtureDecisioner(version string) FixtureDecisioner {
 		ManifestVersion: version,
 		Whitelist:       []domain.WhiteListEntry{{Host: "example.com", MIME: "image/png"}},
 	}
+}
+
+func matchesAudience(item domain.LineItem, segments map[string]bool) bool {
+	if len(item.IncludeSegments)+len(item.ExcludeSegments) == 0 {
+		return true
+	}
+	if len(segments) == 0 {
+		return false
+	}
+	for _, id := range item.ExcludeSegments {
+		if segments[id] {
+			return false
+		}
+	}
+	for _, id := range item.IncludeSegments {
+		if segments[id] {
+			return true
+		}
+	}
+	return len(item.IncludeSegments) == 0
 }
