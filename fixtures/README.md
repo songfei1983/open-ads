@@ -1,7 +1,7 @@
 # Open Ads 接口与协议版本化 Fixtures
 
 本文档记录 Open Ads 项目在 **Iteration 0** 固化的标准测试数据集（Golden Fixtures）。
-所有核心应用（SSP、DSP、DMP）以及集成测试、契约测试均基于本目录下的样本数据执行测试验证。
+这些文件适合核对字段和错误语义。动态令牌、有效期及数据库标识须由当前沙箱生成。身份 opt-in 等设计样例没有对应的在线浏览器路由。使用真实请求前，核对 [当前 API](../docs/design/API.md) 和 [DMP OpenAPI](../dmp/docs/openapi.yaml)。
 
 ## 目录结构
 
@@ -24,6 +24,8 @@ fixtures/
 ├── dmp/                         # DMP 受众与解析协议 (/internal/v1)
 │   ├── audience_resolve_request.json  # 受众解析请求（带 HMAC token 与目的上下文）
 │   └── audience_resolve_response.json # 匹配受众段响应（不可变快照版本）
+├── identity/                    # 伪名身份测试向量
+├── ssp/                         # 配置、发布与素材同步请求
 └── errors/                      # 自有 JSON API 标准错误信封
     ├── invalid_request.json     # 400 校验错误
     └── version_conflict.json    # 409 乐观锁冲突

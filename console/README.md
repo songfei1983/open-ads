@@ -2,14 +2,28 @@
 
 Console是独立的Go HTTP服务，提供测试门户、三个真实服务控制台及管理API代理。管理令牌保留在Console进程中，由服务端注入上游请求；浏览器不直接连接数据库或Valkey。
 
+## 浏览器访问哪条路径
+
+```mermaid
+flowchart LR
+    W["浏览器"] -->|管理与只读账务| P["Console · 8083"]
+    P -->|注入服务凭据| A["各服务管理接口"]
+    W -->|真实投放| S["SSP · 8080"]
+    S -->|竞价| D["DSP · 8081"]
+    P -->|读取静态快照| J["local-performance.json"]
+```
+
+[Portal](http://127.0.0.1:8083/?mode=live) 通过 `/api/ssp/admin/v1/placements` 读取候选。自动填入只对默认地址生效，要求启用状态、已发布且版本一致、ID 为 32 位小写十六进制，来源白名单同时包含当前浏览器和测试站点。选中示例后检查尺寸，再点击发送。管理页可用但投放失败时，按[请求路径](../docs/guides/delivery-troubleshooting.md)排查。
+
 ## 数据来源
 
 | 页面 | 模式与数据 |
 | --- | --- |
-| `index.html` | 默认模拟；“连接API”模式输入已发布Placement ID与SSP地址后明确发送真实请求 |
+| `index.html` | 默认模拟。连接 API 默认指向 `http://127.0.0.1:8080`，尝试预选已发布广告位，点击发送后才发起投放 |
 | `ssp.html` | SSP真实管理API：供给配置、版本化发布、配置Outbox、实例状态 |
 | `dsp.html` | DSP真实管理API：活动、Line Item、素材、预算/租约与隔离记录 |
 | `dmp.html` | DMP真实API：Provider、Segment、快照导入/发布、撤回与保留维护 |
+| `performance.html` | 读取 `make analytics` 生成的本地快照，展示活动效果和 90 天贡献。样例与真实汇总分开展示 |
 | `ledger.html` | SSP应付/计费Outbox与DSP消耗只读查询，可按当前结果中的事件引用筛选 |
 
 三个服务控制台遇到API不可用时显示错误，不回退成演示数据。旧`web/console.js`为历史原型，不是当前HTML入口加载的实现。当前能力及I10补齐范围见[能力矩阵](../docs/plan/iteration-10/capability-matrix.md)。
@@ -19,7 +33,7 @@ Console是独立的Go HTTP服务，提供测试门户、三个真实服务控制
 以下命令从仓库根目录执行：
 
 ```sh
-docker compose -f deployments/docker-compose.yml up -d --build
+OPENADS_SNAPSHOT_GID=$(id -g) docker compose -f deployments/docker-compose.yml up -d --build
 ```
 
 打开 <http://127.0.0.1:8083>。Compose已经配置沙箱服务地址及管理令牌。

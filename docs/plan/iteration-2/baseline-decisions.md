@@ -2,7 +2,7 @@
 
 状态：开发中
 适用分支：`feat/iteration-2`
-关联文档：[Iteration 1 基线决策](../iteration-1/baseline-decisions.md) | [首期开发计划](../implementation-plan.md) | [API](../../design/API.md) | [OpenRTB fixtures](../../fixtures/openrtb2/)
+关联文档：[Iteration 1 基线决策](../iteration-1/baseline-decisions.md) | [首期开发计划](../implementation-plan.md) | [API](../../design/API.md) | [OpenRTB fixtures](../../../fixtures/openrtb2/)
 
 ## 1. 目标与范围
 

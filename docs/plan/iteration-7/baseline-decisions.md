@@ -1,6 +1,6 @@
 # Iteration 7 开发与验收记录
 
-基线为 main 的 e8929ae，工作分支为 codex/iteration-7。范围依据 [首期计划](../implementation-plan.md#L145) 与 [改进提案](../../reviews/iteration-7-improvement-proposal.md)。本机验证使用现有开发拓扑，面向共享沙箱的访问边界仍需单独验收。
+基线为 main 的 e8929ae，工作分支为 codex/iteration-7。范围依据 [首期计划](../implementation-plan.md#iteration-7--系统级验证与-sandbox-发布候选2-周) 与 [改进提案](../../reviews/iteration-7-improvement-proposal.md)。本机验证使用现有开发拓扑，面向共享沙箱的访问边界仍需单独验收。
 
 当前状态（2026-11-29）：I7-01 至 I7-06 已完成本机 Sandbox 验收，代码已合并到 main 的 `b76c159`，合并后复核通过。用户作为唯一负责人确认测试结果、产品演示并授权合并。以下分步记录保留当时结论，后续关闭结果以第 27 至 29 步和 [最终报告](budget-final-acceptance-2026-11-29.md) 为准。
 

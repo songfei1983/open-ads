@@ -2,6 +2,8 @@
 
 审查日期 2026-11-23。代码基线为 `main` 的 `e8929ae`。面向产品、研发、测试、运维和财务评审。范围涵盖 HLD、LLD、API、Iteration 0–6 交付记录、Iteration 7 准出计划，以及关键实现、测试、CI 和部署配置。
 
+> 本文回顾 I0～I6。此后 I7～I10 已有独立[实施和验收记录](../plan/README.md)。当前能力请看[文档首页](../README.md)。
+
 ## 结论与发布判断
 
 当前版本可以进入 **Iteration 7 沙箱发布候选验证**。SSP 和 DSP 已具备从广告请求、竞价和素材渲染到曝光计费、双方分录及冲正的完整实现路径，DMP 具备受众解析、撤回门禁、物理清除和恢复工具。正式签发 Sandbox RC 前，应以同一提交在明确的拓扑下集成验证。生产接入、真实资金结算和多币种均超出本次评审的发布边界。
@@ -71,7 +73,7 @@ DSP 结算对运行态 lease 与 SQL 账面之间的差异已有 `leased_underfl
 
 DMP 有 2026-10-27 单节点 POC，记录 10 万行样本的 resolve P95 为 37.1 ms、P99 为 44.8 ms。Iteration 7 的目标是 SSP 入口负载 3,000 QPS 时端到端 P95/P99 均 ≤100 ms，且需说明资源、错误率和瓶颈。两项测量的入口和拓扑不同，应分别保留。
 
-建议由性能与运维共同定义固定负载窗口、流量构成、DSP fan-out、缓存冷热比例和失败计入方式，保留请求数、延迟分位数、超时、no-bid 比例、outbox 积压及最老待发年龄、数据库资源、撤回状态积压。对 MariaDB、Valkey、ClickHouse、DSP 和 outbox 做故障恢复演练。恢复时间和数据损失目标在演练前由负责人确认。 [DMP POC](../plan/iteration-4/poc/README.md) · [I7-01 至 I7-06](../plan/implementation-plan.md#L150) · [告警配置](../../deployments/observability/alerts.yml)。
+建议由性能与运维共同定义固定负载窗口、流量构成、DSP fan-out、缓存冷热比例和失败计入方式，保留请求数、延迟分位数、超时、no-bid 比例、outbox 积压及最老待发年龄、数据库资源、撤回状态积压。对 MariaDB、Valkey、ClickHouse、DSP 和 outbox 做故障恢复演练。恢复时间和数据损失目标在演练前由负责人确认。 [DMP POC](../plan/iteration-4/poc/README.md) · [I7-01 至 I7-06](../plan/implementation-plan.md#iteration-7--系统级验证与-sandbox-发布候选2-周) · [告警配置](../../deployments/observability/alerts.yml)。
 
 ### R9 · P2 · 决策状态与开发文档出现漂移
 

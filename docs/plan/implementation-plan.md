@@ -1,6 +1,21 @@
 # Open Ads 首期开发计划
 
-状态：实施规划草案，待跨职能评审确认后执行。本文基于 [系统概要设计](../design/README.md)、[HLD](../design/HLD.md)、[LLD](../design/LLD.md) 和 [API 契约](../design/API.md) 拆解工作，不代表设计提案已批准或生产上线授权。
+[迭代档案](README.md) · [设计总览](../design/README.md) · [当前能力与复验](../reviews/p6-p13.md)
+
+**历史规划与进度**　I0～I10 已有开发记录。下文保留最初的分工、周期估算与验收目标。后续投放、计量与模型实验按 P 系列追踪。当前运行参数以[共享压测手册](../../deployments/scripts/shared-capacity.md)为准。
+
+```mermaid
+flowchart TD
+    A["I0～2 协议与底座"] --> B["I3 DSP 决策"]
+    A --> C["I4 DMP 快照"]
+    B --> D["I5 SSP 投放"]
+    C --> D
+    D --> E["I6 账务"]
+    E --> F["I7～9 验收与运维"]
+    F --> G["I10 控制台"]
+```
+
+图示梳理功能依赖。点击[各轮总表](README.md)可以直接打开对应基线、专项调查与结果。
 
 ## 1. 目标与计划假设
 

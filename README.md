@@ -17,6 +17,7 @@
 </p>
 
 <p align="center">
+  <a href="docs/README.md">图解与文档</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#系统能力">系统能力</a> ·
   <a href="#当前验收">当前验收</a> ·
@@ -88,9 +89,28 @@ OPENADS_SNAPSHOT_GID=$(id -g) docker compose -f deployments/docker-compose.yml u
 
 SSP 与 DSP 分别使用 MariaDB 的 `ssp_db`、`dsp_db` 保存业务事实；DMP 使用 ClickHouse。Valkey 承载热状态与跨实例协调，按应用划分 keyspace 和 ACL。服务交互与数据边界见 [系统架构](docs/design/HLD.md)。
 
+### 从一次展示读懂系统
+
+```mermaid
+flowchart TD
+    W["媒体页 / 测试门户"] -->|广告请求| S["SSP 拍卖"]
+    S -.可选受众解析.-> M["DMP"]
+    S -->|询价| B["DSP 预留预算"]
+    B -->|出价或放弃| S
+    S -->|返回渲染地址| I["浏览器 iframe"]
+    I -->|有效曝光| P["SSP 记应付"]
+    P -->|Outbox 通知| D["DSP 记消耗"]
+```
+
+看到 `filled` 只表示选出了广告。浏览器加载素材并上报有效曝光后，SSP 才记应付，DSP 收到计费通知后记消耗。两边入账有时间差。查看[投放与结算时序](docs/design/HLD.md#3-曝光与结算时序)或[根据现象排查](docs/guides/delivery-troubleshooting.md)。
+
 ## 当前验收
 
 [共享压测操作指南](deployments/scripts/shared-capacity.md) · 本地回归 **100 QPS**，日常跑 10 分钟，验收跑 30 分钟。正式发布 **300 QPS × 30 分钟**，要求窗口内实发 540,000 次 SDK 主请求。
+
+**当前证据** · [P6～P13 合并复核](docs/reviews/p6-p13.md)覆盖投放、计量、影子预测及结算优化。[M4 本地复验](docs/reviews/m4-local-capacity.md#notice-retest)中，修复版 `94e7701` 两轮分别通过 33/36 和 36/36 项，第二轮 180,000 次全部接受。该版本的 300 QPS 正式发布验收仍待执行。3,000 QPS 是早期设计目标。
+
+### 历史验收
 
 **Iteration 10 已完成并合并到 `main`。** 控制台已补齐操作反馈、真实广告位测试和只读账务查询；30项界面回归、12项逻辑测试及3项真实服务E2E通过。[查看I10验收与发布前复跑 →](docs/plan/iteration-10/acceptance-2026-12-09.md)
 
@@ -109,6 +129,8 @@ SSP 与 DSP 分别使用 MariaDB 的 `ssp_db`、`dsp_db` 保存业务事实；DM
 [查看完整验收 →](docs/plan/iteration-9/docker-resized-acceptance-2026-12-08.md) · [原始指标摘要](docs/plan/iteration-9/docker-resized-results-2026-12-08.json) · [合并与 CI 记录](docs/plan/iteration-9/main-merge-2026-12-08.json)
 
 ## 文档导航
+
+[全部文档与图解](docs/README.md) · [按迭代查找历史依据](docs/plan/README.md) · [运行监控与压测对比](deployments/observability/README.md)
 
 | 你想做什么 | 从这里开始 |
 | --- | --- |

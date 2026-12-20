@@ -1,7 +1,7 @@
 # Open Ads Iteration 7 改进提案
 
 **评审稿 · 2026-11-23**
-提案面向产品、研发、测试、运维和财务负责人。建议以 [全项目审查](design-to-development-review.md) 为依据，将改进项并入现有 [Iteration 7](../plan/implementation-plan.md#L145)。
+提案面向产品、研发、测试、运维和财务负责人。建议以 [全项目审查](design-to-development-review.md) 为依据，将改进项并入现有 [Iteration 7](../plan/implementation-plan.md#iteration-7--系统级验证与-sandbox-发布候选2-周)。
 
 ## 可直接用于立项的文案
 

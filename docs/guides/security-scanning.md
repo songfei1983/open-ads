@@ -1,5 +1,31 @@
 # 安全扫描与结果上报
 
+[文档首页](../README.md) · [CodeQL](../../.github/workflows/codeql.yml) · [Scorecard](../../.github/workflows/scorecard.yml) · [Trivy](../../.github/workflows/trivy.yml)
+
+## 如何读一次 PR 检查
+
+```mermaid
+flowchart TD
+    A["确认最新提交与 PR 合并预览"] --> B{"运行完成？"}
+    B -->|否| C["查看首个失败步骤与日志"]
+    B -->|是| D{"报告齐全？"}
+    D -->|缺少| E["核对触发条件、分支与 SARIF 上传"]
+    D -->|齐全| F["对比主分支已有发现"]
+    F --> G{"新增问题？"}
+    G -->|是| H["修复后在新提交复验"]
+    G -->|否| I["复核历史风险和中性提示"]
+```
+
+- **执行状态**　镜像构建失败时，扫描器可能根本没有运行。先修复构建，再确认该镜像有结果。
+- **覆盖范围**　按触发事件分别核对 CodeQL 四种语言、Trivy 文件系统、配置和四个运行镜像。Scorecard 在 PR 与主分支可评估的元数据不同。遇到 neutral 先读缺失的配置名。
+- **开放告警**　对照同一引用与提交查看新增、已修复和已处置记录。报告发现总数与开放告警数分开记录。Dependabot 和 Secret Scanning 也需单独确认是否已启用。
+
+### 本仓库的例子
+
+[PR #46](https://github.com/songfei1983/open-ads/pull/46) 中，四个运行镜像在安装依赖时中止。修订版按 Alpine 的运行架构固定 BusyBox 包，x86_64 使用 1.37.0-r35，aarch64 使用 1.37.0-r32，具体以 [Dockerfile](../../console/Dockerfile) 为准。另一次修正收紧了本地报表权限。详见[复核台账](../reviews/p6-p13.md#pr-46-首轮检查与修复)。后文保留 12 月 10～12 日的历史方案与当时版本。
+
+## 扫描恢复背景
+
 2026-12-10从main的a863100开始恢复CodeQL、Scorecard与Trivy，工作分支`codex/security-scanning`。本轮恢复扫描、修复验证中发现的集成夹具时序问题，并于12月11日修补扫描发现的运行镜像系统包漏洞；不自动关闭历史告警，不修改仓库安全开关、默认CodeQL设置或主线保护规则。
 
 ## 历史配置评估

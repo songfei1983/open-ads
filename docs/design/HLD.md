@@ -1,6 +1,8 @@
 # Open Ads 高层设计（HLD）
 
-状态：设计提案，待跨职能评审批准，尚未进入开发。本文档与 [README.md](README.md) 和 [LLD.md](LLD.md) 保持统一术语、统一边界与统一验收门槛，采用同一套口径描述系统设计。
+[服务与存储全图](README.md#5-组件视图) · [接口入口](API.md) · [实现细节](LLD.md)
+
+本页用当前沙箱说明在线调用、异步通知和资金边界。标为“设计目标”的段落描述扩展方案。开发 Compose 使用本机 HTTP 和示例凭据，共享压测沙箱使用独立网络、双 DSP 和工作负载 mTLS。
 
 ## 1. 设计目标与范围
 
@@ -19,21 +21,18 @@
 
 ## 2. 系统上下文
 
-三个服务独立部署、独立故障域、独立数据所有权。服务发现、TLS、密钥分发和部署平台暂不绑定特定云或编排系统。内网 API 使用 mTLS，并以服务身份/tenant 授权；公网 SSP 入口另有流量清洗、限流和请求体上限。Supply 通过已登记的 supply endpoint 凭据映射到 tenant、publisher 和 placement，不从 OpenRTB 请求体推断身份；DSP bidder 以 mTLS 服务身份映射到唯一 partner/tenant profile。详见 [API.md](API.md) §1.2。
+SSP、DSP、DMP 各自管理服务身份和数据。生产供给认证、流量治理与信任策略另需部署评审。开发环境的管理 API 通过 [Console](../../console/README.md) 注入凭据，浏览器里的 SDK 直接请求 SSP。
 
-SSP 与 DSP 的业务事实分别存放在 MariaDB 的 `ssp_db`、`dsp_db`，使用独立数据库账号、授权、迁移和连接池；可先共用 MariaDB 集群，但应用没有跨库查询权限。Valkey 的 SSP/DSP keyspace 是热缓存，不是事实源；DMP 另有隔离 ACL/keyspace 的在线撤回 deny gate，其持久权威记录仍是 ClickHouse tombstone。RTB 竞价路径不得因缓存 miss 同步回源 MariaDB。
-
-Test Portal 是独立静态测试客户端，不增加第四个广告业务域或数据库。原生 JS SDK 调用 SSP Client API；SSP 将 client request 映射成 OpenRTB 2.6 BidRequest，DSP 仍只接收标准 OpenRTB。Portal 仅连接 sandbox/test 环境。共享 Asset Store 是无领域状态的基础设施例外：DSP 使用受控写身份，SSP renderer 使用只读身份；不得共享 MariaDB、领域存储或凭据。
+SSP 和 DSP 可以共用 MariaDB 实例，分别使用 `ssp_db` 与 `dsp_db`。DSP 在请求内使用已发布的内存快照和 Valkey 预占预算。SSP 读取 DSP 发布的不可变素材，不能写入素材目录。DMP 的 ClickHouse 快照与撤回记录支撑 Valkey 在线门禁。详见[存储职责](README.md#5-组件视图)。
 
 | 调用方 | 被调用方 | 契约 | 同步性 | 超时/失败行为 |
 |---|---|---|---|---|
 | Supply | SSP | OpenRTB 2.6 BidRequest/BidResponse | 同步 | 总预算受 `tmax` 和供给方约定约束；生产供给另校验 ads.txt/app-ads.txt 授权并生成/透传 schain |
 | Test Portal / JS SDK | SSP | SSP Client API v1 (`/sdk/v1/ad-requests`) | 同步 | 精确 CORS allowlist 与 rate limit；返回安全渲染 DTO |
 | SSP | DSP | OpenRTB 2.6 BidRequest/BidResponse | 同步、并发 fan-out | 单 DSP 超时视为 no-bid；其余 DSP 继续 |
-| SSP | DMP | 内部 `Audience Resolve v1` | 同步，可短 TTL 缓存 | 超时不阻塞整个拍卖；按 Placement 策略无受众继续或 no-bid |
-| SSP | DMP | 内部 `Event Batch v1` | 异步重试，经有界 Valkey Stream | 分析事件按 at-least-once 投递；最大积压、保留期和允许丢失目标必须配置并告警；若某事件必须可靠传播，改用与源事务绑定的 MariaDB outbox |
+| SSP | DMP | 内部 `Audience Resolve v1` | 同步，按条件调用 | SDK 无身份时可匿名继续，实际发起解析后遇错返回 no_fill |
 | SSP | DSP | OpenRTB `nurl`/`lurl`/`burl` notice URL | 异步回调，按双方 profile | `nurl` 只记 win 且不释放 reservation；`lurl` 与 `burl` 是互斥结算终态；方法、宏和重试策略由接入 profile 确定 |
-| Browser render iframe | SSP | `POST /sdk/v1/impressions`、`POST /sdk/v1/events` | 异步 | 解封并校验 AEAD event token、期限、auction/bid/imp 绑定及唯一 event key；impression endpoint token-only、无 cookie，接受 sandbox iframe 的 opaque `Origin: null` 但不开放通用 CORS；MVP impression 最多 billable 一次，click 永不触发财务 |
+| Browser render iframe | SSP | `POST /sdk/v1/impressions`、`POST /sdk/v1/viewability` | 异步 | 解封并校验 AEAD event token、期限、auction/bid/imp 绑定及唯一 event key；impression endpoint token-only、无 cookie，接受 sandbox iframe 的 opaque `Origin: null` 但不开放通用 CORS；MVP impression 最多 billable 一次，click 永不触发财务 |
 | SSP tracker | DSP | bidder 返回的 `burl`（双方约定 JSON POST profile） | 持久 outbox 异步重试 | 仅在 impression/payable 事务提交后发送；DSP 按 reservation/event ID 幂等结算，重试不重复扣预算 |
 | DSP 控制面 | SSP | Creative Registry Sync v1 | 异步 HTTP | mTLS partner identity + tenant/endpoint 绑定；幂等版本更新，失败可重试 |
 | SSP Supply adapter | SSP | Supply Impression callback | 异步 HTTP | 只接受已认证 Supply endpoint 的 Supply-audience AEAD token；与 SDK tracker 共用 event key、账务事务，但 token audience 独立 |
@@ -44,58 +43,49 @@ OpenRTB 的 no-bid 语义和 HTTP 表达按 2.6 契约实现；不得把内部 D
 
 ### 2.1 核心时序
 
+[SSP 入口](../../ssp/internal/ssp/adapter/http/server.go)将媒体 SDK 请求转成竞价输入。Supply 也可以直接调用 `/openrtb2/auction`，其请求与响应使用 OpenRTB。以下时序以 SDK 为例，多个 DSP 由 [Engine](../../ssp/internal/ssp/auction/engine.go) 并发调用。
+
 ```mermaid
 sequenceDiagram
-  participant S as Supply
-  participant P as SSP
-  participant V as Valkey
-  participant M as DMP
-  participant B as DSP
-  S->>P: OpenRTB 2.6 BidRequest (含 tmax)
-  P->>P: 校验、建立 deadline、提取隐私上下文
-  opt 有合法 subject token 且允许受众处理
-    P->>V: 查询短 TTL 受众缓存
-    alt 缓存未命中
-      P->>M: Audience Resolve v1
-      M->>M: 读取已发布 membership snapshot
-      M-->>P: provider_id + segment IDs
-      P->>V: 写短 TTL 缓存
+    participant W as 媒体 SDK
+    participant S as SSP
+    participant D as DMP
+    participant B as DSP 实例
+    W->>S: 广告位、尺寸和页面上下文
+    S->>S: 校验已发布配置、Origin 与限流
+    opt 策略允许、有测试身份且已配置 DMP
+        S->>D: 解析受众
+        D-->>S: 可用标签或空结果
     end
-  end
-  par 每个可用 DSP
-    P->>B: OpenRTB BidRequest (含 user.data segments)
-    B->>B: 内存 campaign 快照决策
-    B-->>P: OpenRTB BidResponse 或 no-bid
-  end
-  P->>P: 校验候选、按 auction policy 选胜者
-  P->>V: 追加 best-effort telemetry 到有界 Stream
-  P-->>S: OpenRTB BidResponse 或 no-bid
-  V-->>M: 批量 Event Batch v1（异步重试，按事件投递目标处理）
+    par 对各 DSP 并发询价
+        S->>B: BidRequest 和剩余时间预算
+        B->>B: 快照召回、匹配与额度预占
+        B-->>S: 出价或 no-bid
+    end
+    S->>S: 校验、比价和生成短期凭据
+    S-->>W: filled 或 no_fill
 ```
 
-实际实现可让 DMP 查询与 DSP fan-out 并行；只有需要受众数据的 DSP 请求必须等待解析，未配置受众依赖的 DSP 可以先并发发起。实现不得越过总 deadline。
+广告位为 `no_identity` 或缺少测试身份时可以跳过解析。已发起的解析失败会让该次 SDK 请求提前返回 `audience_unavailable`，不会走完图中的询价流程。单个 DSP 放弃出价不代表整场无填充。
 
 #### 2.1.1 Test Portal 与 JS SDK 请求流
 
 ```mermaid
-sequenceDiagram
-  participant U as Developer
-  participant Portal as Static Test Portal
-  participant SSP as SSP
-  participant DSP as DSP
-  U->>Portal: 选择 placement/slot
-  Portal->>Portal: 加载原生 JS SDK
-  Portal->>SSP: POST /sdk/v1/ad-requests
-  SSP->>SSP: 校验 origin/placement，映射 OpenRTB 2.6
-  SSP->>DSP: OpenRTB BidRequest
-  DSP-->>SSP: OpenRTB BidResponse / no-bid
-  SSP-->>Portal: 安全 SDK AdResponse / no-fill
-  Portal->>Portal: SDK 在 sandbox iframe 预览并展示诊断信息
+flowchart TD
+    A["测试门户"] --> B{"选择模式"}
+    B -->|模拟| C["本地样例，不产生投放账务"]
+    B -->|连接 API| D["浏览器请求 SSP"]
+    D -->|filled| E["隔离 iframe 加载素材"]
+    D -->|no_fill| F["检查底价、尺寸、定向和预算"]
+    D -->|请求失败| G["检查状态码、地址和 Origin"]
+    E --> H["曝光回传与可选可见性观察"]
 ```
 
-Portal 的诊断视图默认去敏，不显示完整 OpenRTB 用户对象或身份 token；提供 request/response 的结构化脱敏摘要及各阶段 latency。
+[Console](../../console/README.md) 的管理代理与 SDK 广告入口是两条不同的连接。可以用 [demo 03 和 04](../../README.md#用真实广告试跑) 验证正常无填充。
 
-#### 2.1.2 User ID sync 时序
+#### 2.1.2 User ID sync 时序（设计目标）
+
+以下为扩展设计。当前 SDK 没有注册独立的 identity-sync 路由。
 
 ```mermaid
 sequenceDiagram
@@ -118,35 +108,51 @@ sequenceDiagram
 
 SSP `user.id` 是 exchange-scoped；对每个 DSP 生成/保存独立 pairwise `buyeruid`。DMP 使用按 tenant/publisher namespace 派生的伪名 token，不保存或回传 DSP buyer ID。没有 mapping 时省略 `buyeruid`；是否发送 exchange ID/EID 由 consent、provider agreement 和 DSP profile 决定。不得为弥补第三方 cookie 限制而 fingerprint 用户。
 
-## 3. 配信日志与结算时序
+## 3. 曝光与结算时序
+
+**胜出、曝光和计费是三个时刻。** 胜出通知只说明拍卖结果。落败通知释放预占。下图跟踪成功展示的一方，胜负通知与曝光异步执行，不保证到达顺序。
+
+**第一步，SSP 受理曝光。** 只有首次有效曝光会新增应付，三项写入在同一事务中提交。
 
 ```mermaid
 sequenceDiagram
-  participant P as SSP
-  participant SQ as SSP Valkey日志缓冲
-  participant SDB as MariaDB ssp_db
-  participant B as DSP
-  participant DQ as DSP Valkey日志缓冲
-  participant DDB as MariaDB dsp_db
-  P->>SQ: auction/win/loss delivery event（异步、非账务）
-  SQ->>SDB: 批量幂等写 ssp_delivery_event
-  P->>P: publisher billable policy 判断
-  P->>SDB: 幂等写 billable event + PublisherPayableLedger
-  SDB-->>P: 事务提交
-  P->>B: OpenRTB burl billable notice（符合 DSP 计费策略时）
-  B->>DQ: DSP win/loss/bid delivery event（异步、非账务）
-  DQ->>DDB: 批量幂等写 dsp_delivery_event
-  B->>DDB: 幂等写 billable event + AdvertiserSpendLedger + budget balance
-  DDB-->>B: 事务提交后响应
+    participant I as iframe
+    participant S as SSP
+    participant A as ssp_db
+    I->>S: 曝光及凭据
+    S->>A: 曝光、应付与 Outbox
+    A-->>S: 提交成功
+    S-->>I: 202 accepted
+    opt 有效期内重放
+        I->>S: 相同来源事件
+        S->>A: 检查唯一键
+        A-->>S: 已存在
+        S-->>I: 200 duplicate
+    end
 ```
 
-竞价诊断和分析 delivery event 通过各自有界 Valkey Stream 缓冲，以 at-least-once 消费者批量写入对应 MariaDB 的 `ssp_delivery_event`/`dsp_delivery_event` 或 DMP；仅在下游确认后 ack，并以稳定 source event key 去重。该路径不是事务 outbox，必须公布允许丢失量/RPO、最大积压、保留期、trim 策略和故障恢复办法；达到丢弃阈值时告警。若某领域事件属于必须可靠传播的业务事实，应在产生该事实的 MariaDB 事务中写入 outbox，再异步投递。Valkey 不替代 MariaDB 账本。账务事件不得只存在缓存队列：publisher payable 触发事件在 `ssp_db` 原子落账，DSP 的 billable notice 在 `dsp_db` 原子落账。账务 endpoint 是独立回调，不阻塞原始 RTB BidRequest 的响应时限。
+**第二步，DSP 结算。** 发送器在 SSP 事务提交后即可领取记录，无需等待浏览器收到响应。
 
-OpenRTB `nurl` 只表示赢标，不能单独产生 advertiser spend；`burl` 是 exchange 按约定 billable policy 调用的账单通知。publisher 应付金额按 SSP 与 publisher 的合同策略计算，可能基于有效展示或其他约定事件，不直接等同 DSP 的 bid price 或 advertiser spend。SSP gross revenue、publisher payable 和 SSP margin 是不同指标；本设计的 PublisherPayableLedger 只记录应付负债。
+```mermaid
+sequenceDiagram
+    participant A as ssp_db
+    participant O as 发送器
+    participant B as DSP
+    participant D as dsp_db
+    O->>A: 领取到期记录
+    A-->>O: 事件与尝试次数
+    O->>B: POST billable
+    B->>D: 结算与消耗
+    D-->>B: 提交成功
+    B-->>O: 204
+    O->>A: 确认本次投递
+```
+
+回调超时可能发生在 DSP 提交之后。发送器按原事件重试，DSP 依持久记录核验重放。两库分别提交，排空后按来源事件、租户、币种及金额核对。查看 [Outbox 状态机](LLD.md#计费-outbox-状态机)和[异常处理](../guides/delivery-troubleshooting.md)。
 
 ### 3.1 Sandbox billable event 顺序
 
-首期 sandbox 的受控 render endpoint 返回 SSP 托管的静态图片 iframe HTML 壳和独立图片字节端点，短期 AEAD event token 加密并认证金额、币种、reservation reference 和已登记 DSP `burl` 目标，不依赖可丢失的 Valkey 竞价缓冲。图片加载后 iframe POST impression signal；SSP 解封并校验 token 的期限、tenant/placement/auction/bid/imp 绑定和一次性 event key，在同一 MariaDB 事务中插入唯一 billable delivery event、PublisherPayableLedger 分录及 DSP billable outbox 记录。事务提交后异步向 DSP `burl` 发送稳定 `event_id`；DSP 验证后在原子结算事务中记 AdvertiserSpendLedger 和预算。Supply 直连路径向 Supply 返回受控 `adm` iframe markup，并返回 SSP 拥有的 `nurl`/`lurl` 回调；Supply 需通过认证 impression callback 交付账务信号，使用绑定 Supply audience 的独立 AEAD token，但复用相同 event key 与账务幂等事务，SSP 再向 DSP 发 `burl`。点击通过 SSP redirect 记录非账务事件后跳转 allowlisted landing URL。过期、重放或绑定不匹配的事件不得记账。该规则只供 sandbox 账本验收，不代表生产 IVT/可见性保证；生产付款必须另行批准验证、争议和对账规则。
+首期 sandbox 的受控 render endpoint 返回 SSP 托管的静态图片 iframe HTML 壳和独立图片字节端点，短期 AEAD event token 加密并认证金额、币种、reservation reference 和已登记 DSP `burl` 目标，不依赖可丢失的 Valkey 竞价缓冲。图片加载后 iframe POST impression signal；SSP 解封并校验 token 的期限、tenant/placement/auction/bid/imp 绑定和一次性 event key，在同一 MariaDB 事务中插入唯一 billable delivery event、PublisherPayableLedger 分录及 DSP billable outbox 记录。事务提交后异步向 DSP `burl` 发送稳定 `event_id`；DSP 验证后在原子结算事务中记 AdvertiserSpendLedger 和预算。Supply 直连路径向 Supply 返回受控 `adm` iframe markup，由 SSP 直接通知 DSP 胜负；Supply 需通过认证 impression callback 交付账务信号，使用绑定 Supply audience 的独立 AEAD token，但复用相同 event key 与账务幂等事务，SSP 再向 DSP 发 `burl`。点击通过 SSP redirect 记录非账务事件后跳转 allowlisted landing URL。过期、重放或绑定不匹配的事件不得记账。该规则只供 sandbox 账本验收，不代表生产 IVT/可见性保证；生产付款必须另行批准验证、争议和对账规则。
 
 ### 3.2 DSP 预算风险生命周期
 
@@ -161,18 +167,18 @@ OpenRTB `nurl` 只表示赢标，不能单独产生 advertiser spend；`burl` �
 - OpenRTB ingress/egress 适配器只负责协议验证、映射和响应序列化。
 - Auction application service 协调 Placement 策略、DMP 解析、DSP 并发调用、响应校验、拍卖和 outbox。
 - SSP domain 拥有供给库存和 auction policy；不持有 DSP campaign/creative/budget 或 DMP profile 对象。
-- MariaDB adapter 实现 SSP 配置/供给领域的持久仓储；Valkey adapter 只实现版本化热配置缓存、短期受众缓存和短期事件缓冲。
+- SSP 在 MariaDB 保存配置、供给关系、曝光应付与计费 Outbox。运行时读取已发布的快照。
 - 配置控制面事务提交后，由后台刷新器消费配置变更并更新 Valkey/进程快照。auction handler 只读进程内快照或 Valkey，不在 RTB 路径回源 `ssp_db`。
 - SSP 自己定义 `DeliveryLog` 与 `PublisherPayableLedger`；publisher 账务依据 publisher contract policy 和有效 billable event，在 `ssp_db` 原子记录。
-- SSP 拥有 publisher-scoped subject 和 partner-specific identity link；pairwise mapping 在 `ssp_db` 持久化、Valkey/进程快照缓存。每个 OpenRTB outbound request 只取目标 DSP 对应 link。
+- 第 2.1.2 节的跨站身份映射属于设计预留。当前沙箱通过测试凭据演示受众解析。
 
 ### 4.2 DSP
 
 - OpenRTB bidder adapter 校验版本、request ID、impression 和预算 deadline。
-- Bid application service 使用 DSP 自己的 campaign/line item/creative/targeting/budget 领域快照生成候选。**首期 MVP Targeting 只消费 `site.domain` / `site.page` / banner size，不读取 OpenRTB `user.data[].segment[]`（DMP segment）；SSP 把 DMP 结果原样透传，但 DSP Bid Selection 对 segments 透明、不对其做过滤或加权。这一限制必须在 DSP publish 校验阶段明确拒绝 `targeting.segments` 字段，防止管理员误认为 segment targeting 已生效。**
+- [DSP 决策器](../../dsp/internal/dsp/decision/fixture_decisioner.go)按排期、币种、域名、路径、尺寸和素材检查候选。带受众条件的单元只使用经过签名验证的标签，排除优先。
 - DSP 使用独立的 `dsp_db` 存配置、预算账本、预算租约和 win settlement；Valkey/进程内保存版本化候选与投放快照。
 - 热路径只读已预热的本地快照（可由 Valkey 分发/恢复），不在每个 bid request 上读取 MariaDB。后台刷新器消费配置版本变更；预算租约在后台预分配，热路径仅在租约内原子地把可用额度转成在途风险额。
-- 频控与 pacing 是独立于 lease 的投放控制策略；上线前需确定 line item 维度、时间窗口/时区、重置和多实例计数一致性。没有相应策略定义与状态存储的版本不得声称支持该策略。
+- `targeting.pace_daily` 可开启[按 UTC 小时释放日预算](../reviews/p3-delivery.md#p33-按小时释放预算)。当前沙箱不提供用户级频控。
 - DSP 自己定义 `DeliveryLog` 与 `AdvertiserSpendLedger`；只对验证通过且符合计费策略的 billable event 入账。`nurl` win notice 只更新竞价状态，不自动扣 advertiser budget。
 - DSP 只接收其自己的 OpenRTB `buyeruid`/获准 `eids`，不读取 SSP identity link 或 DMP 身份映射；DSP 不因竞价要求反向索取全局 user ID。
 - 不调用 SSP/DMP 数据库。OpenRTB Win Notice 记为非计费赢标事件；DSP 只在 billable notice 到达后按内部唯一事件 ID 幂等扣减 advertiser spend。
@@ -184,6 +190,33 @@ OpenRTB `nurl` 只表示赢标，不能单独产生 advertiser spend；`burl` �
 - ClickHouse 保存不可变的 segment definition、membership snapshot、snapshot publication 及分析事件。
 - SSP 与 DMP 都以共享 identity gate 管理 subject admission。SSP auction lease 覆盖 DMP 解析及所有 DSP fan-out 的完成/取消；撤回阻止新 lease 并等待旧 auction drain。DMP 另以 Valkey 原子 admission/in-flight lease 管理解析；撤回阻止新查询、持久化 tombstone 并等待旧查询 drain。SSP 持久禁用 subject/link，迟到结果不得进入 DSP bid request；双方 gate 状态不确定时 fail closed，撤回保持 `pending`。
 - DMP 不读取 SSP Valkey 或 DSP MariaDB；SSP/DSP 也不直接查 ClickHouse。
+
+### 4.4 在线解析与撤回如何并发
+
+```mermaid
+sequenceDiagram
+    participant S as SSP
+    participant D as DMP
+    participant G as Valkey 门禁
+    participant H as ClickHouse
+    S->>D: audiences:resolve
+    D->>G: Admit 获取短期访问许可
+    G-->>D: 允许
+    D->>H: 读取已发布快照
+    opt 同一身份在查询中被撤回
+        D->>G: Deny 阻止新请求
+        D->>H: 持久记录撤回
+    end
+    H-->>D: 候选标签
+    D->>G: Finalize 返回前复核
+    alt 许可仍然有效
+        D-->>S: 返回解析结果
+    else 已撤回或无法确认
+        D-->>S: 不披露受众标签
+    end
+```
+
+[内部处理器](../../dmp/internal/dmp/internalapi/handler.go)在读取前和返回前都检查门禁。撤回还要跟踪在途访问排空与后续数据清除。收到撤回请求的接受响应时，不能据此推断物理清除完成。
 
 ## 5. 数据与一致性
 
@@ -201,8 +234,8 @@ OpenRTB `nurl` 只表示赢标，不能单独产生 advertiser spend；`burl` �
 ## 6. 容错、隐私与安全
 
 - SSP 对 DSP 使用每目标独立连接池/并发限制；失败、熔断或超过 deadline 均视为 no-bid，不能拖住其他 DSP。
-- DMP 查询必须有 SSP 端 Valkey 短 TTL 缓存、最大结果数、独立 timeout 和熔断。对无同意/无合法标识的请求不进行解析，也不将可识别原值作为缓存 key。
-- Valkey telemetry Stream 需有最大容量、保留期、重试退避、允许丢失量和积压告警；只有已批准的非账务分析/诊断事件可按策略丢弃。MariaDB 事务 outbox 不得静默丢弃；容量不足时阻止/回滚对应的控制面变更并告警，RTB 热路径 telemetry 则按其独立 loss budget 处理，不延长响应 deadline。
+- [SSP 受众适配器](../../ssp/internal/ssp/dmp/adapter.go)限制解析时间和结果数量。跨请求复用标签前必须考虑撤回时效，不能假设 SSP 已有可复用的受众缓存。
+- 若将来引入 Valkey telemetry Stream，需有最大容量、保留期、重试退避、允许丢失量和积压告警；只有已批准的非账务分析/诊断事件可按策略丢弃。MariaDB 事务 outbox 不得静默丢弃；容量不足时阻止/回滚对应的控制面变更并告警，RTB 热路径 telemetry 则按其独立 loss budget 处理，不延长响应 deadline。
 - DSP 预算租约有额度、实例 owner、过期时间和回收规则；租约暂不可用时停止对相关 line item 出价，不得绕过预算限制。
 - DSP 租约回收不得释放未结算的 bid 风险；loss/billing 必须按 reservation ID 在事务内结算。结算与宽限期回收必须锁定相同 lease/account 行；迟到或冲突 notice 隔离，不得重复增加全局可用额度。
 - 账务通知先校验 auction/bid/imp 关联和币种/金额范围，再执行幂等落账；数据不匹配的 notice 隔离并告警，不计入 publisher payable 或 advertiser spend。
@@ -218,6 +251,8 @@ OpenRTB `nurl` 只表示赢标，不能单独产生 advertiser spend；`burl` �
 最低指标：入口 QPS/错误率/延迟分位数；SSP 各 DSP 响应时延、no-bid、超时和清算差异；SSP/DSP delivery event 接收/积压/去重数；publisher payable 与 DSP spend 入账金额、冲正金额、ledger 写入失败/延迟、DSP budget ledger reconciliation 差异；SSP/DSP Valkey 命中率、缓存版本与陈旧度；DMP cache hit、ClickHouse lookup 延迟、快照版本/新鲜度；DSP 预算租约余量、`held_micros / leased_micros`、超 grace quarantine 数和 settlement 重复率；各实例已加载配置版本及相对 manifest 的滞后；Valkey 内存/淘汰率；分别按 `ssp_db`、`dsp_db` 观测 MariaDB 连接池、事务冲突和慢查询；ClickHouse insert/query 延迟及 parts/磁盘水位。
 
 ## 8. 容量参数与 SLA 输入项
+
+> 以下保留原设计目标。实际验收使用[共享压测分档](../../deployments/scripts/shared-capacity.md)，本地 100 QPS，正式发布 300 QPS。SDK 单请求耗时和包含曝光等步骤的完整操作耗时分别报告。
 
 本轮已确认 SSP 对外广告请求入口峰值目标为 3,000 QPS，DSP fan-out 与 DMP 查询按该入口负载派生；sandbox SSP 广告请求端到端延迟 P95/P99 均不超过 100 ms。其余数值型 SLA、合规与保留策略的验收门槛统一见 [设计 README](README.md) §6。生产流量还须额外确定 ads.txt/app-ads.txt、sellers.json 和 schain 的接入责任与校验策略。
 

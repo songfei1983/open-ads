@@ -25,10 +25,10 @@
 |---|---|---|---|
 | I1-01 | `ssp/`、`dsp/`、`dmp/` 各自 `go.mod`、`cmd/*`、`internal/*/config` | 三模块分别 `go build ./...`、独立配置加载和优雅关闭通过 | 已完成 |
 | I1-02 | 各服务 HTTP server、middleware、`/healthz`、`/readyz`、`/metrics` | 单测和 race 测试通过；ready 生命周期和 request ID 已验证 | 已完成 |
-| I1-03 | [`deployments/docker-compose.yml`](../../deployments/docker-compose.yml)、MariaDB init、Valkey ACL、ClickHouse migration | MariaDB/Valkey/ClickHouse 健康检查通过；数据库、用户和 keyspace 隔离已验证 | 已完成 |
-| I1-04 | [`Makefile`](../../Makefile)、[`.github/workflows/go.yml`](../../.github/workflows/go.yml)、各服务 migrations | format、vet、unit、build、migration wiring 已接入；迁移正向执行和 CI 校验通过 | 基线完成 |
+| I1-03 | [`deployments/docker-compose.yml`](../../../deployments/docker-compose.yml)、MariaDB init、Valkey ACL、ClickHouse migration | MariaDB/Valkey/ClickHouse 健康检查通过；数据库、用户和 keyspace 隔离已验证 | 已完成 |
+| I1-04 | [`Makefile`](../../../Makefile)、[`.github/workflows/go.yml`](../../../.github/workflows/go.yml)、各服务 migrations | format、vet、unit、build、migration wiring 已接入；迁移正向执行和 CI 校验通过 | 基线完成 |
 | I1-05 | 各服务 domain UUID、money 组件；配置 `CONFIG_VERSION` | UUID、微单位金额和配置版本已有自动化覆盖；统一 clock abstraction 尚未独立抽取 | 部分完成 |
-| I1-06 | [`deployments/observability/prometheus.yml`](../../deployments/observability/prometheus.yml)、[`alerts.yml`](../../deployments/observability/alerts.yml)、[`grafana-dashboard.json`](../../deployments/observability/grafana-dashboard.json) | 请求量、错误率、P95 延迟及服务不可用告警具备初版配置；队列积压指标尚未接入 | 部分完成 |
+| I1-06 | [`deployments/observability/prometheus.yml`](../../../deployments/observability/prometheus.yml)、[`alerts.yml`](../../../deployments/observability/alerts.yml)、[`grafana-dashboard.json`](../../../deployments/observability/grafana-dashboard.json) | 请求量、错误率、P95 延迟及服务不可用告警具备初版配置；队列积压指标尚未接入 | 部分完成 |
 
 ## 3. Iteration 1 退出门槛
 

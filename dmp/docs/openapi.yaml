@@ -205,6 +205,11 @@ components:
       additionalProperties: false
       required: [tenant_id, namespace, subject_token]
       properties:
+        request_id:
+          type: string
+          description: SSP 传入的请求关联标识，用于定位本次解析。
+        consent_context:
+          description: 兼容已有调用方的可选上下文，不能替代租户校验或在线撤回门禁。
         tenant_id:
           type: string
           description: 必填；必须等于数据面绑定租户。过渡期 `tenant-default` 解析为该租户。

@@ -20,6 +20,31 @@ HTTP 500、通知失败、竞价错误及超时会记录在报告中。第一次
 
 预算错误、下溢、预热对账失败、无法建立干净基线、磁盘余量不足、容器内存达到 95%、关键监控失效或发压器故障仍可中止。不会在无法核实资金安全时继续发压。
 
+## 一轮测试如何判定
+
+```mermaid
+flowchart TD
+    A["预检并预热"] --> B{"基线有效？"}
+    B -->|否| X["中止并保留诊断"]
+    B -->|是| C["按目标 QPS 持续发压"]
+    C -->|业务错误| D["记录增量与首次诊断"]
+    D --> E{"窗口结束？"}
+    C -->|正常采样| E
+    C -->|资金或资源保护触发| X
+    E -->|否| C
+    E -->|是| F["最多等 60 秒排空并对账"]
+    F --> G["合并预热与计量检查，读取 passed"]
+```
+
+**先查范围，再看结果。** 比较两个报告前，按 `revision`、`capacity_scope`、`acceptance_profile`、`load.target_qps`、`duration_seconds` 和是否启用可见性分组。例：本地 30 分钟与发布速率 10 分钟都可能实发 180,000 次，二者用途不同。
+
+| 现象 | 下一步 |
+|---|---|
+| `window_completed=false` | 查中止原因与 `partial_final`，不把部分窗口计为通过 |
+| 计量结束但 `passed=false` | 查 `failed_checks`、预热与每分钟结果，再定位首次异常 |
+| Outbox 已排空但通知有失败 | 分开查胜负通知与计费回调，核对[结算分段](../observability/README.md#如何定位结算延迟) |
+| 本地通过 | 记录候选、环境和输出摘要。正式验收仍走[统一发布门禁](../../docs/plan/iteration-9/release-gate.md) |
+
 ## 如何读取输出目录中的 capacity-report.json
 
 - `window_completed` 表示发压器已结束并返回预定窗口的结果。实际发量查 `load.written_in_window`，验收结论查 `passed` 和 `failed_checks`。

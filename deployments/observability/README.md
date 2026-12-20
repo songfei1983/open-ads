@@ -1,5 +1,19 @@
 # 运行监控与压测对比
 
+## 如何选择数据源
+
+```mermaid
+flowchart LR
+    M["各服务 /metrics"] -->|打开页面时| L["本地看板 · 9095"]
+    D["docker stats"] -.可选.-> L
+    M -->|每 15 秒| P["Prometheus"]
+    P --> G["Grafana"]
+    P --> A["告警规则"]
+    R["压测报告"] -->|离线对比| L
+```
+
+直接看当前服务用本地看板，追查过去的尖峰用持续抓取的时序数据。复核验收时回到固定候选的报告，确认预热、计量和排空窗口。先读[压测报告字段](../scripts/shared-capacity.md#如何读取输出目录中的-capacity-reportjson)。
+
 ## 本机入口
 
 在仓库根目录执行以下命令，打开 [本地看板](http://127.0.0.1:9095/)。只需 Python 3.10+ 标准库。按 Ctrl+C 停止。
@@ -39,7 +53,7 @@ python3 -B deployments/observability/dashboard.py --export /tmp/open-ads.html
 
 已有 Prometheus 可挂载此目录下 prometheus.yml 与 alerts.yml 到 /etc/prometheus/ 对应位置，15 秒采样一次。默认目标为 Docker Desktop 的 host.docker.internal，需先从采集器确认目标可达。其他部署按实际受控网络修改 targets。mTLS 服务须使用有权限的采集身份，不能关闭鉴权。Grafana 选择该 Prometheus 为默认数据源后导入 grafana-dashboard.json。
 
-18 个面板覆盖流量复核、可见性、采集、吞吐、5xx、HTTP P95/P99、通知失败、调用与决策超时、连接池占用和等待、堆内存及协程。HTTP 分位数来自服务端直方图，和客户端完整操作 P99 不同。Outbox 与账务目前仅在压测报告中提供。后台长期保存、告警通知渠道及数据库专用 exporter 需要另行部署。
+18 个面板覆盖流量复核、可见性、采集、吞吐、5xx、HTTP P95/P99、通知失败、调用与决策超时、连接池占用和等待、堆内存及协程。HTTP 分位数来自服务端直方图，和客户端完整操作 P99 不同。SSP 和 DSP 的 `/metrics` 另有 Outbox 调用与结算分段指标。积压量和账务结果应通过压测报告与[只读账务](../../console/README.md#只读财务查询)核实。后台长期保存、告警通知渠道及数据库专用 exporter 需要另行部署。
 
 | 告警 | 条件 | 首查 |
 |---|---|---|
@@ -54,6 +68,43 @@ python3 -B deployments/observability/dashboard.py --export /tmp/open-ads.html
 | OpenAdsTrafficReviewPriority | 同实例双信号得分 100 持续 2 分钟 | 先核查采集质量，再对照两个来源的拒绝率及重复点击率 |
 
 本地页面直接读取指标，不依赖 Prometheus 或 Grafana。告警规则须加载到 Prometheus 才会计算。回归命令为 `python3 -B -m unittest discover -s deployments/scripts -p 'test_observability*.py'`。
+
+## 如何定位结算延迟
+
+先对齐时间窗口、DSP 实例和 `outcome`，再找最先变慢的一段。虚线表示两种可选的数据库结算路径。
+
+```mermaid
+flowchart TD
+    A["SSP 批量领取 · claim"] --> B["调用 DSP · callback"]
+    B --> C["DSP 排队 · queue"]
+    C --> D["获取连接 · connection"]
+    D --> E{"预算结算路径"}
+    E -.组合.-> F["双范围过程 · runtime_pair"]
+    E -.逐项.-> G["租约锁定与账户更新"]
+    F --> H["提交 · commit"]
+    G --> H
+    H --> I["SSP 成功确认 · ack"]
+```
+
+上图为首次正常计费的关键阶段，省略验签、重放检查、写分录和错误分支。`loss` 不经计费 Outbox。DSP 内部阶段已包含在 SSP 的 `callback` 用时中，不能重复相加。
+
+| 看到的信号 | 接下来检查 |
+|---|---|
+| `claim` 变慢 | 领取 SQL、到期索引与锁等待。调用次数包括空批 |
+| `callback` 变慢 | 区分网络、DSP 排队、连接和事务提交，分别看 `loss` 与 `billable` |
+| `queue` 上升，`connection` 平稳 | 同租约排队、热点账户和结算并发上限 |
+| `connection` 上升 | 连接池在用数、累计等待、长事务和数据库行锁，避免只加连接 |
+| `ack` 变慢 | 检查 SSP 数据库写回。DSP 可能已提交，按事件核对后再处置 |
+| 期末待发为零 | 继续核对峰值、最老待发、隔离数和双方分录，不能单凭排空判为通过 |
+
+下面按实例、结果和阶段计算最近五分钟有调用的平均用时（毫秒）。没有样本的阶段没有可解释的均值。P99 需要直方图或客户端样本，不能从该均值推导。
+
+```promql
+1000 * rate(open_ads_dsp_settlement_duration_seconds_sum[5m])
+  / (rate(open_ads_dsp_settlement_duration_seconds_count[5m]) > 0)
+```
+
+[DSP 阶段定义](../../dsp/internal/dsp/observability/settlement.go)中的 `open_ads_dsp_settlement_slow_total` 计数阈值为单阶段 25 ms。[SSP 发送器](../../ssp/internal/ssp/ledger/outbox.go)的阶段统计与实际请求日志应一起核对。
 
 ## SSP 流量复核
 

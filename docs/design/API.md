@@ -1,6 +1,32 @@
 # Open Ads 接口契约设计（API）
 
-状态：设计提案，尚未进入开发。本文为提交版接口契约，供服务实现、接口集成和契约测试使用；所有 API 由 SSP、DSP、DMP 各自拥有 DTO、校验器、版本策略和测试，禁止跨服务复用领域类型。具体路径和字段仍可经设计变更评审调整，但不得弱化本文定义的协议、安全与幂等边界。
+[文档首页](../README.md) · [SSP 路由](../../ssp/internal/ssp/adapter/http/server.go) · [DSP 路由](../../dsp/internal/dsp/adapter/http/server.go) · [DMP OpenAPI 3.1](../../dmp/docs/openapi.yaml)
+
+本文把沙箱已注册入口与初版契约分开。身份同步、生产接入与部分鉴权约定属于设计目标。接入时先看下表，再查各服务的 DTO、处理器和测试。
+
+需要查账或核对两侧差异时，从[账务运营入口](../guides/local-development.md#账务运营入口)开始。
+
+## 从调用方选择入口
+
+```mermaid
+flowchart LR
+    A{"谁在调用？"}
+    A -->|媒体页| S["SSP · SDK"]
+    A -->|供给方| O["SSP · OpenRTB"]
+    A -->|服务间竞价| B["DSP · bid 与通知"]
+    A -->|广告主服务端| C["DSP · 转化回传"]
+    A -->|受信服务| D["DMP · 内部接口"]
+    A -->|运营人员| P["Console · 管理代理"]
+```
+
+| 入口 | 成功后检查 | 常见误判 |
+|---|---|---|
+| `POST /sdk/v1/ad-requests` | HTTP 200 后检查 `status` | `no_fill` 也返回 200 |
+| `POST /openrtb2/auction` / `POST /openrtb2/bid` | 读 `seatbid` 或 `nbr` | 某 DSP 无出价时其他 DSP 仍可胜出 |
+| `POST /sdk/v1/impressions` | 首次 202，重复 200 | 新曝光在 SSP 接受后仍要等待 DSP 计费回调 |
+| `POST /advertiser/v1/conversions` | 新版本 202，同内容重放 200 | 关闭时 404，接收订单不等于成功归因 |
+| `POST /internal/v1/audiences:resolve` | 检查 `segments` | 空列表也可能是身份撤回 |
+| Console 的 `/api/ssp/`、`/api/dsp/`、`/api/dmp/` | 服务端代理注入对应凭据 | 浏览器只发送业务数据，不应保存管理令牌 |
 
 ## 0. 文档定位与术语
 
@@ -21,6 +47,8 @@
 ## 1. 通用约定
 
 ### 1.1 基础约定
+
+以下为通用设计约束。具体实现按端点校验，不能假设每个写接口都支持 `Idempotency-Key`。曝光用来源事件去重，转化用订单键与版本去重。
 
 | 项目 | 约定 |
 |---|---|
@@ -53,9 +81,11 @@
 
 ### 1.2 认证、授权与审计
 
+> 本节包含生产目标。当前部署的传输认证取决于启用的服务配置，跨站身份同步仍是预留设计。下文的沙箱凭据仅用于服务端，勿放入浏览器代码。
+
 | 调用面 | 身份与认证 | 授权边界 |
 |---|---|---|
-| Supply → SSP OpenRTB | 每个 supply endpoint 独立 mTLS client identity；网关校验客户端证书，应用从已登记证书指纹映射 supply endpoint、tenant、publisher/account 和默认 placement policy | OpenRTB body 中的 `seller`、`site.publisher.id` 等仅是声明值，必须与 profile 一致；未知/停用 endpoint 拒绝，不从未认证字段选租户 |
+| Supply → SSP OpenRTB | 当前沙箱检查 `X-Supply-Key`，未提供时读取 Bearer 凭据 | 使用已发布快照查找供给端点，广告位必须属于该端点绑定的媒体属性 |
 | SSP → DSP、SSP → DMP | mTLS workload identity，服务端按已登记 service/partner + tenant allowlist 授权；DMP API 不接受匿名内部流量 | 每个请求限定调用服务、tenant、namespace/purpose、目标 DSP endpoint；不接受客户端自报 partner/tenant 覆盖认证映射 |
 | DMP membership tokenization adapter | 专用 mTLS service identity；原始 provider pseudonym 只发送到 SSP identity service，DMP 只接已 tokenized membership | 必须具备合同授权、namespace 映射和最小化导入权限；无法映射 SSP subject 的记录拒绝，HMAC key 不交付给 provider、adapter 或 DMP |
 | DSP → SSP creative registry sync | DSP mTLS identity + DSP endpoint/tenant 绑定；请求携带幂等 `Idempotency-Key` 和单调版本 | 只能更新该 DSP 已绑定 endpoint 的 creative registry，不得指定任意 endpoint/tenant |
@@ -82,26 +112,26 @@ SSP 对外提供 OpenRTB exchange endpoint、浏览器 Client API 和受保护�
 
 | Method / path | 调用方 | 请求/响应 | 语义 |
 |---|---|---|---|
-| `POST /openrtb2/auction` | 经认证 Supply endpoint | OpenRTB 2.6 `BidRequest` → `BidResponse`/no-bid | 从 client identity 映射 supply profile；校验声明 publisher/site 与 profile；以 `tmax` 限定总延迟 |
+| `POST /openrtb2/auction` | 已认证 Supply endpoint | OpenRTB 2.6 `BidRequest` → `BidResponse` 或无填充 | 只接受一个 `imp`，`tagid` 指向已发布广告位，`banner.w` 与 `banner.h` 必须匹配 |
 
-Supply 直连首期 profile 返回 `adm` 中仅含 SSP `/render/v1/{render_token}` iframe URL 与受控 click URL 的 HTML markup；SSP 生成自身的 signed `nurl`/`lurl` callback 供 Supply 回报 upstream win/loss。Supply 的 impression callback 通过下列 SSP endpoint 送达，经验证后才触发 publisher payable 和下游 DSP `burl`；Supply 若不支持 callback，则该路径只提供非账务预览，不能声明 billable。入口不把 Client SDK DTO 当作 OpenRTB 请求。
+直连 Supply 收到 HTTP 200 后先看响应体。无填充时返回 `nbr: 2`。成交时，`seatbid[].bid[].adm` 包含 SSP 托管的 iframe，**同一 bid** 的 `ext.openads` 提供 `impression_url` 和 `event_token`，供服务端回报曝光。Supply 与浏览器的凭据用途不同，但同一曝光共用事件键，重复上报只记一次应付。SSP 直接向 DSP 发送胜负通知。
 
 ### 2.2 Browser Client API
 
+> 初版提出的 `/sdk/v1/identity*`、`/sdk/v1/events`、身份链接、`/internal/v1/runtime/config-status` 和 DMP `events:batch` 尚无对应的当前路由。不要把设计样例作为可执行请求。
+
 | Method / path | 调用方 | 请求/响应 | 语义 |
 |---|---|---|---|
+| `GET /sdk/v1/openads-tag.js` | 媒体页 | ES 模块 | 识别含 `data-openads-placement` 的广告位，按可见区域加载 |
+| `GET /sdk/v1/openads-sdk.js` | Tag 或自建页面 | JS SDK | 发起请求、挂载 iframe、销毁实例 |
+| `POST /sdk/v1/viewability` | 托管 iframe | `event_token`、布尔 `visible` | 首次匹配 202，未匹配 200，均不触发计费 |
 | `POST /sdk/v1/ad-requests` | Portal/JS SDK | placement、slot、去敏 page context、consent fixture → SDK AdResponse/no-fill | SSP 内部创建 auction 并映射到 OpenRTB；`Cache-Control: no-store` |
-| `POST /sdk/v1/identity` | JS SDK/Publisher page | 可选 publisher pseudonymous subject → SSP-scoped subject ID、短期 subject capability、expiry、status | 明确 opt-in；ID 按 publisher scope 隔离并存 first-party storage；capability 仅可撤回/查询该 subject，不写日志；无 consent 返回 `identity: null` |
-| `POST /sdk/v1/identity-sync` | JS SDK/Publisher page | subject ID、partner ID → allowlisted one-time sync URL/state | 可选 legacy/browser match；只允许登记 partner 和固定 return URL |
-| `POST /sdk/v1/identity:revoke` | 已授权 subject/Publisher privacy flow | `Authorization: Bearer <subject capability>`、reason、request ID → `pending`/`completed` 与 revocation ID | 必须认证并证明 subject 控制权；SSP 先阻止新 identity-bearing auction；仅在 SSP 活跃 auction 与 DMP 所有有效 key version 的 in-flight lookup 均 drain、撤回状态持久化后报告 completed；pending 期间不发送身份/受众 |
-| `GET /sdk/v1/identity-revocations/{revocation_id}` | SDK/Publisher privacy flow | revocation ID → 当前 `pending`/`completed` 状态 | 只允许原 subject/授权 publisher 查询，不返回 tombstone 或其他用户数据 |
-| `POST /sdk/v1/events` | JS SDK | client event ID、event type、token、发生时间 → 接收状态 | SDK page origin 必须精确 allowlist；仅作为客户端测量/调试信号；不得单独触发财务 ledger |
 | `POST /sdk/v1/impressions` | SSP 托管的 sandbox render iframe | event ID、token、发生时间 → accepted/duplicate/rejected | token-only、无 cookie/credentials；接受 sandbox iframe 的 `Origin: null` 但不启用通用 CORS；校验 auction/bid/imp/placement 绑定、expiry 和一次性约束；仅 sandbox profile 可触发 payable ledger，不构成生产 IVT 证明 |
 | `GET /click/v1/{click_token}` | Browser | opaque token → 记录 click 并 302 到竞价记录中的 allowlisted landing URL | 不接受客户端 redirect 参数；click 不计费；重复请求去重 |
 | `GET /render/v1/{render_token}` | Browser iframe | opaque token → SSP 托管 HTML 壳 | nonce CSP 仅开放 SSP 自有脚本、图片与 impression 连接；no-store/no-referrer；iframe 使用 `sandbox="allow-scripts"` 且不授予 `allow-same-origin` |
 | `GET /render/v1/assets/{render_token}` | HTML 壳中的 image element | opaque token → PNG/JPEG/WebP 字节 | 独立图片字节端点；严格 MIME/hash 校验，`default-src 'none'` CSP；no-store/no-referrer |
 
-`ad-requests` 示例：
+`ad-requests` 示例。将占位 ID 换成已发布的广告位，浏览器来源要在其白名单内。
 
 ```json
 {
@@ -122,7 +152,7 @@ filled response：
   "ad": {
     "creative_id": "018f7a3b2c9d7e1fa3b4c5d6e7f89013",
     "format": "image",
-    "render_url": "https://render.test.example/render/v1/signed/short-lived-token",
+    "render_url": "https://render.test.example/render/v1/short-lived-token",
     "click_url": "https://ssp.test.example/click/v1/opaque-token",
     "event_token": "short-lived-opaque-token",
     "expires_at": "2026-10-01T12:00:30Z"
@@ -130,7 +160,7 @@ filled response：
 }
 ```
 
-身份 opt-in 请求：
+**预留设计** · 以下身份 opt-in 样例保留用于讨论，当前 SSP 未提供该浏览器接口。
 
 ```json
 {
@@ -147,7 +177,7 @@ filled response：
 
 no-fill 使用 `200` + `{"request_id":"...","status":"no_fill"}`。错误响应包含 `code`、`request_id` 和对客户端安全的简短 `message`。无广告不是 transport error。测试 diagnostics 默认不返回 bidder、用户或完整 OpenRTB 详情。
 
-首期 renderer 只输出 SSP 托管的静态 PNG/JPEG/WebP image creative，不执行 DSP HTML/JavaScript。Impression 请求只携带 AEAD event token、稳定 `event_id` 和 `occurred_at`；SSP 从经认证解封的 token 恢复金额、currency、DSP、reservation 和 `burl` 目标，不依赖 Valkey 或 best-effort 竞价记录。Sandbox profile 中第一个有效 impression 在同一 `ssp_db` 事务写入唯一 billable delivery event、publisher payable ledger 和 DSP billable outbox；之后由 outbox 按 DSP `burl` 的 sandbox JSON POST profile 重试。Publisher payable 暂为该有效 DSP billable amount 的 100%，不代表生产 payout。普通 `/sdk/v1/events` 与 click 永不触发财务分录。
+首期 renderer 只输出 SSP 托管的静态 PNG/JPEG/WebP image creative，不执行 DSP HTML/JavaScript。Impression 请求携带 AEAD event token、事件信息与可选的 `measure_viewability`；SSP 从经认证解封的 token 恢复金额、currency、DSP、reservation 和 `burl` 目标，不依赖 Valkey 或 best-effort 竞价记录。Sandbox profile 中第一个有效 impression 在同一 `ssp_db` 事务写入唯一 billable delivery event、publisher payable ledger 和 DSP billable outbox；之后由 outbox 按 DSP `burl` 的 sandbox JSON POST profile 重试。Publisher payable 暂为该有效 DSP billable amount 的 100%，不代表生产 payout。可见性观察和点击不触发财务分录。
 
 ### 2.3 Portal 与 SSP 管理 API
 
@@ -161,13 +191,10 @@ no-fill 使用 `200` + `{"request_id":"...","status":"no_fill"}`。错误响应�
 | `GET /admin/v1/supply-endpoints` / `PUT /admin/v1/supply-endpoints/{id}` | 同上 | Supply 协议 profile、ads.txt/app-ads.txt seller/account 映射、schain 策略和状态 | — |
 | `GET /admin/v1/dsp-endpoints` / `POST /admin/v1/dsp-endpoints` / `PUT /admin/v1/dsp-endpoints/{id}` | 同上 | `dsp_endpoint_id`、bid URL、OpenRTB profile、`callback_host_allowlist`、`priority`、`timeout_ms`、status、version | `callback_host_allowlist` 用于 SSRF 防护；`priority` 越小排序越优先，仅作为同价 tie-break |
 | `GET /admin/v1/dsp-endpoints/{id}/creative-whitelist` | 同上 | `whitelist: [{creative_id, asset_ref, asset_sha256, width_px, height_px, mime_type, landing_url_host, status, version}]` | 只读查询；白名单唯一写入路径为 DSP → SSP 内部同步 API；`asset_sha256` 为 64 位小写 hex |
-| `GET /admin/v1/config-outbox` | 同上 | `?status=pending|failed` + limit/cursor → 未发布 / 发布失败的 outbox 事件列表 | 管理台 UI 展示"配置发布进度与失败项"，配合 retry 手动重放 |
+| `GET /admin/v1/config-outbox` | 同上 | `?status=pending` 或 `?status=failed` + limit/cursor → 未发布 / 发布失败的 outbox 事件列表 | 管理台 UI 展示"配置发布进度与失败项"，配合 retry 手动重放 |
 | `POST /admin/v1/config-outbox/{event_id}:retry` | 同上 | event_id → `{status: accepted}` | 对 failed_attempts >= 5 的 outbox 手动重放，重置失败计数 |
-| `POST /internal/v1/identity-links:complete` | DSP identity-sync callback | sync token、DSP-specific user ID、consent receipt/version、expiry → link status/version | 将 DSP ID 映射为当前 SSP subject 的 pairwise `buyeruid`；不得接受任意 user ID upsert；sync token 生命周期绑定 partner+subject+consent，仅可消费一次 |
-| `DELETE /admin/v1/identity-links/{partner_id}/{subject_id}` | SSP 管理台隐私管理 tab | deletion reason/consent version → revocation status | 撤回后停止下发，并按保留策略清理/失效映射及缓存 |
 | `POST /internal/v1/dsp-endpoints/{dsp_endpoint_id}/creative-registry:upsert` | DSP → SSP（creative 白名单自动同步） | `creatives: [{creative_id, asset_ref, asset_sha256, width_px, height_px, mime_type, landing_url_host, status, version}]` → `{accepted_count, rejected: [{creative_id, reason}]}` | 路径相对 SSP host；DSP 管理台批量上报；tenant/endpoint 从 mTLS identity 绑定，不信任 body；SSP 按 endpoint + creative_id 幂等更新 |
 | `GET /admin/v1/runtime/instances` | SSP 运维/管理台 | 实例、已加载版本、最后心跳、ready 状态 | 观察配置扇出；返回按 tenant/resource group 聚合的版本/陈旧度，不返回机密 |
-| `POST /internal/v1/runtime/config-status` | SSP 实例 → SSP 控制面 | instance incarnation、manifest version、各资源快照版本、报告时间 | mTLS 实例身份；持续上报，状态有 TTL；超时实例视作未就绪并告警 |
 | `GET /admin/v1/billable-outbox` | SSP finance-operator | pending/quarantined 状态、分页 | 查看 DSP burl 投递和隔离项；目标 URL 脱敏，仅 finance-operator 可查看必要 host |
 | `POST /admin/v1/billable-outbox/{event_id}:resolve` | SSP finance-operator | accept/reject + reason + version | 对 4xx、grace timeout、内容冲突的账务 outbox 人工隔离处置；拒绝后需追加 payable reversal 或显式标记 sandbox discrepancy |
 | `GET /healthz` / `GET /readyz` | 运维探针 / 负载均衡 | 存活、配置快照就绪版本；不返回密钥或业务数据 | readyz 失败时摘除该实例的 RTB 流量（SSP bid handler、browser SDK handler、internal identity）；管理 API 与 refresh worker 即使 readyz 失败仍继续处理配置发布。 |
@@ -179,22 +206,21 @@ SSP 管理变更写 `ssp_db` 与配置 outbox，由异步刷新器（见 LLD §2
 | Method / path | 接收方 | 协议 | 主要内容 |
 |---|---|---|---|
 | `POST {dsp.bid_url}` | DSP | OpenRTB 2.6 | 标准 BidRequest → BidResponse/no-bid；deadline 不超过 SSP 剩余 auction budget |
-| `POST /internal/v1/audience:resolve` | DMP | JSON | pseudonymous token + consent/purpose → provider/segment IDs |
+| `POST /internal/v1/audiences:resolve` | DMP | JSON | tenant_id、namespace、subject_token 和可选 purposes → provider/segment IDs |
 | `POST /internal/v1/identity:revoke` | DMP | JSON | 所有有效 subject-token key versions + consent/purpose → tombstone、全版本 gate 和 drain status |
 | `GET /internal/v1/identity-revocations/{revocation_id}` | DMP | JSON | 查询该撤回的在线 deny、各 key version 覆盖、drain 和物理删除状态 |
-| `POST /internal/v1/events:batch` | DMP | JSON | 去敏事件批次；at-least-once、稳定 event ID |
 
 DSP 返回的 `nurl`/`lurl`/`burl` 只允许命中该 DSP 注册并验证过的 callback host/egress policy（由 §2.3 DSP endpoint 的 `callback_host_allowlist` 字段配置），防止 SSP 被利用为 SSRF proxy。
 
 #### 2.4.1 Supply 回调
 
-Supply 直连使用 SSP 对 Supply 的响应通知 URL：胜出后的 `nurl`/`lurl` 是 SSP host 上的一次性、签名 callback，Supply 只能回报该 request 的 win/loss，不提供账务金额。Impression 必须通过以下 endpoint 回传并由 SSP 解封 Supply-audience AEAD token 还原计费上下文；此 token 与 SDK tracker token 使用不同 audience，但绑定同一 event key 并共用账务幂等事务。Supply 不支持回调时该流量只可作为非账务预览。
+当前服务使用独立的 Supply 曝光回调入口。Supply 与 SDK 的曝光凭据不可互换。
 
 | Method / path | 调用方 | 请求/响应 | 语义 |
 |---|---|---|---|
-| `POST /internal/v1/supply/impressions` | 已认证 Supply endpoint | Supply-audience AEAD event token、event ID、occurred_at → accepted/duplicate/rejected | mTLS Supply identity 绑定 tenant；token 绑定 supply/auction/bid/imp 且一次性；与 SDK tracker 共用 event key、落账与 outbox 事务，但使用不同 audience 的 token |
+| `POST /internal/v1/supply/impressions` | 已认证 Supply endpoint | JSON 中的 `event_token` 使用 Supply 专用凭据 | 同时校验供给端点凭据与曝光 token。与 SDK 共用曝光事件键、入账及 Outbox 事务 |
 
-### 2.5 User ID sync 规则
+### 2.5 User ID sync 规则（预留设计）
 
 - SDK 可以在明确 consent 后申请/携带 publisher-scoped opaque subject；没有合法标识时不创建、读取或发送 identity。
 - 如使用 cookie/redirect sync，必须是已登记 partner 的单次、短期、有状态流程，并回调到 `identity-links:complete`；禁止开放任意 redirect URL。浏览器第三方 cookie 不可用时不降级为 fingerprinting。
@@ -209,6 +235,8 @@ Supply 直连使用 SSP 对 Supply 的响应通知 URL：胜出后的 `nurl`/`lu
 DSP 的 bidder endpoint 与 advertiser/campaign 管理 API 分开部署或分开授权。Bid 热路径只读进程/Valkey 快照；不访问 MariaDB。
 
 ### 3.1 OpenRTB bidder 与 notice callback
+
+本仓库 DSP 接收 `GET/POST /rtb/v1/win/{bid_id}`、`GET/POST /rtb/v1/loss/{bid_id}` 与 `POST /rtb/v1/billable/{bid_id}`。调用时使用实际响应中的完整通知地址和约定内容。仅凭 `bid_id` 无法重建合法结算请求。
 
 | Method / path | 调用方 | 请求/响应 | 语义 |
 |---|---|---|---|
@@ -238,9 +266,11 @@ MVP `burl` JSON body：
 
 SSP 只在 payable transaction/outbox commit 后投递；重试复用 `event_id` 和相同 body。DSP 校验金额不超过 reservation 上限且 currency 一致。首期金额按 first-price CPM 单次展示金额计算，并按已定义的 half-even 规则舍入。
 
-回执约定：DSP 仅在账务事务提交后返回 `204`；相同 `event_id` 且内容一致的重复 notice 也返回 `204`，同 ID 不同内容返回 `409` 并隔离。schema 或 reservation 无效时返回 `4xx` 并隔离，不自动重试；网络错误、`429`、`5xx` 按 `Retry-After` 或带抖动的指数退避重试，直到 reservation grace 截止。截止仍未确认的 outbox 项保留并告警/对账，不静默丢弃。MVP 的 placement、DSP bid、creative 及 notice currency 必须完全一致，不做汇率换算。
+DSP 成功处理计费通知后返回 `204`。SSP 发送器收到 2xx 后确认投递。网络错误、429 和 5xx 触发指数退避，超过尝试上限或收到其他非 2xx 响应时转入隔离。若 DSP 已提交但 SSP 未收到响应，发送器会重发相同事件。详见[计费 Outbox 状态机](LLD.md#计费-outbox-状态机)。
 
 ### 3.2 DSP 管理/控制 API
+
+[DSP 管理处理器](../../dsp/internal/dsp/control/handler.go)使用 `/{id}/publish`。SSP 管理接口使用 `/{id}:publish`。二者的路径不能互换。
 
 管理 API 使用 version 做乐观锁；变更事务写入 `dsp_db` 和 config outbox，再由后台发布至 Valkey/节点快照。
 
@@ -250,19 +280,19 @@ SSP 只在 payable transaction/outbox commit 后投递；重试复用 `event_id`
 | `GET/POST /admin/v1/campaigns`、`PUT /admin/v1/campaigns/{id}` | Campaign 管理 | 状态、时间窗、目标 |
 | `GET/POST /admin/v1/line-items`、`PUT /admin/v1/line-items/{id}` | 投放与预算配置 | targeting、bid、daily/lifetime budget、币种 |
 | `GET/POST /admin/v1/creatives`、`PUT /admin/v1/creatives/{id}` | 素材与审核 | format、asset reference/hash、server-derived width/height、review state |
-| `POST /admin/v1/creative-assets` | DSP 管理台 | multipart PNG/JPEG/WebP upload | 校验 MIME、文件格式、尺寸与大小后写入不可变 asset store；返回 `asset_ref`、SHA-256、解码所得宽高，不返回可公开长期访问的 bucket URL |
-| `POST /admin/v1/campaigns/{id}:publish` | 发布 campaign 聚合及其引用版本 | 校验状态/时间窗/引用，返回 `config_version`、发布状态 |
-| `POST /admin/v1/line-items/{id}:publish` | 发布 line item、targeting、budget 与 creative 关联 | 校验预算/币种/targeting/creative 后生成不可变快照版本 |
-| `POST /admin/v1/creatives/{id}:publish` | 发布 creative 版本 | 校验 asset hash/MIME/尺寸/landing URL 后生成不可变版本 |
-| `GET /admin/v1/budgets/{line_item_id}` | 查看预算账本汇总 | spent/reserved/available、currency、ledger version |
-| `GET /admin/v1/runtime/instances` | 查看 DSP 实例 | 每实例加载版本、最后心跳、ready 状态及预算 lease 健康度 |
-| `POST /internal/v1/runtime/config-status` | DSP 实例上报 | mTLS instance identity；报告 manifest/config version、时间和 readiness，状态过期视为未就绪 |
-| `GET /admin/v1/billable-quarantine` | finance-operator 查询 | DSP 收到的 late/conflicting/invalid notice 及 payload hash、reason、reservation 绑定摘要 |
-| `POST /admin/v1/billable-quarantine/{id}:resolve` | finance-operator 处置 | accept/reject、原因、关联分录；迟到 settlement 仅在原预算 scope/currency 验证后提交，账户超限时暂停新 bid 并显式告警 |
+| `POST /admin/v1/creative-assets` | 上传图片 | multipart 中只允许一个 `file`，可选 `expected_sha256`。校验后返回素材引用、摘要和尺寸 |
+| `POST /admin/v1/campaigns/{id}/publish` | 发布 campaign 聚合及其引用版本 | 校验状态/时间窗/引用，返回 `config_version`、发布状态 |
+| `POST /admin/v1/line-items/{id}/publish` | 发布 line item、targeting、budget 与 creative 关联 | 校验预算/币种/targeting/creative 后生成不可变快照版本 |
+| `POST /admin/v1/creatives/{id}/publish` | 发布 creative 版本 | 校验 asset hash/MIME/尺寸/landing URL 后生成不可变版本 |
+| `GET /admin/v1/budgets` | 查看预算账本汇总 | spent/reserved/available、currency、ledger version |
+| `GET /admin/v1/status` | 查看 DSP 状态 | 当前服务状态 |
+| `POST /admin/v1/ssp/creative-registry/sync` | 同步素材注册信息 | 目标为指定 SSP 端点 |
+| `GET /admin/v1/quarantine` | finance-operator 查询 | DSP 收到的 late/conflicting/invalid notice 及 payload hash、reason、reservation 绑定摘要 |
+| `POST /admin/v1/quarantine/{id}/resolve` | finance-operator 处置 | accept/reject、原因、关联分录；迟到 settlement 仅在原预算 scope/currency 验证后提交，账户超限时暂停新 bid 并显式告警 |
 
 管理 API 不允许客户端直接调整 `spent` 汇总字段。财务调整必须生成带原因的新 ledger entry，并记录关联的审计事件。
 
-首期 `line-items` 写入 DTO 至少包含 `campaign_id`、状态、`bid_cpm_micros`、currency、daily/lifetime budget、可选起止时间、`targeting` 和关联 creative IDs。line item 可继承 campaign 起止时间，或定义更窄窗口；campaign 自身也有必填起点/可选终点。daily budget 按 UTC 自然日聚合，`period_start` 为 UTC 日期，`00:00 UTC` 开始新 scope；lifetime `period_start` 固定为有效 LineItem 起点的 UTC 日期。daily 账户在新 UTC 日期首次租额申请时由 allocator 以唯一键惰性创建。首期租约参数、续租阈值及超限预算下调行为见 README §7.1。Targeting 仅支持 `site_domains`、`page_path_prefixes`、`banner_sizes`；同数组内 OR，指定维度间 AND。domain 为规范化 host 精确匹配，DSP 从完整 `site.page` URL 解析 path，path prefix 按路径段边界匹配，size 精确匹配；省略维度表示不限。未知字段或不支持条件在 publish 时返回 `422`，成功发布生成不可变 targeting version。首期 creative 只接受受控 asset store 的静态 PNG/JPEG/WebP 与 HTTPS landing URL，不接受任意 HTML/JS。
+首期 `line-items` 写入 DTO 至少包含 `campaign_id`、状态、`bid_cpm_micros`、currency、daily/lifetime budget、可选起止时间、`targeting` 和关联 creative IDs。line item 可继承 campaign 起止时间，或定义更窄窗口；campaign 自身也有必填起点/可选终点。daily budget 按 UTC 自然日聚合，`period_start` 为 UTC 日期，`00:00 UTC` 开始新 scope；lifetime `period_start` 固定为有效 LineItem 起点的 UTC 日期。daily 账户在新 UTC 日期首次租额申请时由 allocator 以唯一键惰性创建。首期租约参数、续租阈值及超限预算下调行为见 README §7.1。上下文定向支持 `site_domains`、`page_path_prefixes`、`banner_sizes`；同数组内 OR，指定维度间 AND。domain 为规范化 host 精确匹配，DSP 从完整 `site.page` URL 解析 path，path prefix 按路径段边界匹配，size 精确匹配；省略维度表示不限。字段与类型见 [Targeting DTO](../../dsp/internal/dsp/control/dto.go)。首期 creative 只接受受控 asset store 的静态 PNG/JPEG/WebP 与 HTTPS landing URL，不接受任意 HTML/JS。
 
 Asset store 是无领域模型的共享对象存储基础设施：DSP 控制面只写、SSP renderer 只读。对象不可覆盖，`asset_ref` 是不透明 key；上传时校验实际文件签名与解码尺寸。创建 creative 时服务端从 asset metadata 复制宽高与 hash 到 creative 记录，不接受调用者自报尺寸；publish 时复核 asset hash、MIME 和尺寸。OpenRTB sandbox profile 在 `seatbid[].bid[].ext.openads` 中携带 `asset_ref`、`asset_sha256`、`asset_width_px`、`asset_height_px` 和 `landing_url`；SSP 校验其与注册 creative 的 metadata 一致后绑定到短时 render token，不执行 `adm` 中的任意 HTML/JavaScript。Renderer 通过服务端只读凭据取图，不将对象存储凭据暴露给浏览器。
 
@@ -277,13 +307,41 @@ Asset store 是无领域模型的共享对象存储基础设施：DSP 控制面�
   "targeting": {
     "site_domains": ["publisher.test"],
     "page_path_prefixes": ["/sports"],
-    "banner_sizes": [{"w": 300, "h": 250}]
+    "banner_sizes": [{"w": 300, "h": 250}],
+    "include_segments": ["sports"],
+    "exclude_segments": ["opt-out"],
+    "pace_daily": true
   },
   "creative_ids": ["018f7a3b2c9d7e1fa3b4c5d6e7f89013"]
 }
 ```
 
-DSP bidder 热路径只使用成功发布的配置快照。MVP 采用 `at=1` first-price CPM；频控、pacing、Deal、video/native 和 user-level targeting 不在首期支持范围。
+上例展示启用受众定向的投放单元。`targeting.segments` 不是有效字段。`include_segments` 任一命中即可，`exclude_segments` 命中时优先排除。即使只配置排除项，也必须有可信受众。SSP 与 DSP 需配置匹配的 `OPENADS_AUDIENCE_KEY`。匿名演示应去掉两个受众字段，保留上下文条件。
+
+`pace_daily` 默认为 `false`。设为 `true` 后按 UTC 小时逐步释放日预算。配置发布后生效。参见[受众、召回与预算](../reviews/p3-delivery.md)。
+
+### 3.3 购买与退款
+
+广告主服务端向 `POST /advertiser/v1/conversions` 提交签名的完整订单版本。开发环境需先应用 DSP 000008 并配置广告主和独立密钥。浏览器只把点击引用带给落地页。请求头、签名顺序与示例见[转化回传](../reviews/measurement-web-tag-progress.md#p12-广告主购买与退款回传)。
+
+```mermaid
+sequenceDiagram
+    participant W as 浏览器
+    participant S as SSP
+    participant A as 广告主服务端
+    participant D as DSP
+    W->>S: 点击已签发的地址
+    S-->>W: 跳转到落地页并带 oa_click
+    W->>A: 访问落地页
+    A->>D: 购买版本与 click_ref
+    D-->>A: 202 新版本或 200 重复
+    opt 后续发生退款
+        A->>D: 更高版本，累计退款金额
+        D-->>A: 202 接收或 409 冲突
+    end
+```
+
+订单冲突应核对订单键、版本、原价和累计退款，不能随意换键重投。点击与转化都不重复扣取曝光费用。
 
 ## 4. DMP API
 
@@ -291,20 +349,21 @@ DMP 在线撤回使用独立 Valkey ACL/keyspace 的共享 deny gate，ClickHous
 
 ### 4.1 内部实时/批量接口
 
-| Method / path | 调用方 | 请求/响应 | 语义 |
-|---|---|---|---|
-| `POST /internal/v1/audience:resolve` | SSP | namespace、伪名 token、tenant、purpose/consent、max segments → snapshot/provider/segments | 只读已发布快照；无匹配返回空集合；拒绝授权不返回受众；deny gate 不可用返回 `503 policy_state_unavailable` |
-| `POST /internal/v1/identity:revoke` | SSP | namespace、`subject_tokens: [{key_version, token}]`、revocation ID、effective time | 原子拒绝该主体 admission（主体级 deny key，覆盖所有 key version），持久化每个 token-version tombstone 并等待旧 in-flight lease（≤1s）drain；返回 `202` 且 `status` 为 `pending` 或 `completed`；`completed` 表示在线抑制与 drain 完成，不代表历史快照物理删除完成；tombstone 或状态写入失败仍保留 deny，返回 `503 dependency_unavailable`，调用方重试；gate 状态不确定返回 `503 policy_state_unavailable` |
-| `GET /internal/v1/identity-revocations/{revocation_id}` | SSP / 控制台 | revocation ID → `online_status`、`status_version`、`gate_epoch`、`drained_lookup_count`、`physical_delete_status`、`covered_key_versions`；`GET /internal/v1/identity-revocations` 返回按更新时间的列表 | 用于恢复异步撤回状态；`completed` 表示 admission 已关闭且旧 lookup 已 drain，不代表历史快照物理删除完成 |
-| `POST /internal/v1/events:batch` | SSP/授权事件生产方 | `batch_id`、schema version、events[] → accepted/rejected counts | 有界批量写 ClickHouse；至少一次投递，不承诺写入时唯一去重；分析按 event ID 去重 |
-| `POST /internal/v1/snapshots` | 数据导入控制器 | provider、namespace、schema、source version、预期行数/checksum → snapshot/job ID | 创建不可变导入版本 |
-| `POST /internal/v1/snapshots/{id}/members:batch` | 数据导入控制器 | batch ID、membership rows[] → accepted count | 批量导入，幂等重放；不直接对在线读取可见 |
-| `POST /internal/v1/snapshots/{id}:publish` | DMP 管理/导入控制器 | expected rows/checksum → published snapshot ID | 校验完成后追加 publication marker |
-| `GET /internal/v1/snapshots/{id}` | DMP 管理/导入控制器 | job status、counts、checksum、published_at | 查询导入状态 |
+下表省略公共前缀 `/internal/v1`，访问前需配置数据面身份。请求结构见 [OpenAPI](../../dmp/docs/openapi.yaml)。
 
-`audience:resolve` 请求核心字段：`request_id`、`tenant_id`、`provider_id`（可选）、`namespace`、`subject_token`、`consent_context`、`purposes`、`max_segments`。成功响应只含 `request_id`、`snapshot_id`、`provider_id`、`segments: [{id}]`、`resolved_at`；不能暴露 ClickHouse 行结构或用户画像详情。
+| 方法与相对路径 | 用途 | 检查点 |
+|---|---|---|
+| `POST /audiences:resolve` | 在线解析 | 传入 `tenant_id`、`namespace`、`subject_token`。只读已发布快照，拒绝的身份不返回标签 |
+| `POST /identity:revoke` | 登记撤回 | `namespace` 与 `subject_tokens` 必填，每项带 `key_version`、`token` |
+| `GET /identity-revocations`、`GET /identity-revocations/{revocation_id}` | 列表与详情 | 区分在线拒绝、在途排空和物理删除 |
+| `GET/POST /snapshots`、`GET /snapshots/{snapshot_id}` | 查询或创建任务 | 新建任务不改变在线指针 |
+| `POST /snapshots/{snapshot_id}/rows` | 追加成员 | `rows` 每批最多 1,000 行，核对成功和重复数 |
+| `POST /snapshots/{snapshot_id}/verify` | 验证 | 检查行数和校验和 |
+| `POST /snapshots/{snapshot_id}/publish`、`GET /publications` | 发布及核对 | 发布前重新验证内容，再查当前发布记录 |
+| `POST /snapshots/{snapshot_id}/delete` | 删除指定快照 | 先核对发布引用及保留约束 |
+| `GET /retention:policy`、`POST /retention:run` | 查策略与执行保留作业 | 区分策略查询和实际作业 |
 
-Membership 导入只接收已由受信身份 tokenization adapter 转换的 `{subject_token, key_version, segment_ids}`，拒绝原始 email/phone/device ID。Adapter 由 SSP identity service 的受控密钥環境接收具備合同授權的 provider namespace pseudonym，先经已授权 identity mapping 绑定到 SSP subject，再为每个仍被快照引用的 key version 生成 HMAC token；HMAC key 永不交给 DMP 或 provider。若没有可证明的稳定身份映射，该记录不得进入可在线解析的 snapshot。密钥轮换期间的新旧版本均可被解析/撤回，旧版快照在撤回完成并完成物理清理前不得退役对应 key version。
+解析可指定 `provider_id`、`snapshot_id`、`purposes` 与 `max_segments`（默认 10，上限 100）。输入仅使用受信端生成的伪名令牌，不提交原始邮箱、电话号码或设备标识。
 
 ### 4.2 DMP 管理 API
 
@@ -316,7 +375,7 @@ Membership 导入只接收已由受信身份 tokenization adapter 转换的 `{su
 | `GET/POST /admin/v1/providers`、`PUT /admin/v1/providers/{id}` | 数据提供方定义版本 | provider ID、显示名、所属 namespace、许可版本、状态 |
 | `GET/POST /admin/v1/segments`、`PUT /admin/v1/segments/{id}` | Segment 定义版本 | segment ID/name、provider、描述、状态、valid_from |
 | `GET /admin/v1/audit` | 控制面审计查询 | `resource_type`、`resource_id`、`limit`（≤ 200）→ actor、action、版本、request_id、outcome |
-| `GET /admin/v1/snapshots` | 快照管理/审计 | snapshot ID、状态、行数、校验和、发布时间 |
+| `GET /internal/v1/snapshots` | 快照管理/审计 | snapshot ID、状态、行数、校验和、发布时间 |
 | `GET /healthz` / `GET /readyz` | 运维探针 | API 存活、ClickHouse 可用和当前发布快照版本 |
 
 DMP 管理变更写入不可变版本；不把 ClickHouse 当作任意行级事务数据库。每个 `PUT` 必须提交当前 `version`，不匹配返回 `409 version_conflict`，重复创建返回 `409 resource_conflict`；字段或引用无效返回 `422 invalid_definition`，`provider.namespace` 与 `segment.provider_id` 变更返回 `422 immutable_field`；未配置 token/store 或存储不可用返回 `503 control_plane_unavailable`。未知路径返回 `404 not_found`，不支持的方法返回 `405 method_not_allowed`（附 `Allow`），两者都使用标准 JSON 错误信封。并发写同一 `version` 时只有一个请求成功，其余返回 `409`；落败版本行保留为审计事实但不影响当前定义。删除/撤回要求通过新版本、失效标记及受控清理流程执行。
@@ -325,7 +384,7 @@ DMP 管理变更写入不可变版本；不把 ClickHouse 当作任意行级事�
 
 ### 4.3 契约工件
 
-本文件是设计阶段的规范基准；实现前必须从每个 JSON endpoint 的 request/response/error 定义生成 OpenAPI 3.1（包含 `Idempotency-Key`、认证 scheme、错误 code、枚举、幂等冲突及保留期），并为 OpenRTB notice、signed token claims 和 browser event 定义 JSON Schema/固定 golden vectors。契约测试必须以这些版本化工件验证 DTO；不得把本文散文解释作为运行时唯一校验依据。
+DMP 已提供 [OpenAPI 3.1](../../dmp/docs/openapi.yaml) 和[路由契约测试](../../dmp/internal/dmp/adapter/http/openapi_contract_test.go)。[Fixtures](../../fixtures/README.md) 保留历史协议样例，部分字段仍属于提案。SSP、DSP 接入以服务路由、DTO 与对应测试为准。
 
 ## 5. 安全与兼容规则
 
