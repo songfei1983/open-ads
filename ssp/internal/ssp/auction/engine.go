@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptrace"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -95,6 +96,23 @@ type Outcome struct {
 	Rejections []string
 	Duration   time.Duration
 	Notices    []Notice
+}
+
+// RejectWinner replaces the tentative win with an exchange loss when the SSP
+// cannot issue an ad. The winner's callback URLs passed validateResponse.
+func (o *Outcome) RejectWinner() {
+	if !o.Filled {
+		return
+	}
+	winner := o.Winner
+	o.Filled = false
+	o.Winner = Bid{}
+	o.Notices = slices.DeleteFunc(o.Notices, func(n Notice) bool { return n.Reason == 0 })
+	if winner.LURL != "" {
+		o.Notices = append(o.Notices, Notice{URL: winner.LURL, ReplaySafe: winner.NoticeReplaySafe,
+			Reason: LossExchangeFilter, PriceMicros: winner.CPMMicros,
+			NoticeID: noticeID(o.AuctionID, winner.EndpointID, winner.BidID, LossExchangeFilter)})
+	}
 }
 
 // Engine runs auctions against a manifest.

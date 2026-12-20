@@ -36,6 +36,7 @@ const (
 )
 
 type harness struct {
+	notices  chan string
 	server   *adapterHTTP.Server
 	ts       *httptest.Server
 	dsp      *httptest.Server
@@ -45,7 +46,12 @@ type harness struct {
 }
 
 func newHarness(t *testing.T, dmpStatus int) *harness {
+	return newBidHarness(t, dmpStatus, 2.5, true)
+}
+
+func newBidHarness(t *testing.T, dmpStatus int, price float64, mint bool) *harness {
 	t.Helper()
+	notices := make(chan string, 8)
 	asset := []byte("png-bytes-for-render")
 	digest := sha256Hex(asset)
 	root := t.TempDir()
@@ -83,8 +89,8 @@ func newHarness(t *testing.T, dmpStatus int) *harness {
 			response := map[string]any{
 				"id": request.ID, "cur": "USD",
 				"seatbid": []any{map[string]any{"bid": []any{map[string]any{
-					"id": "bid-1", "impid": "1", "price": 2.5, "crid": testCreative, "cid": "campaign-1", "w": 728, "h": 90,
-					"nurl": "http://127.0.0.1/win", "lurl": "http://127.0.0.1/loss", "burl": "http://127.0.0.1/bill",
+					"id": "bid-1", "impid": "1", "price": price, "crid": testCreative, "cid": "campaign-1", "w": 728, "h": 90,
+					"nurl": "http://" + r.Host + "/win", "lurl": "http://" + r.Host + "/loss?reason=${AUCTION_LOSS}&ref=reservation-token", "burl": "http://" + r.Host + "/bill",
 					"ext": map[string]any{"reservation_ref": "reservation-token", "openads": map[string]any{
 						"asset_ref": creative.AssetRef, "asset_sha256": creative.AssetSHA256,
 						"asset_width_px": 728, "asset_height_px": 90, "landing_url": creative.LandingURL,
@@ -94,6 +100,9 @@ func newHarness(t *testing.T, dmpStatus int) *harness {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(response)
 		default:
+			if r.Header.Get("X-Notice-ID") != "" {
+				notices <- r.RequestURI
+			}
 			w.WriteHeader(http.StatusOK)
 		}
 	}))
@@ -144,7 +153,9 @@ func newHarness(t *testing.T, dmpStatus int) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.SetTokenCodec(codec)
+	if mint {
+		srv.SetTokenCodec(codec)
+	}
 	store, err := render.NewReadStore(root)
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +166,7 @@ func newHarness(t *testing.T, dmpStatus int) *harness {
 	srv.SetReady(true)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
-	return &harness{server: srv, ts: ts, dsp: dsp, dmpCalls: &dmpCalls, asset: asset, digest: digest}
+	return &harness{notices: notices, server: srv, ts: ts, dsp: dsp, dmpCalls: &dmpCalls, asset: asset, digest: digest}
 }
 
 func sha256Hex(payload []byte) string {
@@ -361,5 +372,63 @@ func TestProbesAndMissingConfiguration(t *testing.T) {
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 without configuration, got %d", response.StatusCode)
+	}
+}
+
+func TestAuctionOutcomeNotice(t *testing.T) {
+	for _, input := range []struct{ path, body string }{
+		{"/sdk/v1/ad-requests", `{"placement_id":"` + testPlacement + `","slot":{"id":"banner","width":728,"height":90}}`},
+		{"/openrtb2/auction", `{"id":"auction","imp":[{"id":"1","tagid":"` + testPlacement + `","banner":{"w":728,"h":90}}],"site":{"domain":"publisher.test"},"tmax":120}`},
+	} {
+		for _, tc := range []struct {
+			name  string
+			price float64
+			mint  bool
+			want  string
+		}{
+			{"below_floor", 0.5, true, "/loss?reason=100&ref=reservation-token"},
+			{"mint_failure", 2.5, false, "/loss?reason=101&ref=reservation-token"},
+			{"filled", 2.5, true, "/win"},
+		} {
+			t.Run(strings.TrimPrefix(input.path, "/")+"/"+tc.name, func(t *testing.T) {
+				h := newBidHarness(t, http.StatusOK, tc.price, tc.mint)
+				req, err := http.NewRequest(http.MethodPost, h.ts.URL+input.path, strings.NewReader(input.body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("X-Supply-Key", supplySecret)
+				req.Header.Set("Origin", "https://publisher.test")
+				req.Header.Set("Content-Type", "application/json")
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer resp.Body.Close()
+				var body struct {
+					Status  string
+					Nbr     int
+					SeatBid []json.RawMessage
+				}
+				if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+					t.Fatal(err)
+				}
+				filled := tc.want == "/win"
+				ok := body.Status == "filled" && filled || body.Status == "no_fill" && !filled
+				if input.path == "/openrtb2/auction" {
+					ok = len(body.SeatBid) == 1 && filled || body.Nbr == 2 && !filled
+				}
+				if resp.StatusCode != 200 || !ok {
+					t.Fatalf("unexpected response %d %+v", resp.StatusCode, body)
+				}
+				select {
+				case got := <-h.notices:
+					if got != tc.want {
+						t.Fatalf("got %s want %s", got, tc.want)
+					}
+				case <-time.After(time.Second):
+					t.Fatal("missing " + tc.want)
+				}
+			})
+		}
 	}
 }

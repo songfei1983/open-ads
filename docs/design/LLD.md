@@ -534,7 +534,7 @@ Auction 是短生命周期对象，默认只存在于请求上下文中；竞价
 
 ##### 胜负通知的实际规则
 
-1. 引擎为有 `nurl` 的胜者和有可用 `lurl` 的落败候选准备通知。**收集到通知与实际发出是两个步骤**。[两个 HTTP 入口](../../ssp/internal/ssp/adapter/http/server.go)均在有胜者且 `mintAd` 成功后才异步调用 `Notify`。全被过滤或签发失败会提前返回，不能假定此时 DSP 已收到 loss。
+1. [SDK 与 Supply 入口](../../ssp/internal/ssp/adapter/http/server.go)都由 `finalizeAuction` 处理拍卖结果。全部过滤时保留已收集的 loss。凭据签发失败时，[RejectWinner](../../ssp/internal/ssp/auction/engine.go)移除暂定 win，保留其他候选的 loss，若原胜者有已校验的 `lurl` 则追加原因码 101 的 loss。没有可用地址时不构造替代回调。仅有待发通知时才异步调用 `Notify`。
 2. [发送逻辑](../../ssp/internal/ssp/auction/notices.go)对每次 `Notify` 最多并发 8 个 GET，展开价格与落败原因宏，单次默认超时 300 ms。`X-Notice-ID` 来自拍卖、端点、bid 与结果码，补发沿用同一标识。
 3. 只有 `ext.notice_replay_safe` 为真、预占引用和通知 ID 非空、上下文仍有效，且首次发生截止超时或 HTTP 500、502、503、504 时，才在短暂延迟后**再试一次**。429、其他 HTTP 错误和一般传输故障不走这条补发路径。参见[重试测试](../../ssp/internal/ssp/auction/notices_retry_test.go)。
 4. 最终失败记录指标与脱敏错误类别，没有胜负通知的持久化重放队列。落败通知未到时，预占可能继续占用预算，直至后续结算或符合回收条件。`burl` 的持久化投递另见[计费 Outbox](#计费-outbox-状态机)。

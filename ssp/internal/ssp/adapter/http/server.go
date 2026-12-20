@@ -285,18 +285,17 @@ func (s *Server) handleOpenRTBAuction(w http.ResponseWriter, r *http.Request) {
 		Width: placement.Width, Height: placement.Height, Currency: placement.Currency,
 		FloorCPMMicros: placement.FloorCPMMicros, TMax: budget,
 	})
+	ad, err := s.finalizeAuction(r, manifest, placement, outcome)
 	if !outcome.Filled {
 		writeJSON(w, http.StatusOK, map[string]any{"id": request.ID, "nbr": 2})
 		s.logAuction(reqID, auctionID, placement.ID, "no_fill", started)
 		return
 	}
-	ad, err := s.mintAd(r, manifest, placement, outcome)
 	if err != nil {
 		s.logger.Error("failed to mint supply render tokens", slog.String("request_id", reqID), slog.Any("error", err))
 		writeJSON(w, http.StatusOK, map[string]any{"id": request.ID, "nbr": 2})
 		return
 	}
-	go s.engine.Notify(context.Background(), outcome)
 	adm := fmt.Sprintf("<iframe src=\"%s\" width=\"%d\" height=\"%d\" frameborder=\"0\" scrolling=\"no\" sandbox=\"allow-scripts allow-popups allow-popups-to-escape-sandbox\"></iframe>",
 		htmlEscape(ad.RenderURL), placement.Width, placement.Height)
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -420,18 +419,17 @@ func (s *Server) handleAdRequests(w http.ResponseWriter, r *http.Request) {
 		Currency: placement.Currency, FloorCPMMicros: placement.FloorCPMMicros, TMax: budget,
 		Segments: segments,
 	})
+	ad, err := s.finalizeAuction(r, manifest, placement, outcome)
 	if !outcome.Filled {
 		writeNoFill(w, reqID, "no_fill")
 		s.logAuction(reqID, auctionID, placement.ID, "no_fill", started)
 		return
 	}
-	ad, err := s.mintAd(r, manifest, placement, outcome)
 	if err != nil {
 		s.logger.Error("failed to mint SDK render tokens", slog.String("request_id", reqID), slog.Any("error", err))
 		writeNoFill(w, reqID, "token_error")
 		return
 	}
-	go s.engine.Notify(context.Background(), outcome)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"request_id": reqID,
 		"status":     "filled",
@@ -459,6 +457,20 @@ type adTokens struct {
 	SupplyImpressionURL string
 	SupplyEventToken    string
 	ExpiresAt           string
+}
+
+// finalizeAuction dispatches collected losses even when no ad can be returned.
+func (s *Server) finalizeAuction(r *http.Request, manifest *snapshot.Manifest, placement snapshot.Placement, outcome auction.Outcome) (ad adTokens, err error) {
+	if outcome.Filled {
+		ad, err = s.mintAd(r, manifest, placement, outcome)
+		if err != nil {
+			outcome.RejectWinner()
+		}
+	}
+	if len(outcome.Notices) > 0 {
+		go s.engine.Notify(context.Background(), outcome)
+	}
+	return ad, err
 }
 
 func (s *Server) mintAd(r *http.Request, manifest *snapshot.Manifest, placement snapshot.Placement, outcome auction.Outcome) (adTokens, error) {
