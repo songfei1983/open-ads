@@ -1,0 +1,174 @@
+{
+  "revision": "535f164d24525ce00f71e6bbeb01ad1906b92ad5",
+  "capacity_scope": "local",
+  "acceptance_profile": "local-dev",
+  "warmup_seconds": 120,
+  "duration_seconds": 1800,
+  "window_completed": true,
+  "passed": true,
+  "warmup_checks": {
+    "writes": true,
+    "classified_auction_results": true,
+    "all_impressions_written": true,
+    "all_first_impressions_accepted": true,
+    "no_http_failures": true,
+    "last_minute": true,
+    "components": true,
+    "view_first": true,
+    "view_replay": true,
+    "view_mixed": true,
+    "view_reconciled": true
+  },
+  "checks": {
+    "all_sdk_written_in_window": true,
+    "all_impressions_written": true,
+    "all_first_impressions_accepted": true,
+    "sdk_latency": true,
+    "no_sample_errors": true,
+    "budget_invariants": true,
+    "outbox_drained": true,
+    "payable_reconciled": true,
+    "spend_reconciled": true,
+    "declared_window": true,
+    "no_schedule_loss": true,
+    "complete_operation_latency": true,
+    "minute_coverage": true,
+    "sample_coverage": true,
+    "steady_outbox": true,
+    "memory_boundary": true,
+    "disk_headroom": true,
+    "stable_containers": true,
+    "all_containers_sampled": true,
+    "drain_deadline": true,
+    "both_bidders": true,
+    "real_fanout": true,
+    "all_notices_delivered": true,
+    "warmup_healthy": true,
+    "observed_components_healthy": true,
+    "classified_auction_results": true,
+    "auction_availability": true,
+    "minute_availability": true,
+    "no_http_failures": true,
+    "no_unclassified_component_failures": true,
+    "warmup_and_window_components": true,
+    "view_first": true,
+    "view_replay": true,
+    "view_mixed": true,
+    "view_reconciled": true,
+    "view_warmup": true
+  },
+  "failed_checks": [],
+  "drain_seconds": 0.08857329199963715,
+  "warmup_outcomes": {
+    "accepted": 12000
+  },
+  "load": {
+    "target_qps": 100,
+    "written_in_window": 180000,
+    "window_started_at": "2026-12-20T14:23:07.503143Z",
+    "window_ended_at": "2026-12-20T14:53:07.503143Z",
+    "outcomes": {
+      "accepted": 180000
+    },
+    "http_status": {
+      "200": 180000
+    },
+    "transport_errors": {}
+  },
+  "latency_ms": {
+    "sdk": {
+      "count": 180000,
+      "p50_ms": 0.965417,
+      "p95_ms": 1.416792,
+      "p99_ms": 1.915791
+    },
+    "impression": {
+      "count": 180000,
+      "p50_ms": 1.132,
+      "p95_ms": 1.76925,
+      "p99_ms": 3.371667
+    }
+  },
+  "ledger_delta": {
+    "payable_count": 180000,
+    "payable_micros": 756000000,
+    "spend_count": 180000,
+    "spend_micros": 756000000
+  },
+  "dspa": {
+    "open_ads_dsp_decision_errors_total": {
+      "warmup": 0.0,
+      "window": 0.0
+    },
+    "open_ads_dsp_decision_canceled_total": {
+      "warmup": 0.0,
+      "window": 0.0
+    },
+    "open_ads_dsp_decision_other_errors_total": {
+      "warmup": 0.0,
+      "window": 0.0
+    },
+    "open_ads_dsp_decision_timeouts_total": {
+      "warmup": 0.0,
+      "window": 0.0
+    }
+  },
+  "dspb": {
+    "open_ads_dsp_decision_errors_total": {
+      "warmup": 0.0,
+      "window": 0.0
+    },
+    "open_ads_dsp_decision_canceled_total": {
+      "warmup": 0.0,
+      "window": 0.0
+    },
+    "open_ads_dsp_decision_other_errors_total": {
+      "warmup": 0.0,
+      "window": 0.0
+    },
+    "open_ads_dsp_decision_timeouts_total": {
+      "warmup": 0.0,
+      "window": 0.0
+    }
+  },
+  "ssp": {
+    "open_ads_ssp_dsp_calls_total": {
+      "warmup": 24000.0,
+      "window": 360000.0
+    },
+    "open_ads_ssp_dsp_timeouts_total": {
+      "warmup": 0.0,
+      "window": 0.0
+    },
+    "open_ads_ssp_notices_failed_total": {
+      "warmup": 0.0,
+      "window": 0.0
+    }
+  },
+  "loss_probe": {
+    "baseline": {
+      "leased_per_scope": 74970600,
+      "held_per_scope": 74970600,
+      "spent_per_scope": 21000,
+      "loss_count_per_scope": 2,
+      "spend_entries": 5,
+      "quarantined": 0
+    },
+    "after_sdk": {
+      "leased_per_scope": 74928600,
+      "held_per_scope": 74928600,
+      "spent_per_scope": 21000,
+      "loss_count_per_scope": 12,
+      "spend_entries": 5,
+      "quarantined": 0
+    },
+    "after_supply": {
+      "leased_per_scope": 74886600,
+      "held_per_scope": 74886600,
+      "spent_per_scope": 21000,
+      "loss_count_per_scope": 22,
+      "spend_entries": 5,
+      "quarantined": 0
+    }
+  }
+}
