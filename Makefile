@@ -105,6 +105,7 @@ run-dsp:
 run-dmp:
 	cd dmp && go run ./cmd/dmp
 
+infra-up demo: export OPENADS_SNAPSHOT_GID ?= $(shell id -g)
 infra-up:
 	docker compose -f deployments/docker-compose.yml up -d
 

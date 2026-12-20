@@ -9,7 +9,7 @@
 准备 Docker 与 Docker Compose，在仓库根目录执行：
 
 ```sh
-docker compose -f deployments/docker-compose.yml up -d --build
+OPENADS_SNAPSHOT_GID=$(id -g) docker compose -f deployments/docker-compose.yml up -d --build
 ```
 
 控制台地址为 <http://127.0.0.1:8083>。Compose 中 SSP、DSP、DMP 使用带 Air 热重载的开发镜像；Console 提供独立的界面热重载。

@@ -143,6 +143,9 @@ services:
       dockerfile: console/Dockerfile
     image: open-ads-console:dev
     container_name: open-ads-console
+    # Read local analytics snapshots without making them world-readable.
+    group_add:
+      - "${OPENADS_SNAPSHOT_GID:-10004}"
     depends_on:
       - dsp
       - dmp

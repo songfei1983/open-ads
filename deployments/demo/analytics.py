@@ -125,6 +125,20 @@ def sync(rows, kinds):
     return [verified[k] for k in sorted(verified)], len(batch)
 
 
+def write_snapshot(report, path):
+    # Publish only complete snapshots. The local Console joins the reader group.
+    out = tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode='w', encoding='utf-8')
+    tmp = Path(out.name)
+    try:
+        with out:
+            json.dump(report, out, sort_keys=True)
+            out.flush()
+            os.fchmod(out.fileno(), 0o640)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--orders', type=Path, help='Complete local synthetic order export for one tenant')
@@ -146,10 +160,7 @@ def main():
         verified, changed = sync(rows, kinds)
         # Do not present a previously imported cohort as fresh without its source.
         report = dict(as_of=now.isoformat(), rows=[r for r in verified if r['kind'] in kinds])
-        with tempfile.NamedTemporaryFile(dir=OUTPUT.parent, delete=False, mode='w') as out:
-            json.dump(report, out, sort_keys=True)
-        os.chmod(out.name, 0o644)
-        os.replace(out.name, OUTPUT)
+        write_snapshot(report, OUTPUT)
         print(f'ClickHouse changed {changed} rows. http://127.0.0.1:8083/performance.html')
 
 

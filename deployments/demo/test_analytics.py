@@ -1,11 +1,28 @@
 import io
+import json
+from pathlib import Path
+import tempfile
 import unittest
 from datetime import datetime, timezone
-from analytics import cohorts, demo_orders, sync
+from analytics import cohorts, demo_orders, sync, write_snapshot
 import os
 import uuid
 
 NOW = datetime(2026, 12, 14, tzinfo=timezone.utc)
+
+
+class Snapshot(unittest.TestCase):
+    def test_private_atomic_replacement(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'local-performance.json'
+            path.write_text('old')
+            report = {'rows': [{'clicks': 2}]}
+            write_snapshot(report, path)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+            with self.assertRaises(TypeError):
+                write_snapshot({'rows': [object()]}, path)
+            self.assertEqual(json.loads(path.read_text()), report)
+            self.assertEqual(list(path.parent.iterdir()), [path])
 
 
 class Cohorts(unittest.TestCase):

@@ -30,7 +30,7 @@
 ```sh
 git clone https://github.com/songfei1983/open-ads.git
 cd open-ads
-docker compose -f deployments/docker-compose.yml up -d --build
+OPENADS_SNAPSHOT_GID=$(id -g) docker compose -f deployments/docker-compose.yml up -d --build
 ```
 
 打开 **[Sandbox 控制台 →](http://127.0.0.1:8083)**，进入 SSP、DSP 或 DMP 管理界面。
@@ -60,11 +60,13 @@ docker compose -f deployments/docker-compose.yml up -d --build
 
 在 [SSP 广告位](http://127.0.0.1:8083/ssp.html#placements) 选择「获取 Tag」，把嵌入代码放到允许的媒体站点。使用 demo 数据可运行 `cd console && node tests/demo-tag.mjs`，测试前需安装 Playwright 及 Chromium。脚本会产生合成曝光和点击，不会访问外部落地页。
 
-在仓库根目录运行 `make demo-report` 查看本地活动的 CTR、eCPM、CPC 和转化指标。订单回传默认关闭，未成熟的 CVR 显示 NULL。已有开发库需先应用 SSP 000005、DSP 000008 迁移。详见[接口、验收结果及限制](docs/reviews/measurement-web-tag-progress.md)。
+在仓库根目录运行 `make demo-report` 查看本地活动的 CTR、eCPM、CPC 和转化指标。订单回传默认关闭，未成熟的 CVR 显示 NULL。已有开发库需按顺序应用 SSP 000005、000006 和 DSP 000008、000009 迁移。详见[接口、验收结果及限制](docs/reviews/measurement-web-tag-progress.md)。
 
 ### 查看投放效果
 
 运行 `make analytics`，打开 [投放效果看板](http://127.0.0.1:8083/performance.html)。页面按活动和币种展示每日曝光、点击、花费与归因结果。新投放后再次运行命令，然后点击「重新读取快照」。
+
+本地快照以 `0640` 原子替换。`make demo` 和 `make infra-up` 默认将当前用户的主组加入开发版 Console。已有 Linux 环境若看不到快照，用上方启动命令更新容器，再运行 `make analytics`。目录继承其他组时，将 `OPENADS_SNAPSHOT_GID` 设为快照实际的数字组 ID。看板访问者仍可读取汇总数据，请勿对公网开放。
 
 选择「demo · LTV 合成订单 · USD」可查看首购、复购和退款后的 90 天贡献。样例与投放账本分开。详见[本地同步与订单 CSV 格式](docs/reviews/measurement-web-tag-progress.md#p15-90-天贡献-ltv)。看板仅用于默认租户的本地沙箱。
 
