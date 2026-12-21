@@ -57,7 +57,7 @@ services:
       retries: 5
 
   clickhouse:
-    image: clickhouse/clickhouse-server:24.3-alpine
+    image: clickhouse/clickhouse-server:26.9-alpine
     container_name: open-ads-clickhouse
     environment:
       CLICKHOUSE_DB: dmp
