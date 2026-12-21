@@ -25,6 +25,7 @@ import { report, snapshot, money } from "./snapshot";
 import { Button, Select, Skeleton, Alert, EmptyState } from "./components/ui";
 import { DataTable, MetricCard, MoneyDisplay } from "./components/data";
 import "./style.css";
+const DSP = lazy(() => import("./dsp/DSP"));
 const SSP = lazy(() => import("./ssp/SSP"));
 const Portal = lazy(() => import("./Portal"));
 const Trend = lazy(() => import("./Trend"));
@@ -40,7 +41,7 @@ const groups = [
     "运营管理",
     [
       ["SSP 供给", "/ui/ssp", Layers],
-      ["DSP 投放", "/dsp.html", Megaphone],
+      ["DSP 投放", "/ui/dsp", Megaphone],
       ["DMP 受众", "/dmp.html", Database],
     ],
   ],
@@ -57,11 +58,13 @@ const groups = [
 function Nav() {
   const { pathname } = useLocation();
   const active =
-    pathname === "/ssp"
-      ? "/ui/ssp"
-      : pathname === "/test"
-        ? "/ui/test"
-        : "/ui/";
+    pathname === "/dsp"
+      ? "/ui/dsp"
+      : pathname === "/ssp"
+        ? "/ui/ssp"
+        : pathname === "/test"
+          ? "/ui/test"
+          : "/ui/";
   return (
     <>
       <div className="brand">
@@ -242,7 +245,7 @@ function Overview({ light }: { light: boolean }) {
             <section className="panel">
               <div className="pad flex justify-between">
                 <h2>广告活动</h2>
-                <a className="accent flex items-center gap-1" href="/dsp.html">
+                <a className="accent flex items-center gap-1" href="/ui/dsp">
                   管理投放
                   <ArrowUpRight size={16} />
                 </a>
@@ -294,15 +297,19 @@ function Overview({ light }: { light: boolean }) {
   );
 }
 export function App() {
-  const portal = useLocation().pathname === "/test";
-  const ssp = useLocation().pathname === "/ssp";
+  const { pathname } = useLocation();
+  const portal = pathname === "/test",
+    dsp = pathname === "/dsp",
+    ssp = pathname === "/ssp";
   useEffect(() => {
-    document.title = ssp
-      ? "Open Ads · SSP 供给"
-      : portal
-        ? "Open Ads · 测试投放"
-        : "Open Ads · 投放总览";
-  }, [portal, ssp]);
+    document.title = dsp
+      ? "Open Ads · DSP 投放"
+      : ssp
+        ? "Open Ads · SSP 供给"
+        : portal
+          ? "Open Ads · 测试投放"
+          : "Open Ads · 投放总览";
+  }, [portal, ssp, dsp]);
   const [light, setLight] = useState(() => {
     try {
       return localStorage.getItem("oa-theme") === "light";
@@ -339,9 +346,9 @@ export function App() {
         </Button>
         工作台
         <ChevronRight size={15} />
-        {ssp ? "SSP 供给" : portal ? "测试投放" : "投放总览"}
+        {dsp ? "DSP 投放" : ssp ? "SSP 供给" : portal ? "测试投放" : "投放总览"}
         <span className="dot ml-auto">
-          {ssp ? "管理 API" : portal ? "Sandbox" : "本地快照"}
+          {dsp || ssp ? "管理 API" : portal ? "Sandbox" : "本地快照"}
         </span>
         <Button
           aria-label={light ? "切换深色" : "切换浅色"}
@@ -352,6 +359,14 @@ export function App() {
       </header>
       <main>
         <Routes>
+          <Route
+            path="/dsp"
+            element={
+              <Suspense fallback={<Skeleton label="加载投放管理…" />}>
+                <DSP />
+              </Suspense>
+            }
+          />
           <Route
             path="/ssp"
             element={

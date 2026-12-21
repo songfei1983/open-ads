@@ -97,7 +97,7 @@ test("SSP UI draft -> explicit publish -> real SDK impression -> both ledgers", 
 test("DSP UI creates and publishes a real campaign; all read menus render", async ({ page }) => {
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
-  await page.goto("/dsp.html#campaigns");
+  await page.goto("/ui/dsp#campaigns");
   await page.getByRole("button", { name: /新建 Campaign/ }).click();
   const dialog = page.getByRole("dialog");
   const options = await dialog.getByLabel("Advertiser", { exact: true }).locator("option").evaluateAll(nodes => nodes.map(node => node.value).filter(Boolean));
@@ -118,9 +118,9 @@ test("DSP UI creates and publishes a real campaign; all read menus render", asyn
   await expect(row).toContainText("已发布");
   await picture(page, "07-dsp-campaign-published");
   for (const menu of ["dashboard", "line-items", "creatives", "budgets", "quarantine"]) {
-    await page.goto(`/dsp.html#${menu}`);
+    await page.goto(`/ui/dsp#${menu}`);
     await expect(page.locator(".manifest-chip")).toContainText("manifest v");
-    await expect(page.locator("#main-content")).not.toContainText("管理 API 未连接");
+    await expect(page.getByRole("heading",{level:2})).toBeVisible();
   }
   expect(errors).toEqual([]);
 });

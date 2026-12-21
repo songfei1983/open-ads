@@ -24,9 +24,11 @@ func TestBundledUI(t *testing.T) {
 	if !strings.Contains(index, "id=\"root\"") || get("/ui/overview", 200).Body.String() != index {
 		t.Fatal("invalid UI entry")
 	}
-	ssp := get("/ui/ssp", 200)
-	if ssp.Body.String() != index || strings.Contains(ssp.Header().Get("Content-Security-Policy"), "frame-src") {
-		t.Fatal("invalid SSP shell or sandbox policy")
+	for _, route := range []string{"/ui/ssp", "/ui/dsp"} {
+		ssp := get(route, 200)
+		if ssp.Body.String() != index || strings.Contains(ssp.Header().Get("Content-Security-Policy"), "frame-src") {
+			t.Fatal("invalid admin shell or sandbox policy", route)
+		}
 	}
 	portal := get("/ui/test?mode=live", 200)
 	if portal.Body.String() != index || !strings.Contains(portal.Header().Get("Content-Security-Policy"), "frame-src https:") || strings.Contains(get("/ui/", 200).Header().Get("Content-Security-Policy"), "frame-src") {
