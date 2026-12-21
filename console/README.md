@@ -81,7 +81,7 @@ python3 console/scripts/run-e2e.py \
 
 脚本从指定提交构建Linux发行物，启动全新MariaDB/Valkey/ClickHouse和SSP/DSP/DMP/Console；端口28080至28083必须空闲，仅绑定本机。数据服务不发布宿主端口。业务源码、Compose及其挂载配置必须与指定提交一致；不会测未经提交的运行代码。
 
-API先建立合成广告主、素材、供给链和namespace脚手架。三个真实浏览器流程分别执行：SSP界面创建广告位并发布→无身份真实曝光→双边账务各新增1条/4200微单位USD与Outbox投递完成；DSP界面新建/发布Campaign；DMP界面新建Provider/Segment。DSP与DMP的新增对象独立验证，不冒称本次新Campaign或Segment参与了该曝光。无API替身，不测试受众定向，也不扩展为共享mTLS部署或容量验收。
+API先建立合成广告主、素材、供给链和namespace脚手架。三个真实浏览器流程分别执行：SSP界面创建广告位并发布→无身份真实曝光→双边账务各新增1条/4200微单位USD与Outbox投递完成；DSP界面新建/发布Campaign；DMP 界面新建 Provider 和 Segment，导入、校验并发布合成成员快照，再登记身份撤回，核对在线拒绝状态。DSP与DMP的新增对象独立验证，不冒称本次新Campaign或Segment参与了该曝光。无API替身，不测试受众定向，也不扩展为共享mTLS部署或容量验收。
 
 退出码0且`summary.json`的`passed=true`才表示完整通过；失败使用全新标签重跑，不拼接不同运行结果。截图、原始响应及日志留在权限收紧的仓库外目录，公开仅使用挑选过的计数/hash摘要。脚本回收自身容器与网络，保留专属数据卷以便复核，不清理既有数据。CI执行Go/race、纯逻辑测试与依赖审计；真实浏览器E2E按上述命令在每次发布前手动执行。
 
@@ -129,7 +129,7 @@ python3 scripts/run-ui-tests.py --output "/tmp/openads-ui-$(date +%s)"
 
 - 浏览器套件覆盖总览 1440、1024、390、360 px 布局。1440 和 390 px 进行全页截图比较，差异像素比例上限为 0.1%。常规执行禁止更新截图。失败时在私有输出目录的 results 中查看差异。
 - 设计有意变更时，另选空路径执行 `python3 scripts/run-ui-tests.py --update-overview --output /tmp/openads-candidate-新标签`。人工比对 candidate 中的两张图片后才可替换 `tests/overview.spec.mjs-snapshots/` 对应基线并重跑标准套件。候选输出始终标记为未验收。
-- 真实服务套件从嵌入式 React 总览进入 SSP，验证发布、曝光、应付、消耗与投递。发布包未携带开发机分析快照，此处验证缺失提示和跨页跳转。SSP 管理、测试投放和 DSP 管理均经过 React 页面。Docker 地址池不足时，可向真实服务脚本传入 `--subnet` 指定未占用的私有 /24 网段。
+- 真实服务套件从嵌入式 React 总览进入 SSP，验证发布、曝光、应付、消耗与投递。发布包未携带开发机分析快照，此处验证缺失提示和跨页跳转。SSP、DSP、DMP 管理与测试投放均经过 React 页面。Docker 地址池不足时，可向真实服务脚本传入 `--subnet` 指定未占用的私有 /24 网段。
 
 ### React SSP 供给
 
@@ -153,6 +153,18 @@ python3 scripts/run-ui-tests.py --output "/tmp/openads-ui-$(date +%s)"
 5. 在预算与租约页核对消耗、租约占用、待回收及可分配余额。待回收金额已计入租约占用。处置隔离记录前须核对账本，确认通知不可重放。
 
 在 console 目录执行 `python3 scripts/run-ui-tests.py --update-dsp --output /tmp/dsp-review` 可生成候选截图。审阅后更新基线，常规回归不带更新参数。
+
+### React DMP 受众
+
+从侧栏进入 [DMP 受众](http://127.0.0.1:8083/ui/dmp)，或直接打开[快照管理](http://127.0.0.1:8083/ui/dmp#snapshots)。[旧版 DMP](http://127.0.0.1:8083/dmp.html) 仍可用。两个入口共用 Go 管理代理和实际数据。
+
+1. 在数据提供方页选择已有命名空间，核对许可版本后创建。再创建受众定义，关联启用的提供方。保存修改会生成新版本。
+2. 在快照管理中选择提供方，核对命名空间，填写来源版本并导入 JSON 数组。单次 1 至 1,000 行。每行仅包含 `subject_token`、`subject_key_version`、`segment_ids`。只使用可信转换服务产生的 64 位小写十六进制伪名标识，禁止粘贴原始身份。每行关联 1 至 64 个互不重复、已启用且属于该提供方的标签。
+3. 登记、写入、校验依次进行。中途失败先查看快照 ID 和已存行数，避免重复登记。只有校验通过后才能手动发布。发布会切换该提供方与命名空间的在线快照，刷新后核对“当前服务”标记。
+4. 撤回前核对命名空间和密钥版本。在线状态 `denied` 表示已阻止匹配，物理删除进度单独查看。执行保留策略和清理重复版本会删除数据，操作前先核对范围。
+5. 管理令牌仅保存在代理服务端。页面按需读取数据，授权由服务端执行。维护检查不可用时仍可查看已获授权的保留策略。
+
+在 console 目录运行 `python3 scripts/run-ui-tests.py --update-dmp --output /tmp/dmp-review` 生成候选截图。审阅后再更新基线，常规回归不带更新参数。
 
 ### React 测试投放
 
