@@ -177,6 +177,17 @@ python3 scripts/run-ui-tests.py --output "/tmp/openads-ui-$(date +%s)"
 
 在 console 目录运行 `python3 scripts/run-ui-tests.py --update-ledger --output /tmp/ledger-review` 可生成桌面及手机候选截图。人工审阅后更新基线，常规回归不带更新参数。
 
+### React 投放效果
+
+打开[投放效果](http://127.0.0.1:8083/ui/performance)，旧版 [performance.html](http://127.0.0.1:8083/performance.html) 保留。页面读取 `/local-performance.json`。在仓库根目录运行 `make analytics` 更新本地快照，再点击“重新读取快照”。页面不会触发同步。发行包默认不携带开发机快照。
+
+1. 按活动、广告主和币种选择统计范围，核对快照时间及曝光日范围。顶部指标与转化质量覆盖所选范围的全部投放日。趋势图以最后一个投放日为终点，切换 7 天或 30 天仅影响图表。日期均为 UTC，缺失日期留空，观察到的零曝光显示为 0。
+2. 归因窗口从点击起算，包含点击时刻，不包含第 7 天的同一时刻。成熟 CVR 只统计已经观察满 7 天的点击。近期购买与退款仍可能改变 ROAS 和 CPA。分母为零时显示“暂无可计算数据”。
+3. 90 天贡献 LTV 按首购日分组。只计算已满 90 天的客户，贡献额扣除退款与成本。合成订单单列为演示选项，未导入真实订单时不会以示例补齐活动 LTV。
+4. 若快照无效或重新读取失败，页面清除原指标并显示错误。快照为空时显示无活动提示。
+
+在 console 目录执行 `python3 scripts/run-ui-tests.py --update-analytics --output /tmp/analytics-review` 生成桌面和手机候选截图。审阅后再更新基线，常规回归不带更新参数。
+
 ### React 测试投放
 
 嵌入版入口为 [测试投放](http://127.0.0.1:8083/ui/test)，旧首页仍可用。从 React 侧栏进入 SSP 后，广告位的测试链接会传递已选 ID、尺寸和站点来源。直接访问原来的 SSP 页面仍打开旧版测试页。
