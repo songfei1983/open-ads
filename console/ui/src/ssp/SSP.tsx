@@ -309,8 +309,8 @@ export default function SSP() {
           <p>管理媒体、竞价规则与发布状态</p>
         </div>
         <div className="ssp-actions">
-          <a href="/ssp.html" className="accent">
-            旧版 SSP
+          <a href="/ui/test" className="accent">
+            测试投放
           </a>
           <Button
             loading={busy}

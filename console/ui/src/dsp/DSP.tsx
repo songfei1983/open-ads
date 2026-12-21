@@ -333,8 +333,8 @@ export default function DSP() {
           </p>
         </div>
         <div className="ssp-actions">
-          <a className="accent" href="/dsp.html">
-            旧版 DSP
+          <a className="accent" href="/ui/performance">
+            投放效果
           </a>
           <Button
             loading={busy}

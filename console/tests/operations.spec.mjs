@@ -1,4 +1,6 @@
 import { test, expect } from "@playwright/test";
+// Retain the unbundled developer console regression suite.
+test.use({ baseURL: "http://127.0.0.1:18083" });
 
 for (const current of [false, true]) {
   test(`DSP publication requires this resource's config and refreshes its row (${current})`, async ({ page }) => {

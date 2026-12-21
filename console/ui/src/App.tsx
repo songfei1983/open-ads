@@ -26,12 +26,29 @@ import { Button, Select, Skeleton, Alert, EmptyState } from "./components/ui";
 import { DataTable, MetricCard, MoneyDisplay } from "./components/data";
 import "./style.css";
 import { ledgerView, views } from "./ledger/views";
-const PerformancePage = lazy(() => import("./performance/Performance"));
-const Ledger = lazy(() => import("./ledger/Ledger"));
-const DMP = lazy(() => import("./dmp/DMP"));
-const DSP = lazy(() => import("./dsp/DSP"));
-const SSP = lazy(() => import("./ssp/SSP"));
-const Portal = lazy(() => import("./Portal"));
+const pages = {
+  performance: () => import("./performance/Performance"),
+  ledger: () => import("./ledger/Ledger"),
+  dmp: () => import("./dmp/DMP"),
+  dsp: () => import("./dsp/DSP"),
+  ssp: () => import("./ssp/SSP"),
+  test: () => import("./Portal"),
+};
+// Fetch only the selected module without delaying its first data request
+// behind a Suspense fallback. Navigation across CSP boundaries stays native.
+function Page({ name, light }: { name: keyof typeof pages; light: boolean }) {
+  const module = useQuery({
+    queryKey: ["ui-module", name],
+    queryFn: () => pages[name](),
+    retry: false,
+    staleTime: Infinity,
+  });
+  if (module.isError)
+    return <Alert title="页面资源加载失败">请检查连接并刷新页面。</Alert>;
+  if (!module.data) return <Skeleton label="加载页面…" />;
+  const Screen = module.data.default;
+  return <Screen light={light} />;
+}
 const Trend = lazy(() => import("./Trend"));
 const groups = [
   [
@@ -374,54 +391,13 @@ export function App() {
       </header>
       <main>
         <Routes>
-          <Route
-            path="/performance"
-            element={
-              <Suspense fallback={<Skeleton label="加载投放效果…" />}>
-                <PerformancePage light={light} />
-              </Suspense>
-            }
-          />
-          <Route
-            path="/ledger"
-            element={
-              <Suspense fallback={<Skeleton label="加载账务…" />}>
-                <Ledger />
-              </Suspense>
-            }
-          />
-          <Route
-            path="/dmp"
-            element={
-              <Suspense fallback={<Skeleton label="加载受众管理…" />}>
-                <DMP />
-              </Suspense>
-            }
-          />
-          <Route
-            path="/dsp"
-            element={
-              <Suspense fallback={<Skeleton label="加载投放管理…" />}>
-                <DSP />
-              </Suspense>
-            }
-          />
-          <Route
-            path="/ssp"
-            element={
-              <Suspense fallback={<Skeleton label="加载供给管理…" />}>
-                <SSP />
-              </Suspense>
-            }
-          />
-          <Route
-            path="/test"
-            element={
-              <Suspense fallback={<p>加载测试配置…</p>}>
-                <Portal />
-              </Suspense>
-            }
-          />
+          {(Object.keys(pages) as (keyof typeof pages)[]).map((name) => (
+            <Route
+              key={name}
+              path={"/" + name}
+              element={<Page name={name} light={light} />}
+            />
+          ))}
           <Route path="/" element={<Overview light={light} />} />
           <Route path="/overview" element={<Overview light={light} />} />
           <Route path="*" element={<a href="/ui/">返回投放总览</a>} />

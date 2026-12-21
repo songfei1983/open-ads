@@ -277,8 +277,8 @@ function Account({
           <h1>{views[view].title}</h1>
           <p>{views[view].note}</p>
         </div>
-        <a className="accent" href={"/ledger.html?view=" + view}>
-          旧版账本
+        <a className="accent" href="/ui/performance">
+          投放效果
         </a>
       </div>
       <nav className="ssp-tabs" aria-label="账务查询">

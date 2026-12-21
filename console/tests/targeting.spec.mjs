@@ -1,4 +1,6 @@
 import { test, expect } from "@playwright/test";
+// Retain the unbundled developer console regression suite.
+test.use({ baseURL: "http://127.0.0.1:18083" });
 
 test("line item editor preserves audience IDs, exclusion and opt-in pacing", async ({page}) => {
   const ad = { id: "ad", version: 1, status: "active", format: "image/png", width_px: 300, height_px: 250 };

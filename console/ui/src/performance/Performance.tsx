@@ -185,8 +185,8 @@ export default function PerformancePage({ light }: { light: boolean }) {
           </p>
         </div>
         <div className="flex gap-4 items-center flex-wrap">
-          <a className="accent" href="/performance.html">
-            旧版效果页
+          <a className="accent" href="/ui/ledger?view=spend">
+            消耗账本
           </a>
           <Button
             loading={query.isFetching}

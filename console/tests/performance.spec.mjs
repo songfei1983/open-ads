@@ -1,4 +1,6 @@
 import { test, expect } from "@playwright/test";
+// Retain the unbundled developer console regression suite.
+test.use({ baseURL: "http://127.0.0.1:18083" });
 
 test("performance separates demo cohorts and clears unavailable results", async ({page}) => {
   const base = {advertiser: "a", campaign: "c", currency: "USD", day: "2026-01-01"};

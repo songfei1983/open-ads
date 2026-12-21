@@ -24,8 +24,9 @@ def main():
     parser.add_argument('--update-dsp', action='store_true', help='generate DSP screenshot candidates only')
     parser.add_argument('--update-ssp', action='store_true', help='generate SSP screenshot candidates only')
     parser.add_argument('--update-design', action='store_true', help='generate gallery screenshot candidates only')
+    parser.add_argument('--update-pages', action='store_true', help='generate migrated route screenshots in a private directory')
     args = parser.parse_args()
-    targets = [key for key in ('portal', 'overview', 'design', 'ssp', 'dsp', 'dmp', 'ledger', 'analytics') if getattr(args, 'update_'+key)]
+    targets = [key for key in ('portal', 'overview', 'design', 'ssp', 'dsp', 'dmp', 'ledger', 'analytics', 'pages') if getattr(args, 'update_'+key)]
     if len(targets) > 1:
         parser.error('select one screenshot suite')
     target = targets[0] if targets else None
@@ -64,6 +65,7 @@ def main():
             before = source_hash()
             build_env = env | {'GOOS': 'linux', 'GOARCH': arch, 'CGO_ENABLED': '0'}
             subprocess.run(['go', 'build', '-tags', 'consoleui', '-trimpath', '-o', str(output/'console'), '.'], cwd=REPO/'console', env=build_env, stdout=log, stderr=log, check=True, timeout=180)
+            subprocess.run(['go', 'build', '-trimpath', '-o', str(output/'console-dev'), '.'], cwd=REPO/'console', env=build_env, stdout=log, stderr=log, check=True, timeout=180)
             run(['docker', 'pull', IMAGE])
             if subprocess.check_output(['docker', 'ps', '-aq', '--filter', 'name=^/'+name+'$'], env=env).strip():
                 raise RuntimeError('test container name is already owned')
@@ -72,14 +74,16 @@ def main():
             update = ['--update-snapshots=none']
             if target:
                 (output/'candidate').mkdir()
-                baseline = ['-v', str(output/'candidate')+f':/work/tests/{target}.spec.mjs-snapshots:rw']
-                update = [r'(^|/)'+target+r'\.spec\.mjs$', '--update-snapshots=all']
+                selected = ['ssp', 'dsp', 'dmp', 'ledger', 'analytics', 'portal'] if target == 'pages' else [target]
+                for suite_name in selected:
+                    baseline.extend(['-v', str(output/'candidate')+f':/work/tests/{suite_name}.spec.mjs-snapshots:rw'])
+                update = [r'(^|/)('+ '|'.join(selected) +r')\.spec\.mjs$', '--update-snapshots=all']
             run(['docker', 'run', '--rm', '--init', '--name', name, '--network', 'none', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--shm-size', '512m', '--user', f'{os.getuid()}:{os.getgid()}',
                  '-v', str(REPO/'console')+':/work:ro', '-v', str(output)+':/evidence', *baseline, '-w', '/work',
                  '-e', 'CONSOLE_E2E_OUTPUT=/evidence', '-e', 'CONSOLE_E2E_BINARY=/evidence/console', IMAGE, 'npx', 'playwright', 'test', *update])
             results = json.loads((output/'ui-report.json').read_text())
-            for name, count in [('overview', 5), ('portal', 10), ('design', 3), ('ssp', 6), ('dsp', 5), ('dmp', 6), ('ledger', 7), ('analytics', 5)]:
-                if target and name != target:
+            for name, count in [('overview', 5), ('portal', 10), ('design', 3), ('ssp', 6), ('dsp', 5), ('dmp', 6), ('ledger', 7), ('analytics', 5), ('migration', 5)]:
+                if target and name not in selected:
                     continue
                 suite = next(s for s in results['suites'] if s['file'] == name+'.spec.mjs')
                 assert len(suite['specs']) >= count, name+' suite incomplete'

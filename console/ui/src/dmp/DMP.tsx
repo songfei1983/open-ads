@@ -358,8 +358,8 @@ function View({ page }: { page: Page }) {
           <p>管理数据来源、成员快照与身份撤回</p>
         </div>
         <div className="ssp-actions">
-          <a className="accent" href="/dmp.html">
-            旧版 DMP
+          <a className="accent" href="/ui/dsp#line-items">
+            投放定向
           </a>
           <Button
             loading={busy}

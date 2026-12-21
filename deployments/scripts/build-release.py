@@ -71,7 +71,9 @@ def main():
                 '-o', str(stage/'bin'/service), '.' if service=='console' else './cmd/'+service],
                 cwd=source/service, env=environment, check=True)
         import shutil
-        shutil.copytree(source/'console/web', stage/'console-web')
+        # Historical revisions still require the legacy static tree.
+        runtime = source/'console/runtime'
+        shutil.copytree(runtime if bundle and runtime.is_dir() else source/'console/web', stage/'console-web')
         for service in ('ssp','dsp','dmp'):
             shutil.copytree(source/service/'migrations', stage/'migrations'/service)
         runbook = source/'docs/plan/iteration-8/release-recovery-plan.md'

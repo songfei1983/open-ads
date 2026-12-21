@@ -43,10 +43,20 @@ func TestBundledUI(t *testing.T) {
 			t.Fatal(a)
 		}
 	}
-	for _, p := range []string{"/ui/assets/missing.js", "/ui/api/ssp", "/ui/unknown", "/api/missing"} {
+	for _, p := range []string{"/ui/assets/missing.js", "/ui/api/ssp", "/ui/unknown", "/api/missing", "/app.js", "/console.js", "/ssp-live.js", "/styles.css"} {
 		get(p, 404)
 	}
-	for _, p := range []string{"/", "/ledger.html?view=payable", "/healthz", "/readyz", "/revision"} {
+	for _, p := range []string{"/healthz", "/readyz", "/revision"} {
 		get(p, 200)
+	}
+
+	for path, dest := range map[string]string{"/": "/ui/test", "/index.html?mode=live": "/ui/test?mode=live", "/ledger.html?view=spend": "/ui/ledger?view=spend", "/ssp.html": "/ui/ssp", "/dmp.html": "/ui/dmp", "/dsp.html": "/ui/dsp", "/performance.html": "/ui/performance"} {
+		r := get(path, 307)
+		if r.Header().Get("Location") != dest || r.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal(path, r.Header())
+		}
+	}
+	if len(uiRevision) != 64 || !strings.Contains(get("/revision", 200).Body.String(), uiRevision) {
+		t.Fatal("missing UI build fingerprint")
 	}
 }

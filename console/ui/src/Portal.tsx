@@ -469,8 +469,8 @@ export default function Portal() {
                 "。"
               : "模拟请求不会连接 SSP 或产生账务。"}
           </p>
-          <a href="/" className="accent inline-flex items-center gap-1 mt-3">
-            旧版测试页
+          <a href="/ui/ssp#placements" className="accent inline-flex items-center gap-1 mt-3">
+            管理广告位
             <ArrowUpRight />
           </a>
         </form>

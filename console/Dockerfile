@@ -28,7 +28,7 @@ RUN case "$(apk --print-arch)" in \
 ARG VCS_REF
 LABEL org.opencontainers.image.revision=$VCS_REF
 COPY --from=builder /console /console
-COPY console/web /app/web
+COPY console/runtime /app/web
 ENV CONSOLE_WEB_DIR=/app/web
 WORKDIR /app
 EXPOSE 8083
