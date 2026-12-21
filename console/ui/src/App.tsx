@@ -25,6 +25,7 @@ import { report, snapshot, money } from "./snapshot";
 import { Button, Select, Skeleton, Alert, EmptyState } from "./components/ui";
 import { DataTable, MetricCard, MoneyDisplay } from "./components/data";
 import "./style.css";
+const DMP = lazy(() => import("./dmp/DMP"));
 const DSP = lazy(() => import("./dsp/DSP"));
 const SSP = lazy(() => import("./ssp/SSP"));
 const Portal = lazy(() => import("./Portal"));
@@ -42,7 +43,7 @@ const groups = [
     [
       ["SSP 供给", "/ui/ssp", Layers],
       ["DSP 投放", "/ui/dsp", Megaphone],
-      ["DMP 受众", "/dmp.html", Database],
+      ["DMP 受众", "/ui/dmp", Database],
     ],
   ],
   ["数据分析", [["投放效果", "/performance.html", ChartLine]]],
@@ -57,14 +58,9 @@ const groups = [
 ] as const;
 function Nav() {
   const { pathname } = useLocation();
-  const active =
-    pathname === "/dsp"
-      ? "/ui/dsp"
-      : pathname === "/ssp"
-        ? "/ui/ssp"
-        : pathname === "/test"
-          ? "/ui/test"
-          : "/ui/";
+  const active = ["/ssp", "/dsp", "/dmp", "/test"].includes(pathname)
+    ? "/ui" + pathname
+    : "/ui/";
   return (
     <>
       <div className="brand">
@@ -298,18 +294,19 @@ function Overview({ light }: { light: boolean }) {
 }
 export function App() {
   const { pathname } = useLocation();
-  const portal = pathname === "/test",
-    dsp = pathname === "/dsp",
-    ssp = pathname === "/ssp";
+  const portal = pathname === "/test";
+  const admin =
+    pathname === "/dmp"
+      ? "DMP 受众"
+      : pathname === "/dsp"
+        ? "DSP 投放"
+        : pathname === "/ssp"
+          ? "SSP 供给"
+          : "";
+  const title = admin || (portal ? "测试投放" : "投放总览");
   useEffect(() => {
-    document.title = dsp
-      ? "Open Ads · DSP 投放"
-      : ssp
-        ? "Open Ads · SSP 供给"
-        : portal
-          ? "Open Ads · 测试投放"
-          : "Open Ads · 投放总览";
-  }, [portal, ssp, dsp]);
+    document.title = "Open Ads · " + title;
+  }, [title]);
   const [light, setLight] = useState(() => {
     try {
       return localStorage.getItem("oa-theme") === "light";
@@ -346,9 +343,9 @@ export function App() {
         </Button>
         工作台
         <ChevronRight size={15} />
-        {dsp ? "DSP 投放" : ssp ? "SSP 供给" : portal ? "测试投放" : "投放总览"}
+        {title}
         <span className="dot ml-auto">
-          {dsp || ssp ? "管理 API" : portal ? "Sandbox" : "本地快照"}
+          {admin ? "管理 API" : portal ? "Sandbox" : "本地快照"}
         </span>
         <Button
           aria-label={light ? "切换深色" : "切换浅色"}
@@ -359,6 +356,14 @@ export function App() {
       </header>
       <main>
         <Routes>
+          <Route
+            path="/dmp"
+            element={
+              <Suspense fallback={<Skeleton label="加载受众管理…" />}>
+                <DMP />
+              </Suspense>
+            }
+          />
           <Route
             path="/dsp"
             element={

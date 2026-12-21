@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -125,11 +126,11 @@ test("DSP UI creates and publishes a real campaign; all read menus render", asyn
   expect(errors).toEqual([]);
 });
 
-test("DMP UI creates a real provider and segment; operational read menus render", async ({ page }) => {
+test("DMP creates definitions, verifies and publishes a snapshot, then revokes a synthetic subject", async ({ page }) => {
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   const provider = `i10-provider-${fixture.label}`, segment = `i10-segment-${fixture.label}`;
-  await page.goto("/dmp.html#providers");
+  await page.goto("/ui/dmp#providers");
   await page.getByRole("button", { name: /新建/ }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Provider ID", { exact: true }).fill(provider);
@@ -138,7 +139,7 @@ test("DMP UI creates a real provider and segment; operational read menus render"
   await dialog.getByRole("button", { name: "创建 Provider", exact: true }).click();
   await expect(dialog).not.toBeVisible();
   await expect(page.getByRole("table")).toContainText(provider);
-  await page.goto("/dmp.html#segments");
+  await page.goto("/ui/dmp#segments");
   await page.getByRole("button", { name: /新建/ }).click();
   await dialog.getByLabel("Segment ID", { exact: true }).fill(segment);
   await dialog.getByLabel("名称", { exact: true }).fill("I10 Browser Segment");
@@ -147,10 +148,34 @@ test("DMP UI creates a real provider and segment; operational read menus render"
   await expect(dialog).not.toBeVisible();
   await expect(page.getByRole("table")).toContainText(segment);
   await picture(page, "08-dmp-segment-created");
-  for (const menu of ["overview", "snapshots", "revocations", "retention"]) {
-    await page.goto(`/dmp.html#${menu}`);
-    await expect(page.locator(".manifest-chip")).toContainText("发布快照");
-    await expect(page.locator("#main-content")).not.toContainText("DMP API 不可达");
-  }
+  const token = randomBytes(32).toString("hex");
+  await page.goto("/ui/dmp#snapshots");
+  await page.getByRole("button", { name: "新建导入" }).click();
+  await dialog.getByLabel("提供方与命名空间").selectOption(provider);
+  await dialog.getByLabel("来源版本").fill("feed-" + fixture.label);
+  await dialog.getByLabel("成员行（JSON 数组）").fill(JSON.stringify([
+    { subject_token: token, subject_key_version: 1, segment_ids: [segment] },
+  ]));
+  await dialog.getByRole("button", { name: "导入并校验" }).click();
+  const job = page.getByRole("row").filter({ hasText: provider });
+  await expect(job).toContainText("已校验", { timeout: 15000 });
+  await job.getByRole("button", { name: "发布" }).click();
+  await dialog.getByRole("button", { name: "确认发布" }).click();
+  await expect(job).toContainText("当前服务", { timeout: 15000 });
+  await page.goto("/ui/dmp#overview");
+  await expect(page.getByRole("table")).toContainText(provider);
+  await page.goto("/ui/dmp#revocations");
+  await page.getByRole("button", { name: "登记撤回" }).click();
+  await dialog.getByLabel("Namespace").selectOption(fixture.namespace);
+  await dialog.getByLabel("伪名标识").fill(token);
+  const accepted = page.waitForResponse(r => r.url().endsWith("/identity:revoke") && r.request().method() === "POST");
+  await dialog.getByRole("button", { name: "确认撤回" }).click();
+  const response = await accepted;
+  expect(response.status()).toBe(202);
+  const receipt = await response.json();
+  expect(receipt.revocation_id).toBeTruthy();
+  await expect(page.getByRole("row").filter({ hasText: receipt.revocation_id })).toContainText("denied", { timeout: 15000 });
+  await page.goto("/ui/dmp#retention");
+  await expect(page.getByText("物理删除期限", { exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });
