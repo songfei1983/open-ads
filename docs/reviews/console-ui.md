@@ -26,3 +26,22 @@
 `b627e21` 在同一台机器上通过 `deployments/scripts/build-release.py` 两次从 Git 归档构建 Linux ARM64 发布包，两个归档的 SHA-256 均为 `1db5fa55b5c289c882bf62eda8fd91ec9f7c44c072e9b76a3ceef851f21b6bd3`。未验证跨平台构建的一致性。
 
 以下为 Docker 中的 React 页面，使用 [Playwright 隔离快照](../../console/tests/overview.spec.mjs) 展示两个周期。数字仅供布局复验。[桌面版](console-overview-desktop.png) · [手机版](console-overview-mobile.png)
+
+## UI-04 前置验收 · 组件测试与 E2E
+
+本地验证版本 `023c397`。浏览器容器使用仓库固定的 Playwright 镜像与 Linux ARM64 环境，模拟测试与真实服务测试单独执行。运行方法见[控制台验收说明](../../console/README.md#react-浏览器与视觉验收)。
+
+| 检查范围 | 验收结果 |
+|---|---|
+| Node 旧版逻辑 | 16/16 |
+| Vitest 和 React Testing Library | 4/4，含币种切换、刷新失败保留旧值、缺少快照和有效空报表 |
+| Playwright 隔离浏览器 | 40/40，含 5 项 React 回归，跳过、重试后通过和失败均为零 |
+| 视觉回归 | 上述 5 项中，1440 与 390 px 对比已审核的 Linux 基线，1024 与 360 px 检查整页溢出。候选生成与正式比较分两轮执行 |
+| 真实服务 | 3/3，无 API 替身，包含 SSP 广告位发布与曝光结算、DSP 活动发布、DMP 数据提供方与受众创建 |
+| CI 静态检查 | actionlint v1.7.9 通过，前端 npm audit 报告 0 个漏洞 |
+
+真实服务套件从 React 总览确认发布包未携带本机快照，点击「SSP 供给」进入现有管理页。发布广告位后通过真实 API 完成曝光，SSP 应付和 DSP 消耗各新增一笔 4,200 微美元，Outbox 已投递。此结果只覆盖跨页衔接和现有业务流程，尚未验证在线生成 ClickHouse 分析快照。测试后已回收隔离容器及网络。
+
+[Console E2E 工作流](../../.github/workflows/console-e2e.yml) 在 PR、main 推送和手动触发时运行两组检查。真实服务凭据与原始日志仅保留在临时环境。GitHub 托管运行结果需在推送后复核，未修改分支保护规则。
+
+后续页面迁移应同时交付组件测试、可重复的模拟浏览器用例、桌面和手机截图基线。涉及写入或账务的路径还需在真实服务套件中验证业务结果。原有 100/300 QPS 性能门槛独立验收。
