@@ -1,0 +1,42 @@
+//go:build consoleui
+
+package main
+
+import (
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestBundledUI(t *testing.T) {
+	h := NewServer("web")
+	get := func(path string, code int) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != code {
+			t.Fatalf("%s: got %d, want %d", path, w.Code, code)
+		}
+		return w
+	}
+	index := get("/ui/", 200).Body.String()
+	if !strings.Contains(index, "id=\"root\"") || get("/ui/overview", 200).Body.String() != index {
+		t.Fatal("invalid UI entry")
+	}
+	assets := regexp.MustCompile(`/ui/assets/[^"]+\.(js|css)`).FindAllString(index, -1)
+	if len(assets) < 2 {
+		t.Fatal("missing assets")
+	}
+	for _, a := range assets {
+		if !strings.Contains(get(a, 200).Header().Get("Cache-Control"), "immutable") {
+			t.Fatal(a)
+		}
+	}
+	for _, p := range []string{"/ui/assets/missing.js", "/ui/api/ssp", "/ui/unknown", "/api/missing"} {
+		get(p, 404)
+	}
+	for _, p := range []string{"/", "/ledger.html?view=payable", "/healthz", "/readyz", "/revision"} {
+		get(p, 200)
+	}
+}

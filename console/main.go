@@ -124,6 +124,7 @@ func newServer(webDir string, workloadTLS *tls.Config) http.Handler {
 	mux.Handle("/api/dsp/", newDSPAdminProxy(workloadTLS))
 	mux.Handle("/api/dmp/", newDMPAdminProxy(workloadTLS))
 	mux.Handle("/api/ssp/", newSSPAdminProxy(workloadTLS))
+	mountUI(mux)
 	mux.Handle("/", &staticHandler{webDir: webDir})
 	return mux
 }

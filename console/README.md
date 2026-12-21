@@ -99,3 +99,27 @@ docker build --platform linux/<架构> --target runtime \
 ## 只读财务查询
 
 SSP与DSP导航均有“只读账务查询”。可选的`SSP_FINANCE_TOKEN`/`DSP_FINANCE_TOKEN`仅由服务端用于指定财务GET路径；未配置时沿用admin授权。页面不提供冲正、付款或Outbox处置按钮，也不承诺最近记录等同全量对账。仅配置finance凭据时，指定财务查询可用，配置API与写操作仍不可借用该凭据。
+
+## React 总览与旧页面并行运行
+
+从仓库根目录执行以下命令。构建阶段需 Node 24 和 npm，运行阶段沿用 Go 服务。使用本地快照时，先按仓库文档运行 `make analytics`。缺少快照不会影响旧页面。
+
+```sh
+cd console
+make build
+./tmp/console
+```
+
+[投放总览](http://127.0.0.1:8083/ui/) 和 [测试投放](http://127.0.0.1:8083/) 共用端口。生产构建通过 `-tags consoleui` 嵌入前端资源。保留 `web/` 供旧页面和快照使用。Docker 镜像不包含本机快照，需要只读挂载到 `/app/web/local-performance.json`。独立发布脚本从本次迁移起也需要 Node 和 npm，历史版本无 UI 工程时沿用原有构建流程。
+
+开发时在 `console/` 运行 `make run`，另一个终端在 `console/ui/` 运行 `npm ci --ignore-scripts && npm run dev`，打开 Vite 提示的 `/ui/` 地址。Vite 只监听回环地址，代理目标端口默认 8083，可通过 `CONSOLE_PORT` 指定。仅运行普通 Go 构建时只提供旧页。
+
+回归命令在 `console/` 执行。浏览器测试需要已安装 Playwright Chromium 和已启动的嵌入版服务，测试拦截快照请求，不写入账务。
+
+```sh
+make ui
+npm --prefix ui test
+go test -tags consoleui -race ./...
+npm ci --ignore-scripts
+UI_TEST_ORIGIN=http://127.0.0.1:8083 node ui/browser.mjs
+```

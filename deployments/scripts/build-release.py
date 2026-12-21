@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build an immutable, reproducible release from a committed source revision."""
+import sys
 import argparse
 import gzip
 import hashlib
@@ -59,8 +60,14 @@ def main():
         actual = subprocess.check_output(['go', 'version'], env=environment, text=True).strip()
         if not actual.startswith('go version '+TOOLCHAIN+' '):
             raise RuntimeError('unexpected Go toolchain')
+        ui = source/'console/ui'
+        bundle = (ui/'package-lock.json').is_file()
+        if bundle:
+            subprocess.run(['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'], cwd=ui, check=True, stdout=sys.stderr)
+            subprocess.run(['npm', 'run', 'build'], cwd=ui, check=True, stdout=sys.stderr)
         for service in SERVICES:
-            subprocess.run(['go', 'build', '-trimpath', '-buildvcs=false', '-ldflags=-buildid=',
+            tags = ['-tags', 'consoleui'] if bundle and service == 'console' else []
+            subprocess.run(['go', 'build', *tags, '-trimpath', '-buildvcs=false', '-ldflags=-buildid=',
                 '-o', str(stage/'bin'/service), '.' if service=='console' else './cmd/'+service],
                 cwd=source/service, env=environment, check=True)
         import shutil

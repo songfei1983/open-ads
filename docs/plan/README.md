@@ -1,6 +1,6 @@
 # 迭代与验收档案
 
-待审核 · [Open Ads 深色控制台改版提案](console-ui-ux.md)
+实施中 · [Open Ads 深色控制台设计与 React 迁移方案](console-ui-ux.md)
 
 [文档首页](../README.md) · [实施计划](implementation-plan.md) · [P 系列后续开发](../reviews/p6-p13.md)
 
