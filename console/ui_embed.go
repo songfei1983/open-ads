@@ -17,9 +17,16 @@ func mountUI(mux *http.ServeMux) {
 		name := strings.TrimPrefix(r.URL.Path, "/ui/")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		switch name {
-		case "", "overview":
+		case "", "overview", "test":
 			name = "index.html"
-			w.Header().Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'self' 'unsafe-inline'")
+			policy := "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'self' 'unsafe-inline'"
+			if r.URL.Path == "/ui/test" {
+				// The portal also validates the chosen SSP and same-origin render URL.
+				const sandbox = " https: http://127.0.0.1:* http://localhost:*"
+				policy += "; connect-src 'self'" + sandbox + "; frame-src" + sandbox
+				w.Header().Set("Referrer-Policy", "no-referrer")
+			}
+			w.Header().Set("Content-Security-Policy", policy)
 		default:
 			if !strings.HasPrefix(name, "assets/") || strings.Count(name, "/") != 1 {
 				http.NotFound(w, r)

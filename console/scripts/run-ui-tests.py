@@ -17,7 +17,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--update-overview', action='store_true', help='write candidate screenshots to private output for review')
+    parser.add_argument('--update-portal', action='store_true', help='generate portal screenshot candidates only')
     args = parser.parse_args()
+    if args.update_overview and args.update_portal:
+        parser.error('select one screenshot suite')
+    target = 'overview' if args.update_overview else 'portal' if args.update_portal else None
     output = args.output.resolve()
     if output.is_relative_to(REPO):
         parser.error('private test output must be outside the repository')
@@ -58,20 +62,23 @@ def main():
             owned = True
             baseline = []
             update = ['--update-snapshots=none']
-            if args.update_overview:
+            if target:
                 (output/'candidate').mkdir()
-                baseline = ['-v', str(output/'candidate')+':/work/tests/overview.spec.mjs-snapshots:rw']
-                update = ['overview.spec.mjs', '--update-snapshots=all']
+                baseline = ['-v', str(output/'candidate')+f':/work/tests/{target}.spec.mjs-snapshots:rw']
+                update = [target+'.spec.mjs', '--update-snapshots=all']
             run(['docker', 'run', '--rm', '--init', '--name', name, '--network', 'none', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--shm-size', '512m', '--user', f'{os.getuid()}:{os.getgid()}',
                  '-v', str(REPO/'console')+':/work:ro', '-v', str(output)+':/evidence', *baseline, '-w', '/work',
                  '-e', 'CONSOLE_E2E_OUTPUT=/evidence', '-e', 'CONSOLE_E2E_BINARY=/evidence/console', IMAGE, 'npx', 'playwright', 'test', *update])
             results = json.loads((output/'ui-report.json').read_text())
-            overview = next(s for s in results['suites'] if s['file'] == 'overview.spec.mjs')
-            assert len(overview['specs']) >= 5, 'overview suite incomplete'
+            for name, count in [('overview', 5), ('portal', 10)]:
+                if target and name != target:
+                    continue
+                suite = next(s for s in results['suites'] if s['file'] == name+'.spec.mjs')
+                assert len(suite['specs']) >= count, name+' suite incomplete'
             result = results['stats']
             assert result['expected'] > 0 and result['unexpected'] == result['flaky'] == result['skipped'] == 0
             assert source_hash() == before, 'UI source changed during measurement'
-            report.update(passed=not args.update_overview, candidate_only=args.update_overview, browser_tests=result['expected'], unit_tests=unit_count, source_sha256=before)
+            report.update(passed=not target, candidate_only=bool(target), browser_tests=result['expected'], unit_tests=unit_count, source_sha256=before)
         finally:
             if owned:
                 subprocess.run(['docker', 'rm', '-f', name], env=env, stdout=log, stderr=log, timeout=30)

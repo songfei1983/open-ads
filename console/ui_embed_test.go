@@ -24,6 +24,10 @@ func TestBundledUI(t *testing.T) {
 	if !strings.Contains(index, "id=\"root\"") || get("/ui/overview", 200).Body.String() != index {
 		t.Fatal("invalid UI entry")
 	}
+	portal := get("/ui/test?mode=live", 200)
+	if portal.Body.String() != index || !strings.Contains(portal.Header().Get("Content-Security-Policy"), "frame-src https:") || strings.Contains(get("/ui/", 200).Header().Get("Content-Security-Policy"), "frame-src") {
+		t.Fatal("sandbox policy must be specific to the portal")
+	}
 	assets := regexp.MustCompile(`/ui/assets/[^"]+\.(js|css)`).FindAllString(index, -1)
 	if len(assets) < 2 {
 		t.Fatal("missing assets")

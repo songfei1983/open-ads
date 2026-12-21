@@ -1,6 +1,6 @@
 import { Suspense, lazy, useState, useRef, useEffect, useMemo } from "react";
 
-import { Routes, Route } from "react-router-dom";
+import { Routes, Route, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   LayoutGrid,
@@ -23,19 +23,20 @@ import {
 } from "lucide-react";
 import { report, snapshot, money } from "./snapshot";
 import "./style.css";
+const Portal = lazy(() => import("./Portal"));
 const Trend = lazy(() => import("./Trend"));
 const groups = [
   [
     "工作台",
     [
       ["投放总览", "/ui/", LayoutGrid],
-      ["测试投放", "/", MonitorPlay],
+      ["测试投放", "/ui/test", MonitorPlay],
     ],
   ],
   [
     "运营管理",
     [
-      ["SSP 供给", "/ssp.html", Layers],
+      ["SSP 供给", "/ssp.html?portal=react", Layers],
       ["DSP 投放", "/dsp.html", Megaphone],
       ["DMP 受众", "/dmp.html", Database],
     ],
@@ -51,6 +52,7 @@ const groups = [
   ],
 ] as const;
 function Nav() {
+  const active = useLocation().pathname === "/test" ? "/ui/test" : "/ui/";
   return (
     <>
       <div className="brand">
@@ -74,7 +76,7 @@ function Nav() {
               <a
                 key={url}
                 href={url}
-                aria-current={url === "/ui/" ? "page" : undefined}
+                aria-current={url === active ? "page" : undefined}
               >
                 <Icon />
                 {name}
@@ -281,6 +283,10 @@ function Overview({ light }: { light: boolean }) {
   );
 }
 export function App() {
+  const portal = useLocation().pathname === "/test";
+  useEffect(() => {
+    document.title = portal ? "Open Ads · 测试投放" : "Open Ads · 投放总览";
+  }, [portal]);
   const [light, setLight] = useState(() => {
     try {
       return localStorage.getItem("oa-theme") === "light";
@@ -317,7 +323,8 @@ export function App() {
         </button>
         工作台
         <ChevronRight size={15} />
-        投放总览<span className="dot ml-auto">本地快照</span>
+        {portal ? "测试投放" : "投放总览"}
+        <span className="dot ml-auto">{portal ? "Sandbox" : "本地快照"}</span>
         <button
           aria-label={light ? "切换深色" : "切换浅色"}
           onClick={() => setLight(!light)}
@@ -327,6 +334,14 @@ export function App() {
       </header>
       <main>
         <Routes>
+          <Route
+            path="/test"
+            element={
+              <Suspense fallback={<p>加载测试配置…</p>}>
+                <Portal />
+              </Suspense>
+            }
+          />
           <Route path="/" element={<Overview light={light} />} />
           <Route path="/overview" element={<Overview light={light} />} />
           <Route path="*" element={<a href="/ui/">返回投放总览</a>} />
