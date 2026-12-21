@@ -385,7 +385,7 @@ export default function DSP() {
           <Contents key={page} {...{ data, page, busy, update }} />
           <a
             className="accent inline-block mt-4"
-            href="/ledger.html?view=spend"
+            href="/ui/ledger?view=spend"
           >
             消耗账本 ↗
           </a>

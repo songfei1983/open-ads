@@ -25,6 +25,8 @@ import { report, snapshot, money } from "./snapshot";
 import { Button, Select, Skeleton, Alert, EmptyState } from "./components/ui";
 import { DataTable, MetricCard, MoneyDisplay } from "./components/data";
 import "./style.css";
+import { ledgerView, views } from "./ledger/views";
+const Ledger = lazy(() => import("./ledger/Ledger"));
 const DMP = lazy(() => import("./dmp/DMP"));
 const DSP = lazy(() => import("./dsp/DSP"));
 const SSP = lazy(() => import("./ssp/SSP"));
@@ -50,17 +52,20 @@ const groups = [
   [
     "财务管理",
     [
-      ["应付账本", "/ledger.html?view=payable", Wallet],
-      ["消耗账本", "/ledger.html?view=spend", ReceiptText],
-      ["Outbox 投递", "/ledger.html?view=outbox", Inbox],
+      ["应付账本", "/ui/ledger?view=payable", Wallet],
+      ["消耗账本", "/ui/ledger?view=spend", ReceiptText],
+      ["Outbox 投递", "/ui/ledger?view=outbox", Inbox],
     ],
   ],
 ] as const;
 function Nav() {
-  const { pathname } = useLocation();
-  const active = ["/ssp", "/dsp", "/dmp", "/test"].includes(pathname)
-    ? "/ui" + pathname
-    : "/ui/";
+  const { pathname, search } = useLocation();
+  const active =
+    pathname === "/ledger"
+      ? "/ui/ledger?view=" + ledgerView(search)
+      : ["/ssp", "/dsp", "/dmp", "/test"].includes(pathname)
+        ? "/ui" + pathname
+        : "/ui/";
   return (
     <>
       <div className="brand">
@@ -293,7 +298,7 @@ function Overview({ light }: { light: boolean }) {
   );
 }
 export function App() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const portal = pathname === "/test";
   const admin =
     pathname === "/dmp"
@@ -303,7 +308,10 @@ export function App() {
         : pathname === "/ssp"
           ? "SSP 供给"
           : "";
-  const title = admin || (portal ? "测试投放" : "投放总览");
+  const ledger = pathname === "/ledger";
+  const title = ledger
+    ? views[ledgerView(search)].title
+    : admin || (portal ? "测试投放" : "投放总览");
   useEffect(() => {
     document.title = "Open Ads · " + title;
   }, [title]);
@@ -345,7 +353,13 @@ export function App() {
         <ChevronRight size={15} />
         {title}
         <span className="dot ml-auto">
-          {admin ? "管理 API" : portal ? "Sandbox" : "本地快照"}
+          {ledger
+            ? "只读账务"
+            : admin
+              ? "管理 API"
+              : portal
+                ? "Sandbox"
+                : "本地快照"}
         </span>
         <Button
           aria-label={light ? "切换深色" : "切换浅色"}
@@ -356,6 +370,14 @@ export function App() {
       </header>
       <main>
         <Routes>
+          <Route
+            path="/ledger"
+            element={
+              <Suspense fallback={<Skeleton label="加载账务…" />}>
+                <Ledger />
+              </Suspense>
+            }
+          />
           <Route
             path="/dmp"
             element={

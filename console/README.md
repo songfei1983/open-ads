@@ -129,7 +129,7 @@ python3 scripts/run-ui-tests.py --output "/tmp/openads-ui-$(date +%s)"
 
 - 浏览器套件覆盖总览 1440、1024、390、360 px 布局。1440 和 390 px 进行全页截图比较，差异像素比例上限为 0.1%。常规执行禁止更新截图。失败时在私有输出目录的 results 中查看差异。
 - 设计有意变更时，另选空路径执行 `python3 scripts/run-ui-tests.py --update-overview --output /tmp/openads-candidate-新标签`。人工比对 candidate 中的两张图片后才可替换 `tests/overview.spec.mjs-snapshots/` 对应基线并重跑标准套件。候选输出始终标记为未验收。
-- 真实服务套件从嵌入式 React 总览进入 SSP，验证发布、曝光、应付、消耗与投递。发布包未携带开发机分析快照，此处验证缺失提示和跨页跳转。SSP、DSP、DMP 管理与测试投放均经过 React 页面。Docker 地址池不足时，可向真实服务脚本传入 `--subnet` 指定未占用的私有 /24 网段。
+- 真实服务套件从嵌入式 React 总览进入 SSP，验证发布、曝光、应付、消耗与投递。发布包未携带开发机分析快照，此处验证缺失提示和跨页跳转。SSP、DSP、DMP 管理、测试投放和只读账本均经过 React 页面。Docker 地址池不足时，可向真实服务脚本传入 `--subnet` 指定未占用的私有 /24 网段。
 
 ### React SSP 供给
 
@@ -165,6 +165,17 @@ python3 scripts/run-ui-tests.py --output "/tmp/openads-ui-$(date +%s)"
 5. 管理令牌仅保存在代理服务端。页面按需读取数据，授权由服务端执行。维护检查不可用时仍可查看已获授权的保留策略。
 
 在 console 目录运行 `python3 scripts/run-ui-tests.py --update-dmp --output /tmp/dmp-review` 生成候选截图。审阅后再更新基线，常规回归不带更新参数。
+
+### React 财务与账本
+
+从侧栏进入 [SSP 应付](http://127.0.0.1:8083/ui/ledger?view=payable)、[DSP 消耗](http://127.0.0.1:8083/ui/ledger?view=spend) 或 [Outbox 投递](http://127.0.0.1:8083/ui/ledger?view=outbox)。保留 [旧版账本](http://127.0.0.1:8083/ledger.html)。所有查询通过只读 GET 请求完成。
+
+1. 默认读取最近 50 条，可切换为 25、100 或 200 条。按事件引用、币种、分录类型或投递状态筛选。汇总包含当前筛选的全部分页，按币种独立计算，冲销按负数计入。通知金额不等于实际消耗。
+2. 表格同时显示货币金额和原始微单位，例如 4200 微单位对应 0.0042 USD。若浏览器不能精确解析大整数，会提示核对服务端记录，不显示舍入后的金额。
+3. 在详情中可复制完整 ID 并查询对应账本。跨页使用两侧的 `source_event_id` 与 Outbox 的 `event_id`，不使用 Outbox 的来源事件键 `source_event_key`。关联条件只在页面内存中传递。刷新浏览器后可重新输入事件引用。
+4. 未找到匹配项时先扩大查询范围。如果通知仍在等待或发送中，请检查尝试次数、最近 HTTP 状态和下次尝试时间，再刷新。读取范围有限，无法仅凭此结果认定漏账。权限不足时页面清除历史数据。
+
+在 console 目录运行 `python3 scripts/run-ui-tests.py --update-ledger --output /tmp/ledger-review` 可生成桌面及手机候选截图。人工审阅后更新基线，常规回归不带更新参数。
 
 ### React 测试投放
 

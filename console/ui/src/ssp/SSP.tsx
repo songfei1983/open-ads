@@ -407,7 +407,7 @@ export default function SSP() {
             <Runtime data={data} />
           )}
           <a
-            href="/ledger.html?view=payable"
+            href="/ui/ledger?view=payable"
             className="accent inline-flex items-center gap-1 mt-4"
           >
             应付账本

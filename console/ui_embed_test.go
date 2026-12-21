@@ -24,7 +24,7 @@ func TestBundledUI(t *testing.T) {
 	if !strings.Contains(index, "id=\"root\"") || get("/ui/overview", 200).Body.String() != index {
 		t.Fatal("invalid UI entry")
 	}
-	for _, route := range []string{"/ui/ssp", "/ui/dsp", "/ui/dmp"} {
+	for _, route := range []string{"/ui/ssp", "/ui/dsp", "/ui/dmp", "/ui/ledger?view=payable"} {
 		ssp := get(route, 200)
 		if ssp.Body.String() != index || strings.Contains(ssp.Header().Get("Content-Security-Policy"), "frame-src") {
 			t.Fatal("invalid admin shell or sandbox policy", route)

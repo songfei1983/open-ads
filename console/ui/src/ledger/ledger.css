@@ -1,0 +1,61 @@
+.ledger-totals {
+  display: flex;
+  align-items: center;
+  gap: clamp(16px, 4vw, 56px);
+  padding: 20px 24px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+}
+.ledger-totals strong {
+  font-size: 22px;
+  overflow-wrap: anywhere;
+}
+.ledger-amount,
+.ledger-totals {
+  font-variant-numeric: tabular-nums;
+}
+.ledger-amount small {
+  display: block;
+  margin-top: 4px;
+}
+.ledger .oa-table td:not(:first-child) {
+  white-space: nowrap;
+  max-width: none;
+}
+.ledger .oa-table .oa-id {
+  width: clamp(180px, 21vw, 330px);
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  gap: 6px;
+  justify-content: space-between;
+}
+.ledger .oa-id small:empty {
+  display: none;
+}
+.ledger .oa-id button {
+  flex-shrink: 0;
+}
+.ledger .oa-tools input {
+  width: min(300px, 100%);
+}
+@media (max-width: 730px) {
+  .ledger-totals {
+    padding: 14px;
+  }
+  .ledger .oa-table .oa-id {
+    width: min(142px, 36vw);
+    flex-wrap: wrap;
+  }
+  .ledger .oa-tools input {
+    font-size: 16px;
+  }
+}
+.ledger .oa-table td:first-child {
+  max-width: none;
+}
+.ledger .oa-table .oa-dialog .oa-id {
+  width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  flex-wrap: wrap;
+}

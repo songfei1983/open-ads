@@ -87,6 +87,7 @@ export function DataTable<T>({
   rowId,
   pageSize = 10,
   pin = false,
+  toolbar,
 }: {
   data: T[];
   columns: ColumnDef<T>[];
@@ -94,6 +95,7 @@ export function DataTable<T>({
   rowId: (row: T) => string;
   pageSize?: number;
   pin?: boolean;
+  toolbar?: ReactNode;
 }) {
   const [filter, setFilter] = useState("");
   const table = useReactTable({
@@ -112,18 +114,20 @@ export function DataTable<T>({
   const { pageIndex, pageSize: size } = table.getState().pagination;
   return (
     <div className={pin ? "oa-table pinned" : "oa-table"}>
-      <div className="oa-tools">
-        <Input
-          type="search"
-          aria-label={"筛选" + label}
-          value={filter}
-          placeholder="筛选当前数据"
-          onChange={(e) => table.setGlobalFilter(e.target.value)}
-        />
-        <small role="status">
-          匹配 {count} / {data.length} 条
-        </small>
-      </div>
+      {toolbar ?? (
+        <div className="oa-tools">
+          <Input
+            type="search"
+            aria-label={"筛选" + label}
+            value={filter}
+            placeholder="筛选当前数据"
+            onChange={(e) => table.setGlobalFilter(e.target.value)}
+          />
+          <small role="status">
+            匹配 {count} / {data.length} 条
+          </small>
+        </div>
+      )}
       <div
         className="overflow-auto"
         role="region"

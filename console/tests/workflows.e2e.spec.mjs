@@ -77,9 +77,10 @@ test("SSP UI draft -> explicit publish -> real SDK impression -> both ledgers", 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
   await page.setViewportSize({ width: 1440, height: 1000 });
   for (const [view, entry] of [["payable", ssp[0]], ["spend", dsp[0]]]) {
-    await page.goto(`/ledger.html?view=${view}`);
-    await expect(page.getByRole("table")).toContainText(entry.source_event_id || entry.source_event_key);
-    await expect(page.getByRole("table")).toContainText("4200");
+    await page.goto(`/ui/ledger?view=${view}`);
+    const posting = page.getByRole("row").filter({ hasText: entry.source_event_id || entry.source_event_key });
+    await expect(posting).toContainText("4200 微单位");
+    await expect(posting).toContainText("0.0042 USD");
     await picture(page, `05-ledger-${view}`);
   }
   await expect.poll(async () => {
@@ -88,9 +89,16 @@ test("SSP UI draft -> explicit publish -> real SDK impression -> both ledgers", 
     const rows = await response.json();
     return rows.length > 0 && rows.every(row => row.status === "delivered");
   }, { timeout: 30_000 }).toBeTruthy();
-  await page.goto("/ledger.html?view=outbox");
-  await expect(page.getByRole("table")).toContainText("delivered");
+  await page.goto("/ui/ledger?view=outbox");
+  const delivered = page.getByRole("row").filter({ hasText: "delivered" });
+  await expect(delivered.first()).toBeVisible();
   await picture(page, "06-outbox-delivered");
+  expect(ssp[0].source_event_id).toBe(dsp[0].source_event_id);
+  await page.getByLabel("当前结果中的事件引用").fill(ssp[0].source_event_id);
+  await delivered.getByRole("button", { name: "详情" }).click();
+  await page.getByRole("button", { name: "查DSP 消耗账本" }).click();
+  await expect(page.getByLabel("当前结果中的事件引用")).toHaveValue(ssp[0].source_event_id);
+  await expect(page.getByRole("table")).toContainText("0.0042 USD");
   fs.writeFileSync(path.join(evidence, "ledger-check.json"), JSON.stringify({ ssp_added: ssp.length, dsp_added: dsp.length, amount_micros: 4200, currency: "USD", outbox_delivered: true }));
   expect(errors).toEqual([]);
 });
