@@ -498,7 +498,8 @@ function actionCell(resource, item, extra) {
       catch { return false; }
     }) || origins[0];
     if (origin) query.set("origin", origin);
-    link.href = `./index.html?${query}`;
+    const portal = new URLSearchParams(location.search).get("portal") === "react" ? "./ui/test" : "./index.html";
+    link.href = `${portal}?${query}`;
     link.setAttribute("aria-label", `测试投放 ${item.name}`);
     actions.append(link);
     if (property?.type === "site" && item.status === "active" && item.published_version === item.version) {

@@ -119,12 +119,12 @@ func newServer(webDir string, workloadTLS *tls.Config) http.Handler {
 			writeJSON(w, map[string]any{"revision": "", "error": err.Error()})
 			return
 		}
-		writeJSON(w, map[string]any{"revision": revision, "files": files})
+		writeJSON(w, map[string]any{"revision": revision, "files": files, "ui": uiRevision})
 	})
 	mux.Handle("/api/dsp/", newDSPAdminProxy(workloadTLS))
 	mux.Handle("/api/dmp/", newDMPAdminProxy(workloadTLS))
 	mux.Handle("/api/ssp/", newSSPAdminProxy(workloadTLS))
-	mux.Handle("/", &staticHandler{webDir: webDir})
+	mountUI(mux, &staticHandler{webDir: webDir})
 	return mux
 }
 

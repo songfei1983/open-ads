@@ -48,6 +48,10 @@ jobs:
           npm ci --ignore-scripts --no-fund
           npm test
           npm audit --audit-level=high
+          make ui
+          npm --prefix ui test
+          npm --prefix ui audit --audit-level=high
+          go test -tags consoleui -race -count=1 ./...
 
   fuzz:
     name: Fuzz ${{ matrix.target }}

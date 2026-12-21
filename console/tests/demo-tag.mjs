@@ -9,7 +9,7 @@ try {
   await page.route("https://fonts.**", route => route.abort());
   await page.goto("http://127.0.0.1:8083/ssp.html#placements");
   await page.getByRole("button", {name: /^获取 Tag demo 01/}).click();
-  const tag = await page.locator("dialog textarea").inputValue();
+  const tag = await page.getByRole("dialog").locator("textarea").inputValue();
   assert.ok(tag.includes("http://127.0.0.1:8080/sdk/v1/openads-tag.js"));
   let auctions = 0;
   page.on("request", r => {

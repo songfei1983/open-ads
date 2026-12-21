@@ -83,6 +83,12 @@ func TestIndexEmbedsWatcher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if resp.Request.URL.Path == "/ui/test" {
+		if !strings.Contains(string(html), `id="root"`) {
+			t.Fatal("missing embedded portal")
+		}
+		return
+	}
 	if !strings.Contains(string(html), `fetch("/revision"`) {
 		t.Fatalf("index.html does not embed the revision watcher")
 	}

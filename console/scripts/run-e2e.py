@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build a committed candidate and exercise the console against fresh real services."""
 import argparse
+import ipaddress
 import hashlib
 import json
 import os
@@ -27,6 +28,7 @@ def main():
     parser.add_argument('--revision', default='HEAD')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--runtime-image-prefix', help='test local PREFIX-service:<revision first 12 chars> runtime images')
+    parser.add_argument('--subnet', type=ipaddress.IPv4Network, help='dedicated private Docker subnet when automatic allocation is exhausted')
     args = parser.parse_args()
     root = args.output.resolve()
     if not re.fullmatch('[a-z0-9-]{1,25}', args.label) or root.is_relative_to(REPO):
@@ -42,6 +44,12 @@ def main():
     owned = []
     network_owned = False
     compose = ['docker', 'compose', '-p', base, '-f', str(REPO/'deployments/docker-compose.yml')]
+    if args.subnet:
+        if args.subnet.prefixlen != 24 or not any(args.subnet.subnet_of(ipaddress.ip_network(block)) for block in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')):
+            parser.error('use an unused RFC1918 /24 subnet')
+        override = root/'network.json'
+        override.write_text(json.dumps({'networks': {'default': {'ipam': {'config': [{'subnet': str(args.subnet)}]}}}}))
+        compose.extend(['-f', str(override)])
     with (root/'execution.log').open('wb') as log:
         def run(command, **kwargs):
             return subprocess.run([str(x) for x in command], cwd=REPO, env=env, stdout=log, stderr=log, check=True, timeout=600, **kwargs)

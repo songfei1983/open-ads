@@ -18,14 +18,18 @@ help:
 run:
 	CONSOLE_PORT=$(PORT) go run .
 
-build:
-	CGO_ENABLED=0 go build -o ./tmp/console .
+.PHONY: ui
+ui:
+	cd ui && npm ci --ignore-scripts && npm run build
+
+build: ui
+	CGO_ENABLED=0 go build -tags consoleui -o ./tmp/console .
 
 test:
 	go test ./...
 
 docker-build:
-	docker build -t "$(IMAGE)" .
+	docker build -f Dockerfile -t "$(IMAGE)" ..
 
 docker-run: docker-build
 	docker run --rm -p "127.0.0.1:$(PORT):8083" "$(IMAGE)"

@@ -1,5 +1,7 @@
 # 迭代与验收档案
 
+实施中 · [Open Ads 深色控制台设计与 React 迁移方案](console-ui-ux.md)
+
 [文档首页](../README.md) · [实施计划](implementation-plan.md) · [P 系列后续开发](../reviews/p6-p13.md)
 
 **查当前操作**　先看[本地启动](../guides/local-development.md)、[共享压测](../../deployments/scripts/shared-capacity.md)、[发布门禁](iteration-9/release-gate.md)和 [Console E2E](../../console/README.md#发布前真实服务-e2e)。下面的旧命令、压测目标和「待确认」均以记录日期为准。

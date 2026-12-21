@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Open Ads · 深色控制台原型</title>
+<style>
+*{box-sizing:border-box} :root{color-scheme:dark;--bg:#0b1017;--panel:#121a24;--line:#25303e;--muted:#9cacc0;--mint:#5ee2bc;--violet:#ae9bf9;--rail:218px}
+body{margin:0;background:var(--bg);color:#edf2fa;font:14px/1.55 "Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+::selection{background:#205f54}button,select,input{font:inherit;color:inherit;background:#192330;border:1px solid #324052;border-radius:8px;padding:8px 13px;min-height:37px}button,select{cursor:pointer}button,.flex,header,nav a,.brand,.user,.key{display:flex;align-items:center;gap:9px}button{justify-content:center;white-space:nowrap}button:hover,nav a:hover{background:#233142}button:disabled{opacity:.65;cursor:wait}
+:focus-visible{outline:2px solid #88bcff;outline-offset:2px}
+svg{display:block;flex:none}aside{position:fixed;inset:0 auto 0 0;width:var(--rail);background:#0f161f;border-right:1px solid var(--line);display:flex;flex-direction:column;padding:0 15px;z-index:5;overflow:auto}
+.brand{height:78px;flex:none;padding:0 10px;font-size:21px;letter-spacing:-.7px;font-weight:700}
+nav small{display:block;margin:24px 14px 9px;color:#889ab0;font-size:12px}
+nav a{color:#b7c3d3;text-decoration:none;padding:11px 13px;border-radius:8px;gap:13px;margin:3px 0}
+nav a.active{color:var(--mint);background:#16342f;font-weight:600}
+.user{margin-top:auto;padding:22px 8px;border-top:1px solid var(--line)}
+.avatar{display:grid;place-items:center;background:#28413f;color:#95f4d7;border-radius:50%;width:35px;height:35px;font-weight:bold}
+small,.muted,label{color:var(--muted);font-size:13px}
+header,main{margin-left:var(--rail)}header{height:60px;padding:0 3vw;border-bottom:1px solid var(--line);font-size:13px}
+main{padding:26px 3vw 48px;max-width:1650px}
+.end{margin-left:auto}.between{justify-content:space-between}.gap{gap:20px}.wrap{flex-wrap:wrap}
+h1,h2,p{margin:0}h1{font-size:26px;letter-spacing:-.6px}h2{font-size:16px;font-weight:600}p{color:var(--muted);margin-top:5px}button.primary{background:var(--mint);color:#062720;font-weight:600;border-color:transparent}button.primary:hover{background:#91f4d6}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;margin-top:20px;overflow:hidden}
+.pad{padding:22px 24px}.stats{display:grid;grid-template-columns:repeat(4,1fr);padding:21px 0;border-bottom:1px solid var(--line)}
+.stat{padding:0 2vw}.stat+.stat{border-left:1px solid var(--line)}.big{font-size:clamp(22px,2vw,34px);font-weight:600;letter-spacing:-.7px;line-height:1.25;margin:6px 0}
+.green,.link{color:var(--mint)}.amber{color:#fac578}.purple{color:var(--violet)}.link,.plain{padding:3px 6px;min-height:28px;background:none;border:none}
+.key:before,.dot:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor}.dot:before{margin-right:7px;width:7px;height:7px}.key{font-size:13px}
+#plot{position:relative;margin-top:12px}#plot>svg{width:100%;overflow:visible}#tip{position:absolute;pointer-events:none;background:#202d3c;padding:11px 15px;border-radius:9px;font-size:13px;box-shadow:0 10px 30px #03070d66;top:10px;line-height:1.9}
+.scroll{overflow:auto}table{border-collapse:collapse;text-align:left;white-space:nowrap;width:100%;font-size:13px}th,td{padding:13px 20px;border-top:1px solid var(--line)}th{background:#161f2b;color:#a9b8c9;font-weight:500;padding-block:10px}
+tr:hover td{background:#182331}.num{text-align:right}.iconbox{display:grid;place-items:center;width:32px;height:32px;border-radius:8px}
+input{width:100%;min-width:0}input::placeholder{color:#9daec3}.search{max-width:210px}label{display:grid;gap:6px;margin:16px 0}label select{width:100%}.split{display:grid;grid-template-columns:minmax(270px,30%) 1fr;gap:20px;align-items:start}
+.stage{background:#0b121b;min-height:210px;display:grid;place-items:center;margin:18px 0;border-radius:9px;padding:20px;text-align:center}
+dialog{position:fixed;inset:0 0 0 auto;margin:0;width:min(430px,100vw);height:100dvh;max-height:none;max-width:none;background:var(--panel);color:inherit;border:none;border-left:1px solid var(--line);padding:26px}
+dialog::backdrop,#shade{background:#03070bab}#shade{position:fixed;inset:0;z-index:4}.row{display:flex;justify-content:space-between;gap:14px;border-bottom:1px solid var(--line);padding:16px 0;overflow-wrap:anywhere}
+[hidden],#menu{display:none}details{margin:16px 0}summary{cursor:pointer}
+@media(max-width:1050px){:root{--rail:0px}aside{width:218px;display:none}aside.open,#menu{display:flex}}
+@media(max-width:730px){.stats{grid-template-columns:1fr 1fr;gap:20px 0}.stat{padding:0 14px}.stat:nth-child(3){border:none}.pad{padding:16px}.split{display:block}main{padding:18px 14px}h1{font-size:22px}.hide{display:none}.gap{gap:10px}.key{font-size:12px}.search{max-width:140px}header{height:52px}.big{font-size:23px}button,select{padding:7px 10px}.flex.wrap>*{max-width:100%}.panel{margin-top:14px}}
+</style>
+<body>
+<aside><div class="brand"><svg width="34" height="34" viewBox="0 0 36 36" fill="#5ee2bc"><path d="M1 30 15 5h8L9 30Z"/><path d="m14 30 11-20 10 20h-8l-3-7-4 7Z" fill="#b0f9de"/></svg>Open Ads</div><nav></nav><div class="user"><span class="avatar">OA</span><div>演示工作区<br><small>Open Ads Sandbox</small></div></div></aside>
+<div id="shade" hidden onclick="menuOpen(false)"></div>
+<header><button class="plain" id="menu" aria-label="菜单" onclick="menuOpen(true)"></button><div id="crumb" class="flex"></div><span class="end dot green">演示数据</span><button class="plain" id="help" aria-label="使用说明" onclick="help()"></button></header>
+<main></main><dialog></dialog>
+<script>
+const $=s=>document.querySelector(s);
+const paths={
+grid:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+chart:'M3 3v18h18 M7 15l4-5 4 2 6-8',test:'M3 4h18v14H3z M9 21h6 M12 18v3 M10 8l5 3-5 3z',
+dsp:'M3 9v6h5l11 5V4L8 9z M8 9v6l2 6H6l-2-6 M22 10v4',
+ssp:'M3 7l9-4 9 4-9 4z M3 12l9 4 9-4 M3 17l9 4 9-4',
+dmp:'M3 6a9 3 0 1 0 18 0 9 3 0 1 0-18 0v12a9 3 0 0 0 18 0V6 M3 12a9 3 0 0 0 18 0',
+ledger:'M5 3h14v18l-4-2-3 2-3-2-4 2z M9 8h6 M9 12h6',
+box:'M3 4h18v16H3z M3 13h5l2 3h4l2-3h5 M12 11V2 M9 8l3 3 3-3',
+menu:'M3 6h18M3 12h18M3 18h18',next:'M9 6l6 6-6 6',close:'M6 6l12 12M6 18 18 6',
+help:'M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0 M9 9a3 3 0 1 1 4 3q-1 0-1 2 M12 17h.01',
+plus:'M12 5v14M5 12h14',cal:'M3 5h18v16H3z M7 3v4M17 3v4M3 10h18',send:'M3 4l18 8-18 8 3-8z M6 12h15',
+up:'M5 17 18 4M6 4h12v12',down:'M5 6l13 13M6 19h12V7',wallet:'M20 7H4V5l14-2v4M4 7v13h16V7M21 11h-7v5h7z'}
+const icon=(k,n=18)=>`<svg aria-hidden="true" width="${n}" height="${n}" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" fill="none"><path d="${paths[k]}"/></svg>`;
+const pages={home:['投放总览','grid','工作台'],test:['测试投放','test','工作台'],ssp:['SSP 供给','ssp','运营管理'],dsp:['DSP 投放','dsp','运营管理'],dmp:['DMP 受众','dmp','运营管理'],report:['投放效果','chart','数据分析'],pay:['应付账本','wallet','财务管理'],cost:['消耗账本','ledger','财务管理'],out:['Outbox 投递','box','财务管理']};
+let page,days=7;
+$('#menu').innerHTML=icon('menu');$('#help').innerHTML=icon('help');
+function menuOpen(state){$('aside').classList.toggle('open',state);$('#shade').hidden=!state}
+function drawer(title,html){$('dialog').innerHTML=`<div class="flex between"><h2>${title}</h2><button aria-label="关闭" class="plain" onclick="closeDrawer()">${icon('close')}</button></div>${html}`;$('dialog').showModal()}
+function closeDrawer(){$('dialog').close()}
+function help(){drawer('原型使用说明','<p>所有数据均为示例。更改仅在本页有效，刷新即可恢复。</p><div class="row">移动指针或用方向键查看趋势。点击列表中的名称查看详情。</div><div class="row">测试投放可切换填充、无填充和连接失败。所有场景都在本地模拟。</div><div class="row">账本详情可按事件引用切换视图，检查投递状态。</div>')}
+const go=k=>{closeDrawer();location.hash=k};
+function title(name,desc,action=''){return `<div class="flex between wrap"><div><h1>${name}</h1><p>${desc}</p></div><div class="flex">${action}</div></div>`}
+const panel=(t,action,body)=>`<section class="panel"><div class="flex between wrap pad"><h2>${t}</h2>${action}</div>${body}</section>`;
+const row=(a,b)=>`<div class="row"><span class="muted">${a}</span><span>${b}</span></div>`;
+const fmt=n=>n.toLocaleString('en-US');
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+
+const resources={
+dsp:[['夏日出行 · 品牌推广','投放中','1,286,400','2.86%','$5,402.88','4.82×'],['新客首购 · 信息流','投放中','864,200','3.24%','$3,456.80','3.91×'],['户外装备 · 再营销','投放中','562,800','2.17%','$2,251.20','3.66×'],['精品酒店 · 周末特惠','已暂停','329,600','1.88%','$1,318.40','2.71×']],
+ssp:[['首页顶部横幅','已发布','728 × 90','Web','$2.00'],['文章内嵌','已发布','300 × 250','Web','$1.80'],['移动端底栏','草稿','320 × 50','Web','$1.20']],
+dmp:[['旅行兴趣人群','已发布','v12','65,400'],['新访客','校验中','v04','8,256'],['近期购买用户','草稿','v01','—']]};
+const colors=['#57dfb8','#b19afc','#f7b773','#76befc'];
+function status(s){return `<span class="dot ${['已发布','投放中','已投递','已入账'].includes(s)?'green':s==='草稿'?'muted':'amber'}">${s}</span>`}
+function table(head,body){return `<div class="scroll"><table><thead><tr>${head.map((h,i)=>`<th class="${i>1?'num':''}">${h}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`}
+const heads={dsp:['广告活动','状态','曝光量','点击率','消耗 (USD)','ROAS'],ssp:['广告位','状态','尺寸','渠道','底价 CPM'],dmp:['受众','状态','版本','成员数']};
+const resKey=()=>resources[page]?page:'dsp';
+function resTable(k){
+return table([...heads[k],''],resources[k].map(([n,s,...data],i)=>`<tr data-name="${esc(n)}" data-status="${s}"><td><button class="plain" onclick="detail(${i})"><span class="iconbox" style="color:${colors[i%4]};background:${colors[i%4]}18">${icon(['send','wallet','ssp','grid'][i%4],17)}</span>${esc(n)}</button></td><td>${status(s)}</td>${data.map(v=>'<td class="num">'+v+'</td>').join('')}<td><button class="plain end muted" aria-label="查看详情" onclick="detail(${i})">${icon('next')}</button></td></tr>`).join(''))}
+function detail(i){
+const k=resKey(),item=resources[k][i];
+drawer(esc(item[0]),heads[k].slice(1).map((h,j)=>row(h,j?item[j+1]:status(item[1]))).join('')+`<br><p>${{dsp:'示例活动数据为最近 7 天汇总。',ssp:'检查广告位尺寸、底价与发布状态后，可在测试页模拟请求。',dmp:'快照校验通过并发布后才可参与受众匹配。'}[k]}</p><br>`+(k==='dsp'?`<button class="primary" onclick="toggle(${i})">${item[1]==='投放中'?'暂停投放':'启用投放'}（模拟）</button>`:k==='ssp'?'<button onclick="go(\'test\')">测试投放</button>':''))}
+function toggle(i){const r=resources.dsp[i];r[1]=r[1]==='投放中'?'已暂停':'投放中';closeDrawer();$('#list').innerHTML=resTable('dsp');filter()}
+function filter(){const q=$('#search')?.value.trim().toLowerCase()||'',s=$('#state')?.value;let count=0;document.querySelectorAll('tbody tr').forEach(r=>{r.hidden=!r.dataset.name.toLowerCase().includes(q)||!!(s&&s!==r.dataset.status);if(!r.hidden)count++});if($('#empty'))$('#empty').hidden=!!count}
+function create(){drawer('新建广告活动',`<form onsubmit="save(event)"><label>活动名称<input required maxlength="32" pattern=".*\\S.*" placeholder="输入活动名称"></label><p>仅创建本地草稿，不会发起真实投放。</p><br><button class="primary">保存草稿</button></form>`)}
+function save(e){e.preventDefault();resources.dsp.unshift([e.target.elements[0].value.trim(),'草稿','0','—','$0.00','—']);closeDrawer();go('dsp');render()}
+const actions=`<button class="primary" onclick="create()">${icon('plus')}新建活动</button>`;
+function ops(k){return title(pages[k][0],{ssp:'检查媒体广告位、尺寸和底价。',dsp:'管理广告活动，核对最近 7 天的投放表现。',dmp:'查看受众快照的校验与发布状态。'}[k],k==='dsp'?actions:'')+panel(heads[k][0]+'列表',`<div class="flex"><input class="search" id="search" aria-label="搜索名称" placeholder="搜索名称" oninput="filter()"><select id="state" aria-label="状态" onchange="filter()"><option value="">全部状态</option>${[...new Set(resources[k].map(x=>x[1]))].map(x=>'<option>'+x+'</option>').join('')}</select></div>`,`<div id="list">${resTable(k)}</div><p id="empty" hidden class="pad">没有匹配结果，请调整筛选条件。</p>`)}
+const sets={7:[['3,043,000','12.8'],['2.71%','0.32'],['$12,429.28','8.6'],['4.07×','6.3']],30:[['12,482,560','18.2'],['2.59%','0.14'],['$51,206.20','9.3'],['3.86×','5.1']]};
+function dashboard(){
+const report=page==='report';
+return title(report?'投放效果':'投放总览',report?'本地快照 · USD · UTC · 7 天点击归因':'全部广告活动 · USD · 截至 12 月 20 日 18:00 UTC',`<div class="flex">${icon('cal')}<select aria-label="时间范围" onchange="days=+this.value;render()"><option value="7">最近 7 天</option><option value="30" ${days===30?'selected':''}>最近 30 天</option></select></div>`+(report?'':actions))+
+`<section class="panel"><div class="stats">${sets[days].map(([v,d],i)=>`<div class="stat"><small>${['曝光量','点击率 CTR','广告消耗','广告回报 ROAS'][i]}</small><div class="big">${v}</div><div class="flex"><small class="green flex" style="gap:2px">${icon('up',14)}${d}${i===1?' pp':'%'}</small><small>较上期</small></div></div>`).join('')}</div>
+<div class="pad"><div class="flex between"><h2>曝光趋势</h2><div class="flex gap"><span class="key green">本期</span><span class="key purple">上一周期</span></div></div><div id="plot" tabindex="0" aria-label="曝光趋势，左右方向键查看各时段"></div></div></section>`+
+(report?panel('转化质量','<small>近期转化仍可能变化</small>',`<div class="pad">${row('每次转化成本 CPA',days===7?'$16.42':'$17.28')}${row('转化率 CVR',days===7?'0.92%':'0.87%')}${row('90 天贡献 LTV','观察期未满')}</div>`):panel('广告活动',`<button class="link" onclick="go('dsp')">查看全部 ${icon('next',15)}</button>`,`<small style="display:block;padding:0 24px 12px;margin-top:-14px">最近 7 天</small><div id="list">${resTable('dsp')}</div>`))}
+function plot(){
+const root=$('#plot');if(!root)return;
+const a=[29,31,39,34,35,48,44,56,52,51,39,46,43,49,61,63,57,60,72,66,55,52,57,53,63,76,71,85,73,69,60,62,75,72,84,91],b=[20,22,28,25,33,29,35,36,32,29,35,33,28,36,39,48,41,47,46,51,44,38,40,37,44,51,48,55,51,50,43,50,52,47,58,61];
+if(days===7){a.shift();b.shift()}else{a.reverse();b.reverse();a.splice(30);b.splice(30)}
+const w=root.clientWidth,h=w<550?165:205,start=43,end=w-12,N=a.length-1,x=i=>start+(end-start)*i/N;
+const total=days===7?3043000:12482560;
+for(const ar of [a,b]){const sum=ar.reduce((x,y)=>x+y);ar.forEach((v,i)=>ar[i]=Math.round(v/sum*total/(ar===a?1:days===7?1.128:1.182)))}
+const max=days===7?160000:800000,y=v=>h+8-h*v/max;
+const curve=ar=>ar.map((v,i)=>i?`C${x(i-.55)} ${y(ar[i-1])} ${x(i-.45)} ${y(v)} ${x(i)} ${y(v)}`:`M${x(0)} ${y(v)}`).join(' ');
+const date=i=>{let d=new Date(Date.UTC(2026,11,21-days+Math.floor(i*days/(N+1))));return (d.getUTCMonth()+1)+'/'+d.getUTCDate()};
+let grid='';for(let i=0;i<=4;i++){let py=y(max*i/4);grid+=`<path stroke="#2b3745" stroke-dasharray="4 5" d="M${start} ${py}H${end}"/><text y="${py+4}">${i?max*i/4000+'k':'0'}</text>`}
+for(let i=0;i<=6;i++){if(w<530&&i%2)continue;grid+=`<text x="${x(N*i/6)}" y="${h+33}" text-anchor="middle">${date(Math.round(N*i/6))}</text>`}
+root.innerHTML=`<svg width="${w}" height="${h+40}" fill="#9cacc0" font-size="12"><defs><linearGradient id="fill" x2="0" y2="1"><stop stop-color="#40dbac" stop-opacity=".26"/><stop offset="1" stop-color="#40dbac" stop-opacity=".01"/></linearGradient></defs>${grid}<path fill="url(#fill)" d="${curve(a)} V${h+8}H${start}Z"/><path stroke="#aa95f5" fill="none" stroke-width="2" stroke-dasharray="6 5" d="${curve(b)}"/><path stroke="#5ee2bc" fill="none" stroke-width="2.6" d="${curve(a)}"/><g id="pointer"></g></svg><div id="tip"></div>`;
+let current=0;
+function show(i){current=Math.min(N,Math.max(0,i));i=current;$('#pointer').innerHTML=`<path d="M${x(i)} 5V${h+8}" stroke="#8190a6" stroke-dasharray="3 4"/>`+[a,b].map((ar,j)=>`<circle cx="${x(i)}" cy="${y(ar[i])}" r="5" stroke="#121a24" stroke-width="2" fill="${colors[j]}"/>`).join('');const tip=$('#tip');tip.innerHTML=`<b>${date(i)} ${days===7?String(i%5*4).padStart(2,'0')+':00':''} UTC</b><div class="green">本期　 ${fmt(a[i])}</div><div class="purple">上期　 ${fmt(b[i])}</div>`;tip.style.left=Math.max(0,x(i)+(x(i)>w-165?-tip.offsetWidth-12:12))+'px';tip.hidden=false}
+root.onpointermove=e=>show(Math.round((e.clientX-root.getBoundingClientRect().left-start)*N/(end-start)));
+root.onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key))show(current+(e.key==='ArrowLeft'?-1:1))};
+root.onpointerleave=()=>{$("#tip").hidden=true;$("#pointer").innerHTML=""};if(w>580)show(Math.round(N*.63));else $('#tip').hidden=true}
+
+function testPage(){return title('测试投放','在本地模拟广告请求，检查素材和响应。')+`<div class="split"><section class="panel pad"><h2>请求配置</h2><label>广告位<select id="slot"><option>首页顶部横幅 · 728 × 90</option><option>文章内嵌 · 300 × 250</option></select></label><label>模拟场景<select id="scenario"><option>广告填充</option><option>无匹配广告</option><option>连接失败</option></select></label><button id="send" class="primary" style="width:100%" onclick="send()">${icon('send')}发送请求</button><p>模拟请求不会产生账务。</p></section><section class="panel pad"><h2>广告预览</h2><div id="result" aria-live="polite"></div></section></div>`}
+let seq=0;
+function send(){
+const s=$('#scenario').selectedIndex,small=$('#slot').selectedIndex,r=$('#result'),btn=$('#send');
+const controls=document.querySelectorAll("#slot,#scenario");controls.forEach(el=>el.disabled=true);btn.disabled=true;r.innerHTML='<div class="stage">请求中…</div>';
+setTimeout(()=>{controls.forEach(el=>el.disabled=false);btn.disabled=false;r.innerHTML=`<div class="stage">${[
+`<div style="container-type:inline-size;width:min(100%,${small?300:728}px);aspect-ratio:${small?'300/250':'728/90'};background:#c7fa62;color:#142716;position:relative;overflow:hidden;text-align:left;display:grid;align-content:center;padding:0 5%"><svg style="position:absolute;right:${small?'-75%':'-10%'};top:-20%;height:155%" viewBox="0 0 300 150">${Array.from({length:13},(_,i)=>`<ellipse cx="${78+i*13}" cy="75" rx="44" ry="74" fill="none" stroke="#264527" stroke-width="3" transform="rotate(26 ${78+i*13} 75)"/>`).join('')}</svg><b style="position:relative;font-size:${small?7:4}cqw;line-height:1.15">出发，去看夏天</b><span style="position:relative;font-weight:bold;font-size:${small?4:2.6}cqw">FIELD / 26　户外系列</span></div>`,
+'<div><h2>请求成功，本次没有匹配广告</h2><p>核对广告位发布状态、尺寸和底价。</p><br><a class="green" href="#ssp">检查 SSP 广告位</a></div>',
+'<div><h2 class="amber">未收到响应</h2><p>请核对服务地址和跨域设置。本次为模拟失败。</p></div>'][s]}</div><h2>请求诊断</h2>${row('拍卖结果',['已填充 · filled','无填充 · no_fill','连接失败'][s])}${row('HTTP 状态',s===2?'—':'200')}${row('模拟耗时',[67,48,3000][s]+' ms')}${row('请求 ID','demo-'+String(++seq).padStart(5,'0'))}`},280)}
+const events=[['evt-02084',4200,'已投递',1],['evt-02083',3600,'等待投递',2],['evt-02082',2800,'已投递',1],['evt-02081',4200,'已投递',1],['evt-02080',3200,'已投递',1]];
+let lookup='';
+function finance(){
+const out=page==='out',arr=events.filter(r=>page!=='cost'||r[2]==='已投递');
+return title(pages[page][0],'只读演示 · 金额以微单位显示，1 USD = 1,000,000 微单位')+panel('事件记录',`<div class="flex"><small>已加载 ${arr.length} 条</small><input id="search" class="search" placeholder="筛选事件引用" aria-label="事件引用" value="${lookup}" oninput="filter()"></div>`,table(['事件引用','状态','金额','币种',out?'尝试次数':'类型',''],arr.map(([id,n,s,t])=>`<tr data-name="${id}"><td><button class="plain link" onclick="eventDetail('${id}')">${id}</button></td><td>${status(out?s:'已入账')}</td><td class="num">${fmt(n)}</td><td class="num">USD</td><td class="num">${out?t:page==='pay'?'应付':'消耗'}</td><td><button class="plain end" onclick="eventDetail('${id}')">核对 ${icon('next')}</button></td></tr>`).join(''))+'<div class="pad" id="empty" hidden>当前范围没有匹配记录，请检查事件引用或投递进度。<a class="green" href="#out">查看 Outbox</a></div>')}
+function eventDetail(id){const [,n,s,t]=events.find(r=>r[0]===id);drawer('事件核对',row('事件引用',id)+row('SSP 应付',fmt(n)+' 微单位')+row('Outbox',status(s))+row('尝试次数',t)+row('DSP 消耗',s==='已投递'?fmt(n)+' 微单位':'尚未收到')+`<br><div class="flex wrap">${['pay','cost','out'].filter(k=>k!==page).map(k=>`<button onclick="lookup='${id}';go('${k}')">${pages[k][0]}</button>`).join('')}</div>`)}
+function render(){
+menuOpen(false);closeDrawer();const hash=location.hash.slice(1);page=Object.hasOwn(pages,hash)?hash:'home';
+let group='';$('nav').innerHTML=Object.entries(pages).map(([k,[name,p,g]])=>{const h=group===g?'':'<small>'+g+'</small>';group=g;return h+`<a href="#${k}" onclick="menuOpen(false)" ${page===k?'class="active" aria-current="page"':''}>${icon(p)}${name}</a>`}).join('');
+$('#crumb').innerHTML=`<span class="muted">${pages[page][2]}</span>${icon('next',14)}${pages[page][0]}`;
+$('main').innerHTML=['home','report'].includes(page)?dashboard():page==='test'?testPage():resources[page]?ops(page):finance();
+lookup='';filter();plot();if(page==='test'){send();for(const el of document.querySelectorAll('select'))el.onchange=()=>{$('#result').innerHTML='<div class="stage">配置已更改，请重新发送请求。</div>'}}
+}
+onhashchange=()=>{render();scrollTo(0,0)};onresize=plot;onkeydown=e=>{if(e.key==='Escape')menuOpen(false)};render()
+</script></body></html>

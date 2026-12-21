@@ -1,10 +1,12 @@
 import { test, expect } from "@playwright/test";
+// Retain the unbundled developer console regression suite.
+test.use({ baseURL: "http://127.0.0.1:18083" });
 
 test("Placement delivery link selects its site Origin from the sorted allowlist", async ({ page }) => {
   const id = "018f7a3b2c9d7e1fa3b4c5d6e7f89005";
   await page.route("**/api/ssp/**", route => {
     const resource = new URL(route.request().url()).pathname.split("/").at(-1);
-    const json = resource === "placements" ? [{ id, name: "I10 Site Placement", property_id: "property", width: 728, height: 90, allowed_origins: ["http://127.0.0.1:8083", "https://publisher.test"] }]
+    const json = resource === "placements" ? [{ id, name: "I10 Site Placement", property_id: "property", width: 728, height: 90, allowed_origins: ["http://127.0.0.1:18083", "https://publisher.test"] }]
       : resource === "properties" ? [{ id: "property", type: "site", external_id: "publisher.test" }] : [];
     return route.fulfill({ json });
   });
@@ -44,7 +46,7 @@ test("switching mode invalidates a late simulated response", async ({ page }) =>
 
 test("live Portal defaults to an active published placement and preserves edits", async ({ page }) => {
   const id = "018f7a3b2c9d7e1fa3b4c5d6e7f89005";
-  const match = { id, status: "active", version: 1, published_version: 1, width: 728, height: 90, allowed_origins: ["https://publisher.test", "http://127.0.0.1:8083"] };
+  const match = { id, status: "active", version: 1, published_version: 1, width: 728, height: 90, allowed_origins: ["https://publisher.test", "http://127.0.0.1:18083"] };
   const other = "a".repeat(32);
   await page.route("**/api/ssp/admin/v1/placements", route => route.fulfill({ json: [
     { ...match, id: other, allowed_origins: ["https://publisher.test"] },
@@ -124,7 +126,7 @@ test("ledger forbidden response shows no stale or invented balance", async ({ pa
 
 test("live demo cases select published placements and update dimensions without sending", async ({ page }) => {
   const item = { status: "active", version: 1, published_version: 1, width: 728, height: 90,
-    allowed_origins: ["https://publisher.test", "http://127.0.0.1:8083"] };
+    allowed_origins: ["https://publisher.test", "http://127.0.0.1:18083"] };
   const requests = [];
   await page.route("**/sdk/v1/**", route => { requests.push(route.request()); return route.abort(); });
   await page.route("**/api/ssp/admin/v1/placements", route => route.fulfill({ json: [
