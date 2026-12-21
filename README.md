@@ -177,3 +177,7 @@ docs/          设计、开发计划、运维手册与验收证据
 | I10 · 控制台产品化 | [逐步记录](docs/plan/iteration-10/baseline-decisions.md) · [最终验收](docs/plan/iteration-10/acceptance-2026-12-09.md) · [主线合并](docs/plan/iteration-10/main-merge-2026-12-09.json) |
 
 </details>
+
+## 许可证
+
+Open Ads 采用 [MIT 许可证](LICENSE)。第三方组件和字体保留各自的许可声明。
