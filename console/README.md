@@ -26,7 +26,7 @@ flowchart LR
 | `performance.html` | 读取 `make analytics` 生成的本地快照，展示活动效果和 90 天贡献。样例与真实汇总分开展示 |
 | `ledger.html` | SSP应付/计费Outbox与DSP消耗只读查询，可按当前结果中的事件引用筛选 |
 
-三个服务控制台遇到API不可用时显示错误，不回退成演示数据。旧`web/console.js`为历史原型，不是当前HTML入口加载的实现。当前能力及I10补齐范围见[能力矩阵](../docs/plan/iteration-10/capability-matrix.md)。
+三个服务控制台遇到API不可用时显示错误，不回退成演示数据。当前能力及I10补齐范围见[能力矩阵](../docs/plan/iteration-10/capability-matrix.md)。
 
 ## 启动
 
@@ -100,9 +100,9 @@ docker build --platform linux/<架构> --target runtime \
 
 SSP与DSP导航均有“只读账务查询”。可选的`SSP_FINANCE_TOKEN`/`DSP_FINANCE_TOKEN`仅由服务端用于指定财务GET路径；未配置时沿用admin授权。页面不提供冲正、付款或Outbox处置按钮，也不承诺最近记录等同全量对账。仅配置finance凭据时，指定财务查询可用，配置API与写操作仍不可借用该凭据。
 
-## React 总览与旧页面并行运行
+## React 控制台启动与回滚
 
-从仓库根目录执行以下命令。构建阶段需 Node 24 和 npm，运行阶段沿用 Go 服务。使用本地快照时，先按仓库文档运行 `make analytics`。缺少快照不会影响旧页面。
+从仓库根目录执行以下命令。构建阶段需 Node 24 和 npm，运行阶段沿用 Go 服务。使用本地快照时，先按仓库文档运行 `make analytics`。缺少快照时，投放效果页会提示如何生成快照。
 
 ```sh
 cd console
@@ -110,7 +110,9 @@ make build
 ./tmp/console
 ```
 
-[投放总览](http://127.0.0.1:8083/ui/) 和 [测试投放](http://127.0.0.1:8083/) 共用端口。生产构建通过 `-tags consoleui` 嵌入前端资源。保留 `web/` 供旧页面和快照使用。Docker 镜像不包含本机快照，需要只读挂载到 `/app/web/local-performance.json`。独立发布脚本从本次迁移起也需要 Node 和 npm，历史版本无 UI 工程时沿用原有构建流程。
+[投放总览](http://127.0.0.1:8083/ui/) 和 [测试投放](http://127.0.0.1:8083/) 共用端口。生产构建通过 `-tags consoleui` 嵌入前端资源。生产镜像与发行包仅在静态目录保留启动检查所需的 index.html。Docker 镜像不包含本机快照，需要只读挂载到 `/app/web/local-performance.json`。独立发布脚本从本次迁移起也需要 Node 和 npm，历史版本无 UI 工程时沿用原有构建流程。
+
+生产版的根路径和上表中的 HTML 地址通过 HTTP 307 跳转，保留查询参数。切回标签页时如提示版本更新，请先保存草稿再刷新。若需回滚，重新部署上一版 Console 镜像，沿用原有端口、管理代理配置和快照挂载。检查 `/healthz` 与 `/ledger.html?view=payable`，核对账目后再恢复新版。无需修改数据库。详见[回滚演练](../docs/reviews/console-ui.md#ui-10--整体验收与旧代码清理)。
 
 开发时在 `console/` 运行 `make run`，另一个终端在 `console/ui/` 运行 `npm ci --ignore-scripts && npm run dev`，打开 Vite 提示的 `/ui/` 地址。Vite 只监听回环地址，代理目标端口默认 8083，可通过 `CONSOLE_PORT` 指定。仅运行普通 Go 构建时只提供旧页。
 
@@ -133,7 +135,7 @@ python3 scripts/run-ui-tests.py --output "/tmp/openads-ui-$(date +%s)"
 
 ### React SSP 供给
 
-从侧栏进入 [SSP 供给](http://127.0.0.1:8083/ui/ssp)，也可直接打开[广告位](http://127.0.0.1:8083/ui/ssp#placements)。[旧版 SSP](http://127.0.0.1:8083/ssp.html) 仍可独立访问。两个入口共用管理 API，修改会写入同一套数据。
+从侧栏进入 [SSP 供给](http://127.0.0.1:8083/ui/ssp)，也可直接打开[广告位](http://127.0.0.1:8083/ui/ssp#placements)。生产版访问 `/ssp.html` 会跳转至此。
 
 1. 先核对媒体方、媒体资源和拍卖策略。新建广告位时指定资源、策略、尺寸、币种、隐私策略和允许的页面来源。底价 CPM 最多六位小数。
 2. 保存只生成草稿。发布前核对名称和版本。若提示版本冲突，先复制需要保留的输入，再关闭编辑窗口、刷新并核对最新版本。
@@ -144,7 +146,7 @@ python3 scripts/run-ui-tests.py --output "/tmp/openads-ui-$(date +%s)"
 
 ### React DSP 投放
 
-从侧栏打开 [DSP 投放](http://127.0.0.1:8083/ui/dsp)，可直接访问[广告活动](http://127.0.0.1:8083/ui/dsp#campaigns)。[旧版 DSP](http://127.0.0.1:8083/dsp.html) 保留。两个入口共用管理 API，修改会写入同一套数据。
+从侧栏打开 [DSP 投放](http://127.0.0.1:8083/ui/dsp)，可直接访问[广告活动](http://127.0.0.1:8083/ui/dsp#campaigns)。生产版访问 `/dsp.html` 会跳转至此。
 
 1. 在广告活动页选择或新建广告主。活动起止时间按浏览器本地时区显示，提交时转成 UTC。结束时间留空表示不设置截止日期。
 2. 在广告素材页上传不超过 10 MB 的 PNG、JPEG 或 WebP，填写 HTTPS 落地页。仅编辑落地页时可保留原图。发布后核对 SSP 素材白名单。
@@ -156,7 +158,7 @@ python3 scripts/run-ui-tests.py --output "/tmp/openads-ui-$(date +%s)"
 
 ### React DMP 受众
 
-从侧栏进入 [DMP 受众](http://127.0.0.1:8083/ui/dmp)，或直接打开[快照管理](http://127.0.0.1:8083/ui/dmp#snapshots)。[旧版 DMP](http://127.0.0.1:8083/dmp.html) 仍可用。两个入口共用 Go 管理代理和实际数据。
+从侧栏进入 [DMP 受众](http://127.0.0.1:8083/ui/dmp)，或直接打开[快照管理](http://127.0.0.1:8083/ui/dmp#snapshots)。生产版访问 `/dmp.html` 会跳转至此。
 
 1. 在数据提供方页选择已有命名空间，核对许可版本后创建。再创建受众定义，关联启用的提供方。保存修改会生成新版本。
 2. 在快照管理中选择提供方，核对命名空间，填写来源版本并导入 JSON 数组。单次 1 至 1,000 行。每行仅包含 `subject_token`、`subject_key_version`、`segment_ids`。只使用可信转换服务产生的 64 位小写十六进制伪名标识，禁止粘贴原始身份。每行关联 1 至 64 个互不重复、已启用且属于该提供方的标签。
@@ -168,7 +170,7 @@ python3 scripts/run-ui-tests.py --output "/tmp/openads-ui-$(date +%s)"
 
 ### React 财务与账本
 
-从侧栏进入 [SSP 应付](http://127.0.0.1:8083/ui/ledger?view=payable)、[DSP 消耗](http://127.0.0.1:8083/ui/ledger?view=spend) 或 [Outbox 投递](http://127.0.0.1:8083/ui/ledger?view=outbox)。保留 [旧版账本](http://127.0.0.1:8083/ledger.html)。所有查询通过只读 GET 请求完成。
+从侧栏进入 [SSP 应付](http://127.0.0.1:8083/ui/ledger?view=payable)、[DSP 消耗](http://127.0.0.1:8083/ui/ledger?view=spend) 或 [Outbox 投递](http://127.0.0.1:8083/ui/ledger?view=outbox)。生产版从 `/ledger.html` 跳转时保留 view 参数。所有查询通过只读 GET 请求完成。
 
 1. 默认读取最近 50 条，可切换为 25、100 或 200 条。按事件引用、币种、分录类型或投递状态筛选。汇总包含当前筛选的全部分页，按币种独立计算，冲销按负数计入。通知金额不等于实际消耗。
 2. 表格同时显示货币金额和原始微单位，例如 4200 微单位对应 0.0042 USD。若浏览器不能精确解析大整数，会提示核对服务端记录，不显示舍入后的金额。
@@ -179,7 +181,7 @@ python3 scripts/run-ui-tests.py --output "/tmp/openads-ui-$(date +%s)"
 
 ### React 投放效果
 
-打开[投放效果](http://127.0.0.1:8083/ui/performance)，旧版 [performance.html](http://127.0.0.1:8083/performance.html) 保留。页面读取 `/local-performance.json`。在仓库根目录运行 `make analytics` 更新本地快照，再点击“重新读取快照”。页面不会触发同步。发行包默认不携带开发机快照。
+打开[投放效果](http://127.0.0.1:8083/ui/performance)，生产版也支持从 `/performance.html` 跳转。页面读取 `/local-performance.json`。在仓库根目录运行 `make analytics` 更新本地快照，再点击“重新读取快照”。页面不会触发同步。发行包默认不携带开发机快照。
 
 1. 按活动、广告主和币种选择统计范围，核对快照时间及曝光日范围。顶部指标与转化质量覆盖所选范围的全部投放日。趋势图以最后一个投放日为终点，切换 7 天或 30 天仅影响图表。日期均为 UTC，缺失日期留空，观察到的零曝光显示为 0。
 2. 归因窗口从点击起算，包含点击时刻，不包含第 7 天的同一时刻。成熟 CVR 只统计已经观察满 7 天的点击。近期购买与退款仍可能改变 ROAS 和 CPA。分母为零时显示“暂无可计算数据”。
@@ -190,7 +192,7 @@ python3 scripts/run-ui-tests.py --output "/tmp/openads-ui-$(date +%s)"
 
 ### React 测试投放
 
-嵌入版入口为 [测试投放](http://127.0.0.1:8083/ui/test)，旧首页仍可用。从 React 侧栏进入 SSP 后，广告位的测试链接会传递已选 ID、尺寸和站点来源。直接访问原来的 SSP 页面仍打开旧版测试页。
+嵌入版入口为 [测试投放](http://127.0.0.1:8083/ui/test)，访问根路径会自动跳转至此。从 React 侧栏进入 SSP 后，广告位的测试链接会传递已选 ID、尺寸和站点来源。
 
 1. 默认模拟响应。选择横幅、矩形或移动端尺寸，发送后查看成功、无填充或服务错误示例。模拟不向 SSP 发请求。
 2. 连接 API 后，默认使用 `http://127.0.0.1:8080`。仅自动选择当前版本已发布、启用、尺寸匹配且同时允许浏览器与页面 Origin 的广告位。优先选择 demo 记录。没有候选时手工填入 32 位小写十六进制 ID。Vite 联调时还需允许实际开发端口的 Origin。
