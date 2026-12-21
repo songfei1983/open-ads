@@ -1,0 +1,110 @@
+.ssp-heading,
+.ssp-actions,
+.ssp-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  flex-wrap: wrap;
+}
+.ssp-heading {
+  justify-content: space-between;
+}
+.ssp-tabs {
+  margin: 22px 0;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+}
+.ssp-tabs a {
+  color: var(--muted);
+  padding: 8px 12px;
+  border-radius: var(--radius);
+}
+.ssp-tabs a[aria-current] {
+  color: var(--mint);
+  background: var(--active);
+  font-weight: 600;
+}
+.ssp td .ssp-actions {
+  flex-wrap: nowrap;
+  justify-content: end;
+}
+.ssp .muted {
+  color: var(--muted);
+}
+.ssp .draft,
+.ssp #console-toast {
+  color: var(--warning);
+}
+.ssp #console-toast:not(:empty) {
+  margin: 14px 0;
+}
+.ssp .oa-drawer {
+  width: min(490px, 100vw);
+}
+.ssp .oa-dialog {
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.ssp .oa-dialog .oa-field {
+  margin-top: 12px;
+}
+.ssp .oa-dialog textarea {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius);
+  margin-bottom: 16px;
+}
+.ssp-form .ssp-actions {
+  justify-content: end;
+  margin-top: 18px;
+}
+.ssp-form [role="alert"] {
+  color: var(--danger);
+  margin-top: 14px;
+}
+.ssp-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+}
+.ssp .panel h2.pad {
+  padding-bottom: 4px;
+}
+.ssp .oa-table td {
+  max-width: 350px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ssp .oa-table td:first-child {
+  max-width: min(210px, 43vw);
+}
+.ssp .oa-table td:last-child {
+  white-space: nowrap;
+  max-width: none;
+}
+.ssp .oa-table .oa-dialog td {
+  white-space: nowrap;
+}
+@media (max-width: 730px) {
+  .ssp-tabs {
+    gap: 0;
+  }
+  .ssp-tabs a {
+    padding: 7px;
+  }
+  .ssp .oa-dialog {
+    padding: 16px;
+  }
+  .ssp th,
+  .ssp td {
+    padding: 10px;
+  }
+  .ssp .oa-field input,
+  .ssp .oa-field select {
+    font-size: 16px;
+  }
+}

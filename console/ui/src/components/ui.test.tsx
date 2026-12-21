@@ -1,7 +1,8 @@
+import { PublishDialog } from "./overlays";
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
 import { cleanup, screen, render, fireEvent } from "@testing-library/react";
-import { Field, Input, Button, PublishDialog, Toast } from "./ui";
+import { Field, Input, Button, Toast } from "./ui";
 import { DataTable, MoneyDisplay } from "./data";
 afterEach(cleanup);
 test("field links its error and disabled actions cannot submit", () => {

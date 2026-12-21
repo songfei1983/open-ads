@@ -17,7 +17,7 @@ func mountUI(mux *http.ServeMux) {
 		name := strings.TrimPrefix(r.URL.Path, "/ui/")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		switch name {
-		case "", "overview", "test":
+		case "", "overview", "test", "ssp":
 			name = "index.html"
 			policy := "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'self' 'unsafe-inline'"
 			if r.URL.Path == "/ui/test" {

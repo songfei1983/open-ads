@@ -87,13 +87,10 @@ function Preview({
             </p>
             {live && (
               <div className="flex gap-4 justify-center mt-3 flex-wrap">
-                <a className="accent" href="/ssp.html?portal=react#placements">
+                <a className="accent" href="/ui/ssp#placements">
                   查看广告位
                 </a>
-                <a
-                  className="accent"
-                  href="/ssp.html?portal=react#dsp-endpoints"
-                >
+                <a className="accent" href="/ui/ssp#dsp-endpoints">
                   检查 DSP 连接
                 </a>
               </div>

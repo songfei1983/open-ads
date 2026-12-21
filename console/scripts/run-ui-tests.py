@@ -18,9 +18,10 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--update-overview', action='store_true', help='write candidate screenshots to private output for review')
     parser.add_argument('--update-portal', action='store_true', help='generate portal screenshot candidates only')
+    parser.add_argument('--update-ssp', action='store_true', help='generate SSP screenshot candidates only')
     parser.add_argument('--update-design', action='store_true', help='generate gallery screenshot candidates only')
     args = parser.parse_args()
-    targets = [key for key in ('portal', 'overview', 'design') if getattr(args, 'update_'+key)]
+    targets = [key for key in ('portal', 'overview', 'design', 'ssp') if getattr(args, 'update_'+key)]
     if len(targets) > 1:
         parser.error('select one screenshot suite')
     target = targets[0] if targets else None
@@ -73,7 +74,7 @@ def main():
                  '-v', str(REPO/'console')+':/work:ro', '-v', str(output)+':/evidence', *baseline, '-w', '/work',
                  '-e', 'CONSOLE_E2E_OUTPUT=/evidence', '-e', 'CONSOLE_E2E_BINARY=/evidence/console', IMAGE, 'npx', 'playwright', 'test', *update])
             results = json.loads((output/'ui-report.json').read_text())
-            for name, count in [('overview', 5), ('portal', 10), ('design', 3)]:
+            for name, count in [('overview', 5), ('portal', 10), ('design', 3), ('ssp', 6)]:
                 if target and name != target:
                     continue
                 suite = next(s for s in results['suites'] if s['file'] == name+'.spec.mjs')

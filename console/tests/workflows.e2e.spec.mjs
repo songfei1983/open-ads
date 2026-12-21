@@ -36,6 +36,7 @@ test("SSP UI draft -> explicit publish -> real SDK impression -> both ledgers", 
   await page.getByRole("link", { name: "SSP 供给" }).click();
   await page.locator('a[href="#placements"]').click();
   await page.getByRole("button", { name: "新建 Placement", exact: true }).click();
+  await expect(page).toHaveURL(/\/ui\/ssp#placements$/);
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("名称", { exact: true }).fill(name);
   await dialog.getByLabel("隐私策略", { exact: true }).selectOption("no_identity");

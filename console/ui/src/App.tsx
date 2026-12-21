@@ -25,6 +25,7 @@ import { report, snapshot, money } from "./snapshot";
 import { Button, Select, Skeleton, Alert, EmptyState } from "./components/ui";
 import { DataTable, MetricCard, MoneyDisplay } from "./components/data";
 import "./style.css";
+const SSP = lazy(() => import("./ssp/SSP"));
 const Portal = lazy(() => import("./Portal"));
 const Trend = lazy(() => import("./Trend"));
 const groups = [
@@ -38,7 +39,7 @@ const groups = [
   [
     "运营管理",
     [
-      ["SSP 供给", "/ssp.html?portal=react", Layers],
+      ["SSP 供给", "/ui/ssp", Layers],
       ["DSP 投放", "/dsp.html", Megaphone],
       ["DMP 受众", "/dmp.html", Database],
     ],
@@ -54,7 +55,13 @@ const groups = [
   ],
 ] as const;
 function Nav() {
-  const active = useLocation().pathname === "/test" ? "/ui/test" : "/ui/";
+  const { pathname } = useLocation();
+  const active =
+    pathname === "/ssp"
+      ? "/ui/ssp"
+      : pathname === "/test"
+        ? "/ui/test"
+        : "/ui/";
   return (
     <>
       <div className="brand">
@@ -288,9 +295,14 @@ function Overview({ light }: { light: boolean }) {
 }
 export function App() {
   const portal = useLocation().pathname === "/test";
+  const ssp = useLocation().pathname === "/ssp";
   useEffect(() => {
-    document.title = portal ? "Open Ads · 测试投放" : "Open Ads · 投放总览";
-  }, [portal]);
+    document.title = ssp
+      ? "Open Ads · SSP 供给"
+      : portal
+        ? "Open Ads · 测试投放"
+        : "Open Ads · 投放总览";
+  }, [portal, ssp]);
   const [light, setLight] = useState(() => {
     try {
       return localStorage.getItem("oa-theme") === "light";
@@ -327,8 +339,10 @@ export function App() {
         </Button>
         工作台
         <ChevronRight size={15} />
-        {portal ? "测试投放" : "投放总览"}
-        <span className="dot ml-auto">{portal ? "Sandbox" : "本地快照"}</span>
+        {ssp ? "SSP 供给" : portal ? "测试投放" : "投放总览"}
+        <span className="dot ml-auto">
+          {ssp ? "管理 API" : portal ? "Sandbox" : "本地快照"}
+        </span>
         <Button
           aria-label={light ? "切换深色" : "切换浅色"}
           onClick={() => setLight(!light)}
@@ -338,6 +352,14 @@ export function App() {
       </header>
       <main>
         <Routes>
+          <Route
+            path="/ssp"
+            element={
+              <Suspense fallback={<Skeleton label="加载供给管理…" />}>
+                <SSP />
+              </Suspense>
+            }
+          />
           <Route
             path="/test"
             element={
