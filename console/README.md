@@ -129,7 +129,7 @@ python3 scripts/run-ui-tests.py --output "/tmp/openads-ui-$(date +%s)"
 
 - 浏览器套件覆盖总览 1440、1024、390、360 px 布局。1440 和 390 px 进行全页截图比较，差异像素比例上限为 0.1%。常规执行禁止更新截图。失败时在私有输出目录的 results 中查看差异。
 - 设计有意变更时，另选空路径执行 `python3 scripts/run-ui-tests.py --update-overview --output /tmp/openads-candidate-新标签`。人工比对 candidate 中的两张图片后才可替换 `tests/overview.spec.mjs-snapshots/` 对应基线并重跑标准套件。候选输出始终标记为未验收。
-- 真实服务套件从嵌入式 React 总览进入 SSP，验证发布、曝光、应付、消耗与投递。发布包未携带开发机分析快照，此处验证缺失提示和跨页跳转。SSP 管理和测试投放均经过 React 页面。Docker 地址池不足时，可向真实服务脚本传入 `--subnet` 指定未占用的私有 /24 网段。
+- 真实服务套件从嵌入式 React 总览进入 SSP，验证发布、曝光、应付、消耗与投递。发布包未携带开发机分析快照，此处验证缺失提示和跨页跳转。SSP 管理、测试投放和 DSP 管理均经过 React 页面。Docker 地址池不足时，可向真实服务脚本传入 `--subnet` 指定未占用的私有 /24 网段。
 
 ### React SSP 供给
 
@@ -141,6 +141,18 @@ python3 scripts/run-ui-tests.py --output "/tmp/openads-ui-$(date +%s)"
 4. 在广告位行点击“测试投放”，核对页面来源后手动发起请求。启用且当前版本已发布的网站广告位可获取 Tag。编辑 Supply 时凭据留空保留原值。
 
 在 console 目录运行 `python3 scripts/run-ui-tests.py --update-ssp --output /tmp/ssp-review` 生成候选截图。使用新的输出目录，审阅后再替换基线并运行不带更新参数的回归。
+
+### React DSP 投放
+
+从侧栏打开 [DSP 投放](http://127.0.0.1:8083/ui/dsp)，可直接访问[广告活动](http://127.0.0.1:8083/ui/dsp#campaigns)。[旧版 DSP](http://127.0.0.1:8083/dsp.html) 保留。两个入口共用管理 API，修改会写入同一套数据。
+
+1. 在广告活动页选择或新建广告主。活动起止时间按浏览器本地时区显示，提交时转成 UTC。结束时间留空表示不设置截止日期。
+2. 在广告素材页上传不超过 10 MB 的 PNG、JPEG 或 WebP，填写 HTTPS 落地页。仅编辑落地页时可保留原图。发布后核对 SSP 素材白名单。
+3. 新建投放单元，选择所属活动和至少一个素材，填写 CPM、每日和累计预算。金额均为整数微单位，例如 4.2 USD 填 4200000。可指定站点、路径、尺寸及人群。
+4. 核对草稿版本后分别发布。若状态未确认，先检查配置版本、待发布数和竞价实例加载进度。遇到版本冲突时先复制输入，再刷新核对。
+5. 在预算与租约页核对消耗、租约占用、待回收及可分配余额。待回收金额已计入租约占用。处置隔离记录前须核对账本，确认通知不可重放。
+
+在 console 目录执行 `python3 scripts/run-ui-tests.py --update-dsp --output /tmp/dsp-review` 可生成候选截图。审阅后更新基线，常规回归不带更新参数。
 
 ### React 测试投放
 
