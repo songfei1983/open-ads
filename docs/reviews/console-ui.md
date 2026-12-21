@@ -20,3 +20,9 @@
 - 两项 Vitest 测试覆盖跨日、币种、合成数据、同名活动、整数安全与无分母。真实本地快照核对得到 12 次曝光、3 次点击、0.0504 USD 消耗。Playwright 另用隔离样例核对周期切换与 404 空态。
 - 本机 Vite 构建 gzip 计，入口 JS 约 122 kB、CSS 约 3 kB、按需加载趋势图约 170 kB。尚未进行正式性能验收。
 - 页面使用现有数据字段。当前管理入口跳转现有 DSP 页面，不在总览直接创建活动。UI-04 至 UI-10 尚待实施。
+
+## 构建与截图证据
+
+`b627e21` 在同一台机器上通过 `deployments/scripts/build-release.py` 两次从 Git 归档构建 Linux ARM64 发布包，两个归档的 SHA-256 均为 `1db5fa55b5c289c882bf62eda8fd91ec9f7c44c072e9b76a3ceef851f21b6bd3`。未验证跨平台构建的一致性。
+
+以下为 Docker 中的 React 页面，使用 [Playwright 隔离快照](../../console/ui/browser.mjs) 展示两个周期。数字仅供布局复验。[桌面版](console-overview-desktop.png) · [手机版](console-overview-mobile.png)
