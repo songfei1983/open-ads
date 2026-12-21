@@ -45,3 +45,13 @@
 [Console E2E 工作流](../../.github/workflows/console-e2e.yml) 在 PR、main 推送和手动触发时运行两组检查。真实服务凭据与原始日志仅保留在临时环境。GitHub 托管运行结果需在推送后复核，未修改分支保护规则。
 
 后续页面迁移应同时交付组件测试、可重复的模拟浏览器用例、桌面和手机截图基线。涉及写入或账务的路径还需在真实服务套件中验证业务结果。原有 100/300 QPS 性能门槛独立验收。
+
+## UI-04 · React 测试投放验收
+
+版本 `9200f36`，本地通过。[操作与回退](../../console/README.md#react-测试投放) · [桌面基线](../../console/tests/portal.spec.mjs-snapshots/portal-1440-linux.png) · [手机基线](../../console/tests/portal.spec.mjs-snapshots/portal-390-linux.png)
+
+- 新增 `/ui/test`，使用 React Hook Form 管理请求参数。默认模拟，真实请求需明确提交。预选广告位校验启用状态、发布版本、尺寸及两处来源。模拟和真实模式分开保留尺寸。修改配置中止客户端等待，清除历史结果。真实请求不自动重试。
+- 仅投放页配置连接与预览所需 CSP，接受 HTTPS 或本地 localhost、127.0.0.1 的 HTTP。与旧入口相比，IPv6 字面地址的明文 HTTP 不在支持范围。预览校验素材同源，iframe 使用 sandbox，复制摘要只包含白名单字段。真实接口仅显示可观测的整体请求时间。
+- 普通及嵌入构建 Go 竞态测试和嵌入版 vet 通过。React 依赖 npm audit 报告 0 个漏洞。Node 16/16，Vitest 7/7。标准 Playwright 50/50，无跳过、重试或失败。含 10 项[新版测试投放用例](../../console/tests/portal.spec.mjs)，覆盖两种截图基线、超时、跨源素材、模式切换、修改配置、摘要脱敏与错误响应。
+- 真实服务 Playwright 3/3，使用独立 Docker 网段和真实数据库。浏览器从总览进入 SSP，发布广告位后断言跳转新版测试页。真实请求填充并加载隔离素材，SSP 应付和 DSP 消耗各新增 1 笔 4,200 微美元，Outbox 已送达。随后验证 DSP 与 DMP 工作流，容器和网络已回收。
+- 测试入口仍可从旧首页访问。直接进入旧 SSP 保留原链接。验收仅覆盖本地候选，尚未在 GitHub 托管环境执行，不替代正式发布压测。下一阶段为 UI-05 SSP 管理。
