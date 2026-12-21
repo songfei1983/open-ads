@@ -28,7 +28,13 @@ test("SSP UI draft -> explicit publish -> real SDK impression -> both ledgers", 
   const beforeSSP = await records(request, "ssp");
   const beforeDSP = await records(request, "dsp");
   const name = `I10 UI Leaderboard ${fixture.label}`;
-  await page.goto("/ssp.html#placements");
+  await page.goto("/ui/overview");
+  await expect(page.getByRole("heading", { name: "投放总览" })).toBeVisible();
+  // Local analytics snapshots are deliberately excluded from release archives.
+  await expect(page.getByRole("alert")).toContainText("make analytics");
+  await picture(page, "00-react-overview");
+  await page.getByRole("link", { name: "SSP 供给" }).click();
+  await page.locator('a[href="#placements"]').click();
   await page.getByRole("button", { name: "新建 Placement", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("名称", { exact: true }).fill(name);

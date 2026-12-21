@@ -25,4 +25,4 @@
 
 `b627e21` 在同一台机器上通过 `deployments/scripts/build-release.py` 两次从 Git 归档构建 Linux ARM64 发布包，两个归档的 SHA-256 均为 `1db5fa55b5c289c882bf62eda8fd91ec9f7c44c072e9b76a3ceef851f21b6bd3`。未验证跨平台构建的一致性。
 
-以下为 Docker 中的 React 页面，使用 [Playwright 隔离快照](../../console/ui/browser.mjs) 展示两个周期。数字仅供布局复验。[桌面版](console-overview-desktop.png) · [手机版](console-overview-mobile.png)
+以下为 Docker 中的 React 页面，使用 [Playwright 隔离快照](../../console/tests/overview.spec.mjs) 展示两个周期。数字仅供布局复验。[桌面版](console-overview-desktop.png) · [手机版](console-overview-mobile.png)

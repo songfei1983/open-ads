@@ -114,12 +114,19 @@ make build
 
 开发时在 `console/` 运行 `make run`，另一个终端在 `console/ui/` 运行 `npm ci --ignore-scripts && npm run dev`，打开 Vite 提示的 `/ui/` 地址。Vite 只监听回环地址，代理目标端口默认 8083，可通过 `CONSOLE_PORT` 指定。仅运行普通 Go 构建时只提供旧页。
 
-回归命令在 `console/` 执行。浏览器测试需要已安装 Playwright Chromium 和已启动的嵌入版服务，测试拦截快照请求，不写入账务。
+回归命令在 `console/` 执行。浏览器测试使用固定 Playwright Docker 镜像自动启动嵌入版服务，拦截快照请求，不写入账务。
 
 ```sh
 make ui
 npm --prefix ui test
 go test -tags consoleui -race ./...
-npm ci --ignore-scripts
-UI_TEST_ORIGIN=http://127.0.0.1:8083 node ui/browser.mjs
+python3 scripts/run-ui-tests.py --output "/tmp/openads-ui-$(date +%s)"
 ```
+
+### React 浏览器与视觉验收
+
+[Console E2E 工作流](../.github/workflows/console-e2e.yml) 在 PR、推送 main 和手动触发时分别执行浏览器与真实服务套件。普通提交的 Go 工作流执行 Vitest 和 React Testing Library。合并前应核对两套 Console 检查均成功。仓库分支保护策略另行配置。
+
+- 浏览器套件覆盖总览 1440、1024、390、360 px 布局。1440 和 390 px 进行全页截图比较，差异像素比例上限为 0.1%。常规执行禁止更新截图。失败时在私有输出目录的 results 中查看差异。
+- 设计有意变更时，另选空路径执行 `python3 scripts/run-ui-tests.py --update-overview --output /tmp/openads-candidate-新标签`。人工比对 candidate 中的两张图片后才可替换 `tests/overview.spec.mjs-snapshots/` 对应基线并重跑标准套件。候选输出始终标记为未验收。
+- 真实服务套件从嵌入式 React 总览进入 SSP，验证发布、曝光、应付、消耗与投递。发布包未携带开发机分析快照，此处验证缺失提示和跨页跳转。管理页与测试投放页仍为现有实现。Docker 地址池不足时，可向真实服务脚本传入 `--subnet` 指定未占用的私有 /24 网段。

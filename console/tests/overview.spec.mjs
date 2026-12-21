@@ -1,9 +1,5 @@
-import { chromium } from "@playwright/test";
-import assert from "node:assert/strict";
-const base = process.env.UI_TEST_ORIGIN || "http://127.0.0.1:18083";
-const browser = await chromium.launch();
-try {
-  const page = await browser.newPage({ baseURL: base });
+import { test, expect } from "@playwright/test";
+test.beforeEach(async ({ page }) => {
   const errors = [];
   await page.addInitScript(() =>
     document.addEventListener("securitypolicyviolation", (e) =>
@@ -15,7 +11,13 @@ try {
     if (m.type() === "error" && !m.text().includes("Failed to load resource"))
       errors.push(m.text());
   });
-  page.setDefaultTimeout(6000);
+  test
+    .info()
+    .annotations.push({
+      type: "policy",
+      description: "CSP and browser errors fail the test",
+    });
+  pageErrors.set(page, errors);
   const rows = Array.from({ length: 14 }, (_, i) => ({
     kind: "delivery",
     day: "2026-12-" + String(7 + i).padStart(2, "0"),
@@ -31,23 +33,37 @@ try {
     r.fulfill({ json: { as_of: "2026-12-20T00:00:00Z", rows } }),
   );
   await page.goto("/ui/overview");
-  await page.getByText("0.0294").first().waitFor();
+  await expect(page.getByRole("cell", { name: "0.0294" })).toBeVisible();
   await page
     .locator('main svg path[stroke="#5ee2bc"]')
     .first()
     .waitFor({ state: "attached" });
-  for (const width of [1440, 1024, 390, 360]) {
+});
+const pageErrors = new WeakMap();
+test.afterEach(async ({ page }) => {
+  expect(pageErrors.get(page)).toEqual([]);
+});
+for (const width of [1440, 1024, 390, 360]) {
+  test("overview layout " + width, async ({ page }) => {
     await page.setViewportSize({ width, height: 960 });
-    await page.waitForTimeout(160);
-    assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
-    if (process.env.UI_SHOTS)
-      await page.screenshot({
-        path: process.env.UI_SHOTS + "/ui-" + width + ".png",
+    await expect
+      .poll(() => page.evaluate(() => document.body.scrollWidth <= innerWidth))
+      .toBe(true);
+    if (width === 1440 || width === 390)
+      await expect(page).toHaveScreenshot("overview-" + width + ".png", {
         fullPage: true,
+        maxDiffPixelRatio: 0.001,
       });
-  }
+  });
+}
+test("mobile menu, date range, theme persistence and missing snapshot", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "菜单" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
   await page.getByLabel("统计周期").selectOption("30");
   await page.getByText("0.0588").first().waitFor();
   await page.getByLabel("切换浅色").click();
@@ -59,8 +75,4 @@ try {
   );
   await page.reload();
   await page.getByText(/make analytics/).waitFor();
-  assert.deepEqual(errors, []);
-  console.log("Console overview browser checks passed");
-} finally {
-  await browser.close();
-}
+});

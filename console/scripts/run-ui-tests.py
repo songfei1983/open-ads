@@ -16,6 +16,7 @@ IMAGE = 'mcr.microsoft.com/playwright@sha256:2f05f8a734509a7b3f26a912639488ee08f
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--update-overview', action='store_true', help='write candidate screenshots to private output for review')
     args = parser.parse_args()
     output = args.output.resolve()
     if output.is_relative_to(REPO):
@@ -34,6 +35,8 @@ def main():
             architecture = subprocess.check_output(['docker', 'info', '--format', '{{.Architecture}}'], env=env, text=True).strip()
             arch = {'aarch64': 'arm64', 'arm64': 'arm64', 'x86_64': 'amd64', 'amd64': 'amd64'}[architecture]
             run(['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'])
+            run(['make', 'ui'])
+            run(['npm', '--prefix', 'ui', 'test'])
             with (output/'unit-tests.tap').open('wb') as unit_log:
                 tests = sorted((REPO/'console/tests').glob('*.test.mjs'))
                 subprocess.run(['node', '--test', '--test-reporter=tap', *tests], cwd=REPO/'console', env=env, stdout=unit_log, stderr=log, check=True, timeout=60)
@@ -42,24 +45,33 @@ def main():
             assert unit_count > 0 and re.search(r'^# fail 0$', unit_text, re.M)
             def source_hash():
                 digest = hashlib.sha256()
-                for file in sorted((REPO/'console/web').rglob('*')):
+                for file in sorted(file for folder in ('web', 'ui/src', 'ui/dist') for file in (REPO/'console'/folder).rglob('*')):
                     if file.is_file():
                         digest.update(str(file.relative_to(REPO)).encode()+b'\0'+file.read_bytes())
                 return digest.hexdigest()
             before = source_hash()
             build_env = env | {'GOOS': 'linux', 'GOARCH': arch, 'CGO_ENABLED': '0'}
-            subprocess.run(['go', 'build', '-trimpath', '-o', str(output/'console'), '.'], cwd=REPO/'console', env=build_env, stdout=log, stderr=log, check=True, timeout=180)
+            subprocess.run(['go', 'build', '-tags', 'consoleui', '-trimpath', '-o', str(output/'console'), '.'], cwd=REPO/'console', env=build_env, stdout=log, stderr=log, check=True, timeout=180)
             run(['docker', 'pull', IMAGE])
             if subprocess.check_output(['docker', 'ps', '-aq', '--filter', 'name=^/'+name+'$'], env=env).strip():
                 raise RuntimeError('test container name is already owned')
             owned = True
+            baseline = []
+            update = ['--update-snapshots=none']
+            if args.update_overview:
+                (output/'candidate').mkdir()
+                baseline = ['-v', str(output/'candidate')+':/work/tests/overview.spec.mjs-snapshots:rw']
+                update = ['overview.spec.mjs', '--update-snapshots=all']
             run(['docker', 'run', '--rm', '--init', '--name', name, '--network', 'none', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--shm-size', '512m', '--user', f'{os.getuid()}:{os.getgid()}',
-                 '-v', str(REPO/'console')+':/work:ro', '-v', str(output)+':/evidence', '-w', '/work',
-                 '-e', 'CONSOLE_E2E_OUTPUT=/evidence', '-e', 'CONSOLE_E2E_BINARY=/evidence/console', IMAGE, 'npx', 'playwright', 'test'])
-            result = json.loads((output/'ui-report.json').read_text())['stats']
+                 '-v', str(REPO/'console')+':/work:ro', '-v', str(output)+':/evidence', *baseline, '-w', '/work',
+                 '-e', 'CONSOLE_E2E_OUTPUT=/evidence', '-e', 'CONSOLE_E2E_BINARY=/evidence/console', IMAGE, 'npx', 'playwright', 'test', *update])
+            results = json.loads((output/'ui-report.json').read_text())
+            overview = next(s for s in results['suites'] if s['file'] == 'overview.spec.mjs')
+            assert len(overview['specs']) >= 5, 'overview suite incomplete'
+            result = results['stats']
             assert result['expected'] > 0 and result['unexpected'] == result['flaky'] == result['skipped'] == 0
             assert source_hash() == before, 'UI source changed during measurement'
-            report.update(passed=True, browser_tests=result['expected'], unit_tests=unit_count, source_sha256=before)
+            report.update(passed=not args.update_overview, candidate_only=args.update_overview, browser_tests=result['expected'], unit_tests=unit_count, source_sha256=before)
         finally:
             if owned:
                 subprocess.run(['docker', 'rm', '-f', name], env=env, stdout=log, stderr=log, timeout=30)
