@@ -240,7 +240,7 @@ func (s *Server) handleOpenRTBBid(w http.ResponseWriter, r *http.Request) {
 		bannerWidth, bannerHeight = banner.Banner.Width, banner.Banner.Height
 	}
 	decisionStarted := time.Now()
-	result, err := s.decisioner.Decide(r.Context(), decision.Request{
+	input := decision.Request{
 		ID:              req.ID,
 		ImpressionCount: len(req.Imp),
 		SiteDomain:      siteDomain,
@@ -249,7 +249,17 @@ func (s *Server) handleOpenRTBBid(w http.ResponseWriter, r *http.Request) {
 		BannerHeight:    bannerHeight,
 		Currencies:      req.Cur,
 		Segments:        trustedSegments(s.cfg, body, req.User, r.Header.Get(audience.Header)),
-	})
+	}
+	var result decision.Response
+	err := r.Context().Err()
+	// Never start recall or reserve budget after expiry, even if the timer is queued.
+	// Preserve a cancellation already delivered by the transport.
+	if deadline, ok := r.Context().Deadline(); ok && err == nil && !time.Now().Before(deadline) {
+		err = context.DeadlineExceeded
+	}
+	if err == nil {
+		result, err = s.decisioner.Decide(r.Context(), input)
+	}
 	decisionErr := err
 	if decisionErr == nil {
 		decisionErr = r.Context().Err()
@@ -728,7 +738,11 @@ func (s *Server) requestDeadlineMiddleware(next http.Handler) http.Handler {
 		deadline := time.Now().Add(s.cfg.BidTimeout)
 		if ms, err := strconv.ParseInt(r.Header.Get(securehttp.BidDeadlineHeader), 10, 64); err == nil && ms > 0 {
 			// Leave a small window for the no-bid response before the SSP closes the connection.
-			if peer := time.UnixMilli(ms).Add(-2 * time.Millisecond); peer.Before(deadline) {
+			peer := time.UnixMilli(ms)
+			// Reserve up to 5 ms for returning the result on longer calls, retaining
+			// the original 2 ms margin for short peer budgets.
+			margin := min(5*time.Millisecond, max(2*time.Millisecond, time.Until(peer)/5))
+			if peer := peer.Add(-margin); peer.Before(deadline) {
 				deadline = peer
 			}
 		}

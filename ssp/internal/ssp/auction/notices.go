@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Notify delivers win and loss notices after the auction response is written.
+// Notify delivers win and loss notices once the auction outcome is final.
 // Only explicitly replay-safe callbacks can retry. Billable outbox delivery is separate.
 func (e *Engine) Notify(ctx context.Context, outcome Outcome) {
 	if len(outcome.Notices) == 0 {

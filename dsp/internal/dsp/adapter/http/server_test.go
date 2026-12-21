@@ -636,18 +636,22 @@ func TestBidDeadlineOnlyShortensLocalBudget(t *testing.T) {
 				input = fmt.Sprint(peer.UnixMilli())
 			}
 			req.Header.Set("X-OpenAds-Bid-Deadline-Ms", input)
-			srv.Handler().ServeHTTP(httptest.NewRecorder(), req)
-			if probe.deadline.IsZero() || probe.deadline.After(time.Now().Add(50*time.Millisecond)) {
-				t.Fatal("local cap missing")
-			}
+			w := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(w, req)
 			if input == "1" {
-				if probe.err != context.DeadlineExceeded {
-					t.Fatal("stale request received a fresh budget")
+				metrics := httptest.NewRecorder()
+				srv.Metrics().Handler(metrics, nil)
+				if !probe.deadline.IsZero() || !strings.Contains(w.Body.String(), `"nbr":2`) || !strings.Contains(metrics.Body.String(), "open_ads_dsp_decision_timeouts_total 1\n") {
+					t.Fatal("expired bid must be counted as timeout without starting decision")
 				}
 				return
 			}
+			if probe.deadline.IsZero() || probe.deadline.After(time.Now().Add(50*time.Millisecond)) {
+				t.Fatal("local cap missing")
+			}
+
 			if input == fmt.Sprint(peer.UnixMilli()) {
-				if !probe.deadline.Equal(peer.Add(-2 * time.Millisecond)) {
+				if probe.deadline.After(peer.Add(-2*time.Millisecond)) || probe.deadline.Before(peer.Add(-5*time.Millisecond)) {
 					t.Fatal("peer deadline ignored")
 				}
 				return
@@ -656,5 +660,21 @@ func TestBidDeadlineOnlyShortensLocalBudget(t *testing.T) {
 				t.Fatal("invalid header changed configured budget")
 			}
 		})
+	}
+}
+
+func TestAlreadyCanceledBidSkipsDecision(t *testing.T) {
+	srv := newTestServer()
+	probe := &deadlineProbe{}
+	srv.SetDecisioner(probe)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, "POST", "/openrtb2/bid", strings.NewReader(`{"id":"a","imp":[{"id":"1"}]}`))
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	metrics := httptest.NewRecorder()
+	srv.Metrics().Handler(metrics, nil)
+	if !probe.deadline.IsZero() || !strings.Contains(w.Body.String(), `"nbr":2`) || !strings.Contains(metrics.Body.String(), "open_ads_dsp_decision_canceled_total 1\n") {
+		t.Fatal("transport cancellation must remain visible without starting decision")
 	}
 }

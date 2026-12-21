@@ -306,3 +306,35 @@ func TestBidderDeadlineUsesParentBudget(t *testing.T) {
 		t.Fatal("no bid received")
 	}
 }
+
+func TestRejectWinnerPreservesOtherLosses(t *testing.T) {
+	for _, winURL := range []string{"", "https://dsp.test/win"} {
+		for _, lossURL := range []string{"", "https://dsp.test/loss"} {
+			prior := auction.Notice{Reason: auction.LossHigherBid, NoticeID: "prior"}
+			o := auction.Outcome{AuctionID: "auction", Filled: true, Winner: auction.Bid{
+				BidID: "bid", EndpointID: "dsp", NURL: winURL, LURL: lossURL, CPMMicros: 2500000, NoticeReplaySafe: true,
+			}, Notices: []auction.Notice{prior}}
+			if winURL != "" {
+				o.Notices = append(o.Notices, auction.Notice{URL: winURL, NoticeID: "win"})
+			}
+			o.RejectWinner()
+			o.RejectWinner()
+			if o.Filled || len(o.Notices) == 0 || o.Notices[0] != prior {
+				t.Fatalf("lost prior notice: %+v", o)
+			}
+			if lossURL == "" {
+				if len(o.Notices) != 1 {
+					t.Fatalf("unexpected callback: %+v", o.Notices)
+				}
+				continue
+			}
+			if len(o.Notices) != 2 {
+				t.Fatalf("unexpected notices: %+v", o.Notices)
+			}
+			n := o.Notices[1]
+			if n.Reason != auction.LossExchangeFilter || n.URL != lossURL || n.NoticeID == "" || n.NoticeID == "win" || !n.ReplaySafe || n.PriceMicros != 2500000 {
+				t.Fatalf("invalid loss: %+v", n)
+			}
+		}
+	}
+}

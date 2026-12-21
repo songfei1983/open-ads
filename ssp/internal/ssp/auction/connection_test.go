@@ -163,3 +163,13 @@ func TestBidderRejectsTrailingDocumentsAndOversizedBodies(t *testing.T) {
 		})
 	}
 }
+
+func TestBidderSkipsUnusableParentBudget(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Millisecond)
+	defer cancel()
+	engine := &Engine{Client: &http.Client{Transport: responseTransport{payload: `{"id":"auction"}`}}}
+	result := engine.callBidder(ctx, snapshot.DSPEndpoint{BidURL: "https://dsp.test/bid", TimeoutMS: 50}, []byte(`{}`), Request{}, time.Now().Add(time.Second))
+	if result.outcome != "timeout" {
+		t.Fatalf("unexpected late request: %s", result.outcome)
+	}
+}
