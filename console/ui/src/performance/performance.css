@@ -1,0 +1,68 @@
+.effects {
+  font-variant-numeric: tabular-nums;
+}
+.effect-head,
+.effects dl div,
+.effect-picker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.effect-picker {
+  justify-content: flex-start;
+  margin: 22px 0 12px;
+  color: var(--muted);
+}
+.effect-picker select {
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.effect-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(335px, 1fr);
+  gap: 18px;
+}
+.effects dl {
+  margin: 14px 0;
+}
+.effects dl div {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.effects dt {
+  color: var(--muted);
+}
+.effects dd {
+  overflow-wrap: anywhere;
+}
+.effects summary {
+  cursor: pointer;
+  color: var(--mint);
+  margin-top: 14px;
+}
+.effects .effect-warning {
+  color: var(--warning);
+}
+.effects strong {
+  font-size: clamp(20px, 1.75vw, 29px);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1080px) {
+  .effect-grid {
+    display: block;
+  }
+}
+@media (max-width: 730px) {
+  .effects .pad {
+    padding: 16px;
+  }
+  .effect-picker select {
+    width: 100%;
+    font-size: 16px;
+  }
+  .effects .stats > div {
+    padding: 10px 14px;
+  }
+}

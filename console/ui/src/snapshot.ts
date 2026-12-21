@@ -1,7 +1,7 @@
 import { z } from "zod";
 // Keep schema validation compatible with the Console script policy.
 z.config({ jitless: true });
-const row = z.object({
+export const deliveryRow = z.object({
   kind: z.literal("delivery"),
   advertiser: z.string().min(1),
   campaign: z.string().min(1),
@@ -17,9 +17,9 @@ export const snapshot = z.object({
   rows: z
     .array(z.object({ kind: z.string() }).passthrough())
     .transform((rows) => rows.filter((r) => r.kind === "delivery"))
-    .pipe(z.array(row)),
+    .pipe(z.array(deliveryRow)),
 });
-type Delivery = z.infer<typeof row>;
+type Delivery = z.infer<typeof deliveryRow>;
 export const money = (v: bigint) =>
   (v / 1000000n).toLocaleString("en-US") +
   "." +

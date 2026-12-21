@@ -34,6 +34,10 @@ test("SSP UI draft -> explicit publish -> real SDK impression -> both ledgers", 
   // Local analytics snapshots are deliberately excluded from release archives.
   await expect(page.getByRole("alert")).toContainText("make analytics");
   await picture(page, "00-react-overview");
+  await page.getByRole("link", { name: "投放效果", exact: true }).click();
+  await expect(page).toHaveURL(/\/ui\/performance$/);
+  await expect(page.getByRole("alert")).toContainText("make analytics");
+  await expect(page.getByRole("table")).toHaveCount(0);
   await page.getByRole("link", { name: "SSP 供给" }).click();
   await page.locator('a[href="#placements"]').click();
   await page.getByRole("button", { name: "新建 Placement", exact: true }).click();

@@ -9,7 +9,7 @@ export default function Trend({
   data,
   light,
 }: {
-  data: ReturnType<typeof report>;
+  data: Pick<ReturnType<typeof report>, "dates" | "points" | "previous">;
   light: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);

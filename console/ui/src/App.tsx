@@ -26,6 +26,7 @@ import { Button, Select, Skeleton, Alert, EmptyState } from "./components/ui";
 import { DataTable, MetricCard, MoneyDisplay } from "./components/data";
 import "./style.css";
 import { ledgerView, views } from "./ledger/views";
+const PerformancePage = lazy(() => import("./performance/Performance"));
 const Ledger = lazy(() => import("./ledger/Ledger"));
 const DMP = lazy(() => import("./dmp/DMP"));
 const DSP = lazy(() => import("./dsp/DSP"));
@@ -48,7 +49,7 @@ const groups = [
       ["DMP 受众", "/ui/dmp", Database],
     ],
   ],
-  ["数据分析", [["投放效果", "/performance.html", ChartLine]]],
+  ["数据分析", [["投放效果", "/ui/performance", ChartLine]]],
   [
     "财务管理",
     [
@@ -63,7 +64,7 @@ function Nav() {
   const active =
     pathname === "/ledger"
       ? "/ui/ledger?view=" + ledgerView(search)
-      : ["/ssp", "/dsp", "/dmp", "/test"].includes(pathname)
+      : ["/ssp", "/dsp", "/dmp", "/test", "/performance"].includes(pathname)
         ? "/ui" + pathname
         : "/ui/";
   return (
@@ -309,9 +310,12 @@ export function App() {
           ? "SSP 供给"
           : "";
   const ledger = pathname === "/ledger";
-  const title = ledger
-    ? views[ledgerView(search)].title
-    : admin || (portal ? "测试投放" : "投放总览");
+  const title =
+    pathname === "/performance"
+      ? "投放效果"
+      : ledger
+        ? views[ledgerView(search)].title
+        : admin || (portal ? "测试投放" : "投放总览");
   useEffect(() => {
     document.title = "Open Ads · " + title;
   }, [title]);
@@ -370,6 +374,14 @@ export function App() {
       </header>
       <main>
         <Routes>
+          <Route
+            path="/performance"
+            element={
+              <Suspense fallback={<Skeleton label="加载投放效果…" />}>
+                <PerformancePage light={light} />
+              </Suspense>
+            }
+          />
           <Route
             path="/ledger"
             element={
