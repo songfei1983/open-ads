@@ -22,6 +22,8 @@ import {
   CalendarDays,
 } from "lucide-react";
 import { report, snapshot, money } from "./snapshot";
+import { Button, Select, Skeleton, Alert, EmptyState } from "./components/ui";
+import { DataTable, MetricCard, MoneyDisplay } from "./components/data";
 import "./style.css";
 const Portal = lazy(() => import("./Portal"));
 const Trend = lazy(() => import("./Trend"));
@@ -142,7 +144,7 @@ function Overview({ light }: { light: boolean }) {
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           {currencies.length > 0 && (
-            <select
+            <Select
               aria-label="币种"
               value={currency}
               onChange={(e) => setSelected(e.target.value)}
@@ -150,40 +152,37 @@ function Overview({ light }: { light: boolean }) {
               {currencies.map((c) => (
                 <option key={c}>{c}</option>
               ))}
-            </select>
+            </Select>
           )}
           <label className="flex items-center gap-2">
             <CalendarDays />
-            <select
+            <Select
               aria-label="统计周期"
               value={days}
               onChange={(e) => setDays(Number(e.target.value))}
             >
               <option value="7">最近 7 天</option>
               <option value="30">最近 30 天</option>
-            </select>
+            </Select>
           </label>
-          <button disabled={query.isFetching} onClick={() => query.refetch()}>
+          <Button loading={query.isFetching} onClick={() => query.refetch()}>
             <RefreshCw size={16} />
             {query.isFetching ? "读取中" : "刷新快照"}
-          </button>
+          </Button>
         </div>
       </div>
       {query.isError && (
-        <div role="alert" className="panel pad">
-          <h2>{data ? "刷新失败，保留上次结果" : "无法读取本地快照"}</h2>
-          <p>
-            {query.error.message === "404"
-              ? "请在仓库根目录运行 make analytics 生成快照，并确认当前服务可读取该文件。"
-              : "请检查服务连接、快照权限及文件格式后重试。"}
-          </p>
-        </div>
+        <Alert title={data ? "刷新失败，保留上次结果" : "无法读取本地快照"}>
+          {query.error.message === "404"
+            ? "请在仓库根目录运行 make analytics 生成快照，并确认当前服务可读取该文件。"
+            : "请检查服务连接、快照权限及文件格式后重试。"}
+        </Alert>
       )}
+      {query.isPending && <Skeleton label="正在读取投放数据…" />}
       {data && (!info?.campaigns.length || !sum) ? (
-        <section className="panel pad">
-          <h2>本期没有投放记录</h2>
-          <p>可切换时间范围，或在投放效果页查看其他数据。</p>
-        </section>
+        <EmptyState title="本期没有投放记录">
+          可切换时间范围，或在投放效果页查看其他数据。
+        </EmptyState>
       ) : (
         info &&
         sum && (
@@ -200,11 +199,12 @@ function Overview({ light }: { light: boolean }) {
                   ["广告消耗", money(sum.spend), currency],
                   ["广告回报 ROAS", sum.roas, "归因净收入 / 消耗"],
                 ].map(([label, value, note]) => (
-                  <div key={label}>
-                    <small>{label}</small>
-                    <strong>{value}</strong>
-                    <small>{note}</small>
-                  </div>
+                  <MetricCard
+                    key={label}
+                    label={label}
+                    value={value}
+                    note={note}
+                  />
                 ))}
               </div>
               <div className="pad">
@@ -240,41 +240,45 @@ function Overview({ light }: { light: boolean }) {
                   <ArrowUpRight size={16} />
                 </a>
               </div>
-              <div
-                className="overflow-auto"
-                tabIndex={0}
-                role="region"
-                aria-label="广告活动明细"
-              >
-                <table>
-                  <thead>
-                    <tr>
-                      {[
-                        "活动 ID",
-                        "广告主 ID",
-                        "曝光量",
-                        "点击率",
-                        "消耗 (" + currency + ")",
-                        "ROAS",
-                      ].map((s) => (
-                        <th key={s}>{s}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {info.campaigns.map((r) => (
-                      <tr key={r.advertiser + "/" + r.campaign}>
-                        <td>{r.campaign}</td>
-                        <td>{r.advertiser}</td>
-                        <td>{r.impressions.toLocaleString()}</td>
-                        <td>{r.ctr}</td>
-                        <td>{money(r.spend)}</td>
-                        <td>{r.roas}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <DataTable
+                key={currency + days}
+                data={info.campaigns}
+                label="广告活动明细"
+                rowId={(r) => r.advertiser + "/" + r.campaign}
+                columns={[
+                  { header: "活动 ID", accessorKey: "campaign" },
+                  { header: "广告主 ID", accessorKey: "advertiser" },
+                  {
+                    header: "曝光量",
+                    accessorKey: "impressions",
+                    cell: (c) => c.row.original.impressions.toLocaleString(),
+                  },
+                  {
+                    header: "点击率",
+                    accessorKey: "ctr",
+                    sortingFn: "basic",
+                    sortUndefined: "last",
+                    accessorFn: (r) =>
+                      r.ctr === "—" ? undefined : parseFloat(r.ctr),
+                    cell: (c) => c.row.original.ctr,
+                  },
+                  {
+                    header: "消耗 (" + currency + ")",
+                    accessorKey: "spend",
+                    sortingFn: "basic",
+                    cell: (c) => <MoneyDisplay micros={c.row.original.spend} />,
+                  },
+                  {
+                    header: "ROAS",
+                    accessorKey: "roas",
+                    sortingFn: "basic",
+                    sortUndefined: "last",
+                    accessorFn: (r) =>
+                      r.roas === "—" ? undefined : parseFloat(r.roas),
+                    cell: (c) => c.row.original.roas,
+                  },
+                ]}
+              />
             </section>
           </>
         )
@@ -307,30 +311,30 @@ export function App() {
       <aside>
         <Nav />
       </aside>
-      <dialog ref={dialog}>
-        <button aria-label="关闭菜单" onClick={() => dialog.current?.close()}>
+      <dialog aria-label="工作区导航" ref={dialog}>
+        <Button aria-label="关闭菜单" onClick={() => dialog.current?.close()}>
           <X />
-        </button>
+        </Button>
         <Nav />
       </dialog>
       <header>
-        <button
+        <Button
           className="mobile"
           aria-label="菜单"
           onClick={() => dialog.current?.showModal()}
         >
           <Menu />
-        </button>
+        </Button>
         工作台
         <ChevronRight size={15} />
         {portal ? "测试投放" : "投放总览"}
         <span className="dot ml-auto">{portal ? "Sandbox" : "本地快照"}</span>
-        <button
+        <Button
           aria-label={light ? "切换深色" : "切换浅色"}
           onClick={() => setLight(!light)}
         >
           {light ? <Moon /> : <Sun />}
-        </button>
+        </Button>
       </header>
       <main>
         <Routes>

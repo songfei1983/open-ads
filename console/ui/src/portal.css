@@ -21,7 +21,7 @@
   background: var(--active);
   font-weight: 600;
 }
-.portal label {
+.portal label:not(.oa-field label) {
   display: grid;
   gap: 6px;
   margin-top: 16px;
@@ -36,8 +36,8 @@
 .portal input:not([type="checkbox"]),
 .portal select {
   background: var(--rail);
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius);
   padding: 9px 11px;
   color: var(--text);
   font-size: 14px;
@@ -151,7 +151,7 @@
   padding: 12px 0;
 }
 .portal [role="alert"] {
-  color: #ffa89f;
+  color: var(--danger);
   font-size: 13px;
 }
 .light .portal [role="alert"] {
@@ -168,4 +168,11 @@
   .portal select {
     font-size: 16px;
   }
+}
+
+.portal .oa-field label {
+  margin: 0;
+}
+.portal [aria-invalid="true"] {
+  border-color: var(--danger) !important;
 }

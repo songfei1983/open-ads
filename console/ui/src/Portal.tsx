@@ -13,6 +13,7 @@ import {
   type Fields,
   type Placement,
 } from "./delivery";
+import { Button, Input, Select, Field, Toast } from "./components/ui";
 import "./portal.css";
 
 function Preview({
@@ -139,13 +140,13 @@ function Preview({
       <div className="flex justify-between items-center flex-wrap gap-2">
         <h2>请求诊断</h2>
         {summary && (
-          <button
+          <Button
             type="button"
             onClick={() => copy(JSON.stringify(summary, null, 2), "摘要")}
           >
             <Copy />
             复制摘要
-          </button>
+          </Button>
         )}
       </div>
       {result && summary ? (
@@ -164,18 +165,18 @@ function Preview({
             <div>
               <dt>请求 ID</dt>
               <dd>
-                <button
+                <Button
                   type="button"
-                  aria-label="复制请求 ID"
+                  aria-label={"复制请求 ID " + result.requestId}
                   onClick={() => copy(result.requestId, "请求 ID")}
                 >
                   {result.requestId}
                   <Copy />
-                </button>
+                </Button>
               </dd>
             </div>
           </dl>
-          <p role="status">{copied}</p>
+          <Toast message={copied} onDismiss={() => setCopied("")} />
           <details>
             <summary>请求阶段与脱敏摘要</summary>
             {result.stages.map(([k, v]) => (
@@ -289,8 +290,6 @@ export default function Portal() {
   const chosen = list.find(
     (p) => p.id === placement && p.width === width && p.height === height,
   );
-  const fieldError = (k: keyof Fields) =>
-    errors[k] && <span role="alert">{errors[k]?.message}</span>;
   return (
     <div className="portal">
       <div className="flex justify-between items-center gap-3 flex-wrap">
@@ -300,13 +299,13 @@ export default function Portal() {
         </div>
         <div className="modes">
           {[false, true].map((value) => (
-            <button
+            <Button
               key={String(value)}
               aria-pressed={live === value}
               onClick={() => mode(value)}
             >
               {value ? "连接 API" : "模拟响应"}
-            </button>
+            </Button>
           ))}
         </div>
       </div>
@@ -320,9 +319,8 @@ export default function Portal() {
           <h2>请求配置</h2>
           {live ? (
             <>
-              <label>
-                SSP Sandbox 地址
-                <input
+              <Field label="SSP Sandbox 地址" error={errors["url"]?.message}>
+                <Input
                   {...register("url", {
                     validate: (v) =>
                       !live ||
@@ -330,12 +328,11 @@ export default function Portal() {
                       "请使用 HTTPS，或本机 localhost、127.0.0.1 的 HTTP 地址。",
                   })}
                 />
-              </label>
-              {fieldError("url")}
+              </Field>
               {!!list.length && (
                 <label>
                   已发布广告位
-                  <select
+                  <Select
                     value={chosen?.id ?? ""}
                     onChange={(e) => {
                       manual.current = true;
@@ -355,7 +352,7 @@ export default function Portal() {
                         {p.name || p.id} · {p.width} × {p.height}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
               )}
               {chosen?.floor_cpm_micros !== undefined && (
@@ -363,9 +360,11 @@ export default function Portal() {
                   底价 {chosen.floor_cpm_micros / 1e6} {chosen.currency} CPM
                 </p>
               )}
-              <label>
-                真实 Placement ID
-                <input
+              <Field
+                label="真实 Placement ID"
+                error={errors["placement"]?.message}
+              >
+                <Input
                   {...register("placement", {
                     onChange: () => {
                       manual.current = true;
@@ -376,14 +375,13 @@ export default function Portal() {
                       "请输入已发布广告位的32位小写十六进制 Placement ID。",
                   })}
                 />
-              </label>
-              {fieldError("placement")}
+              </Field>
             </>
           ) : (
             <>
               <label>
                 广告位
-                <select
+                <Select
                   value={format}
                   onChange={(e) => {
                     const n = Number(e.target.value);
@@ -399,24 +397,26 @@ export default function Portal() {
                       {s} · {w} × {h}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
               <label>
                 模拟场景
-                <select {...register("scenario")}>
+                <Select {...register("scenario")}>
                   <option value="filled">广告填充</option>
                   <option value="no_fill">无匹配广告</option>
                   <option value="error">服务错误</option>
-                </select>
+                </Select>
               </label>
             </>
           )}
           <div className="grid grid-cols-2 gap-3">
             {(["width", "height"] as const).map((k) => (
               <div key={k}>
-                <label>
-                  {k === "width" ? "宽度" : "高度"} (px)
-                  <input
+                <Field
+                  label={k === "width" ? "宽度 (px)" : "高度 (px)"}
+                  error={errors[k]?.message}
+                >
+                  <Input
                     type="number"
                     {...register(k, {
                       valueAsNumber: true,
@@ -425,26 +425,22 @@ export default function Portal() {
                         "请输入 1 至 10000 的整数",
                     })}
                   />
-                </label>
-                {fieldError(k)}
+                </Field>
               </div>
             ))}
           </div>
           {live && (
             <>
-              <label>
-                页面 Origin
-                <input
+              <Field label="页面 Origin" error={errors["origin"]?.message}>
+                <Input
                   {...register("origin", {
                     validate: (v) =>
                       validOrigin(v) || "请填写协议和主机，不含路径。",
                   })}
                 />
-              </label>
-              {fieldError("origin")}
-              <label>
-                页面路径
-                <input
+              </Field>
+              <Field label="页面路径" error={errors["path"]?.message}>
+                <Input
                   {...register("path", {
                     maxLength: 1024,
                     validate: (v) =>
@@ -453,18 +449,22 @@ export default function Portal() {
                   })}
                   maxLength={1024}
                 />
-              </label>
-              {fieldError("path")}
+              </Field>
               <label className="consent">
-                <input type="checkbox" id="consent" {...register("consent")} />
+                <Input type="checkbox" id="consent" {...register("consent")} />
                 附加 consent 演示令牌
               </label>
             </>
           )}
-          <button className="send" disabled={loading}>
+          <Button
+            className="send"
+            type="submit"
+            loading={loading}
+            variant="primary"
+          >
             <Send />
             {loading ? "请求中…" : "发送广告请求"}
-          </button>
+          </Button>
           <p>
             {live
               ? "真实曝光可能产生测试账务。请核对目标 " +

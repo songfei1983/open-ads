@@ -1,3 +1,4 @@
+import { audit } from "../ui/audit.mjs";
 import { test, expect } from "@playwright/test";
 const id = "a".repeat(32);
 const api = "http://127.0.0.1:8080/sdk/v1/ad-requests";
@@ -61,6 +62,7 @@ for (const width of [1440, 390]) {
     await send(page);
     await expect(page.locator("#result-badge")).toHaveText("模拟 · 广告已填充");
     await page.mouse.move(0, 0);
+    if (width === 1440) await audit(page);
     await expect(page).toHaveScreenshot("portal-" + width + ".png", {
       fullPage: true,
       maxDiffPixelRatio: 0.001,

@@ -1,0 +1,30 @@
+.gallery {
+  --side: 0px;
+}
+.gallery main,
+.gallery header {
+  max-width: 1140px;
+  margin: auto;
+}
+.demo-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--gap);
+}
+.demo-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+.gallery input::placeholder {
+  color: var(--muted);
+}
+.gallery .oa-dialog {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 800px) {
+  .demo-grid {
+    display: block;
+  }
+}

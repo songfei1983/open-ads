@@ -3,3 +3,4 @@ console/web/local-performance.json
 console/node_modules
 console/ui/node_modules
 console/ui/dist
+console/ui/.design

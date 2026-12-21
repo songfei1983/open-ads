@@ -18,10 +18,12 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--update-overview', action='store_true', help='write candidate screenshots to private output for review')
     parser.add_argument('--update-portal', action='store_true', help='generate portal screenshot candidates only')
+    parser.add_argument('--update-design', action='store_true', help='generate gallery screenshot candidates only')
     args = parser.parse_args()
-    if args.update_overview and args.update_portal:
+    targets = [key for key in ('portal', 'overview', 'design') if getattr(args, 'update_'+key)]
+    if len(targets) > 1:
         parser.error('select one screenshot suite')
-    target = 'overview' if args.update_overview else 'portal' if args.update_portal else None
+    target = targets[0] if targets else None
     output = args.output.resolve()
     if output.is_relative_to(REPO):
         parser.error('private test output must be outside the repository')
@@ -40,6 +42,7 @@ def main():
             arch = {'aarch64': 'arm64', 'arm64': 'arm64', 'x86_64': 'amd64', 'amd64': 'amd64'}[architecture]
             run(['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'])
             run(['make', 'ui'])
+            run(['npm', '--prefix', 'ui', 'run', 'build:design'])
             run(['npm', '--prefix', 'ui', 'test'])
             with (output/'unit-tests.tap').open('wb') as unit_log:
                 tests = sorted((REPO/'console/tests').glob('*.test.mjs'))
@@ -49,7 +52,7 @@ def main():
             assert unit_count > 0 and re.search(r'^# fail 0$', unit_text, re.M)
             def source_hash():
                 digest = hashlib.sha256()
-                for file in sorted(file for folder in ('web', 'ui/src', 'ui/dist') for file in (REPO/'console'/folder).rglob('*')):
+                for file in sorted(file for folder in ('web', 'ui/src', 'ui/dist', 'ui/design', 'ui/.design') for file in (REPO/'console'/folder).rglob('*')):
                     if file.is_file():
                         digest.update(str(file.relative_to(REPO)).encode()+b'\0'+file.read_bytes())
                 return digest.hexdigest()
@@ -70,7 +73,7 @@ def main():
                  '-v', str(REPO/'console')+':/work:ro', '-v', str(output)+':/evidence', *baseline, '-w', '/work',
                  '-e', 'CONSOLE_E2E_OUTPUT=/evidence', '-e', 'CONSOLE_E2E_BINARY=/evidence/console', IMAGE, 'npx', 'playwright', 'test', *update])
             results = json.loads((output/'ui-report.json').read_text())
-            for name, count in [('overview', 5), ('portal', 10)]:
+            for name, count in [('overview', 5), ('portal', 10), ('design', 3)]:
                 if target and name != target:
                     continue
                 suite = next(s for s in results['suites'] if s['file'] == name+'.spec.mjs')

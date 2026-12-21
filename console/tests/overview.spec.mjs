@@ -1,3 +1,4 @@
+import { audit } from "../ui/audit.mjs";
 import { test, expect } from "@playwright/test";
 test.beforeEach(async ({ page }) => {
   const errors = [];
@@ -11,12 +12,10 @@ test.beforeEach(async ({ page }) => {
     if (m.type() === "error" && !m.text().includes("Failed to load resource"))
       errors.push(m.text());
   });
-  test
-    .info()
-    .annotations.push({
-      type: "policy",
-      description: "CSP and browser errors fail the test",
-    });
+  test.info().annotations.push({
+    type: "policy",
+    description: "CSP and browser errors fail the test",
+  });
   pageErrors.set(page, errors);
   const rows = Array.from({ length: 14 }, (_, i) => ({
     kind: "delivery",
@@ -49,6 +48,7 @@ for (const width of [1440, 1024, 390, 360]) {
     await expect
       .poll(() => page.evaluate(() => document.body.scrollWidth <= innerWidth))
       .toBe(true);
+    if (width === 1440) await audit(page);
     if (width === 1440 || width === 390)
       await expect(page).toHaveScreenshot("overview-" + width + ".png", {
         fullPage: true,

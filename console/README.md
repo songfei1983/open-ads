@@ -141,3 +141,16 @@ python3 scripts/run-ui-tests.py --output "/tmp/openads-ui-$(date +%s)"
 4. 无填充时检查广告位和 DSP 连接。真实预览只接受与 SSP 同源的素材地址。复制摘要仅包含模式、本地请求 ID、状态、耗时和阶段，不包含原始响应、素材 URL 或令牌。
 
 更新测试页视觉基线使用 `--update-portal`，其余步骤与总览相同。候选图片须经检查后单独复制到 `tests/portal.spec.mjs-snapshots/`，再执行标准套件。
+
+### UI-02 组件展示与开发
+
+在 `console/ui/` 执行 `npm ci --ignore-scripts`、`npm run dev`，访问 [组件展示](http://127.0.0.1:5173/ui/design/)。若 Vite 更换端口，请使用终端显示的端口。这里的示例都在内存中运行，不需要 API 凭据。展示页使用单独的入口，`npm run build:design` 写入 `.design/`，不会覆盖生产构建的 `dist/`。Go 生产入口访问 `/ui/design/` 应返回 404。
+
+| 模块 | 使用约定 |
+|---|---|
+| [主题](ui/src/style.css) | 在 `.app` 下使用颜色、字号、间距和圆角变量，浅色由 `.light` 覆盖。沿用系统字体。语义状态保留文字。 |
+| [基础与交互组件](ui/src/components/ui.tsx) | Button 默认不提交表单。提交需显式设置 type。Field 包裹一个 Input 或 Select，统一关联错误信息。Dialog 和 Drawer 提供标题、说明、触发器及关闭焦点恢复。 |
+| [数据与业务组件](ui/src/components/data.tsx) | DataTable 只筛选已加载数据。rowId 必须稳定，pin 固定首列。金额传 bigint 微单位，币种分组由调用方负责。ID 复制仅用于可公开的业务标识。 |
+| 发布确认 | PublishDialog 接受资源名、版本及异步发布函数。发布失败需抛错，弹窗保留以便核对；调用方负责授权、版本校验与刷新。展示页仅模拟这些状态。 |
+
+按钮基于 shadcn/ui New York 的源码模式，按本项目主题适配，[MIT 许可](ui/src/components/LICENSE-shadcn.txt)随源码保留。交互基础使用 Radix，表格使用 TanStack Table。组件展示页全量回归使用 `scripts/run-ui-tests.py`，生成单独候选使用 `--update-design`。审核候选后再更新 `tests/design.spec.mjs-snapshots/`，常规验收禁用基线写入。
