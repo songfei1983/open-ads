@@ -29,7 +29,7 @@ services:
       retries: 10
 
   valkey:
-    image: valkey/valkey:7.2-alpine
+    image: valkey/valkey:9.2-alpine
     container_name: open-ads-valkey
     # Budget reservations must never be evicted to make room for new writes.
     command:
@@ -57,7 +57,7 @@ services:
       retries: 5
 
   clickhouse:
-    image: clickhouse/clickhouse-server:24.3-alpine
+    image: clickhouse/clickhouse-server:26.9-alpine
     container_name: open-ads-clickhouse
     environment:
       CLICKHOUSE_DB: dmp
