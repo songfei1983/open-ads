@@ -14,6 +14,7 @@ import {
   type Placement,
 } from "./delivery";
 import { Button, Input, Select, Field, Toast } from "./components/ui";
+import VideoPreview from "./VideoPreview";
 import "./portal.css";
 
 function Preview({
@@ -483,6 +484,7 @@ export default function Portal() {
           height={height}
         />
       </div>
+      <VideoPreview />
     </div>
   );
 }
