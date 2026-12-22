@@ -38,3 +38,11 @@ DSP HTTP 层可解析视频请求，匹配函数检查尺寸、时长、MP4 和 
 ## V5 进度
 
 测试投放页增加可展开的视频 VAST 预览，输入 XML 后加载 MP4。预览不发送账务事件。TypeScript 和 Vite 生产构建通过。素材管理与真实视频投放仍待接入。
+
+## V6 浏览器验证
+
+在隔离的 Playwright 1.66.1 容器中运行 `console/tests/video.config.mjs`，2 项测试通过。浏览器使用仓库内两秒 MP4 播放样本，验证开始、三个四分位和完成事件的顺序及单次回调，随后销毁播放器。另验证格式错误与 Wrapper 响应不会挂载播放器。视频地址由浏览器测试拦截提供。
+
+本次仅覆盖 VAST 到浏览器播放事件的链路。SSP 视频广告位、DSP 实际视频出价、曝光账务和 Outbox 尚未接通，完整服务端 E2E 仍未通过验收。
+
+在安装 console 的 npm 依赖后，可于 `console/` 执行 `npx playwright test --config tests/video.config.mjs`。需要安装对应版本的 Chromium。
