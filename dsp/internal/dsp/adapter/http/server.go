@@ -222,6 +222,14 @@ func (s *Server) handleOpenRTBBid(w http.ResponseWriter, r *http.Request) {
 			Width  int `json:"w"`
 			Height int `json:"h"`
 		} `json:"banner"`
+		Video *struct {
+			Width     int      `json:"w"`
+			Height    int      `json:"h"`
+			Min       int      `json:"minduration"`
+			Max       int      `json:"maxduration"`
+			MIMEs     []string `json:"mimes"`
+			Protocols []int    `json:"protocols"`
+		} `json:"video"`
 	}
 	if err := json.Unmarshal(req.Imp[0], &banner); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{
@@ -230,6 +238,17 @@ func (s *Server) handleOpenRTBBid(w http.ResponseWriter, r *http.Request) {
 			"request_id": reqID,
 		})
 		return
+	}
+	if banner.Banner != nil && banner.Video != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"code": "invalid_request", "message": "impression has multiple media types", "request_id": reqID,
+		})
+		return
+	}
+	var video *decision.VideoRequest
+	if v := banner.Video; v != nil {
+		video = &decision.VideoRequest{Width: v.Width, Height: v.Height, MinSeconds: v.Min,
+			MaxSeconds: v.Max, MIMEs: v.MIMEs, Protocols: v.Protocols}
 	}
 	var siteDomain, sitePage string
 	if req.Site != nil {
@@ -247,6 +266,7 @@ func (s *Server) handleOpenRTBBid(w http.ResponseWriter, r *http.Request) {
 		SitePage:        sitePage,
 		BannerWidth:     bannerWidth,
 		BannerHeight:    bannerHeight,
+		Video:           video,
 		Currencies:      req.Cur,
 		Segments:        trustedSegments(s.cfg, body, req.User, r.Header.Get(audience.Header)),
 	}

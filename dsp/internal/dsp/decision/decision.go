@@ -13,7 +13,16 @@ type Request struct {
 	SitePage        string
 	BannerWidth     int
 	BannerHeight    int
+	Video           *VideoRequest
 	Currencies      []string
+}
+
+// VideoRequest describes the supported linear video opportunity.
+type VideoRequest struct {
+	Width, Height          int
+	MinSeconds, MaxSeconds int
+	MIMEs                  []string
+	Protocols              []int
 }
 
 // Response is the decision result returned to the HTTP adapter.
