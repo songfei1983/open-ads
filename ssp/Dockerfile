@@ -1,5 +1,5 @@
 # Build from the repository root; sibling identity replacements remain available.
-FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS builder
 ARG TARGETARCH
 WORKDIR /src/ssp
 COPY ssp/go.mod ssp/go.sum ./
@@ -26,7 +26,7 @@ USER 10002:10001
 ENTRYPOINT ["/ssp"]
 
 # Air is a development dependency only.
-FROM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS dev
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS dev
 RUN go install github.com/air-verse/air@v1.52.3
 WORKDIR /src
 EXPOSE 8080
