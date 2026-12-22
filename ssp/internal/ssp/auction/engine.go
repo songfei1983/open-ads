@@ -46,6 +46,9 @@ const (
 
 // Request is the transport-neutral auction input.
 type Request struct {
+	MediaType        string
+	VideoMinSeconds  int
+	VideoMaxSeconds  int
 	AuctionID        string
 	PlacementID      string
 	SupplyEndpointID string
@@ -193,7 +196,17 @@ type wireImp struct {
 	TagID    string      `json:"tagid,omitempty"`
 	BidFloor json.Number `json:"bidfloor,omitempty"`
 	Currency string      `json:"bidfloorcur,omitempty"`
-	Banner   wireBanner  `json:"banner"`
+	Banner   *wireBanner `json:"banner,omitempty"`
+	Video    *wireVideo  `json:"video,omitempty"`
+}
+
+type wireVideo struct {
+	W           int      `json:"w"`
+	H           int      `json:"h"`
+	MIMEs       []string `json:"mimes"`
+	MinDuration int      `json:"minduration"`
+	MaxDuration int      `json:"maxduration"`
+	Protocols   []int    `json:"protocols"`
 }
 
 type wireBanner struct {
@@ -603,8 +616,16 @@ func buildWireRequest(request Request) wireRequest {
 			TagID:    request.PlacementID,
 			BidFloor: json.Number(FormatCPMMicros(request.FloorCPMMicros)),
 			Currency: request.Currency,
-			Banner:   wireBanner{W: request.Width, H: request.Height},
 		}},
+	}
+	if request.MediaType == "video" {
+		wire.Imp[0].Video = &wireVideo{
+			W: request.Width, H: request.Height, MIMEs: []string{"video/mp4"},
+			MinDuration: request.VideoMinSeconds, MaxDuration: request.VideoMaxSeconds,
+			Protocols: []int{13}, // VAST 4.2
+		}
+	} else {
+		wire.Imp[0].Banner = &wireBanner{W: request.Width, H: request.Height}
 	}
 	if request.SiteDomain != "" || request.SitePage != "" {
 		wire.Site = &wireSite{Domain: request.SiteDomain, Page: request.SitePage}
