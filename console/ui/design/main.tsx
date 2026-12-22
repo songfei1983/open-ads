@@ -164,7 +164,7 @@ function Gallery() {
               {
                 accessorKey: "cost",
                 header: "消耗 (USD)",
-                sortingFn: "basic",
+                sortFn: "basic",
                 cell: (c) => <MoneyDisplay micros={c.row.original.cost} />,
               },
             ]}

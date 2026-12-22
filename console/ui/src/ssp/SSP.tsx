@@ -2,9 +2,9 @@ import { useState, useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
 import { ArrowUpRight, RefreshCw } from "lucide-react";
-import type { ColumnDef } from "@tanstack/react-table";
 import { Alert, Button, Skeleton } from "../components/ui";
 import {
+  type DataColumn,
   MetricCard,
   DataTable,
   ResourceID,
@@ -49,7 +49,7 @@ function ResourceTable({
 }: Controls & { kind: Kind; data: Data }) {
   const property = (r: Item) =>
     data.properties.find((p) => p.id === r.property_id);
-  const cols: Record<Kind, ColumnDef<Item>[]> = {
+  const cols: Record<Kind, DataColumn<Item>[]> = {
     publishers: [
       {
         header: "ID",

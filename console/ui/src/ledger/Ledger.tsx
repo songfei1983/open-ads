@@ -2,7 +2,6 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Drawer } from "../components/overlays";
 import { useLocation, useNavigate } from "react-router-dom";
-import type { ColumnDef } from "@tanstack/react-table";
 import { RefreshCw } from "lucide-react";
 import {
   Button,
@@ -12,7 +11,7 @@ import {
   Skeleton,
   EmptyState,
 } from "../components/ui";
-import { DataTable, ResourceID, MetricCard } from "../components/data";
+import { type DataColumn, DataTable, ResourceID, MetricCard } from "../components/data";
 import { ledgerView, views, type View } from "./views";
 import { load, decimal, totals, limits, type Row } from "./api";
 import "../ssp/ssp.css";
@@ -27,12 +26,12 @@ const states = new Map([
 ]);
 const waiting = (s: string) => s === "pending" || s === "sending";
 type Lookup = (view: View, id: string) => void;
-function columns(view: View, lookup: Lookup): ColumnDef<Row>[] {
+function columns(view: View, lookup: Lookup): DataColumn<Row>[] {
   const outbox = view === "outbox";
-  const amount: ColumnDef<Row> = {
+  const amount: DataColumn<Row> = {
     header: "金额",
     accessorKey: "amount",
-    sortingFn: "basic",
+    sortFn: "basic",
     cell: ({ row: { original: r } }) => (
       <div className="ledger-amount">
         <b>
@@ -42,7 +41,7 @@ function columns(view: View, lookup: Lookup): ColumnDef<Row>[] {
       </div>
     ),
   };
-  const extra: ColumnDef<Row>[] = outbox
+  const extra: DataColumn<Row>[] = outbox
     ? [
         {
           header: "状态",
