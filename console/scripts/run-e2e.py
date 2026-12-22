@@ -111,7 +111,11 @@ def main():
                 network_owned = True
                 run(compose+['run', '-d', '--no-deps', '--name', name, service])
             wait(['docker', 'exec', base+'-mariadb', 'sh', '-c', 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb -uroot -NBe "SELECT COUNT(*) FROM dsp_db.tenant"'])
-            wait(['docker', 'exec', base+'-clickhouse', 'clickhouse-client', '--query', 'SELECT COUNT(*) FROM dmp.dmp_snapshot_import'])
+            # The entrypoint runs migrations on a temporary loopback-only server.
+            # Probe the same host as DMP before its one-time store initialization.
+            wait(['docker', 'exec', base+'-clickhouse', 'sh', '-c',
+                  'clickhouse-client --host "$1" --user "$CLICKHOUSE_USER" --query "SELECT count() FROM dmp.dmp_idempotency"',
+                  'probe', base+'-clickhouse'])
             app = base+'-app'
             (root/'assets').mkdir()
             owned.append(app)
@@ -139,6 +143,7 @@ def main():
                     run(['docker', 'exec', '-d', *flags, app, '/bin/sh', '-c', f'/probe/release/bin/{service} >/probe/{service}.log 2>&1'])
             for port in range(28080, 28084):
                 wait(['curl', '-fsS', f'http://127.0.0.1:{port}/healthz'])
+            wait(['curl', '-fsS', 'http://127.0.0.1:28082/readyz'])
             fixture = root/'fixture.json'
             seed_env = env | tokens | {'SSP_BASE_URL': 'http://127.0.0.1:28080', 'DSP_BASE_URL': 'http://127.0.0.1:28081',
                 'SSP_DSP_BID_URL': 'http://127.0.0.1:8081/openrtb2/bid', 'SSP_DSP_CALLBACK_HOST': '127.0.0.1',
