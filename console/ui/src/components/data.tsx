@@ -1,11 +1,17 @@
 import { useState, type ReactNode } from "react";
 import {
   flexRender,
-  getCoreRowModel,
-  getFilteredRowModel,
-  getSortedRowModel,
-  getPaginationRowModel,
-  useReactTable,
+  useTable,
+  tableFeatures,
+  columnFilteringFeature,
+  globalFilteringFeature,
+  rowSortingFeature,
+  rowPaginationFeature,
+  createFilteredRowModel,
+  createSortedRowModel,
+  createPaginatedRowModel,
+  filterFns,
+  sortFns,
   type ColumnDef,
 } from "@tanstack/react-table";
 import { ArrowDown, ArrowUp, ChevronsUpDown, Copy } from "lucide-react";
@@ -80,7 +86,20 @@ export function StatusBadge({ status }: { status: keyof typeof tones }) {
     </span>
   );
 }
-export function DataTable<T>({
+const features = tableFeatures({
+  columnFilteringFeature,
+  globalFilteringFeature,
+  rowSortingFeature,
+  rowPaginationFeature,
+  filteredRowModel: createFilteredRowModel(),
+  sortedRowModel: createSortedRowModel(),
+  paginatedRowModel: createPaginatedRowModel(),
+  filterFns,
+  sortFns,
+});
+export type DataColumn<T extends object> = ColumnDef<typeof features, T>;
+
+export function DataTable<T extends object>({
   data,
   columns,
   label,
@@ -90,7 +109,7 @@ export function DataTable<T>({
   toolbar,
 }: {
   data: T[];
-  columns: ColumnDef<T>[];
+  columns: DataColumn<T>[];
   label: string;
   rowId: (row: T) => string;
   pageSize?: number;
@@ -98,20 +117,17 @@ export function DataTable<T>({
   toolbar?: ReactNode;
 }) {
   const [filter, setFilter] = useState("");
-  const table = useReactTable({
+  const table = useTable({
+    features,
     data,
     columns,
     getRowId: rowId,
     state: { globalFilter: filter },
     onGlobalFilterChange: setFilter,
     initialState: { pagination: { pageIndex: 0, pageSize } },
-    getCoreRowModel: getCoreRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
   });
   const count = table.getFilteredRowModel().rows.length;
-  const { pageIndex, pageSize: size } = table.getState().pagination;
+  const { pageIndex, pageSize: size } = table.state.pagination;
   return (
     <div className={pin ? "oa-table pinned" : "oa-table"}>
       {toolbar ?? (
@@ -182,7 +198,7 @@ export function DataTable<T>({
           <tbody>
             {table.getRowModel().rows.map((r) => (
               <tr key={r.id}>
-                {r.getVisibleCells().map((c) => (
+                {r.getAllCells().map((c) => (
                   <td key={c.id}>
                     {flexRender(c.column.columnDef.cell, c.getContext())}
                   </td>

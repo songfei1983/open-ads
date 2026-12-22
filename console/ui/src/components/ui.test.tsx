@@ -30,9 +30,9 @@ test("sort and filter the entire set, reset page, represent negative micros", as
     <>
       <DataTable
         label="活动"
-        data={["beta", "alpha", "gamma"]}
-        columns={[{ id: "name", header: "名称", accessorFn: (v) => v }]}
-        rowId={(v) => v}
+        data={["beta", "alpha", "gamma"].map((name) => ({ name }))}
+        columns={[{ id: "name", header: "名称", accessorKey: "name" }]}
+        rowId={(v) => v.name}
         pageSize={1}
       />
       <MoneyDisplay micros={-1n} currency="USD" />
@@ -69,4 +69,27 @@ test("feedback can be dismissed", () => {
   render(<Toast message="已保存" onDismiss={dismiss} />);
   fireEvent.click(screen.getByRole("button", { name: "关闭通知" }));
   expect(dismiss).toHaveBeenCalledOnce();
+});
+
+test("ledger sorting preserves adjacent micros above Number.MAX_SAFE_INTEGER", () => {
+  const amounts = [9007199254740993n, 9007199254740992n, -1n];
+  render(
+    <DataTable
+      label="账本"
+      data={amounts.map((amount) => ({ amount }))}
+      rowId={(row) => String(row.amount)}
+      columns={[{
+        header: "金额",
+        accessorKey: "amount",
+        sortFn: "basic",
+        sortDescFirst: false,
+        cell: ({ row }) => String(row.original.amount),
+      }]}
+    />,
+  );
+  const values = () => screen.getAllByRole("cell").map((cell) => cell.textContent);
+  fireEvent.click(screen.getByText("金额"));
+  expect(values()).toEqual(["-1", "9007199254740992", "9007199254740993"]);
+  fireEvent.click(screen.getByText("金额"));
+  expect(values()).toEqual(["9007199254740993", "9007199254740992", "-1"]);
 });

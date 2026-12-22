@@ -285,7 +285,7 @@ function Overview({ light }: { light: boolean }) {
                   {
                     header: "点击率",
                     accessorKey: "ctr",
-                    sortingFn: "basic",
+                    sortFn: "basic",
                     sortUndefined: "last",
                     accessorFn: (r) =>
                       r.ctr === "—" ? undefined : parseFloat(r.ctr),
@@ -294,13 +294,13 @@ function Overview({ light }: { light: boolean }) {
                   {
                     header: "消耗 (" + currency + ")",
                     accessorKey: "spend",
-                    sortingFn: "basic",
+                    sortFn: "basic",
                     cell: (c) => <MoneyDisplay micros={c.row.original.spend} />,
                   },
                   {
                     header: "ROAS",
                     accessorKey: "roas",
-                    sortingFn: "basic",
+                    sortFn: "basic",
                     sortUndefined: "last",
                     accessorFn: (r) =>
                       r.roas === "—" ? undefined : parseFloat(r.roas),

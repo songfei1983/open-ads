@@ -1,10 +1,9 @@
 import { useState, useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
-import type { ColumnDef } from "@tanstack/react-table";
 import { RefreshCw } from "lucide-react";
 import { Button, Alert, Skeleton } from "../components/ui";
-import { MetricCard, DataTable } from "../components/data";
+import { type DataColumn, MetricCard, DataTable } from "../components/data";
 import { WriteDialog } from "../components/WriteDialog";
 import { Editor, type Controls } from "./Editor";
 import {
@@ -38,7 +37,7 @@ function Resources({
   data,
   ...controls
 }: Controls & { kind: Kind; data: Data }) {
-  const columns: Record<Kind, ColumnDef<Item>[]> = {
+  const columns: Record<Kind, DataColumn<Item>[]> = {
     campaigns: [
       { header: "广告主", accessorKey: "advertiser_id" },
       {
