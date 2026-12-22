@@ -137,6 +137,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /render/v1/{token}", s.handleRender)
 	mux.HandleFunc("GET /click/v1/{token}", s.handleClick)
 	mux.HandleFunc("GET /sdk/v1/openads-sdk.js", s.handleSDK)
+	mux.HandleFunc("GET /sdk/v1/openads-video.js", s.handleSDK)
 	mux.HandleFunc("GET /sdk/v1/openads-tag.js", s.handleSDK)
 	mux.Handle("/admin/v1/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.adminHandler == nil {
