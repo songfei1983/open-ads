@@ -10,7 +10,7 @@ import secrets
 import subprocess
 
 REPO = Path(__file__).resolve().parents[2]
-IMAGE = 'mcr.microsoft.com/playwright@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f'
+IMAGE = 'mcr.microsoft.com/playwright@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199'
 
 
 def main():
