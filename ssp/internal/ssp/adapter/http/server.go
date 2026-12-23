@@ -303,6 +303,12 @@ func (s *Server) handleOpenRTBAuction(w http.ResponseWriter, r *http.Request) {
 		FloorCPMMicros: placement.FloorCPMMicros, TMax: budget,
 	})
 	ad, err := s.finalizeAuction(r, manifest, placement, outcome)
+	if outcome.Filled {
+		telemetry.Payload(r.Context(), "render.prepare", map[string]any{
+			"request_id": reqID, "auction_id": auctionID, "creative_id": outcome.Winner.CreativeID,
+			"media_type": placement.MediaType, "prepared": err == nil,
+		})
+	}
 	if !outcome.Filled {
 		writeJSON(w, http.StatusOK, map[string]any{"id": request.ID, "nbr": 2})
 		s.logAuction(reqID, auctionID, placement.ID, "no_fill", started)

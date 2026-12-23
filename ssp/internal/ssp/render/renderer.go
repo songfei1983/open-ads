@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/songfei1983/open-ads/identity/telemetry"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/observability"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/token"
 )
@@ -31,12 +32,16 @@ type Renderer struct {
 
 // Render serves the HTML shell for a signed render token.
 func (r *Renderer) Render(w http.ResponseWriter, req *http.Request, rawToken string) {
+	ctx, finish := telemetry.Stage(req.Context(), "business", "ssp.render.shell")
+	defer finish()
 	claims, ok := r.openRender(w, rawToken)
 	if !ok {
+		telemetry.Payload(ctx, "render.result", map[string]any{"status": "rejected"})
 		return
 	}
 	nonce, err := newNonce()
 	if err != nil {
+		telemetry.Payload(ctx, "render.result", map[string]any{"status": "internal_error"})
 		writeRenderError(w, http.StatusInternalServerError, "internal_error")
 		return
 	}
@@ -52,31 +57,42 @@ func (r *Renderer) Render(w http.ResponseWriter, req *http.Request, rawToken str
 		"'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors "+frameAncestors)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(renderShell(claims, rawToken, nonce)))
+	telemetry.Payload(ctx, "render.result", map[string]any{
+		"auction_id": claims.AuctionID, "creative_id": claims.CreativeID, "status": "served",
+		"width": claims.Width, "height": claims.Height,
+	})
 }
 
 // Asset streams the immutable image bytes bound to the render token.
 func (r *Renderer) Asset(w http.ResponseWriter, req *http.Request, rawToken string) {
+	ctx, finish := telemetry.Stage(req.Context(), "business", "ssp.render.asset")
+	defer finish()
 	claims, ok := r.openRender(w, rawToken)
 	if !ok {
+		telemetry.Payload(ctx, "asset.result", map[string]any{"status": "rejected"})
 		return
 	}
 	if r.Store == nil {
+		telemetry.Payload(ctx, "asset.result", map[string]any{"status": "store_unavailable"})
 		writeRenderError(w, http.StatusServiceUnavailable, "asset_unavailable")
 		return
 	}
 	payload, err := r.Store.Read(claims.AssetRef, claims.AssetSHA256)
 	if err != nil {
 		if err == ErrAssetTampered {
+			telemetry.Payload(ctx, "asset.result", map[string]any{"status": "asset_mismatch", "creative_id": claims.CreativeID})
 			r.observe("tampered")
 			writeRenderError(w, http.StatusServiceUnavailable, "asset_tampered_detected")
 			return
 		}
 		r.observe("failed")
+		telemetry.Payload(ctx, "asset.result", map[string]any{"status": "read_failed", "creative_id": claims.CreativeID})
 		writeRenderError(w, http.StatusServiceUnavailable, "asset_unavailable")
 		return
 	}
 	mime, ok := normalizeMIME(claims.MIMEType)
 	if !ok {
+		telemetry.Payload(ctx, "asset.result", map[string]any{"status": "unsupported_format", "creative_id": claims.CreativeID})
 		r.observe("failed")
 		writeRenderError(w, http.StatusServiceUnavailable, "asset_unavailable")
 		return
@@ -91,6 +107,10 @@ func (r *Renderer) Asset(w http.ResponseWriter, req *http.Request, rawToken stri
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(payload)
 	r.observe("served")
+	telemetry.Payload(ctx, "asset.result", map[string]any{
+		"auction_id": claims.AuctionID, "creative_id": claims.CreativeID,
+		"status": "served", "bytes": len(payload), "mime_type": mime,
+	})
 }
 
 func (r *Renderer) observe(outcome string) {
