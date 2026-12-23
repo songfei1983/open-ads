@@ -14,7 +14,7 @@ import {
   type Placement,
 } from "./delivery";
 import { Button, Input, Select, Field, Toast } from "./components/ui";
-import { DemoVideoPlayer } from "./VideoPreview";
+import { VideoPlayer } from "./VideoPreview";
 import "./portal.css";
 
 function Preview({
@@ -23,14 +23,12 @@ function Preview({
   width,
   height,
   loading,
-  video,
 }: {
   result?: Result;
   live: boolean;
   width: number;
   height: number;
   loading: boolean;
-  video: boolean;
 }) {
   const [copied, setCopied] = useState("");
   const summary = result && {
@@ -99,8 +97,9 @@ function Preview({
               </div>
             )}
           </div>
-        ) : video && !live ? (
-          <DemoVideoPlayer width={width} height={height} />
+        ) : result.vast && result.eventToken && result.impressionURL ? (
+          <VideoPlayer key={result.requestId} vast={result.vast} eventToken={result.eventToken}
+            impressionURL={result.impressionURL} width={width} height={height} />
         ) : result.render ? (
           <iframe
             id="render-frame"
@@ -201,7 +200,6 @@ export default function Portal() {
   const [live, setLive] = useState(
     query.get("mode") === "live" || idPattern.test(initial),
   );
-  const [video, setVideo] = useState(false);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<Result>();
   const [list, setList] = useState<Placement[]>([]);
@@ -252,7 +250,7 @@ export default function Portal() {
         setList(items);
         const fields = getValues();
         const match = items.find(
-          (p) => p.width === fields.width && p.height === fields.height,
+          (p) => p.media_type !== "video" && p.width === fields.width && p.height === fields.height,
         );
         if (match && !manual.current && !fields.placement && !active.current)
           setValue("placement", match.id, { shouldValidate: true });
@@ -271,7 +269,6 @@ export default function Portal() {
     setValue("width", nextWidth);
     setValue("height", nextHeight);
     setLive(value);
-    if (value) setVideo(false);
     setValue("consent", false);
   }
   async function submit(fields: Fields) {
@@ -353,11 +350,14 @@ export default function Portal() {
                     <option value="">自定义广告位</option>
                     {list.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name || p.id} · {p.width} × {p.height}
+                        {p.name || p.id} · {p.media_type === "video" ? "视频 VAST · " : ""}{p.width} × {p.height}
                       </option>
                     ))}
                   </Select>
                 </label>
+              )}
+              {chosen?.media_type === "video" && (
+                <p>发送广告请求后，展示 DSP 返回的 VAST 视频。播放会记录真实曝光。</p>
               )}
               {chosen?.floor_cpm_micros !== undefined && (
                 <p>
@@ -384,22 +384,9 @@ export default function Portal() {
           ) : (
             <>
               <label>
-                广告类型
-                <Select value={video ? "video" : "banner"} onChange={e => {
-                  const isVideo = e.target.value === "video";
-                  cancel();
-                  setVideo(isVideo);
-                  setValue("width", isVideo ? 640 : 728);
-                  setValue("height", isVideo ? 360 : 90);
-                }}>
-                  <option value="banner">展示广告</option>
-                  <option value="video">视频广告 · VAST 4.2</option>
-                </Select>
-              </label>
-              <label>
                 广告位
                 <Select
-                  value={video ? -1 : format}
+                  value={format}
                   onChange={(e) => {
                     const n = Number(e.target.value);
                     if (n < 0) return;
@@ -409,8 +396,7 @@ export default function Portal() {
                   }}
                 >
                   {format < 0 && <option value="-1">自定义尺寸</option>}
-                  {video && <option value="-1">视频尺寸 · {width} × {height}</option>}
-                  {!video && formats.map(([s, w, h], i) => (
+                  {formats.map(([s, w, h], i) => (
                     <option key={s} value={i}>
                       {s} · {w} × {h}
                     </option>
@@ -502,7 +488,6 @@ export default function Portal() {
           loading={loading}
           width={width}
           height={height}
-          video={video}
         />
       </div>
     </div>

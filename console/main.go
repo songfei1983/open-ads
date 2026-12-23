@@ -124,6 +124,7 @@ func newServer(webDir string, workloadTLS *tls.Config) http.Handler {
 	mux.Handle("/api/dsp/", newDSPAdminProxy(workloadTLS))
 	mux.Handle("/api/dmp/", newDMPAdminProxy(workloadTLS))
 	mux.Handle("/api/ssp/", newSSPAdminProxy(workloadTLS))
+	mux.Handle("POST /api/video-impressions", newVideoImpressionProxy(workloadTLS))
 	mountUI(mux, &staticHandler{webDir: webDir})
 	return mux
 }
@@ -278,6 +279,32 @@ func newDMPAdminProxy(tlsOptions ...*tls.Config) http.Handler {
 		request.URL.Path = upstreamPath
 		request.Host = upstream.Host
 		request.Header.Set("Authorization", "Bearer "+token)
+		request.Header.Del("Cookie")
+		proxy.ServeHTTP(w, request)
+	})
+}
+
+// newVideoImpressionProxy forwards console playback events to the SSP tracker.
+func newVideoImpressionProxy(workloadTLS *tls.Config) http.Handler {
+	target := strings.TrimRight(os.Getenv("SSP_ADMIN_URL"), "/")
+	if target == "" {
+		target = "http://127.0.0.1:8080"
+	}
+	upstream, err := url.Parse(target)
+	if err != nil || upstream.Host == "" || upstream.Scheme == "" {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "SSP unavailable", http.StatusServiceUnavailable)
+		})
+	}
+	proxy := httputil.NewSingleHostReverseProxy(upstream)
+	proxy.Transport = &http.Transport{TLSClientConfig: workloadTLS, MaxIdleConns: 4, IdleConnTimeout: 30 * time.Second}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), dspAdminProxyTimeout)
+		defer cancel()
+		request := r.Clone(ctx)
+		request.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		request.URL.Path = "/sdk/v1/impressions"
+		request.Host = upstream.Host
 		request.Header.Del("Cookie")
 		proxy.ServeHTTP(w, request)
 	})

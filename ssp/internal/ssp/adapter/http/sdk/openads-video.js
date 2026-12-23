@@ -20,7 +20,20 @@
     const video = document.createElement("video");
     video.controls = true;
     video.playsInline = true;
+    video.autoplay = true;
+    video.defaultMuted = true;
+    video.muted = true;
     video.src = creative.url;
+    const sound = document.createElement("button");
+    sound.type = "button";
+    sound.textContent = "开启声音";
+    sound.addEventListener("click", () => {
+      video.muted = !video.muted;
+      if (video.paused) video.play().catch(() => {});
+    });
+    video.addEventListener("volumechange", () => {
+      sound.textContent = video.muted ? "开启声音" : "静音";
+    });
     const emitted = new Set();
     const emit = name => {
       if (emitted.has(name)) return;
@@ -36,7 +49,8 @@
     video.addEventListener("ended", () => emit("complete"));
     video.addEventListener("error", () => emit("error"));
     container.appendChild(video);
-    return { video, destroy() { video.pause(); video.removeAttribute("src"); video.load(); video.remove(); } };
+    container.appendChild(sound);
+    return { video, destroy() { video.pause(); video.removeAttribute("src"); video.load(); video.remove(); sound.remove(); } };
   }
   root.OpenAdsVideo = { parse, mount };
 })(window);
