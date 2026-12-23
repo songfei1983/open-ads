@@ -81,6 +81,9 @@ VALUES (0x00000000000000000000000000000001,0x01A26F9B7BDF76029D41F8072212F4AF,'d
 INSERT INTO `placement` (`tenant_id`, `placement_id`, `name`, `property_id`, `auction_policy_id`, `media_type`, `width_px`, `height_px`, `floor_cpm_micros`, `currency`, `privacy_policy`, `allowed_origins`, `status`, `version`, `published_version`, `updated_at`)
 VALUES (0x00000000000000000000000000000001,0x01A26F9B7BDE00000000000000000006,'demo 06 视频 · VAST',0x01A26F9B7BD875E889C75A17C5AC1D16,0x01A26F9B7BD97738A07546823C77BF87,'video',640,360,1000000,'USD','no_identity','["http://127.0.0.1:8083","http://localhost:8083","https://publisher.test"]','draft',1,0,UTC_TIMESTAMP(6));
 
+INSERT INTO `placement` (`tenant_id`, `placement_id`, `name`, `property_id`, `auction_policy_id`, `media_type`, `width_px`, `height_px`, `floor_cpm_micros`, `currency`, `privacy_policy`, `allowed_origins`, `status`, `version`, `published_version`, `updated_at`)
+VALUES (0x00000000000000000000000000000001,0x01A26F9B7BDE00000000000000000007,'demo 07 受众解析 · DMP',0x01A26F9B7BD875E889C75A17C5AC1D16,0x01A26F9B7BD97738A07546823C77BF87,'banner',728,90,1000000,'USD','consent_required','["http://127.0.0.1:8083","http://localhost:8083","https://publisher.test"]','draft',1,0,UTC_TIMESTAMP(6));
+
 INSERT INTO `supply_endpoint` (`tenant_id`, `endpoint_id`, `name`, `property_id`, `protocol_version`, `credential_sha256`, `allowed_origins`, `rate_limit_per_second`, `status`, `version`, `published_version`, `updated_at`)
 VALUES (0x00000000000000000000000000000001,0x01A26F9B7BE07ED4A0B182632F2D6540,'demo Supply',0x01A26F9B7BD875E889C75A17C5AC1D16,'openrtb2.6',0xDDFC04B14881C127F966287BF57D7CF9922A2B93928060D20C5C2679014DDB88,'["http://127.0.0.1:8083","http://localhost:8083","https://publisher.test"]',100,'draft',1,0,UTC_TIMESTAMP(6));
 
