@@ -148,6 +148,7 @@ func main() {
 			logger.Warn("DSP settlement persistence is disabled; notices settle in Valkey only")
 		}
 		server.SetDecisioner(decision.FixtureDecisioner{
+			Videos:         store,
 			BudgetFallback: cfg.BudgetFallback,
 			Whitelist:      cfg.CreativeWhitelist,
 			Reserver:       reserver,

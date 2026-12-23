@@ -79,6 +79,7 @@ type Bid struct {
 	NURL             string
 	LURL             string
 	Creative         snapshot.Creative
+	VAST             string
 }
 
 // Notice is one deferred win or loss callback.
@@ -533,6 +534,16 @@ func (e *Engine) validateResponse(endpoint snapshot.DSPEndpoint, request Request
 			}
 			if time.Until(deadline) < minRenderBudget {
 				reject("deadline_expired", LossOpportunityExpired)
+				continue
+			}
+			if request.MediaType == "video" {
+				if creative.MIMEType != "video/mp4" || wire.AdM == "" || fmt.Sprintf("%x", sha256.Sum256([]byte(wire.AdM))) != creative.AssetSHA256 {
+					reject("invalid_response", LossExchangeFilter)
+					continue
+				}
+				bid.VAST = wire.AdM
+			} else if creative.MIMEType == "video/mp4" {
+				reject("invalid_response", LossExchangeFilter)
 				continue
 			}
 			bid.Creative = creative

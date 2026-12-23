@@ -5,10 +5,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -452,6 +454,28 @@ func (h *handler) syncCreativeRegistry(w http.ResponseWriter, r *http.Request) {
 			Width: creative.Width, Height: creative.Height, MIMEType: creative.MIMEType,
 			LandingURLHost: creative.LandingURLHost, LandingURL: creative.LandingURL,
 			Status: "active", Version: creative.Version,
+		})
+	}
+	videos, err := h.store.VideoCreatives(r.Context())
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	tenant := hex.EncodeToString(h.store.tenantID)
+	for _, video := range videos {
+		if video.LineItemID == "" {
+			continue
+		}
+		meta, err := video.Metadata(tenant)
+		if err != nil {
+			h.writeError(w, err)
+			return
+		}
+		u, _ := url.Parse(meta.LandingURL)
+		payload.Creatives = append(payload.Creatives, creativeRegistryEntry{
+			CreativeID: video.ID, AssetRef: meta.AssetRef, AssetSHA256: meta.Hash,
+			Width: meta.Width, Height: meta.Height, MIMEType: meta.MIMEType,
+			LandingURLHost: u.Hostname(), LandingURL: meta.LandingURL, Status: "active", Version: 1,
 		})
 	}
 	body, err := json.Marshal(payload)
