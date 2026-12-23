@@ -204,6 +204,8 @@ services:
       SSP_DMP_NAMESPACE: "publisher-account-v1"
       SSP_DMP_PROVIDER_ID: "dmp-provider-01"
       SSP_DMP_TENANT_ID: "tenant-default"
+      # Local demo resolution includes ClickHouse and Valkey round trips.
+      DMP_TIMEOUT_MS: "200"
       # Sandbox peers live on the private Docker bridge, so the outbound
       # private-address guard is waived here. Keep it unset outside sandbox.
       SSP_ALLOW_PRIVATE_CALLBACKS: "true"
