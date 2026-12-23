@@ -356,9 +356,6 @@ export default function Portal() {
                   </Select>
                 </label>
               )}
-              {chosen?.media_type === "video" && (
-                <p>发送广告请求后，展示 DSP 返回的 VAST 视频。播放会记录真实曝光。</p>
-              )}
               {chosen?.floor_cpm_micros !== undefined && (
                 <p>
                   底价 {chosen.floor_cpm_micros / 1e6} {chosen.currency} CPM

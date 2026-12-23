@@ -71,6 +71,9 @@ def publish(seed):
             if '0x' + key.upper() not in seed:
                 raise RuntimeError('Unexpected resource in development database')
             api(service, f'{path}/{key}/publish', {'version': 1})
+    videos = sql("SELECT creative_id FROM dsp_db.dsp_vast_creative WHERE line_item_id IS NOT NULL")
+    for video in videos.splitlines():
+        api('dsp', 'vast-creatives/' + video + '/publish', {'version': 1})
     endpoint = sql("SELECT lower(hex(dsp_endpoint_id)) FROM ssp_db.dsp_endpoint WHERE name='demo DSP'")
     result = api('dsp', 'ssp/creative-registry/sync', {'dsp_endpoint_id': endpoint})
     if result['accepted_count'] != 3:

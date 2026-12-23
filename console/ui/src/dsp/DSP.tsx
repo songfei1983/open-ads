@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
-import { Button, Alert, Skeleton } from "../components/ui";
+import { Button, Alert, Skeleton, Field, Input, Select } from "../components/ui";
 import { type DataColumn, MetricCard, DataTable } from "../components/data";
 import { WriteDialog } from "../components/WriteDialog";
 import { Editor, type Controls } from "./Editor";
@@ -157,27 +157,164 @@ function Resources({
     />
   );
 }
-function VASTCatalog() {
-  const query = useQuery({
-    queryKey: ["vast-creatives"],
-    queryFn: async () => {
-      const response = await fetch("/api/dsp/admin/v1/vast-creatives");
-      if (!response.ok) throw new Error("无法读取 VAST 素材");
-      return await response.json() as { id: string; title: string; width: number; height: number; duration_seconds: number }[];
+type VideoCreative = {
+  id: string; title: string; media_url: string; impression_url: string; click_url: string;
+  width: number; height: number; duration_seconds: number; line_item_id?: string;
+  version: number; published_version: number; publish_status: string;
+};
+
+function VideoEditor({ video, data, busy, refresh }: {
+  video?: VideoCreative; data: Data; busy: boolean; refresh: () => Promise<void>;
+}) {
+  return <WriteDialog drawer title={video ? "编辑 VAST 视频" : "新建 VAST 视频"}
+    description="保存为草稿，发布后同步至 SSP。已发布版本在编辑期间继续使用。"
+    trigger={<Button disabled={busy} variant={video ? "ghost" : "default"}>
+      {video ? "编辑" : "新建 VAST 视频"}
+    </Button>}
+    confirm="保存草稿"
+    save={async (form) => {
+      const value = (name: string) => String(form.get(name) ?? "").trim();
+      const width=Number(value("width")), height=Number(value("height")), duration=Number(value("duration"));
+      if (![width,height,duration].every(n => Number.isSafeInteger(n) && n>0) ||
+          width>4096 || height>4096 || duration>=86400) throw Error("请输入有效的尺寸和时长。");
+      await request("vast-creatives" + (video ? "/" + video.id : ""), video ? "PUT" : "POST", {
+        title:value("title"), media_url:value("media_url"), impression_url:value("impression_url"),
+        click_url:value("click_url"), line_item_id:value("line_item_id"),
+        width,height,duration_seconds:duration, version:video?.version,
+      });
+      return refresh;
+    }}>
+    {video && <section>
+      <h3>视频预览</h3>
+      <video src={video.media_url} controls playsInline muted width={320} />
+      <p><a className="accent" href={"/api/dsp/admin/v1/vast-creatives/" + video.id + "/vast"}
+        target="_blank" rel="noreferrer">查看草稿 VAST XML</a></p>
+    </section>}
+    <Field label="素材名称"><Input required name="title" defaultValue={video?.title} /></Field>
+    {([
+      ["MP4 地址","media_url",video?.media_url],
+      ["曝光地址","impression_url",video?.impression_url],
+      ["点击地址","click_url",video?.click_url],
+    ] as const).map(([label,name,initial]) =>
+      <Field key={name} label={label}><Input type="url" required name={name} defaultValue={initial} /></Field>)}
+    <div className="ssp-pair">
+      <Field label="宽度"><Input type="number" min={1} max={4096} required name="width" defaultValue={video?.width ?? 640} /></Field>
+      <Field label="高度"><Input type="number" min={1} max={4096} required name="height" defaultValue={video?.height ?? 360} /></Field>
+    </div>
+    <Field label="时长（秒）"><Input type="number" min={1} required name="duration" defaultValue={video?.duration_seconds ?? 6} /></Field>
+    <Field label="关联投放单元"><Select name="line_item_id" defaultValue={video?.line_item_id ?? ""}>
+      <option value="">暂不关联</option>
+      {data["line-items"].map(line => <option key={line.id} value={line.id}>
+        {line.id} · {line.status}
+      </option>)}
+    </Select></Field>
+  </WriteDialog>;
+}
+
+type CatalogRow = {
+  id: string; kind: string; title: string; dimensions: string; destination: string;
+  association: string; publication: string; image?: Item; video?: VideoCreative;
+};
+
+function SyncVideoRegistry({ busy, refresh }: { busy: boolean; refresh: () => Promise<void> }) {
+  const endpoints=useQuery({
+    queryKey:["ssp-dsp-endpoints"],
+    queryFn:async () => {
+      const res=await fetch("/api/ssp/admin/v1/dsp-endpoints");
+      if (!res.ok) throw Error("无法读取 SSP 连接");
+      return await res.json() as {id:string; name:string; status:string}[];
     },
   });
-  return (
-    <section className="panel pad">
-      <h2>VAST 视频素材</h2>
-      {query.isError ? <p role="alert">无法读取 VAST 素材。</p> :
-        query.isPending ? <p>加载中…</p> :
-        !query.data?.length ? <p>暂无视频素材。</p> :
-        <ul>{query.data.map(c => <li key={c.id}>
-          {c.title} · {c.width} × {c.height} · {c.duration_seconds} 秒{" "}
-          <a className="accent" href={"/api/dsp/admin/v1/vast-creatives/" + c.id + "/vast"}>查看 VAST XML</a>
-        </li>)}</ul>}
-    </section>
-  );
+  return <WriteDialog title="同步素材至 SSP"
+    description="将 DSP 当前图片和视频素材同步到所选 SSP 连接。"
+    trigger={<Button disabled={busy}>同步至 SSP</Button>} confirm="确认同步"
+    save={async form => {
+      const id=String(form.get("endpoint") ?? "");
+      if (!id) throw Error("请选择 SSP 连接。");
+      await request("ssp/creative-registry/sync","POST",{dsp_endpoint_id:id});
+      return refresh;
+    }}>
+    {endpoints.isError && <p role="alert">无法读取 SSP 连接。</p>}
+    <Field label="SSP 连接"><Select required name="endpoint" defaultValue="">
+      <option value="">请选择</option>
+      {(endpoints.data ?? []).filter(e=>e.status==="active").map(e=>
+        <option key={e.id} value={e.id}>{e.name} · {e.id}</option>)}
+    </Select></Field>
+  </WriteDialog>;
+}
+
+function CreativeCatalog({ data, ...controls }: Controls & { data: Data }) {
+  const client=useQueryClient();
+  const query=useQuery({
+    queryKey:["vast-creatives"],
+    queryFn:async () => {
+      const response=await fetch("/api/dsp/admin/v1/vast-creatives");
+      if (!response.ok) throw Error("无法读取 VAST 素材");
+      return await response.json() as VideoCreative[];
+    },
+  });
+  const refresh=async () => {
+    await client.invalidateQueries({queryKey:["vast-creatives"]});
+    await controls.update("视频素材状态已更新。发布后请同步素材至 SSP。");
+  };
+  const lines=data["line-items"];
+  const rows:CatalogRow[]=[
+    ...data.creatives.map(image => ({
+      id:image.id, kind:"图片", title:image.id, dimensions:image.format + " · " + image.width_px + " × " + image.height_px,
+      destination:image.landing_url ?? "—", association:lines.filter(l=>l.creative_ids?.includes(image.id)).map(l=>l.id).join(", ") || "未关联",
+      publication:(image.publish_status==="published" ? "已发布" : "草稿") + " v" + image.version, image,
+    })),
+    ...(query.data ?? []).map(video => {
+      const line=lines.find(l=>l.id===video.line_item_id);
+      return { id:video.id, kind:"VAST 视频", title:video.title,
+        dimensions:"video/mp4 · " + video.width + " × " + video.height + " · " + video.duration_seconds + " 秒",
+        destination:video.click_url || "—", association:video.line_item_id || "未关联",
+        publication:(video.publish_status==="published" ? "已发布" : "草稿") + " v" + video.version +
+          (video.published_version && video.published_version!==video.version ? " · 线上 v" + video.published_version : "") +
+          (!line ? " · 未关联单元" : ""), video };
+    }),
+  ];
+  return <section className="panel pad">
+    <h2>广告素材</h2>
+    <p>统一查看图片与 VAST 视频。视频关联投放单元后需同步至 SSP。</p>
+    <div className="ssp-actions">
+      <Editor {...controls} kind="creatives" data={data} />
+      <VideoEditor data={data} busy={controls.busy} refresh={refresh} />
+      <SyncVideoRegistry busy={controls.busy} refresh={async () => {
+        await controls.update("素材已同步至 SSP。");
+      }} />
+    </div>
+    {query.isError && <p role="alert">无法读取 VAST 素材。</p>}
+    <DataTable label="广告素材" data={rows} rowId={r=>r.id} columns={[
+      {header:"资源 / 名称", accessorFn:r=>r.title + " · " + r.id},
+      {header:"类型", accessorKey:"kind"},
+      {header:"格式与尺寸", accessorKey:"dimensions"},
+      {header:"落地页", accessorKey:"destination"},
+      {header:"关联投放单元", accessorKey:"association"},
+      {header:"发布状态", accessorKey:"publication"},
+      {header:"操作", cell:({row:{original:r}})=> <div className="ssp-actions">
+        {r.image && <>
+          <Editor {...controls} kind="creatives" data={data} row={r.image} />
+          <WriteDialog title="发布图片素材" description={"发布 " + r.id + " v" + r.image.version}
+            trigger={<Button variant="primary" disabled={controls.busy || r.image.publish_status==="published"}>发布</Button>}
+            confirm="确认发布" save={async () => {
+              const image=r.image!;
+              const response=await request("creatives/" + image.id + "/publish","POST",{version:image.version});
+              return ()=>controls.update("已提交发布。",{kind:"creatives",row:image,response});
+            }} />
+        </>}
+        {r.video && <>
+          <VideoEditor video={r.video} data={data} busy={controls.busy} refresh={refresh} />
+          <WriteDialog title="发布视频素材" description={"发布 " + r.id + " v" + r.video.version + "？"}
+            trigger={<Button variant="primary" disabled={controls.busy || r.video.publish_status==="published"}>发布</Button>}
+            confirm="确认发布" save={async () => {
+              await request("vast-creatives/" + r.id + "/publish","POST",{version:r.video!.version});
+              return refresh;
+            }} />
+        </>}
+      </div>},
+    ]} />
+  </section>;
 }
 function Contents({
   data,
@@ -185,7 +322,7 @@ function Contents({
   ...controls
 }: Controls & { data: Data; page: Page }) {
   if (page === "creatives")
-    return <><Resources kind={page} data={data} {...controls} /><VASTCatalog /></>;
+    return <CreativeCatalog data={data} {...controls} />;
   if (editable(page))
     return <Resources kind={page} data={data} {...controls} />;
   if (page === "dashboard")
