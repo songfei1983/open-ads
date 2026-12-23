@@ -44,8 +44,9 @@ flowchart TD
     F --> G["核对曝光、应付和 DSP 消耗"]
 ```
 
-1. 空库用户先执行 `make demo`。需要 Python 3 和 curl。安装会产生两笔演示曝光及重放，后续比较时以安装完成后的账本为基线。
+1. 空库用户先执行 `make demo`。需要 Python 3 和 curl。安装会产生三笔演示曝光及重放，后续比较时以安装完成后的账本为基线。
 2. 打开 [连接 API](http://127.0.0.1:8083/?mode=live)，先试 demo 01，再试 demo 03。前者应展示 728×90 横幅，后者因底价返回 `no_fill`。遇到错误按[排查指南](delivery-troubleshooting.md)检查。
+   视频示例为 demo 06，尺寸 640×360。选择后发送请求，DSP 通过关联的投放单元参与真实竞价，SSP 返回 VAST 4.2。播放器默认静音自动播放，点击“开启声音”可取消静音。开始播放后记录曝光并产生本地测试账务。浏览器若限制自动播放，可使用播放控件手动启动。可展开“查看实际 VAST XML”。DSP 的 `GET /admin/v1/vast-creatives` 和 `GET /admin/v1/vast-creatives/{id}/vast` 提供素材与 XML。创建素材时通过 `line_item_id` 关联已发布的投放单元，再执行 DSP 的素材同步 API。
 3. 打开 [只读账务](http://127.0.0.1:8083/ledger.html?view=payable)。`make demo-report` 读取当前聚合，`make analytics` 刷新本地 [效果看板](http://127.0.0.1:8083/performance.html)。快照仅向属主及同组开放文件读取，在浏览器中对控制台访问者可见。
 
 **已有数据卷**　开发 Compose 只在新建卷时执行[初始化清单](../../deployments/mariadb-init/02-apply-migrations.sql)。先核实备份与已执行版本。基于 SSP 000004、DSP 000007 的旧库分别按序补齐 [SSP 000005 和 000006](../../ssp/migrations/) 以及 [DSP 000008 和 000009](../../dsp/migrations/)。更早的库需要先补齐前置版本。创建存储过程与运行账号授权见[升级说明](../../deployments/scripts/shared-capacity.md#dsp-双预算结算与观测)。不要在已有业务数据的库里重复导入演示种子。

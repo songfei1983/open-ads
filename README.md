@@ -38,7 +38,7 @@ OPENADS_SNAPSHOT_GID=$(id -g) docker compose -f deployments/docker-compose.yml u
 
 ### 用真实广告试跑
 
-首次使用空白开发库时，在仓库根目录运行 `make demo`。需要 Docker Compose、Python 3 和 curl。命令会启动本地服务，检查已有配置，上传两张图片，导入 [demo-seed.sql](deployments/demo/demo-seed.sql)，再通过服务 API 发布配置、同步素材、导入受众并验证计费。已有业务配置时会停止，不会清库。
+首次使用空白开发库时，在仓库根目录运行 `make demo`。需要 Docker Compose、Python 3 和 curl。命令会启动本地服务，检查已有配置，上传两张图片，导入 [demo-seed.sql](deployments/demo/demo-seed.sql)，再通过服务 API 发布配置、同步素材、导入受众并验证计费。已有业务配置时会停止，不会清库。种子包含展示广告案例和已发布的视频位及 DSP VAST 素材。视频位通过真实 DSP 竞价返回 VAST，播放开始后记录曝光。
 
 进入 **[连接 API →](http://127.0.0.1:8083/?mode=live)**，选择投放示例，点击「发送广告请求」。默认网站为 `https://publisher.test`，两种素材的出价均为 4.20 USD CPM。
 

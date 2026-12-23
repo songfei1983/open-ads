@@ -73,8 +73,8 @@ def publish(seed):
             api(service, f'{path}/{key}/publish', {'version': 1})
     endpoint = sql("SELECT lower(hex(dsp_endpoint_id)) FROM ssp_db.dsp_endpoint WHERE name='demo DSP'")
     result = api('dsp', 'ssp/creative-registry/sync', {'dsp_endpoint_id': endpoint})
-    if result['accepted_count'] != 2:
-        raise RuntimeError('Expected two approved creatives')
+    if result['accepted_count'] != 3:
+        raise RuntimeError('Expected two banner creatives and one video creative')
 
 
 def audience():
@@ -101,9 +101,45 @@ def audience():
 
 def verify():
     cases = sql("SELECT name,lower(hex(placement_id)),width_px,height_px FROM ssp_db.placement "
-                "WHERE published_version > 0 ORDER BY name").splitlines()
+                "WHERE published_version > 0 AND media_type='banner' ORDER BY name").splitlines()
     if len(cases) != 4:
         raise RuntimeError('Expected four published placements')
+    video = sql("SELECT count(*) FROM ssp_db.placement WHERE media_type='video' "
+                "AND name LIKE 'demo 06%' AND status='active' AND published_version=version AND published_version>0")
+    if video != '1':
+        raise RuntimeError('Expected one published demo video placement')
+    creative = '01a26f9b7bde00000000000000000006'
+    token = services['dsp']['environment']['DSP_ADMIN_TOKEN']
+    request = urllib.request.Request(
+        'http://127.0.0.1:8081/admin/v1/vast-creatives/' + creative + '/vast',
+        headers={'Authorization': 'Bearer ' + token})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        import xml.etree.ElementTree as ET
+        doc = ET.fromstring(response.read())
+        if doc.attrib.get('version') != '4.2' or doc.find('.//MediaFile') is None:
+            raise RuntimeError('Invalid demo VAST document')
+    with urllib.request.urlopen(origin + '/ui/assets/demo-instream.mp4', timeout=10) as response:
+        if response.status != 200:
+            raise RuntimeError('Demo video is unavailable')
+    print('demo 06 视频位已发布，VAST 与 MP4 可用。', flush=True)
+    video_key = sql("SELECT lower(hex(placement_id)) FROM ssp_db.placement WHERE name LIKE 'demo 06%'")
+    for attempt in range(45):
+        result = api('ssp', 'ad-requests', dict(placement_id=video_key,
+            slot=dict(id='demo-video', width=640, height=360),
+            page=dict(origin='https://publisher.test', path='/demo')), sdk=True)
+        if result.get('status') == 'filled':
+            if result['ad'].get('format') != 'vast' or not result['ad'].get('event_token'):
+                raise RuntimeError('Invalid video bid')
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError('Demo video did not fill')
+    event = dict(event_id=uuid.uuid4().hex, event_token=result['ad']['event_token'],
+                 occurred_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
+    for expected in ('accepted', 'duplicate'):
+        if api('ssp', 'impressions', event, sdk=True)['status'] != expected:
+            raise RuntimeError('Video impression: ' + expected)
+
     for i, row in enumerate(cases):
         name, key, width, height = row.split('\t')
         request = dict(placement_id=key, slot=dict(id='demo', width=int(width), height=int(height)),
@@ -141,8 +177,8 @@ def verify():
             SELECT count(*) FROM dsp_db.advertiser_spend_ledger
               WHERE currency='USD' AND amount_micros=4200;
         ''')
-        if counts.splitlines() == ['2'] * 6:
-            print('两笔应付与两笔消耗已入账，重复曝光未重复计费。')
+        if counts.splitlines() == ['3'] * 6:
+            print('三笔应付与三笔消耗已入账，重复曝光未重复计费。')
             return
         time.sleep(1)
     raise RuntimeError('Check payable/spend ledgers: ' + counts)
