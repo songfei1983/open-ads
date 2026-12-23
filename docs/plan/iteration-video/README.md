@@ -46,3 +46,17 @@ DSP HTTP 层可解析视频请求，匹配函数检查尺寸、时长、MP4 和 
 本次仅覆盖 VAST 到浏览器播放事件的链路。SSP 视频广告位、DSP 实际视频出价、曝光账务和 Outbox 尚未接通，完整服务端 E2E 仍未通过验收。
 
 在安装 console 的 npm 依赖后，可于 `console/` 执行 `npx playwright test --config tests/video.config.mjs`。需要安装对应版本的 Chromium。
+
+## VAST 管理与测量
+
+SSP 广告位接口支持 `media_type: "video"`。通过 Console 管理代理可用 `GET /api/ssp/admin/v1/placements` 查询，使用同一路径 POST 创建草稿。控制台的广告位编辑器支持选择视频类型。
+
+DSP 新增 `POST /admin/v1/vast-creatives` 创建 MP4 的 VAST 元数据，`GET /admin/v1/vast-creatives` 查询列表，`GET /admin/v1/vast-creatives/{id}/vast` 获取 XML。Console 代理路径在前面加 `/api/dsp`，同时保留 `/admin/v1`。创建字段为 title、media_url、impression_url、click_url、width、height、duration_seconds。新表由 DSP 迁移 000010 创建，已有数据库需应用该迁移。
+
+本地通过 API 创建了 demo VAST 视频位和 demo VAST 彩色视频，XML 查询返回 200。示例曝光地址使用 example.com 占位，接入时须替换为实际回调地址。素材目录与竞价素材库目前独立，视频位尚不能完成真实投放。
+
+### 测量指标
+
+本地 SSP /metrics 提供曝光报告 `open_ads_ssp_impression_reports_total`、点击 `open_ads_ssp_clicks_total` 和可见性 `open_ads_ssp_viewability_total`。可见性仅覆盖主动启用测量且已记账的 SDK 曝光。DSP 离线模型包含 CTR、CVR 评估，线上预测指标与实际点击率需要分别解读。
+
+视频 SDK 已提供 start、firstQuartile、midpoint、thirdQuartile、complete 回调。服务端尚未汇总这些事件，暂无视频完成率或分位播放量指标。完成率需在事件入库后以完成次数除以开始次数计算。

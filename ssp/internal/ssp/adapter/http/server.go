@@ -233,6 +233,10 @@ func (s *Server) handleOpenRTBAuction(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "tagid does not identify an active placement", reqID)
 		return
 	}
+	if placement.MediaType == "video" {
+		writeJSON(w, http.StatusOK, map[string]any{"id": request.ID, "nbr": 2})
+		return
+	}
 	if placement.PropertyID != endpoint.PropertyID {
 		writeAPIError(w, http.StatusForbidden, "supply_mismatch", "placement is not authorized for this supply endpoint", reqID)
 		return
@@ -377,6 +381,10 @@ func (s *Server) handleAdRequests(w http.ResponseWriter, r *http.Request) {
 	placement, ok := manifest.Supports(request.PlacementID)
 	if !ok {
 		writeAPIError(w, http.StatusNotFound, "placement_not_found", "placement is not active", reqID)
+		return
+	}
+	if placement.MediaType == "video" {
+		writeNoFill(w, reqID, "video_delivery_unavailable")
 		return
 	}
 	origin := r.Header.Get("Origin")

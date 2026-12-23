@@ -16,3 +16,4 @@ SOURCE /migrations/dsp/000006_dsp_spend_audit.up.sql;
 SOURCE /migrations/dsp/000007_runtime_budget_leases.up.sql;
 SOURCE /migrations/dsp/000008_dsp_conversion.up.sql;
 SOURCE /migrations/dsp/000009_runtime_settlement.up.sql;
+SOURCE /migrations/dsp/000010_vast_creatives.up.sql;

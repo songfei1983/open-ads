@@ -157,11 +157,35 @@ function Resources({
     />
   );
 }
+function VASTCatalog() {
+  const query = useQuery({
+    queryKey: ["vast-creatives"],
+    queryFn: async () => {
+      const response = await fetch("/api/dsp/admin/v1/vast-creatives");
+      if (!response.ok) throw new Error("无法读取 VAST 素材");
+      return await response.json() as { id: string; title: string; width: number; height: number; duration_seconds: number }[];
+    },
+  });
+  return (
+    <section className="panel pad">
+      <h2>VAST 视频素材</h2>
+      {query.isError ? <p role="alert">无法读取 VAST 素材。</p> :
+        query.isPending ? <p>加载中…</p> :
+        !query.data?.length ? <p>暂无视频素材。</p> :
+        <ul>{query.data.map(c => <li key={c.id}>
+          {c.title} · {c.width} × {c.height} · {c.duration_seconds} 秒{" "}
+          <a className="accent" href={"/api/dsp/admin/v1/vast-creatives/" + c.id + "/vast"}>查看 VAST XML</a>
+        </li>)}</ul>}
+    </section>
+  );
+}
 function Contents({
   data,
   page,
   ...controls
 }: Controls & { data: Data; page: Page }) {
+  if (page === "creatives")
+    return <><Resources kind={page} data={data} {...controls} /><VASTCatalog /></>;
   if (editable(page))
     return <Resources kind={page} data={data} {...controls} />;
   if (page === "dashboard")

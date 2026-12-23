@@ -53,6 +53,9 @@ func NewHandler(store *SQLStore, bearerSecret string, sspSync ...SSPSyncConfig) 
 	// Publish a creative.
 	mux.HandleFunc("POST /admin/v1/creatives/{id}/publish", h.publishCreative)
 	mux.HandleFunc("POST /admin/v1/creative-assets", h.uploadAsset)
+	mux.HandleFunc("GET /admin/v1/vast-creatives", h.listVASTCreatives)
+	mux.HandleFunc("POST /admin/v1/vast-creatives", h.createVASTCreative)
+	mux.HandleFunc("GET /admin/v1/vast-creatives/{id}/vast", h.getVASTDocument)
 	mux.HandleFunc("GET /admin/v1/budgets", h.listBudgets)
 	mux.HandleFunc("GET /admin/v1/quarantine", h.listQuarantine)
 	// Resolve a quarantine entry – use a valid URL pattern.

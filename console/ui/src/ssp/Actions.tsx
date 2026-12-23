@@ -103,6 +103,12 @@ function Fields({ kind, row: r, data }: Pick<Props, "kind" | "row" | "data">) {
         related("Property", "property_id", data.properties, r?.property_id)}
       {kind === "placements" && (
         <>
+          <Field label="广告类型">
+            <Select name="media_type" defaultValue={r?.media_type ?? "banner"}>
+              <option value="banner">展示广告</option>
+              <option value="video">视频广告 · VAST</option>
+            </Select>
+          </Field>
           {related(
             "Auction policy",
             "auction_policy_id",
