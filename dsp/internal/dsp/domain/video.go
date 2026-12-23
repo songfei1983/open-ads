@@ -10,15 +10,18 @@ import (
 
 // VideoCreative links a VAST document to a published line item.
 type VideoCreative struct {
-	ID            string `json:"id"`
-	LineItemID    string `json:"line_item_id"`
-	Title         string `json:"title"`
-	MediaURL      string `json:"media_url"`
-	ImpressionURL string `json:"impression_url"`
-	ClickURL      string `json:"click_url"`
-	Width         int    `json:"width"`
-	Height        int    `json:"height"`
-	Duration      int    `json:"duration_seconds"`
+	Version          uint64 `json:"version"`
+	PublishedVersion uint64 `json:"published_version"`
+	PublishStatus    string `json:"publish_status"`
+	ID               string `json:"id"`
+	LineItemID       string `json:"line_item_id"`
+	Title            string `json:"title"`
+	MediaURL         string `json:"media_url"`
+	ImpressionURL    string `json:"impression_url"`
+	ClickURL         string `json:"click_url"`
+	Width            int    `json:"width"`
+	Height           int    `json:"height"`
+	Duration         int    `json:"duration_seconds"`
 }
 
 func (c VideoCreative) Document() ([]byte, error) {
