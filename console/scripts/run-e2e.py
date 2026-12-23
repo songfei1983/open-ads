@@ -174,6 +174,21 @@ def main():
             assert len(pictures) >= 6
             report.update(passed=True, browser_tests=3, ledger=workflow, screenshot_sha256={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in pictures}, image=ui.IMAGE)
         finally:
+            # Keep private fixtures and screenshots out of CI logs. Report only
+            # static test names and source locations when a browser test fails.
+            browser_report = root/'browser/ui-report.json'
+            if browser_report.exists():
+                try:
+                    def summarize(suites):
+                        for suite in suites:
+                            for spec in suite.get('specs', []):
+                                if not spec.get('ok', False):
+                                    print(f"Browser test failed: {spec.get('title')} "
+                                          f"({spec.get('file')}:{spec.get('line')})", file=sys.stderr)
+                            summarize(suite.get('suites', []))
+                    summarize(json.loads(browser_report.read_text()).get('suites', []))
+                except (OSError, ValueError, TypeError):
+                    print('Browser report could not be summarized', file=sys.stderr)
             for name in reversed(owned):
                 with (root/(name+'.container.log')).open('wb') as diagnostic:
                     subprocess.run(['docker', 'logs', name], env=env, stdout=diagnostic, stderr=subprocess.STDOUT, timeout=30)
