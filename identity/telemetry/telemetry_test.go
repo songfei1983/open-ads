@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,29 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
+
+func TestServiceResourceIncludesRuntime(t *testing.T) {
+	t.Setenv("DEPLOYMENT_ENVIRONMENT", "test")
+	t.Setenv("INFRASTRUCTURE_TYPE", "compose")
+	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "cloud.region=test-region")
+	res, err := serviceResource(context.Background(), "open-ads-ssp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	attrs := make(map[string]string)
+	for _, a := range res.Attributes() {
+		attrs[string(a.Key)] = a.Value.Emit()
+	}
+	for key, want := range map[string]string{
+		"service.name": "open-ads-ssp", "os.type": runtime.GOOS,
+		"process.runtime.version": runtime.Version(), "deployment.environment.name": "test",
+		"openads.infrastructure.type": "compose", "cloud.region": "test-region",
+	} {
+		if attrs[key] != want {
+			t.Errorf("%s = %q, want %q", key, attrs[key], want)
+		}
+	}
+}
 
 func TestRequestPropagation(t *testing.T) {
 	recorder := tracetest.NewSpanRecorder()

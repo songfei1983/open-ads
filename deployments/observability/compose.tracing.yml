@@ -1,6 +1,8 @@
 # Use alongside deployments/docker-compose.yml for local tracing.
 x-tracing: &tracing
   OTEL_ENABLED: "${OTEL_ENABLED:-true}"
+  DEPLOYMENT_ENVIRONMENT: "${DEPLOYMENT_ENVIRONMENT:-local}"
+  INFRASTRUCTURE_TYPE: "${INFRASTRUCTURE_TYPE:-docker-compose}"
   OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
   OTEL_TRACES_SAMPLER_ARG: "${OTEL_TRACES_SAMPLER_ARG:-1}"
   TRACE_HTTP_DETAIL: "${TRACE_HTTP_DETAIL:-true}"

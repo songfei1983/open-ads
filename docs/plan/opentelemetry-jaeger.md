@@ -92,6 +92,10 @@ DMP 的 `dmp.audience.resolve` 中，`payload.resolve.request` 包含请求 ID�
 
 ## 配置
 
+服务端 Trace Resource 包含 `os.type`、`host.arch`、`host.name`、`service.instance.id`、`process.pid`、`process.runtime.name` 和 `process.runtime.version`。这些字段在服务启动时读取，可在 Jaeger 的 Process / Resource Tags 中查看。
+
+本地追踪 Compose 设置 `deployment.environment.name=local` 和 `openads.infrastructure.type=docker-compose`。可通过 `DEPLOYMENT_ENVIRONMENT`、`INFRASTRUCTURE_TYPE` 覆盖。云区域、集群等部署信息可通过标准 `OTEL_RESOURCE_ATTRIBUTES` 显式传入。浏览器 SDK 根 Span 由 SSP 转交，不包含服务端 Go 运行时信息。
+
 以下为建议的项目配置名，实施时统一映射到各服务配置结构。
 
 | 配置 | 默认 | 说明 |
@@ -144,6 +148,23 @@ docker compose -f deployments/docker-compose.yml \
 请求摘要开关控制字节数、状态与有限业务字段。未采集原始请求响应正文。数据库 Span 目前覆盖调用总耗时，连接池等待和逐条 SQL 的拆分仍需扩展。异步跨重启 Span Link 和更多业务阶段留待后续。
 
 ## 验证
+
+### 渲染、曝光与账务排障
+
+启用 `TRACE_BUSINESS_DETAIL` 和 `TRACE_PAYLOAD_DETAIL` 后，在 Jaeger 的 `open-ads-ssp` 中查看以下 Tags。
+
+| Span | 内容 |
+| --- | --- |
+| 广告请求入口 | `payload.render.prepare` 包含请求、竞价、素材 ID 和媒体类型 |
+| `ssp.render.shell` | `payload.render.result` 包含渲染结果、尺寸和业务 ID |
+| `ssp.render.asset` | `payload.asset.result` 包含素材读取状态、类型和大小 |
+| `ssp.impression.process` | `payload.impression.result` 包含事件 ID、处理结果、重复标记和 HTTP 状态 |
+| `mariadb.impression` | `payload.ledger.result` 包含入账结果及是否生成待投递事件 |
+| `ssp.outbox.deliver` | `payload.outbox.result` 包含事件 ID、投递次数、HTTP 状态和处理结果 |
+
+渲染、曝光和异步投递可能发生在不同 HTTP 请求或后台任务中，因此各自可能拥有独立 Trace ID。使用 Auction ID、Creative ID 和 Event ID 对照关联。素材接口成功表示服务端已发送素材，浏览器实际加载和可见性需要结合浏览器观测。
+
+追踪标签不包含渲染 URL 的令牌。旧 Trace 不会随代码更新而补充字段。
 
 本次已通过 identity、SSP、DSP、DMP 的 Go 测试及追踪包 race 测试。独立 Compose 环境中，真实成交脚本通过，Jaeger 查询同一竞价 Trace 可见 SSP、DSP 和 `ssp.auction`、`ssp.dsp.bid`、`dsp.decision`。Collector 到 Jaeger 的导出集成测试也已通过。DMP 受众解析的真实跨服务链路仍需单独验收。
 

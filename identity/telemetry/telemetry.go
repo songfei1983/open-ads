@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -31,6 +32,41 @@ type options struct{ enabled, http, storage, business, summary, payload bool }
 
 var settings atomic.Pointer[options]
 var browserProvider atomic.Pointer[sdktrace.TracerProvider]
+
+// serviceResource describes the process once at startup. Infrastructure metadata
+// can also be supplied through the standard OTEL_RESOURCE_ATTRIBUTES variable.
+func serviceResource(ctx context.Context, service string) (*resource.Resource, error) {
+	base, err := resource.New(ctx, resource.WithFromEnv(), resource.WithTelemetrySDK())
+	if err != nil {
+		return nil, err
+	}
+	arch := runtime.GOARCH
+	if arch == "amd64" {
+		arch = "x86_64"
+	} else if arch == "386" {
+		arch = "x86"
+	}
+	attrs := []attribute.KeyValue{
+		attribute.String("service.name", service),
+		attribute.String("service.namespace", "open-ads"),
+		attribute.String("os.type", runtime.GOOS),
+		attribute.String("host.arch", arch),
+		attribute.String("process.runtime.name", "go"),
+		attribute.String("process.runtime.version", runtime.Version()),
+		attribute.String("process.runtime.description", "Go "+runtime.Version()),
+		attribute.Int("process.pid", os.Getpid()),
+	}
+	if host, err := os.Hostname(); err == nil && host != "" {
+		attrs = append(attrs, attribute.String("host.name", host), attribute.String("service.instance.id", host))
+	}
+	if env := os.Getenv("DEPLOYMENT_ENVIRONMENT"); env != "" {
+		attrs = append(attrs, attribute.String("deployment.environment.name", env))
+	}
+	if infra := os.Getenv("INFRASTRUCTURE_TYPE"); infra != "" {
+		attrs = append(attrs, attribute.String("openads.infrastructure.type", infra))
+	}
+	return resource.Merge(base, resource.NewSchemaless(attrs...))
+}
 
 type browserIDsKey struct{}
 type browserIDs struct {
@@ -95,8 +131,13 @@ func Init(ctx context.Context, service string) (func(context.Context) error, err
 	if err != nil {
 		return nil, fmt.Errorf("initialize OTLP exporter: %w", err)
 	}
+	res, err := serviceResource(ctx, service)
+	if err != nil {
+		_ = exporter.Shutdown(ctx)
+		return nil, fmt.Errorf("initialize trace resource: %w", err)
+	}
 	provider := sdktrace.NewTracerProvider(
-		sdktrace.WithResource(resource.NewSchemaless(attribute.String("service.name", service))),
+		sdktrace.WithResource(res),
 		sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.TraceIDRatioBased(ratio))),
 		sdktrace.WithBatcher(exporter, sdktrace.WithMaxQueueSize(2048), sdktrace.WithMaxExportBatchSize(256)),
 	)
