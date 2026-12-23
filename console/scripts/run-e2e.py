@@ -185,6 +185,14 @@ def main():
                                 if not spec.get('ok', False):
                                     print(f"Browser test failed: {spec.get('title')} "
                                           f"({spec.get('file')}:{spec.get('line')})", file=sys.stderr)
+                                    for test in spec.get('tests', []):
+                                        for result in test.get('results', []):
+                                            for error in result.get('errors', []):
+                                                locations = re.findall(
+                                                    r'workflows\.e2e\.spec\.mjs:\d+:\d+',
+                                                    error.get('stack', ''))
+                                                if locations:
+                                                    print('Assertion location:', locations[0], file=sys.stderr)
                             summarize(suite.get('suites', []))
                     summarize(json.loads(browser_report.read_text()).get('suites', []))
                 except (OSError, ValueError, TypeError):
