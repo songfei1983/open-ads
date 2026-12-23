@@ -1,6 +1,6 @@
 services:
   mariadb:
-    image: mariadb:10.6
+    image: mariadb:13.1
     container_name: open-ads-mariadb
     # Local SSD, shared Docker VM. Keep durable commits and doublewrite.
     command:
