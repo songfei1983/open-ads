@@ -2,6 +2,7 @@ package observability
 
 import (
 	"context"
+	"github.com/songfei1983/open-ads/identity/telemetry"
 	"log/slog"
 	"os"
 	"strings"
@@ -46,7 +47,7 @@ func NewLogger(serviceName, levelStr string) *slog.Logger {
 		Level: level,
 	})
 
-	logger := slog.New(handler).With(
+	logger := slog.New(telemetry.LogHandler{Handler: handler}).With(
 		slog.String("service", serviceName),
 	)
 

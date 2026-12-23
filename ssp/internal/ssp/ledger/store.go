@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/telemetry"
 	"strings"
 	"time"
 
@@ -74,6 +75,8 @@ type ImpressionResult struct {
 // the billable outbox row in one transaction. A replay of the same source event
 // returns the original event id and books nothing.
 func (s *Store) RecordImpression(ctx context.Context, imp Impression) (ImpressionResult, error) {
+	ctx, finish := telemetry.Stage(ctx, "storage", "mariadb.impression")
+	defer finish()
 	eventType := imp.EventType
 	if eventType == "" {
 		eventType = EventTypeImpression

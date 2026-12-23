@@ -2,6 +2,26 @@
 // never retries an ad request implicitly: a retry is a new auction.
 const DEFAULT_TIMEOUT_MS = 1500;
 
+function beginTrace(url, enabled) {
+  if (!enabled || !globalThis.crypto?.getRandomValues) return null;
+  const hex = (size) => Array.from(crypto.getRandomValues(new Uint8Array(size)),
+    (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const parent = `00-${hex(16)}-${hex(8)}-01`;
+  const target = new URL(url, location.href);
+  target.searchParams.set("traceparent", parent);
+  const start = Date.now();
+  return {
+    url: target.href,
+    finish(status) {
+      const body = JSON.stringify({ traceparent: parent, start_ms: start, end_ms: Date.now(), status });
+      const endpoint = new URL("/sdk/v1/traces", target).href;
+      try {
+        navigator.sendBeacon(endpoint, new Blob([body], { type: "text/plain" }));
+      } catch { /* tracing must never interrupt delivery */ }
+    },
+  };
+}
+
 export class OpenAdsSDKError extends Error {
   constructor(code, message, status) {
     super(message || code);
@@ -12,12 +32,13 @@ export class OpenAdsSDKError extends Error {
 }
 
 export class OpenAdsSDK {
-  constructor({ baseUrl, placementId, timeoutMs } = {}) {
+  constructor({ baseUrl, placementId, timeoutMs, tracing = false } = {}) {
     if (!baseUrl) throw new OpenAdsSDKError("invalid_config", "baseUrl is required");
     if (!placementId) throw new OpenAdsSDKError("invalid_config", "placementId is required");
     this.baseUrl = String(baseUrl).replace(/\/+$/, "");
     this.placementId = placementId;
     this.timeoutMs = timeoutMs || DEFAULT_TIMEOUT_MS;
+    this.tracing = tracing;
     this.active = null;
   }
 
@@ -41,8 +62,10 @@ export class OpenAdsSDK {
       page: page || { origin: location.origin, path: location.pathname },
       consent: consent || { source: "sdk", value: null },
     };
+    const trace = beginTrace(this.baseUrl + "/sdk/v1/ad-requests", this.tracing);
+    let status = 0;
     try {
-      const response = await fetch(this.baseUrl + "/sdk/v1/ad-requests", {
+      const response = await fetch(trace?.url || this.baseUrl + "/sdk/v1/ad-requests", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -50,6 +73,7 @@ export class OpenAdsSDK {
         cache: "no-store",
         signal: controller.signal,
       });
+      status = response.status;
       const body = await response.json().catch(() => ({}));
       if (!response.ok) {
         throw new OpenAdsSDKError(body.code || "request_failed", body.message, response.status);
@@ -63,6 +87,7 @@ export class OpenAdsSDK {
         ? error
         : new OpenAdsSDKError("network_error", String(error && error.message ? error.message : error), 0);
     } finally {
+      trace?.finish(status);
       clearTimeout(timeout);
       if (signal) signal.removeEventListener("abort", abort);
     }

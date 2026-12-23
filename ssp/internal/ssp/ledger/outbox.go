@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/telemetry"
+	"go.opentelemetry.io/otel/attribute"
 	"io"
 	"log/slog"
 	"net/http"
@@ -69,6 +71,8 @@ type OutboxView struct {
 // are marked "sending" and re-eligible after the lease, so a crashed sender
 // cannot strand them.
 func (s *Store) ClaimDue(ctx context.Context, now time.Time, limit int, lease time.Duration) ([]OutboxItem, error) {
+	ctx, finish := telemetry.Stage(ctx, "storage", "mariadb.outbox.claim")
+	defer finish()
 	if limit <= 0 || limit > 200 {
 		limit = 20
 	}
@@ -317,6 +321,10 @@ func (s *Sender) drain(ctx context.Context) (sent, claimed int, err error) {
 }
 
 func (s *Sender) deliver(ctx context.Context, item OutboxItem) bool {
+	ctx, finish := telemetry.Background(ctx, "ssp.outbox.deliver")
+	defer finish()
+	telemetry.Summary(ctx, attribute.String("messaging.message.id", item.EventID),
+		attribute.Int("messaging.delivery.attempt", int(item.AttemptCount)+1))
 	start := time.Now()
 	status, sendErr := s.send(ctx, item)
 	if s.Metrics != nil {
@@ -410,7 +418,7 @@ func (s *Sender) send(ctx context.Context, item OutboxItem) (int, error) {
 		}
 		client = &clone
 	}
-	response, err := client.Do(request)
+	response, err := telemetry.Do(client, request, "ssp.dsp.billable_notice")
 	if err != nil {
 		return 0, err
 	}
