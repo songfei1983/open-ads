@@ -137,6 +137,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /render/v1/{token}", s.handleRender)
 	mux.HandleFunc("GET /click/v1/{token}", s.handleClick)
 	mux.HandleFunc("GET /sdk/v1/openads-sdk.js", s.handleSDK)
+	mux.HandleFunc("GET /sdk/v1/openads-video.js", s.handleSDK)
 	mux.HandleFunc("GET /sdk/v1/openads-tag.js", s.handleSDK)
 	mux.Handle("/admin/v1/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.adminHandler == nil {
@@ -180,6 +181,14 @@ type supplyRequest struct {
 			W int `json:"w"`
 			H int `json:"h"`
 		} `json:"banner"`
+		Video *struct {
+			W         int      `json:"w"`
+			H         int      `json:"h"`
+			MIMEs     []string `json:"mimes"`
+			Protocols []int    `json:"protocols"`
+			Min       int      `json:"minduration"`
+			Max       int      `json:"maxduration"`
+		} `json:"video"`
 	} `json:"imp"`
 	Site *struct {
 		Domain string `json:"domain"`
@@ -236,7 +245,12 @@ func (s *Server) handleOpenRTBAuction(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusForbidden, "supply_mismatch", "placement is not authorized for this supply endpoint", reqID)
 		return
 	}
-	if imp.Banner.W != placement.Width || imp.Banner.H != placement.Height {
+	if placement.MediaType == "video" {
+		if imp.Video == nil || imp.Banner.W != 0 || imp.Banner.H != 0 || imp.Video.W != placement.Width || imp.Video.H != placement.Height {
+			writeAPIError(w, http.StatusBadRequest, "invalid_request", "video size does not match the placement", reqID)
+			return
+		}
+	} else if imp.Video != nil || imp.Banner.W != placement.Width || imp.Banner.H != placement.Height {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "impression size does not match the placement", reqID)
 		return
 	}
@@ -280,6 +294,7 @@ func (s *Server) handleOpenRTBAuction(w http.ResponseWriter, r *http.Request) {
 	}
 	started := time.Now()
 	outcome := s.engine.Run(r.Context(), manifest, auction.Request{
+		MediaType: placement.MediaType, VideoMinSeconds: 1, VideoMaxSeconds: 120,
 		AuctionID: auctionID, PlacementID: placement.ID, SupplyEndpointID: endpoint.ID,
 		SiteDomain: normalizeDomain(siteDomain), SitePage: sitePage,
 		Width: placement.Width, Height: placement.Height, Currency: placement.Currency,
@@ -298,6 +313,9 @@ func (s *Server) handleOpenRTBAuction(w http.ResponseWriter, r *http.Request) {
 	}
 	adm := fmt.Sprintf("<iframe src=\"%s\" width=\"%d\" height=\"%d\" frameborder=\"0\" scrolling=\"no\" sandbox=\"allow-scripts allow-popups allow-popups-to-escape-sandbox\"></iframe>",
 		htmlEscape(ad.RenderURL), placement.Width, placement.Height)
+	if placement.MediaType == "video" {
+		adm = outcome.Winner.VAST
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id":    request.ID,
 		"cur":   placement.Currency,
@@ -414,6 +432,7 @@ func (s *Server) handleAdRequests(w http.ResponseWriter, r *http.Request) {
 	}
 	budget := s.cfg.AuctionTimeout
 	outcome := s.engine.Run(r.Context(), manifest, auction.Request{
+		MediaType: placement.MediaType, VideoMinSeconds: 1, VideoMaxSeconds: 120,
 		AuctionID: auctionID, PlacementID: placement.ID, SiteDomain: normalizeDomain(request.Page.Origin),
 		SitePage: request.Page.Origin + request.Page.Path, Width: placement.Width, Height: placement.Height,
 		Currency: placement.Currency, FloorCPMMicros: placement.FloorCPMMicros, TMax: budget,
@@ -428,6 +447,16 @@ func (s *Server) handleAdRequests(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.logger.Error("failed to mint SDK render tokens", slog.String("request_id", reqID), slog.Any("error", err))
 		writeNoFill(w, reqID, "token_error")
+		return
+	}
+	if placement.MediaType == "video" {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"request_id": reqID, "status": "filled",
+			"ad": map[string]any{"creative_id": outcome.Winner.CreativeID, "format": "vast", "vast_xml": outcome.Winner.VAST,
+				"event_token": ad.EventToken, "expires_at": ad.ExpiresAt},
+			"diagnostics": map[string]any{"auction_id": auctionID, "outcome": "bid", "duration_ms": time.Since(started).Milliseconds()},
+		})
+		s.logAuction(reqID, auctionID, placement.ID, "filled", started)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

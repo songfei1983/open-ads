@@ -14,6 +14,7 @@ import {
   type Placement,
 } from "./delivery";
 import { Button, Input, Select, Field, Toast } from "./components/ui";
+import { VideoPlayer } from "./VideoPreview";
 import "./portal.css";
 
 function Preview({
@@ -96,6 +97,9 @@ function Preview({
               </div>
             )}
           </div>
+        ) : result.vast && result.eventToken && result.impressionURL ? (
+          <VideoPlayer key={result.requestId} vast={result.vast} eventToken={result.eventToken}
+            impressionURL={result.impressionURL} width={width} height={height} />
         ) : result.render ? (
           <iframe
             id="render-frame"
@@ -246,7 +250,7 @@ export default function Portal() {
         setList(items);
         const fields = getValues();
         const match = items.find(
-          (p) => p.width === fields.width && p.height === fields.height,
+          (p) => p.media_type !== "video" && p.width === fields.width && p.height === fields.height,
         );
         if (match && !manual.current && !fields.placement && !active.current)
           setValue("placement", match.id, { shouldValidate: true });
@@ -346,7 +350,7 @@ export default function Portal() {
                     <option value="">自定义广告位</option>
                     {list.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name || p.id} · {p.width} × {p.height}
+                        {p.name || p.id} · {p.media_type === "video" ? "视频 VAST · " : ""}{p.width} × {p.height}
                       </option>
                     ))}
                   </Select>

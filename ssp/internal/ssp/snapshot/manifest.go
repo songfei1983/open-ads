@@ -374,6 +374,8 @@ func (e DSPEndpoint) CallbackAllowed(rawURL string) bool {
 // SupportedMIME reports whether the renderer may serve the creative MIME type.
 func SupportedMIME(mime string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(mime)) {
+	case "video/mp4":
+		return "video/mp4", true
 	case "image/png":
 		return "image/png", true
 	case "image/jpeg":

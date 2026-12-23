@@ -344,8 +344,8 @@ func ValidatePlacementInput(input *PlacementInput, creating bool) error {
 	if input.MediaType == "" {
 		input.MediaType = "banner"
 	}
-	if input.MediaType != "banner" {
-		return invalidField("media_type", "supports only banner")
+	if input.MediaType != "banner" && input.MediaType != "video" {
+		return invalidField("media_type", "supports banner or video")
 	}
 	if input.Width <= 0 || input.Height <= 0 || input.Width > 4096 || input.Height > 4096 {
 		return invalidField("size", "width and height must be between 1 and 4096")

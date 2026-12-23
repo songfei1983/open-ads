@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -18,7 +20,12 @@ import (
 // FixtureDecisioner evaluates the published in-process manifest. It identifies
 // eligible candidates and, when configured with a budget Reserver, atomically
 // acquires a budget reservation and returns a valid bid response.
+type VideoCatalog interface {
+	VideoCreatives(context.Context) ([]domain.VideoCreative, error)
+}
+
 type FixtureDecisioner struct {
+	Videos          VideoCatalog
 	ManifestVersion string
 	Whitelist       []domain.WhiteListEntry
 	Reserver        lease.Reserver
@@ -32,15 +39,56 @@ func (f FixtureDecisioner) Decide(ctx context.Context, req Request) (Response, e
 	if err := ctx.Err(); err != nil {
 		return Response{}, err
 	}
-	if req.ImpressionCount != 1 || req.BannerWidth <= 0 || req.BannerHeight <= 0 {
+	size := domain.BannerSize{Width: req.BannerWidth, Height: req.BannerHeight}
+	var videos []domain.VideoCreative
+	if req.Video != nil {
+		size = domain.BannerSize{Width: req.Video.Width, Height: req.Video.Height}
+		if f.Videos == nil {
+			return noBid(req.ID), nil
+		}
+		var err error
+		videos, err = f.Videos.VideoCreatives(ctx)
+		if err != nil {
+			return Response{}, err
+		}
+	}
+	if req.ImpressionCount != 1 || size.Width <= 0 || size.Height <= 0 {
 		return noBid(req.ID), nil
 	}
-
 	domainName := normalizeDomain(req.SiteDomain)
 	now := time.Now().UTC()
 	var rejected Response
-	size := domain.BannerSize{Width: req.BannerWidth, Height: req.BannerHeight}
-	for recalled := range snapshot.Recall(f.ManifestVersion, domainName, size, req.Segments) {
+	candidates := snapshot.Recall(f.ManifestVersion, domainName, size, req.Segments)
+	if req.Video != nil {
+		var m *snapshot.Manifest
+		var err error
+		if f.ManifestVersion == "" {
+			m, _, err = snapshot.LoadCurrent()
+		} else {
+			m, err = snapshot.Load(f.ManifestVersion)
+		}
+		if err != nil {
+			return Response{}, err
+		}
+		items := make([]snapshot.Candidate, 0, len(m.LineItems))
+		for _, line := range m.LineItems {
+			items = append(items, snapshot.Candidate{Item: line, Campaign: m.Campaigns[line.CampaignID]})
+		}
+		sort.Slice(items, func(i, j int) bool {
+			if items[i].Item.BidCPMMicros == items[j].Item.BidCPMMicros {
+				return items[i].Item.ID < items[j].Item.ID
+			}
+			return items[i].Item.BidCPMMicros > items[j].Item.BidCPMMicros
+		})
+		candidates = iter.Seq[snapshot.Candidate](func(yield func(snapshot.Candidate) bool) {
+			for _, item := range items {
+				if !yield(item) {
+					return
+				}
+			}
+		})
+	}
+	for recalled := range candidates {
 		if err := ctx.Err(); err != nil {
 			return Response{}, err
 		}
@@ -55,7 +103,29 @@ func (f FixtureDecisioner) Decide(ctx context.Context, req Request) (Response, e
 		if !lineItem.Active || !withinSchedule(now, lineItemStartsAt, lineItem.EndsAt) || !currencyMatches(lineItem.Currency, req.Currencies) {
 			continue
 		}
-		if !matchesAudience(lineItem, req.Segments) || !matchesTargeting(lineItem, domainName, req.SitePage, req.BannerWidth, req.BannerHeight) || !hasValidCreative(recalled.Creatives, lineItem, f.Whitelist) {
+		var video *domain.VideoCreative
+		tw, th := size.Width, size.Height
+		if req.Video != nil {
+			for i := range videos {
+				v := &videos[i]
+				if v.LineItemID == lineItem.ID && MatchesVideo(req.Video, v.Width, v.Height, v.Duration, "video/mp4") {
+					if _, err := v.Metadata(f.TenantID); err == nil {
+						video = v
+						break
+					}
+				}
+			}
+			if video == nil {
+				continue
+			}
+			// Video dimensions are matched against the linked VAST creative.
+			lineItem.BannerSizes = nil
+			lineItem.BannerWidth = 0
+			lineItem.BannerHeight = 0
+		} else if !hasValidCreative(recalled.Creatives, lineItem, f.Whitelist) {
+			continue
+		}
+		if !matchesAudience(lineItem, req.Segments) || !matchesTargeting(lineItem, domainName, req.SitePage, tw, th) {
 			continue
 		}
 		best := lineItem
@@ -98,19 +168,25 @@ func (f FixtureDecisioner) Decide(ctx context.Context, req Request) (Response, e
 		price := float64(best.BidCPMMicros) / 1_000_000.0
 		crid := ""
 		var chosen domain.Creative
-		for _, creativeID := range best.CreativeIDs {
-			candidate, ok := recalled.Creatives[creativeID]
-			if !ok || !candidate.Active || candidate.AssetMeta.Hash == "" {
-				continue
+		if video != nil {
+			meta, _ := video.Metadata(f.TenantID)
+			crid = video.ID
+			chosen = domain.Creative{ID: crid, Active: true, AssetMeta: meta}
+		} else {
+			for _, creativeID := range best.CreativeIDs {
+				candidate, ok := recalled.Creatives[creativeID]
+				if !ok || !candidate.Active || candidate.AssetMeta.Hash == "" {
+					continue
+				}
+				if !supportedImageMIME(candidate.AssetMeta.MIMEType) {
+					continue
+				}
+				if !whitelisted(candidate.AssetMeta, f.Whitelist) {
+					continue
+				}
+				crid, chosen = creativeID, candidate
+				break
 			}
-			if !supportedImageMIME(candidate.AssetMeta.MIMEType) {
-				continue
-			}
-			if !whitelisted(candidate.AssetMeta, f.Whitelist) {
-				continue
-			}
-			crid, chosen = creativeID, candidate
-			break
 		}
 		if crid == "" {
 			return noBid(req.ID), nil
@@ -149,11 +225,19 @@ func (f FixtureDecisioner) Decide(ctx context.Context, req Request) (Response, e
 			nurl += "&ref=" + token
 			lurl += "&ref=" + token
 		}
-		width, height := req.BannerWidth, req.BannerHeight
+		width, height := size.Width, size.Height
 		if width <= 0 && len(best.BannerSizes) > 0 {
 			width, height = best.BannerSizes[0].Width, best.BannerSizes[0].Height
 		}
 		adMarkup := fmt.Sprintf("<iframe src=\"%s/render/v1/%s\" width=\"%d\" height=\"%d\" frameborder=\"0\" scrolling=\"no\"></iframe>", baseURL, crid, width, height)
+
+		if video != nil {
+			document, err := video.Document()
+			if err != nil {
+				return Response{}, err
+			}
+			adMarkup = string(document)
+		}
 
 		return Response{
 			RequestID:             req.ID,

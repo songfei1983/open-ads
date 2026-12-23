@@ -46,6 +46,9 @@ const (
 
 // Request is the transport-neutral auction input.
 type Request struct {
+	MediaType        string
+	VideoMinSeconds  int
+	VideoMaxSeconds  int
 	AuctionID        string
 	PlacementID      string
 	SupplyEndpointID string
@@ -76,6 +79,7 @@ type Bid struct {
 	NURL             string
 	LURL             string
 	Creative         snapshot.Creative
+	VAST             string
 }
 
 // Notice is one deferred win or loss callback.
@@ -193,7 +197,17 @@ type wireImp struct {
 	TagID    string      `json:"tagid,omitempty"`
 	BidFloor json.Number `json:"bidfloor,omitempty"`
 	Currency string      `json:"bidfloorcur,omitempty"`
-	Banner   wireBanner  `json:"banner"`
+	Banner   *wireBanner `json:"banner,omitempty"`
+	Video    *wireVideo  `json:"video,omitempty"`
+}
+
+type wireVideo struct {
+	W           int      `json:"w"`
+	H           int      `json:"h"`
+	MIMEs       []string `json:"mimes"`
+	MinDuration int      `json:"minduration"`
+	MaxDuration int      `json:"maxduration"`
+	Protocols   []int    `json:"protocols"`
 }
 
 type wireBanner struct {
@@ -522,6 +536,16 @@ func (e *Engine) validateResponse(endpoint snapshot.DSPEndpoint, request Request
 				reject("deadline_expired", LossOpportunityExpired)
 				continue
 			}
+			if request.MediaType == "video" {
+				if creative.MIMEType != "video/mp4" || wire.AdM == "" || fmt.Sprintf("%x", sha256.Sum256([]byte(wire.AdM))) != creative.AssetSHA256 {
+					reject("invalid_response", LossExchangeFilter)
+					continue
+				}
+				bid.VAST = wire.AdM
+			} else if creative.MIMEType == "video/mp4" {
+				reject("invalid_response", LossExchangeFilter)
+				continue
+			}
 			bid.Creative = creative
 			valid = append(valid, bid)
 		}
@@ -603,8 +627,16 @@ func buildWireRequest(request Request) wireRequest {
 			TagID:    request.PlacementID,
 			BidFloor: json.Number(FormatCPMMicros(request.FloorCPMMicros)),
 			Currency: request.Currency,
-			Banner:   wireBanner{W: request.Width, H: request.Height},
 		}},
+	}
+	if request.MediaType == "video" {
+		wire.Imp[0].Video = &wireVideo{
+			W: request.Width, H: request.Height, MIMEs: []string{"video/mp4"},
+			MinDuration: request.VideoMinSeconds, MaxDuration: request.VideoMaxSeconds,
+			Protocols: []int{13}, // VAST 4.2
+		}
+	} else {
+		wire.Imp[0].Banner = &wireBanner{W: request.Width, H: request.Height}
 	}
 	if request.SiteDomain != "" || request.SitePage != "" {
 		wire.Site = &wireSite{Domain: request.SiteDomain, Page: request.SitePage}
