@@ -52,7 +52,7 @@ sequenceDiagram
     D-->>Q: 结算结果
 ```
 
-DMP 仅在当前请求确实需要受众解析时出现。并行 DSP 调用各有独立子 Span。竞价完成后 HTTP Span 结束。曝光和异步结算使用各自的 Trace，通过 Span Link 和业务事件引用关联原请求，避免把长时间等待计入竞价延迟。
+DMP 仅在当前请求确实需要受众解析时出现。并行 DSP 调用各有独立子 Span。竞价完成后 HTTP Span 结束。渲染、曝光和异步结算可能使用各自的 Trace，通过业务 ID 对照原请求。持久化 Span Link 尚未实现。
 
 ## 插桩清单
 
@@ -86,7 +86,7 @@ HTTP 明细记录方法、路由模板、状态码、字节数和可观测的网
 
 Payload 使用显式选择的字段，包含 SDK 广告位和尺寸、OpenRTB 请求与出价、竞价校验与排序结果、DSP 候选过滤计数及预算结果。DMP 记录解析参数和段数量。内容以 `payload.*` 标签保存，每项上限 4096 字节，超限标记为 omitted。未采集令牌、用户标识、完整 URL、素材 XML、SQL 参数和受众成员。金额在明细开启时可见。开发环境使用合成测试数据，生产按需开启。
 
-DMP 的 `dmp.audience.resolve` 中，`payload.resolve.request` 包含请求 ID、提供方、命名空间、用途、数量上限和请求的快照 ID。`payload.resolve.response` 包含状态、实际快照 ID、分群 ID 列表和数量。列表最多展示 32 项。`dmp.snapshot.resolve` 下可查看 `payload.snapshot.selection` 和 `payload.membership.result`。请求中的主体令牌不记录，结果以最终释放的分群为准。
+DMP 的 `dmp.audience.resolve` 中，`payload.resolve.request` 包含请求 ID、提供方、命名空间、用途、数量上限和请求的快照 ID。`payload.resolve.response` 包含状态、实际快照 ID、分群 ID 列表和数量。列表最多展示 32 项。`dmp.snapshot.resolve` 的 `payload.snapshot.selection` 显示选中的快照，`clickhouse.membership` 的 `payload.membership.result` 显示查询数量。请求中的主体令牌不记录，结果以最终释放的分群为准。
 
 测试投放成功后，打开 Trace，展开 `ssp.dsp.exchange` 查看 `payload.openrtb.request` 和 `payload.openrtb.response`。展开 `dsp.decision` 查看 `payload.decision.result` 中的 filters。无填充时检查 `ssp.bid.validate` 和 `ssp.auction` 的拒绝原因。
 
@@ -96,7 +96,7 @@ DMP 的 `dmp.audience.resolve` 中，`payload.resolve.request` 包含请求 ID�
 
 本地追踪 Compose 设置 `deployment.environment.name=local` 和 `openads.infrastructure.type=docker-compose`。可通过 `DEPLOYMENT_ENVIRONMENT`、`INFRASTRUCTURE_TYPE` 覆盖。云区域、集群等部署信息可通过标准 `OTEL_RESOURCE_ATTRIBUTES` 显式传入。浏览器 SDK 根 Span 由 SSP 转交，不包含服务端 Go 运行时信息。
 
-以下为建议的项目配置名，实施时统一映射到各服务配置结构。
+以下为当前实现支持的配置。
 
 | 配置 | 默认 | 说明 |
 | --- | --- | --- |
@@ -133,9 +133,21 @@ docker compose -f deployments/docker-compose.yml \
 
 在 [测试投放](http://127.0.0.1:8083/ui/test) 选择「连接 API」并发送请求。测试台为每次请求生成 Trace ID，完成后上报 `sdk.requestAd`。在 Jaeger 选择 `open-ads-web-sdk`，或搜索 SSP 后打开对应 Trace，即可查看同一调用树中的 SDK、SSP 和实际调用的下游服务。真实 Web SDK 使用 `new OpenAdsSDK({ baseUrl, placementId, tracing: true })` 开启此功能。浏览器完成时间通过 SSP 的 beacon 接口转交采集器，页面关闭或网络异常时可能丢失该 Span。
 
-默认演示广告位使用 `no_identity`，因此不会调用 DMP。需要选择允许受众解析的已发布广告位，并提供有效的 consent 值，才会出现 DMP Span。SDK、SSP、DSP 和 DMP 各自使用独立 Span，通过父子关系共享 Trace ID。浏览器跨域预检不加入该调用树。
+常规横幅和视频演示广告位使用 `no_identity`，因此不会调用 DMP。选择 demo 07 并保留演示 consent，才会出现 DMP Span。SDK、SSP、DSP 和 DMP 各自使用独立 Span，通过父子关系共享 Trace ID。浏览器跨域预检不加入该调用树。
 
 演示种子中的 `demo 07 受众解析 · DMP` 使用合成受众。选择后测试台自动勾选演示 consent，发送请求即可查看四个服务。当前本地 Compose 的 DMP 等待上限为 200 ms。DMP 解析结果与 DSP 实际收到的分群数量可分别在 `payload.audience.result` 和 `payload.decision.request` 中查看。
+
+新建空白开发实例时，按项目 Demo Seed 流程运行 `deployments/demo/seed.py`，脚本会发布广告位和合成快照。已有业务数据时脚本会停止，避免覆盖现有数据。
+
+### 在 Jaeger 中排查一次请求
+
+1. 打开 [测试投放](http://127.0.0.1:8083/ui/test)，选择「连接 API」和「demo 07 受众解析 · DMP」，发送广告请求。
+2. 打开 [Jaeger](http://127.0.0.1:16686)，选择 `open-ads-web-sdk`，设置最近 1 小时并搜索，打开最新 Trace。
+3. 展开 `dmp.audience.resolve` 查看输入和最终分群，展开 `ssp.dsp.exchange` 查看 OpenRTB 请求与响应，展开 `dsp.decision` 查看过滤原因。
+4. 在 Process / Resource Tags 查看各服务的 OS、架构、Go 版本、实例和部署环境。旧 Trace 不会补充新增标签。
+5. 需要排查渲染和账务时，搜索 `open-ads-ssp` 的 `ssp.render.shell`、`ssp.render.asset`、`ssp.impression.process` 或 `ssp.outbox.deliver`，使用业务 ID 对照。
+
+Jaeger 的 Tags 记录的是选定字段的 JSON 摘要，完整原始请求和响应正文不会自动采集。DMP 返回分群后，还需核对 DSP 的 `segment_count`，当前本地示例仍可能为 0。
 
 本地 Chrome 实测广告填充成功，DMP 返回 1 个分群，同一 Trace 包含 SDK、SSP、DMP、DSP。当前本地 DSP 决策收到 0 个分群，受众传递尚未通过此环境的端到端验收。
 
@@ -166,7 +178,7 @@ docker compose -f deployments/docker-compose.yml \
 
 追踪标签不包含渲染 URL 的令牌。旧 Trace 不会随代码更新而补充字段。
 
-本次已通过 identity、SSP、DSP、DMP 的 Go 测试及追踪包 race 测试。独立 Compose 环境中，真实成交脚本通过，Jaeger 查询同一竞价 Trace 可见 SSP、DSP 和 `ssp.auction`、`ssp.dsp.bid`、`dsp.decision`。Collector 到 Jaeger 的导出集成测试也已通过。DMP 受众解析的真实跨服务链路仍需单独验收。
+本次已通过 identity、SSP、DSP、DMP 的 Go 测试及追踪包 race 测试。独立 Compose 环境中，真实成交脚本通过，Jaeger 查询同一竞价 Trace 可见 SSP、DSP 和 `ssp.auction`、`ssp.dsp.bid`、`dsp.decision`。Collector 到 Jaeger 的导出集成测试也已通过。
 
 本地 Chrome 测试投放已验证真实 API 返回 200、浏览器上报返回 204，Jaeger 同一 Trace 包含 `open-ads-web-sdk`、`open-ads-ssp` 和 `open-ads-dsp`。默认演示广告位未触发 DMP。
 
