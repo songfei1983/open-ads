@@ -60,3 +60,15 @@ DSP 新增 `POST /admin/v1/vast-creatives` 创建 MP4 的 VAST 元数据，`GET 
 本地 SSP /metrics 提供曝光报告 `open_ads_ssp_impression_reports_total`、点击 `open_ads_ssp_clicks_total` 和可见性 `open_ads_ssp_viewability_total`。可见性仅覆盖主动启用测量且已记账的 SDK 曝光。DSP 离线模型包含 CTR、CVR 评估，线上预测指标与实际点击率需要分别解读。
 
 视频 SDK 已提供 start、firstQuartile、midpoint、thirdQuartile、complete 回调。服务端尚未汇总这些事件，暂无视频完成率或分位播放量指标。完成率需在事件入库后以完成次数除以开始次数计算。
+
+## 真实视频端到端验收
+
+本地 Docker Compose 的 SSP、DSP、Console 和数据库启动后，在 `console/` 执行
+
+```bash
+npx playwright test --config tests/video-live.config.mjs
+```
+
+测试通过真实 API 创建或复用 `demo E2E VAST publication` 素材和视频位。浏览器验证草稿编辑、发布、SSP 同步、静音自动播放、开启声音和曝光回传，并核对 SSP 应付、DSP 消耗及 Outbox 投递。测试会产生本地演示账务，保留可复用的演示配置。
+
+默认使用 Playwright 对应版本的 Chromium。已有兼容浏览器时可通过 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定可执行文件。本次使用本机已安装的 Chromium 完成 1 项真实浏览器测试。
