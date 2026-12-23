@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/telemetry"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -131,6 +132,8 @@ func (s *SQLBudgetStore) EnsureAccount(ctx context.Context, lineItemID, scope st
 
 // AllocateLease atomically reserves an available budget slice from budget_account into a new budget_lease.
 func (s *SQLBudgetStore) AllocateLease(ctx context.Context, lineItemID, scope string, periodStart time.Time, ownerInstance string, requested domain.Micros, duration time.Duration) (LeaseGrant, error) {
+	ctx, finish := telemetry.Stage(ctx, "storage", "mariadb.budget.allocate")
+	defer finish()
 	if requested <= 0 {
 		return LeaseGrant{}, ErrInvalidLease
 	}
@@ -213,6 +216,8 @@ func (s *SQLBudgetStore) AllocateLease(ctx context.Context, lineItemID, scope st
 // SettleReservation finalizes a reservation in MariaDB, updating lease held amounts,
 // account spent/leased balances, recording settlements, delivery events, and ledgers.
 func (s *SQLBudgetStore) SettleReservation(ctx context.Context, params SettlementParams) error {
+	ctx, finish := telemetry.Stage(ctx, "storage", "mariadb.settlement")
+	defer finish()
 	if params.ReservationID == "" || len(params.Demands) == 0 || params.ActualAmount < 0 || (params.Outcome != OutcomeLoss && params.Outcome != OutcomeBillable) {
 		return ErrInvalidSettlement
 	}

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/telemetry"
 	"log/slog"
 	"net"
 	"net/http"
@@ -39,6 +40,16 @@ func main() {
 		os.Exit(1)
 	}
 
+	shutdownTracing, err := telemetry.Init(context.Background(), "open-ads-dsp")
+	if err != nil {
+		slog.Error("failed to initialize tracing", slog.Any("error", err))
+		os.Exit(1)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), telemetry.ShutdownTimeout)
+		defer cancel()
+		_ = shutdownTracing(ctx)
+	}()
 	logger := observability.NewLogger(cfg.ServiceName, cfg.LogLevel)
 	logger.Info("initializing DSP application",
 		slog.String("environment", cfg.Environment),

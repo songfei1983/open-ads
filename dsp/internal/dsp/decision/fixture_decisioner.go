@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/telemetry"
+	"go.opentelemetry.io/otel/attribute"
 	"iter"
 	"log/slog"
 	"net/url"
@@ -35,7 +37,34 @@ type FixtureDecisioner struct {
 	BudgetFallback  bool
 }
 
-func (f FixtureDecisioner) Decide(ctx context.Context, req Request) (Response, error) {
+func (f FixtureDecisioner) Decide(ctx context.Context, req Request) (result Response, resultErr error) {
+	ctx, finish := telemetry.Stage(ctx, "business", "dsp.decision")
+	defer finish()
+	var counts map[string]int
+	if telemetry.PayloadEnabled() {
+		counts = make(map[string]int)
+		telemetry.Payload(ctx, "decision.request", map[string]any{
+			"id": req.ID, "impression_count": req.ImpressionCount, "banner_width": req.BannerWidth,
+			"banner_height": req.BannerHeight, "video": req.Video, "currencies": req.Currencies,
+			"site_domain": req.SiteDomain, "segment_count": len(req.Segments),
+		})
+	}
+	count := func(reason string) {
+		if counts != nil {
+			counts[reason]++
+		}
+	}
+	defer func() {
+		telemetry.Summary(ctx, attribute.Bool("decision.no_bid", result.NoBid),
+			attribute.Bool("decision.video", req.Video != nil),
+			attribute.Bool("decision.failed", resultErr != nil))
+		telemetry.Payload(ctx, "decision.result", map[string]any{
+			"no_bid": result.NoBid, "no_bid_reason": result.NoBidReason, "candidate": result.Candidate,
+			"line_item_id": result.CandidateLineItemID, "bid_id": result.BidID,
+			"creative_id": result.CreativeID, "campaign_id": result.CampaignID,
+			"price": result.Price, "currency": result.Currency, "filters": counts, "failed": resultErr != nil,
+		})
+	}()
 	if err := ctx.Err(); err != nil {
 		return Response{}, err
 	}
@@ -89,11 +118,13 @@ func (f FixtureDecisioner) Decide(ctx context.Context, req Request) (Response, e
 		})
 	}
 	for recalled := range candidates {
+		count("recalled")
 		if err := ctx.Err(); err != nil {
 			return Response{}, err
 		}
 		lineItem, campaign := recalled.Item, recalled.Campaign
 		if !campaign.Active || !withinSchedule(now, campaign.StartsAt, campaign.EndsAt) {
+			count("campaign_inactive_or_schedule")
 			continue
 		}
 		lineItemStartsAt := time.Time{}
@@ -101,6 +132,7 @@ func (f FixtureDecisioner) Decide(ctx context.Context, req Request) (Response, e
 			lineItemStartsAt = *lineItem.StartsAt
 		}
 		if !lineItem.Active || !withinSchedule(now, lineItemStartsAt, lineItem.EndsAt) || !currencyMatches(lineItem.Currency, req.Currencies) {
+			count("line_item_inactive_schedule_or_currency")
 			continue
 		}
 		var video *domain.VideoCreative
@@ -116,6 +148,7 @@ func (f FixtureDecisioner) Decide(ctx context.Context, req Request) (Response, e
 				}
 			}
 			if video == nil {
+				count("video_creative_unavailable")
 				continue
 			}
 			// Video dimensions are matched against the linked VAST creative.
@@ -123,11 +156,18 @@ func (f FixtureDecisioner) Decide(ctx context.Context, req Request) (Response, e
 			lineItem.BannerWidth = 0
 			lineItem.BannerHeight = 0
 		} else if !hasValidCreative(recalled.Creatives, lineItem, f.Whitelist) {
+			count("creative_unavailable")
 			continue
 		}
-		if !matchesAudience(lineItem, req.Segments) || !matchesTargeting(lineItem, domainName, req.SitePage, tw, th) {
+		if !matchesAudience(lineItem, req.Segments) {
+			count("audience_mismatch")
 			continue
 		}
+		if !matchesTargeting(lineItem, domainName, req.SitePage, tw, th) {
+			count("targeting_mismatch")
+			continue
+		}
+		count("eligible")
 		best := lineItem
 		if f.Reserver == nil {
 			// A valid bid remains forbidden until the budget reservation succeeds.
@@ -145,8 +185,11 @@ func (f FixtureDecisioner) Decide(ctx context.Context, req Request) (Response, e
 		resUUID, _ := domain.NewUUIDv7()
 		resID := "res-" + resUUID
 		reserveStarted := time.Now()
-		res, err := f.Reserver.ReserveForBid(ctx, resID, demands, now)
+		reserveCtx, finishReserve := telemetry.Stage(ctx, "business", "dsp.budget.reserve")
+		res, err := f.Reserver.ReserveForBid(reserveCtx, resID, demands, now)
+		finishReserve()
 		if err != nil {
+			count("budget_reservation_failed")
 			// Safe fail-closed no-bid when budget is insufficient or unavailable.
 			slog.WarnContext(ctx, "DSP budget reservation failed", slog.String("request_id", observability.RequestIDFromContext(ctx)),
 				slog.String("line_item", best.ID),
@@ -162,6 +205,7 @@ func (f FixtureDecisioner) Decide(ctx context.Context, req Request) (Response, e
 			rejected = failure
 			continue
 		}
+		count("budget_reserved")
 		bidUUID, _ := domain.NewUUIDv7()
 		bidID := "bid-" + bidUUID
 		impID := "1"
