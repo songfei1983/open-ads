@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/songfei1983/open-ads/identity/securehttp"
+	"github.com/songfei1983/open-ads/identity/telemetry"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -144,12 +145,12 @@ func NewServer(cfg *config.Config, logger *slog.Logger, opts ...Option) *Server 
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
 
-	handler := s.requestIDMiddleware(s.requestDeadlineMiddleware(s.loggingMiddleware(s.recoveryMiddleware(mux))))
+	handler := s.requestIDMiddleware(s.requestDeadlineMiddleware(s.loggingMiddleware(s.recoveryMiddleware(telemetry.Route(mux)))))
 
 	s.server = &http.Server{
 		TLSConfig:         cfg.TLS.Server(),
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
-		Handler:           handler,
+		Handler:           telemetry.Server(handler),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
