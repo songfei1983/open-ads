@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/telemetry"
 	"io"
 	"net"
 	"strconv"
@@ -34,6 +35,11 @@ const maxIdleConnections = 8
 
 // Do sends one command and returns the decoded reply.
 func (c *Client) Do(ctx context.Context, args ...string) (any, error) {
+	if len(args) > 0 {
+		var finish func()
+		ctx, finish = telemetry.Valkey(ctx, args[0])
+		defer finish()
+	}
 	if len(args) == 0 || c.Address == "" {
 		return nil, errors.New("valkey address and command are required")
 	}

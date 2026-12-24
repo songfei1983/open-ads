@@ -79,7 +79,7 @@ func (t *ResolveTrace) Log(ctx context.Context, logger *slog.Logger) {
 	if t == nil {
 		return
 	}
-	attrs := []slog.Attr{slog.String("trace_id", t.id), slog.Time("started_at", t.started.UTC()), slog.Int64("total_us", time.Since(t.started).Microseconds())}
+	attrs := []slog.Attr{slog.String("resolve_id", t.id), slog.Time("started_at", t.started.UTC()), slog.Int64("total_us", time.Since(t.started).Microseconds())}
 	for phase, name := range resolvePhaseNames {
 		if t.seen[phase] {
 			attrs = append(attrs, slog.Int64(name, t.times[phase].Microseconds()))

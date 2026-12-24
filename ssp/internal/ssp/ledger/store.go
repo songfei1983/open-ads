@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/telemetry"
 	"strings"
 	"time"
 
@@ -73,7 +74,20 @@ type ImpressionResult struct {
 // RecordImpression writes the delivery event, the publisher payable entry and
 // the billable outbox row in one transaction. A replay of the same source event
 // returns the original event id and books nothing.
-func (s *Store) RecordImpression(ctx context.Context, imp Impression) (ImpressionResult, error) {
+func (s *Store) RecordImpression(ctx context.Context, imp Impression) (result ImpressionResult, resultErr error) {
+	ctx, finish := telemetry.Stage(ctx, "storage", "mariadb.impression")
+	defer finish()
+	defer func() {
+		status := result.Status
+		if resultErr != nil {
+			status = "transaction_failed"
+		}
+		telemetry.Payload(ctx, "ledger.result", map[string]any{
+			"auction_id": imp.AuctionID, "creative_id": imp.CreativeID, "event_id": result.EventID,
+			"status": status, "payable_recorded": status == "accepted",
+			"outbox_pending": status == "accepted" && imp.BURLTarget != "",
+		})
+	}()
 	eventType := imp.EventType
 	if eventType == "" {
 		eventType = EventTypeImpression

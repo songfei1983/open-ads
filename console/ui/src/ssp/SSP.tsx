@@ -72,6 +72,7 @@ function ResourceTable({
       { header: "同价规则", accessorKey: "tie_breaker" },
     ],
     placements: [
+      { header: "广告类型", accessorFn: (r) => r.media_type === "video" ? "视频 · VAST" : "展示" },
       {
         header: "媒体资源",
         accessorFn: (r) => property(r)?.name ?? r.property_id,

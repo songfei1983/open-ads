@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/telemetry"
 	"io"
 	"net/http"
 	"strings"
@@ -93,6 +94,10 @@ func (a *Adapter) Resolve(ctx context.Context, requestID, pseudonym string, maxS
 		Purposes:     purposes,
 		MaxSegments:  maxSegments,
 	}
+	telemetry.Payload(ctx, "dmp.request", map[string]any{
+		"request_id": requestID, "provider_id": a.ProviderID, "namespace": a.Namespace,
+		"purposes": purposes, "max_segments": maxSegments,
+	})
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, ErrUnavailable
@@ -113,7 +118,7 @@ func (a *Adapter) Resolve(ctx context.Context, requestID, pseudonym string, maxS
 	if client == nil {
 		client = http.DefaultClient
 	}
-	response, err := client.Do(request)
+	response, err := telemetry.Do(client, request, "ssp.dmp.resolve")
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
@@ -139,5 +144,8 @@ func (a *Adapter) Resolve(ctx context.Context, requestID, pseudonym string, maxS
 			break
 		}
 	}
+	telemetry.Payload(ctx, "dmp.response", map[string]any{
+		"segment_count": len(segments), "received_count": len(decoded.Segments),
+	})
 	return segments, nil
 }

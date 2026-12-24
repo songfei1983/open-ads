@@ -130,10 +130,13 @@ test("DSP UI creates and publishes a real campaign; all read menus render", asyn
   await expect(page.locator("#console-toast")).toContainText("发布已确认", { timeout: 20_000 });
   await expect(row).toContainText("已发布");
   await picture(page, "07-dsp-campaign-published");
-  for (const menu of ["dashboard", "line-items", "creatives", "budgets", "quarantine"]) {
+  for (const [menu, heading] of [
+    ["dashboard", "投放总览"], ["line-items", "投放单元"],
+    ["creatives", "广告素材"], ["budgets", "预算与租约"], ["quarantine", "账务隔离"],
+  ]) {
     await page.goto(`/ui/dsp#${menu}`);
     await expect(page.locator(".manifest-chip")).toContainText("manifest v");
-    await expect(page.getByRole("heading",{level:2})).toBeVisible();
+    await expect(page.locator(".ssp-heading").getByRole("heading", { name: heading, level: 2 })).toBeVisible();
   }
   expect(errors).toEqual([]);
 });

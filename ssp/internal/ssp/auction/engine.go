@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"github.com/songfei1983/open-ads/identity/audience"
 	"github.com/songfei1983/open-ads/identity/securehttp"
+	"github.com/songfei1983/open-ads/identity/telemetry"
+	"go.opentelemetry.io/otel/attribute"
 	"io"
 	"log/slog"
 	"net/http"
@@ -46,6 +48,9 @@ const (
 
 // Request is the transport-neutral auction input.
 type Request struct {
+	MediaType        string
+	VideoMinSeconds  int
+	VideoMaxSeconds  int
 	AuctionID        string
 	PlacementID      string
 	SupplyEndpointID string
@@ -76,6 +81,7 @@ type Bid struct {
 	NURL             string
 	LURL             string
 	Creative         snapshot.Creative
+	VAST             string
 }
 
 // Notice is one deferred win or loss callback.
@@ -193,7 +199,17 @@ type wireImp struct {
 	TagID    string      `json:"tagid,omitempty"`
 	BidFloor json.Number `json:"bidfloor,omitempty"`
 	Currency string      `json:"bidfloorcur,omitempty"`
-	Banner   wireBanner  `json:"banner"`
+	Banner   *wireBanner `json:"banner,omitempty"`
+	Video    *wireVideo  `json:"video,omitempty"`
+}
+
+type wireVideo struct {
+	W           int      `json:"w"`
+	H           int      `json:"h"`
+	MIMEs       []string `json:"mimes"`
+	MinDuration int      `json:"minduration"`
+	MaxDuration int      `json:"maxduration"`
+	Protocols   []int    `json:"protocols"`
 }
 
 type wireBanner struct {
@@ -267,8 +283,20 @@ type bidderResult struct {
 
 // Run fans out to every active bidder and selects one winner.
 func (e *Engine) Run(ctx context.Context, manifest *snapshot.Manifest, request Request) Outcome {
+	ctx, finish := telemetry.Stage(ctx, "business", "ssp.auction")
+	defer finish()
 	started := e.now()
 	outcome := Outcome{AuctionID: request.AuctionID}
+	defer func() {
+		telemetry.Summary(ctx, attribute.Bool("auction.filled", outcome.Filled),
+			attribute.Int("auction.loser_count", len(outcome.Losers)),
+			attribute.Int("auction.rejection_count", len(outcome.Rejections)))
+		telemetry.Payload(ctx, "auction.result", map[string]any{
+			"filled": outcome.Filled, "winner_bid_id": outcome.Winner.BidID,
+			"winner_endpoint_id": outcome.Winner.EndpointID, "winner_cpm_micros": outcome.Winner.CPMMicros,
+			"loser_count": len(outcome.Losers), "rejections": outcome.Rejections,
+		})
+	}()
 	defer func() { outcome.Duration = e.now().Sub(started) }()
 	if manifest == nil {
 		outcome.Rejections = append(outcome.Rejections, "no_snapshot")
@@ -333,7 +361,12 @@ func (e *Engine) Run(ctx context.Context, manifest *snapshot.Manifest, request R
 			continue
 		}
 		e.observeDSPCall("ok")
+		validationCtx, finishValidation := telemetry.Stage(ctx, "business", "ssp.bid.validate")
 		valid, notices, rejected := e.validateResponse(result.endpoint, request, placement, result.response, deadline)
+		telemetry.Summary(validationCtx, attribute.String("dsp.endpoint_id", result.endpoint.ID),
+			attribute.Int("bid.valid_count", len(valid)), attribute.Int("bid.rejected_count", len(rejected)))
+		telemetry.Payload(validationCtx, "validation.result", map[string]any{"rejections": rejected, "valid_count": len(valid)})
+		finishValidation()
 		candidates = append(candidates, valid...)
 		outcome.Notices = append(outcome.Notices, notices...)
 		outcome.Rejections = append(outcome.Rejections, rejected...)
@@ -343,7 +376,9 @@ func (e *Engine) Run(ctx context.Context, manifest *snapshot.Manifest, request R
 		e.observeAuction("no_fill")
 		return outcome
 	}
+	_, finishRank := telemetry.Stage(ctx, "business", "ssp.bid.rank")
 	sortCandidates(candidates, request.AuctionID)
+	finishRank()
 	outcome.Winner = candidates[0]
 	outcome.Losers = candidates[1:]
 	for _, loser := range outcome.Losers {
@@ -362,6 +397,22 @@ func (e *Engine) Run(ctx context.Context, manifest *snapshot.Manifest, request R
 }
 
 func (e *Engine) callBidder(ctx context.Context, endpoint snapshot.DSPEndpoint, body []byte, request Request, deadline time.Time) (result bidderResult) {
+	ctx, finish := telemetry.Stage(ctx, "business", "ssp.dsp.exchange")
+	defer finish()
+	telemetry.Summary(ctx, attribute.String("dsp.endpoint_id", endpoint.ID))
+	if telemetry.PayloadEnabled() {
+		var wire wireRequest
+		if json.Unmarshal(body, &wire) == nil {
+			telemetry.Payload(ctx, "openrtb.request", map[string]any{
+				"id": wire.ID, "at": wire.AT, "tmax": wire.TMax, "cur": wire.Cur,
+				"imp": wire.Imp, "site": map[string]any{"domain": request.SiteDomain},
+				"audience_present": wire.User != nil,
+			})
+		}
+	}
+	defer func() {
+		telemetry.Summary(ctx, attribute.String("dsp.outcome", result.outcome))
+	}()
 	// Keep an absolute cutoff even if this goroutine stalls before installing
 	// its timer. A parent deadline can be earlier than the auction deadline.
 	started := time.Now()
@@ -421,7 +472,7 @@ func (e *Engine) callBidder(ctx context.Context, endpoint snapshot.DSPEndpoint, 
 	if client == nil {
 		client = http.DefaultClient
 	}
-	response, err := client.Do(httpRequest)
+	response, err := telemetry.Do(client, httpRequest, "ssp.dsp.bid")
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(callCtx.Err(), context.DeadlineExceeded) {
 			return bidderResult{endpoint: endpoint, err: err, outcome: "timeout"}
@@ -449,6 +500,19 @@ func (e *Engine) callBidder(ctx context.Context, endpoint snapshot.DSPEndpoint, 
 	// Typed json.Number fields retain decimal precision and Unmarshal rejects tails.
 	if err := json.Unmarshal(payload, &decoded); err != nil {
 		return bidderResult{endpoint: endpoint, err: err, outcome: "error"}
+	}
+	if telemetry.PayloadEnabled() {
+		bids := make([]map[string]any, 0)
+		for _, seat := range decoded.SeatBid {
+			for _, bid := range seat.Bid {
+				if len(bids) >= 16 {
+					break
+				}
+				bids = append(bids, map[string]any{"id": bid.ID, "impid": bid.ImpID,
+					"price": bid.Price, "cid": bid.CID, "crid": bid.Crid, "w": bid.W, "h": bid.H})
+			}
+		}
+		telemetry.Payload(ctx, "openrtb.response", map[string]any{"id": decoded.ID, "cur": decoded.Cur, "bids": bids})
 	}
 	return bidderResult{endpoint: endpoint, response: decoded, outcome: "ok"}
 }
@@ -520,6 +584,16 @@ func (e *Engine) validateResponse(endpoint snapshot.DSPEndpoint, request Request
 			}
 			if time.Until(deadline) < minRenderBudget {
 				reject("deadline_expired", LossOpportunityExpired)
+				continue
+			}
+			if request.MediaType == "video" {
+				if creative.MIMEType != "video/mp4" || wire.AdM == "" || fmt.Sprintf("%x", sha256.Sum256([]byte(wire.AdM))) != creative.AssetSHA256 {
+					reject("invalid_response", LossExchangeFilter)
+					continue
+				}
+				bid.VAST = wire.AdM
+			} else if creative.MIMEType == "video/mp4" {
+				reject("invalid_response", LossExchangeFilter)
 				continue
 			}
 			bid.Creative = creative
@@ -603,8 +677,16 @@ func buildWireRequest(request Request) wireRequest {
 			TagID:    request.PlacementID,
 			BidFloor: json.Number(FormatCPMMicros(request.FloorCPMMicros)),
 			Currency: request.Currency,
-			Banner:   wireBanner{W: request.Width, H: request.Height},
 		}},
+	}
+	if request.MediaType == "video" {
+		wire.Imp[0].Video = &wireVideo{
+			W: request.Width, H: request.Height, MIMEs: []string{"video/mp4"},
+			MinDuration: request.VideoMinSeconds, MaxDuration: request.VideoMaxSeconds,
+			Protocols: []int{13}, // VAST 4.2
+		}
+	} else {
+		wire.Imp[0].Banner = &wireBanner{W: request.Width, H: request.Height}
 	}
 	if request.SiteDomain != "" || request.SitePage != "" {
 		wire.Site = &wireSite{Domain: request.SiteDomain, Page: request.SitePage}

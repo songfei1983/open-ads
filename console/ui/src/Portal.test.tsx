@@ -33,6 +33,15 @@ test("only published placements with both origins can be offered", () => {
     ),
   ).toEqual([p]);
 });
+test("published video placements remain available in the selector", () => {
+  const video = {
+    id: "2".repeat(32), name: "demo 06 视频 · VAST", media_type: "video",
+    status: "active", version: 1, published_version: 1, width: 640, height: 360,
+    allowed_origins: ["https://site", "https://console"],
+  };
+  expect(eligible([video, { ...video, published_version: 0 }], "https://site", "https://console"))
+    .toEqual([video]);
+});
 test("endpoint normalizes paths and refuses credentials or remote plaintext", () => {
   expect(
     endpoint("https://ssp.test/sdk/v1/ad-requests/?token=1#bad")?.href,
@@ -61,4 +70,22 @@ test("simulation does not use fetch and live mode clears the result", async () =
   fireEvent.click(screen.getByText("发送广告请求"));
   await screen.findByText(/32位小写/);
   expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+test("switching published placements updates the ID and request", async () => {
+  const a = { id: "1".repeat(32), name: "demo 01", media_type: "banner",
+    status: "active", version: 1, published_version: 1, width: 728, height: 90,
+    allowed_origins: ["https://publisher.test", location.origin] };
+  const b = { ...a, id: "2".repeat(32), name: "demo 02", width: 300, height: 250 };
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json([a,b]))
+    .mockResolvedValue(Response.json({ status: "no_fill" }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<Portal />);
+  fireEvent.click(screen.getByText("连接 API"));
+  const select = await screen.findByLabelText("已发布广告位");
+  fireEvent.change(select, { target: { value: b.id } });
+  expect((screen.getByLabelText("真实 Placement ID") as HTMLInputElement).value).toBe(b.id);
+  fireEvent.click(screen.getByText("发送广告请求"));
+  await screen.findByText("真实API · 无填充");
+  expect(JSON.parse(fetcher.mock.calls.at(-1)![1].body).placement_id).toBe(b.id);
 });

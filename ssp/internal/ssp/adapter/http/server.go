@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/songfei1983/open-ads/identity/securehttp"
+	"github.com/songfei1983/open-ads/identity/telemetry"
 	"io"
 	"log/slog"
 	"net/http"
@@ -64,12 +65,12 @@ func NewServer(cfg *config.Config, logger *slog.Logger) *Server {
 
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
-	handler := s.requestIDMiddleware(s.ingressDeadlineMiddleware(s.loggingMiddleware(s.recoveryMiddleware(mux))))
+	handler := s.requestIDMiddleware(s.ingressDeadlineMiddleware(s.loggingMiddleware(s.recoveryMiddleware(telemetry.Route(mux)))))
 
 	s.server = &http.Server{
 		TLSConfig:         cfg.TLS.Server(),
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
-		Handler:           handler,
+		Handler:           telemetry.Server(handler),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
@@ -130,6 +131,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /metrics", s.metrics.Handler)
 	mux.HandleFunc("POST /openrtb2/auction", s.handleOpenRTBAuction)
 	mux.HandleFunc("/sdk/v1/ad-requests", s.handleAdRequests)
+	mux.HandleFunc("POST /sdk/v1/traces", s.handleBrowserTrace)
 	mux.HandleFunc("POST /sdk/v1/impressions", s.handleImpression)
 	mux.HandleFunc("POST /sdk/v1/viewability", func(w http.ResponseWriter, r *http.Request) { s.tracker.HandleView(w, r) })
 	mux.HandleFunc("POST /internal/v1/supply/impressions", s.handleSupplyImpression)
@@ -137,6 +139,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /render/v1/{token}", s.handleRender)
 	mux.HandleFunc("GET /click/v1/{token}", s.handleClick)
 	mux.HandleFunc("GET /sdk/v1/openads-sdk.js", s.handleSDK)
+	mux.HandleFunc("GET /sdk/v1/openads-video.js", s.handleSDK)
 	mux.HandleFunc("GET /sdk/v1/openads-tag.js", s.handleSDK)
 	mux.Handle("/admin/v1/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.adminHandler == nil {
@@ -180,6 +183,14 @@ type supplyRequest struct {
 			W int `json:"w"`
 			H int `json:"h"`
 		} `json:"banner"`
+		Video *struct {
+			W         int      `json:"w"`
+			H         int      `json:"h"`
+			MIMEs     []string `json:"mimes"`
+			Protocols []int    `json:"protocols"`
+			Min       int      `json:"minduration"`
+			Max       int      `json:"maxduration"`
+		} `json:"video"`
 	} `json:"imp"`
 	Site *struct {
 		Domain string `json:"domain"`
@@ -236,7 +247,12 @@ func (s *Server) handleOpenRTBAuction(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusForbidden, "supply_mismatch", "placement is not authorized for this supply endpoint", reqID)
 		return
 	}
-	if imp.Banner.W != placement.Width || imp.Banner.H != placement.Height {
+	if placement.MediaType == "video" {
+		if imp.Video == nil || imp.Banner.W != 0 || imp.Banner.H != 0 || imp.Video.W != placement.Width || imp.Video.H != placement.Height {
+			writeAPIError(w, http.StatusBadRequest, "invalid_request", "video size does not match the placement", reqID)
+			return
+		}
+	} else if imp.Video != nil || imp.Banner.W != placement.Width || imp.Banner.H != placement.Height {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "impression size does not match the placement", reqID)
 		return
 	}
@@ -280,12 +296,19 @@ func (s *Server) handleOpenRTBAuction(w http.ResponseWriter, r *http.Request) {
 	}
 	started := time.Now()
 	outcome := s.engine.Run(r.Context(), manifest, auction.Request{
+		MediaType: placement.MediaType, VideoMinSeconds: 1, VideoMaxSeconds: 120,
 		AuctionID: auctionID, PlacementID: placement.ID, SupplyEndpointID: endpoint.ID,
 		SiteDomain: normalizeDomain(siteDomain), SitePage: sitePage,
 		Width: placement.Width, Height: placement.Height, Currency: placement.Currency,
 		FloorCPMMicros: placement.FloorCPMMicros, TMax: budget,
 	})
 	ad, err := s.finalizeAuction(r, manifest, placement, outcome)
+	if outcome.Filled {
+		telemetry.Payload(r.Context(), "render.prepare", map[string]any{
+			"request_id": reqID, "auction_id": auctionID, "creative_id": outcome.Winner.CreativeID,
+			"media_type": placement.MediaType, "prepared": err == nil,
+		})
+	}
 	if !outcome.Filled {
 		writeJSON(w, http.StatusOK, map[string]any{"id": request.ID, "nbr": 2})
 		s.logAuction(reqID, auctionID, placement.ID, "no_fill", started)
@@ -298,6 +321,9 @@ func (s *Server) handleOpenRTBAuction(w http.ResponseWriter, r *http.Request) {
 	}
 	adm := fmt.Sprintf("<iframe src=\"%s\" width=\"%d\" height=\"%d\" frameborder=\"0\" scrolling=\"no\" sandbox=\"allow-scripts allow-popups allow-popups-to-escape-sandbox\"></iframe>",
 		htmlEscape(ad.RenderURL), placement.Width, placement.Height)
+	if placement.MediaType == "video" {
+		adm = outcome.Winner.VAST
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id":    request.ID,
 		"cur":   placement.Currency,
@@ -365,6 +391,11 @@ func (s *Server) handleAdRequests(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &request, 64<<10) {
 		return
 	}
+	telemetry.Payload(r.Context(), "sdk.request", map[string]any{
+		"request_id": request.RequestID, "placement_id": request.PlacementID,
+		"slot_id": request.Slot.ID, "width": request.Slot.Width, "height": request.Slot.Height,
+		"consent_present": request.Consent.Value != "",
+	})
 	if domain.ValidateUUID32(request.RequestID) == nil {
 		reqID = request.RequestID
 		w.Header().Set("X-Request-ID", reqID)
@@ -399,8 +430,14 @@ func (s *Server) handleAdRequests(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", responseOrigin)
 		w.Header().Set("Vary", "Origin")
 	}
+	telemetry.RegisterBrowserTrace(r.Context())
 	started := time.Now()
-	segments, resolveErr := s.resolveAudience(r.Context(), reqID, placement, request)
+	audienceCtx, finishAudience := telemetry.Stage(r.Context(), "business", "ssp.audience.resolve")
+	segments, resolveErr := s.resolveAudience(audienceCtx, reqID, placement, request)
+	telemetry.Payload(audienceCtx, "audience.result", map[string]any{
+		"privacy_policy": placement.PrivacyPolicy, "segment_count": len(segments), "failed": resolveErr != nil,
+	})
+	finishAudience()
 	if resolveErr != nil {
 		s.logger.Warn("audience resolve failed; failing closed", slog.String("request_id", reqID), slog.Any("error", resolveErr))
 		writeNoFill(w, reqID, "audience_unavailable")
@@ -414,12 +451,17 @@ func (s *Server) handleAdRequests(w http.ResponseWriter, r *http.Request) {
 	}
 	budget := s.cfg.AuctionTimeout
 	outcome := s.engine.Run(r.Context(), manifest, auction.Request{
+		MediaType: placement.MediaType, VideoMinSeconds: 1, VideoMaxSeconds: 120,
 		AuctionID: auctionID, PlacementID: placement.ID, SiteDomain: normalizeDomain(request.Page.Origin),
 		SitePage: request.Page.Origin + request.Page.Path, Width: placement.Width, Height: placement.Height,
 		Currency: placement.Currency, FloorCPMMicros: placement.FloorCPMMicros, TMax: budget,
 		Segments: segments,
 	})
 	ad, err := s.finalizeAuction(r, manifest, placement, outcome)
+	telemetry.Payload(r.Context(), "sdk.result", map[string]any{
+		"auction_id": auctionID, "filled": outcome.Filled, "creative_id": outcome.Winner.CreativeID,
+		"media_type": placement.MediaType, "finalize_failed": err != nil,
+	})
 	if !outcome.Filled {
 		writeNoFill(w, reqID, "no_fill")
 		s.logAuction(reqID, auctionID, placement.ID, "no_fill", started)
@@ -428,6 +470,16 @@ func (s *Server) handleAdRequests(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.logger.Error("failed to mint SDK render tokens", slog.String("request_id", reqID), slog.Any("error", err))
 		writeNoFill(w, reqID, "token_error")
+		return
+	}
+	if placement.MediaType == "video" {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"request_id": reqID, "status": "filled",
+			"ad": map[string]any{"creative_id": outcome.Winner.CreativeID, "format": "vast", "vast_xml": outcome.Winner.VAST,
+				"event_token": ad.EventToken, "expires_at": ad.ExpiresAt},
+			"diagnostics": map[string]any{"auction_id": auctionID, "outcome": "bid", "duration_ms": time.Since(started).Milliseconds()},
+		})
+		s.logAuction(reqID, auctionID, placement.ID, "filled", started)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

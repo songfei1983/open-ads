@@ -48,7 +48,7 @@ func TestResolveTracingKeepsGateSemanticsAndInputPrivate(t *testing.T) {
 			if err := json.Unmarshal(output.Bytes(), &record); err != nil {
 				t.Fatal(err)
 			}
-			if record["admit_us"] == nil || record["trace_id"] == nil {
+			if record["admit_us"] == nil || record["resolve_id"] == nil {
 				t.Fatal("missing phase timing")
 			}
 			for _, secret := range []string{subject, testToken, testTenantID, "untrusted-private-header"} {

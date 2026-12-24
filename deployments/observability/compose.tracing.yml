@@ -1,0 +1,32 @@
+# Use alongside deployments/docker-compose.yml for local tracing.
+x-tracing: &tracing
+  OTEL_ENABLED: "${OTEL_ENABLED:-true}"
+  DEPLOYMENT_ENVIRONMENT: "${DEPLOYMENT_ENVIRONMENT:-local}"
+  INFRASTRUCTURE_TYPE: "${INFRASTRUCTURE_TYPE:-docker-compose}"
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+  OTEL_TRACES_SAMPLER_ARG: "${OTEL_TRACES_SAMPLER_ARG:-1}"
+  TRACE_HTTP_DETAIL: "${TRACE_HTTP_DETAIL:-true}"
+  TRACE_STORAGE_DETAIL: "${TRACE_STORAGE_DETAIL:-true}"
+  TRACE_BUSINESS_DETAIL: "${TRACE_BUSINESS_DETAIL:-true}"
+  TRACE_PAYLOAD_SUMMARY: "${TRACE_PAYLOAD_SUMMARY:-true}"
+  TRACE_PAYLOAD_DETAIL: "${TRACE_PAYLOAD_DETAIL:-true}"
+
+services:
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    profiles: [tracing]
+    ports:
+      - "127.0.0.1:16686:16686"
+  otel-collector:
+    image: otel/opentelemetry-collector:0.144.0
+    profiles: [tracing]
+    command: ["--config=/etc/otelcol/config.yml"]
+    volumes:
+      - ./observability/otel-collector.yml:/etc/otelcol/config.yml:ro
+    depends_on: [jaeger]
+  ssp:
+    environment: *tracing
+  dsp:
+    environment: *tracing
+  dmp:
+    environment: *tracing

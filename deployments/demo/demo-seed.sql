@@ -4,6 +4,10 @@
 SET NAMES utf8mb4;
 START TRANSACTION;
 USE dsp_db;
+-- VAST 4.2 直出视频素材，通过 DSP 管理 API 获取 XML。
+INSERT INTO `dsp_vast_creative` (`tenant_id`,`creative_id`,`title`,`media_url`,`impression_url`,`click_url`,`width_px`,`height_px`,`duration_seconds`,`line_item_id`)
+VALUES (0x00000000000000000000000000000001,'01a26f9b7bde00000000000000000006','demo VAST 视频','http://127.0.0.1:8083/ui/assets/demo-instream.mp4','https://example.com/demo/impression','https://example.com/demo/video',640,360,6,'01a26f9b7bc47e529d0ac9548019fecf');
+
 -- 广告主 → 活动 → 投放单元 → 定向与素材。两种尺寸各出价 4.20 USD CPM。
 
 INSERT INTO `advertiser` (`tenant_id`, `advertiser_id`, `status`, `default_currency`, `version`, `updated_at`)
@@ -72,6 +76,13 @@ VALUES (0x00000000000000000000000000000001,0x01A26F9B7BDE79BFAA37003970B4BE1F,'d
 
 INSERT INTO `placement` (`tenant_id`, `placement_id`, `name`, `property_id`, `auction_policy_id`, `media_type`, `width_px`, `height_px`, `floor_cpm_micros`, `currency`, `privacy_policy`, `allowed_origins`, `status`, `version`, `published_version`, `updated_at`)
 VALUES (0x00000000000000000000000000000001,0x01A26F9B7BDF76029D41F8072212F4AF,'demo 05 草稿 · 未发布',0x01A26F9B7BD875E889C75A17C5AC1D16,0x01A26F9B7BD97738A07546823C77BF87,'banner',728,90,1000000,'USD','no_identity','["http://127.0.0.1:8083","http://localhost:8083","https://publisher.test"]','draft',1,0,UTC_TIMESTAMP(6));
+
+-- 发布由 seed.py 通过 SSP API 完成。
+INSERT INTO `placement` (`tenant_id`, `placement_id`, `name`, `property_id`, `auction_policy_id`, `media_type`, `width_px`, `height_px`, `floor_cpm_micros`, `currency`, `privacy_policy`, `allowed_origins`, `status`, `version`, `published_version`, `updated_at`)
+VALUES (0x00000000000000000000000000000001,0x01A26F9B7BDE00000000000000000006,'demo 06 视频 · VAST',0x01A26F9B7BD875E889C75A17C5AC1D16,0x01A26F9B7BD97738A07546823C77BF87,'video',640,360,1000000,'USD','no_identity','["http://127.0.0.1:8083","http://localhost:8083","https://publisher.test"]','draft',1,0,UTC_TIMESTAMP(6));
+
+INSERT INTO `placement` (`tenant_id`, `placement_id`, `name`, `property_id`, `auction_policy_id`, `media_type`, `width_px`, `height_px`, `floor_cpm_micros`, `currency`, `privacy_policy`, `allowed_origins`, `status`, `version`, `published_version`, `updated_at`)
+VALUES (0x00000000000000000000000000000001,0x01A26F9B7BDE00000000000000000007,'demo 07 受众解析 · DMP',0x01A26F9B7BD875E889C75A17C5AC1D16,0x01A26F9B7BD97738A07546823C77BF87,'banner',728,90,1000000,'USD','consent_required','["http://127.0.0.1:8083","http://localhost:8083","https://publisher.test"]','draft',1,0,UTC_TIMESTAMP(6));
 
 INSERT INTO `supply_endpoint` (`tenant_id`, `endpoint_id`, `name`, `property_id`, `protocol_version`, `credential_sha256`, `allowed_origins`, `rate_limit_per_second`, `status`, `version`, `published_version`, `updated_at`)
 VALUES (0x00000000000000000000000000000001,0x01A26F9B7BE07ED4A0B182632F2D6540,'demo Supply',0x01A26F9B7BD875E889C75A17C5AC1D16,'openrtb2.6',0xDDFC04B14881C127F966287BF57D7CF9922A2B93928060D20C5C2679014DDB88,'["http://127.0.0.1:8083","http://localhost:8083","https://publisher.test"]',100,'draft',1,0,UTC_TIMESTAMP(6));

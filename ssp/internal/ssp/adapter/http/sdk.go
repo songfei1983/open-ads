@@ -2,14 +2,42 @@ package http
 
 import (
 	_ "embed"
+	"encoding/json"
 	"net/http"
+
+	"github.com/songfei1983/open-ads/identity/telemetry"
 )
+
+// handleBrowserTrace accepts the completed SDK timing for the propagated trace.
+// Browsers send this as a small, fire-and-forget text/plain beacon.
+func (s *Server) handleBrowserTrace(w http.ResponseWriter, r *http.Request) {
+	var data struct {
+		Parent string  `json:"traceparent"`
+		Start  float64 `json:"start_ms"`
+		End    float64 `json:"end_ms"`
+		Status int     `json:"status"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+	defer r.Body.Close()
+	if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if !telemetry.RecordBrowserSpan(data.Parent, data.Start, data.End, data.Status) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
 
 //go:embed sdk/openads-sdk.js
 var sdkSource []byte
 
 //go:embed sdk/openads-tag.js
 var tagSource []byte
+
+//go:embed sdk/openads-video.js
+var videoSource []byte
 
 func (s *Server) handleSDK(w http.ResponseWriter, r *http.Request) {
 	// Only these public, credential-free static modules allow cross-origin imports.
@@ -18,6 +46,10 @@ func (s *Server) handleSDK(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
+	if r.URL.Path == "/sdk/v1/openads-video.js" {
+		_, _ = w.Write(videoSource)
+		return
+	}
 	if r.URL.Path == "/sdk/v1/openads-tag.js" {
 		_, _ = w.Write(tagSource)
 		return

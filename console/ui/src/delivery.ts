@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { beginBrowserTrace } from "./browserTrace";
 export const DEFAULT_SSP = "http://127.0.0.1:8080";
 export const idPattern = /^[0-9a-f]{32}$/;
 export const formats = [
@@ -10,6 +11,8 @@ const dimension = z.int().min(1).max(10000);
 const placement = z.object({
   id: z.string().regex(idPattern),
   name: z.string().optional(),
+  media_type: z.enum(["banner", "video"]).optional(),
+  privacy_policy: z.enum(["no_identity", "consent_required"]).optional(),
   width: dimension,
   height: dimension,
   status: z.literal("active"),
@@ -86,6 +89,9 @@ export type Result = {
   duration: number;
   requestId: string;
   render?: string;
+  vast?: string;
+  eventToken?: string;
+  impressionURL?: string;
   message?: string;
   stages: [string, number][];
 };
@@ -149,9 +155,10 @@ export async function deliver(
     };
   }
   if (!url) return result("error", "请检查 SSP 地址。");
+  const browserTrace = beginBrowserTrace(url);
   const timeout = AbortSignal.timeout(1000);
   try {
-    const response = await fetch(url, {
+    const response = await fetch(browserTrace?.url ?? url, {
       method: "POST",
       credentials: "omit",
       redirect: "error",
@@ -182,6 +189,13 @@ export async function deliver(
     if (body?.status === "no_fill") return result("no_fill");
     if (body?.status !== "filled")
       return result("error", "响应格式异常，请核对 SSP 接口。");
+    if (body.ad?.format === "vast") {
+      if (typeof body.ad.vast_xml !== "string" || typeof body.ad.event_token !== "string")
+        return result("error", "视频响应缺少 VAST 或曝光凭证。");
+      return { ...result("filled"), vast: body.ad.vast_xml,
+        eventToken: body.ad.event_token, impressionURL: url.origin === new URL(DEFAULT_SSP).origin
+          ? "/api/video-impressions" : new URL("/sdk/v1/impressions", url).href };
+    }
     const render = URL.parse(body.ad?.render_url);
     if (
       !render ||
@@ -201,5 +215,7 @@ export async function deliver(
           ? "响应无法解析，请核对接口。"
           : "无法读取响应，请检查地址、服务状态和跨域配置。",
     );
+  } finally {
+    browserTrace?.finish(http ?? 0);
   }
 }
