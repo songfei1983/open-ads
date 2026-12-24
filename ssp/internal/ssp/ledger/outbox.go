@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -87,7 +86,7 @@ func (s *Store) ClaimDue(ctx context.Context, now time.Time, limit int, lease ti
 		return nil, fmt.Errorf("select due outbox rows: %w", err)
 	}
 	items := []OutboxItem{}
-	args := []any{now.UTC().Add(lease), s.tenant}
+	eventIDs := make([][]byte, 0, limit)
 	for rows.Next() {
 		var item OutboxItem
 		var eventID, sourceKey, dspID, reservation []byte
@@ -102,7 +101,7 @@ func (s *Store) ClaimDue(ctx context.Context, now time.Time, limit int, lease ti
 		item.DSPID = hex.EncodeToString(dspID)
 		item.ReservationRef = string(reservation)
 		items = append(items, item)
-		args = append(args, eventID)
+		eventIDs = append(eventIDs, append([]byte(nil), eventID...))
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -111,21 +110,24 @@ func (s *Store) ClaimDue(ctx context.Context, now time.Time, limit int, lease ti
 	rows.Close()
 
 	// The locking read selected the exact IDs owned by this transaction.
-	// Bind every value and count the changed rows before exposing the batch.
-	if len(items) > 0 {
-		marks := strings.Repeat("?,", len(items)-1) + "?"
+	// Claim them one by one on the primary key. MariaDB 13.1 no longer skips
+	// unselected rows locked by another transaction when a bulk UPDATE with an
+	// IN list scans the primary key, so the single-statement form waits on a
+	// row the SELECT already skipped.
+	attemptAt := now.UTC().Add(lease)
+	for i, item := range items {
 		result, err := tx.ExecContext(ctx, `UPDATE ssp_billable_outbox
 			SET status = 'sending', attempt_count = attempt_count + 1, next_attempt_at = ?
-			WHERE tenant_id = ? AND event_id IN (`+marks+")", args...)
+			WHERE tenant_id = ? AND event_id = ?`, attemptAt, s.tenant, eventIDs[i])
 		if err != nil {
-			return nil, fmt.Errorf("claim outbox batch: %w", err)
+			return nil, fmt.Errorf("claim outbox row %s: %w", item.EventID, err)
 		}
 		changed, err := result.RowsAffected()
 		if err != nil {
 			return nil, fmt.Errorf("count claimed outbox rows: %w", err)
 		}
-		if changed != int64(len(items)) {
-			return nil, fmt.Errorf("claimed %d outbox rows, expected %d", changed, len(items))
+		if changed != 1 {
+			return nil, fmt.Errorf("claimed %d outbox rows, expected 1", changed)
 		}
 	}
 	if err := tx.Commit(); err != nil {
