@@ -15,6 +15,8 @@ services:
       MYSQL_DATABASE: ssp_db
       MYSQL_USER: ads_admin
       MYSQL_PASSWORD: ads_password
+      # Run mariadb-upgrade automatically for data volumes from an older major version.
+      MARIADB_AUTO_UPGRADE: "1"
     ports:
       - "127.0.0.1:3306:3306"
     volumes:
@@ -23,7 +25,7 @@ services:
       - ../ssp/migrations:/migrations/ssp:ro
       - ../dsp/migrations:/migrations/dsp:ro
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-proot_password"]
+      test: ["CMD", "mariadb-admin", "ping", "-h", "localhost", "-u", "root", "-proot_password"]
       interval: 5s
       timeout: 3s
       retries: 10
