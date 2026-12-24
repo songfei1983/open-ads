@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/songfei1983/open-ads/identity/telemetry"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/domain"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/ledger"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/observability"
@@ -39,7 +40,16 @@ type impressionRequest struct {
 
 // Handle records one token-authenticated impression for the given audience.
 func (t *Tracker) Handle(w http.ResponseWriter, r *http.Request, audience string) {
+	ctx, finish := telemetry.Stage(r.Context(), "business", "ssp.impression.process")
+	defer finish()
+	r = r.WithContext(ctx)
+	var auctionID, creativeID, eventID string
+	reason := "unavailable"
 	respond := func(code int, status string) {
+		telemetry.Payload(ctx, "impression.result", map[string]any{
+			"auction_id": auctionID, "creative_id": creativeID, "event_id": eventID,
+			"status": status, "reason": reason, "duplicate": status == "duplicate", "http_status": code,
+		})
 		t.Metrics.ObserveImpression(audience == token.AudienceSupplyEvent, code)
 		writeImpression(w, code, status)
 	}
@@ -49,6 +59,7 @@ func (t *Tracker) Handle(w http.ResponseWriter, r *http.Request, audience string
 	}
 	var request impressionRequest
 	decoder := json.NewDecoder(io.LimitReader(r.Body, 16<<10))
+	reason = "invalid_request"
 	if err := decoder.Decode(&request); err != nil || request.EventToken == "" {
 		respond(http.StatusBadRequest, "rejected")
 		return
@@ -63,6 +74,8 @@ func (t *Tracker) Handle(w http.ResponseWriter, r *http.Request, audience string
 		respond(http.StatusBadRequest, "rejected")
 		return
 	}
+	auctionID, creativeID = claims.AuctionID, claims.CreativeID
+	reason = "invalid_amount"
 	amount := claims.BillableMicros
 	if amount <= 0 {
 		computed, err := domain.CalculateBillableFromCPM(domain.Micros(claims.BidCPMMicros), 1)
@@ -81,6 +94,7 @@ func (t *Tracker) Handle(w http.ResponseWriter, r *http.Request, audience string
 		}
 	}
 
+	reason = "ledger_failed"
 	result, err := t.Store.RecordImpression(r.Context(), ledger.Impression{
 		AuctionID:      claims.AuctionID,
 		BidID:          claims.BidID,
@@ -104,6 +118,8 @@ func (t *Tracker) Handle(w http.ResponseWriter, r *http.Request, audience string
 		respond(http.StatusServiceUnavailable, "rejected")
 		return
 	}
+	eventID = result.EventID
+	reason = result.Status
 	if audience == token.AudienceEvent && string(request.Measure) == "true" && result.Status == "accepted" && t.Metrics != nil {
 		t.Metrics.Views.Begin(request.EventToken)
 	}

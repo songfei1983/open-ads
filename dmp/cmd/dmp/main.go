@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/telemetry"
 	"log/slog"
 	"net/http"
 	"os"
@@ -40,6 +41,16 @@ func main() {
 		}
 		cfg.InitializeRevocationJournal = true
 	}
+	shutdownTracing, err := telemetry.Init(context.Background(), "open-ads-dmp")
+	if err != nil {
+		slog.Error("failed to initialize tracing", slog.Any("error", err))
+		os.Exit(1)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), telemetry.ShutdownTimeout)
+		defer cancel()
+		_ = shutdownTracing(ctx)
+	}()
 	logger := observability.NewLogger(cfg.ServiceName, cfg.LogLevel)
 	logger.Info("initializing DMP application",
 		slog.String("environment", cfg.Environment),

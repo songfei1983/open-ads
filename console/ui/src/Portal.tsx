@@ -344,6 +344,7 @@ export default function Portal() {
                         setValue("width", p.width);
                         setValue("height", p.height);
                       }
+                      setValue("consent", !!p?.name?.startsWith("demo 07"));
                       clearErrors();
                     }}
                   >
@@ -360,6 +361,9 @@ export default function Portal() {
                 <p>
                   底价 {chosen.floor_cpm_micros / 1e6} {chosen.currency} CPM
                 </p>
+              )}
+              {chosen?.name?.startsWith("demo 07") && (
+                <p>演示受众解析已启用。保留 consent 演示令牌可在 Jaeger 中查看 DMP 调用。</p>
               )}
               <Field
                 label="真实 Placement ID"

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/telemetry"
+	"go.opentelemetry.io/otel/attribute"
 	"strings"
 	"time"
 
@@ -187,6 +189,8 @@ func (s *Store) PublicationOf(ctx context.Context, snapshotID string) (Publicati
 // the current publication; an explicit snapshot_id is only honoured when that
 // snapshot was published, so unpublished imports are never resolvable.
 func (s *Store) Resolve(ctx context.Context, in ResolveInput) (ResolveResult, error) {
+	ctx, finish := telemetry.Stage(ctx, "business", "dmp.snapshot.resolve")
+	defer finish()
 	if err := in.Validate(); err != nil {
 		return ResolveResult{}, err
 	}
@@ -199,12 +203,18 @@ func (s *Store) Resolve(ctx context.Context, in ResolveInput) (ResolveResult, er
 	if publication.Namespace != in.Namespace || (in.ProviderID != "" && publication.ProviderID != in.ProviderID) {
 		return ResolveResult{}, ErrNoPublication
 	}
+	telemetry.Payload(ctx, "snapshot.selection", map[string]any{
+		"snapshot_id": publication.SnapshotID, "provider_id": publication.ProviderID,
+		"namespace": publication.Namespace, "selection": "published",
+	})
 	snapshotID, err := uuid.Parse(publication.SnapshotID)
 	if err != nil {
 		return ResolveResult{}, fmt.Errorf("%w: publication snapshot id is invalid", ErrStoreUnavailable)
 	}
 	finishMembership := observability.MeasureResolve(ctx, observability.ResolveMembership)
 	defer finishMembership()
+	ctx, finishMembershipStage := telemetry.Stage(ctx, "storage", "clickhouse.membership")
+	defer finishMembershipStage()
 	finishQuery := observability.MeasureResolve(ctx, observability.ResolveMembershipQuery)
 	rows, err := s.conn.Query(resolveQueryContext(ctx, observability.ResolveMembershipQuery), `SELECT DISTINCT segment_id
 		FROM dmp_membership_snapshot
@@ -227,6 +237,10 @@ func (s *Store) Resolve(ctx context.Context, in ResolveInput) (ResolveResult, er
 	if err := rows.Err(); err != nil {
 		return ResolveResult{}, fmt.Errorf("%w: read segments: %v", ErrStoreUnavailable, err)
 	}
+	telemetry.Summary(ctx, attribute.Int("audience.segment_count", len(segments)))
+	telemetry.Payload(ctx, "membership.result", map[string]any{
+		"snapshot_id": publication.SnapshotID, "segment_count": len(segments),
+	})
 	return ResolveResult{
 		RequestID:  in.RequestID,
 		SnapshotID: publication.SnapshotID,
@@ -238,6 +252,8 @@ func (s *Store) Resolve(ctx context.Context, in ResolveInput) (ResolveResult, er
 
 // resolvePublication reads only the serving identity needed by the hot path.
 func (s *Store) resolvePublication(ctx context.Context, in ResolveInput) (Publication, error) {
+	ctx, finishStage := telemetry.Stage(ctx, "storage", "clickhouse.publication")
+	defer finishStage()
 	selector := "provider_id = ? AND namespace = ?"
 	args := []any{s.tenant, in.ProviderID, in.Namespace}
 	order := "published_at DESC, snapshot_id DESC"

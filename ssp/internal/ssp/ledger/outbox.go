@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/telemetry"
+	"go.opentelemetry.io/otel/attribute"
 	"io"
 	"log/slog"
 	"net/http"
@@ -69,6 +71,8 @@ type OutboxView struct {
 // are marked "sending" and re-eligible after the lease, so a crashed sender
 // cannot strand them.
 func (s *Store) ClaimDue(ctx context.Context, now time.Time, limit int, lease time.Duration) ([]OutboxItem, error) {
+	ctx, finish := telemetry.Stage(ctx, "storage", "mariadb.outbox.claim")
+	defer finish()
 	if limit <= 0 || limit > 200 {
 		limit = 20
 	}
@@ -317,34 +321,53 @@ func (s *Sender) drain(ctx context.Context) (sent, claimed int, err error) {
 }
 
 func (s *Sender) deliver(ctx context.Context, item OutboxItem) bool {
+	ctx, finish := telemetry.Background(ctx, "ssp.outbox.deliver")
+	defer finish()
+	outcome := "unknown"
+	httpStatus := 0
+	defer func() {
+		telemetry.Payload(ctx, "outbox.result", map[string]any{
+			"event_id": item.EventID, "auction_id": item.AuctionID,
+			"attempt": item.AttemptCount + 1, "http_status": httpStatus, "status": outcome,
+		})
+	}()
+	telemetry.Summary(ctx, attribute.String("messaging.message.id", item.EventID),
+		attribute.Int("messaging.delivery.attempt", int(item.AttemptCount)+1))
 	start := time.Now()
 	status, sendErr := s.send(ctx, item)
+	httpStatus = status
 	if s.Metrics != nil {
 		s.Metrics.OutboxCallback.Observe(start, sendErr == nil && status >= 200 && status < 300)
 	}
 	switch {
 	case sendErr == nil && status >= 200 && status < 300:
+		outcome = "delivered"
 		start = time.Now()
 		err := s.Store.MarkDelivered(ctx, item, status)
 		if s.Metrics != nil {
 			s.Metrics.OutboxAck.Observe(start, err == nil)
 		}
 		if err != nil {
+			outcome = "ack_failed"
 			s.log().Warn("failed to mark billable notice delivered", slog.String("event_id", item.EventID), slog.Any("error", err))
 		}
 		return true
 	case status == http.StatusTooManyRequests || status >= 500 || sendErr != nil:
 		// AttemptCount is the pre-claim value. This attempt consumes one slot.
 		if item.AttemptCount >= s.maxAttempts()-1 {
+			outcome = "retry_exhausted"
 			if err := s.Store.MarkQuarantined(ctx, item, status, "retry_budget_exhausted"); err != nil {
 				s.log().Warn("failed to quarantine billable notice", slog.String("event_id", item.EventID), slog.Any("error", err))
 			}
 			return false
 		}
+		outcome = "retry_scheduled"
 		if err := s.Store.MarkRetry(ctx, item, status, "transport_error", s.now().Add(backoff(item.AttemptCount))); err != nil {
+			outcome = "retry_update_failed"
 			s.log().Warn("failed to reschedule billable notice", slog.String("event_id", item.EventID), slog.Any("error", err))
 		}
 	default:
+		outcome = "quarantined"
 		if err := s.Store.MarkQuarantined(ctx, item, status, fmt.Sprintf("http_%d", status)); err != nil {
 			s.log().Warn("failed to quarantine billable notice", slog.String("event_id", item.EventID), slog.Any("error", err))
 		}
@@ -410,7 +433,7 @@ func (s *Sender) send(ctx context.Context, item OutboxItem) (int, error) {
 		}
 		client = &clone
 	}
-	response, err := client.Do(request)
+	response, err := telemetry.Do(client, request, "ssp.dsp.billable_notice")
 	if err != nil {
 		return 0, err
 	}

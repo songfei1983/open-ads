@@ -1,5 +1,6 @@
 """Install demo fixtures into an empty local Docker Compose development stack."""
 import hashlib
+import hmac
 import json
 from pathlib import Path
 import subprocess
@@ -102,9 +103,32 @@ def audience():
         subject_tokens=[dict(token=tokens[0], key_version=1)]), internal=True)
 
 
+def trace_audience():
+    """Publish a synthetic subject matching the test-delivery consent value."""
+    env = services['ssp']['environment']
+    ns, provider, segment = env['SSP_DMP_NAMESPACE'], env['SSP_DMP_PROVIDER_ID'], 'demo-trace-readers'
+    subject = 'sandbox-consent-demo-01'
+    token = hmac.new(bytes.fromhex(env['SSP_SUBJECT_HMAC_KEY']),
+                     (ns + '\0' + subject).encode(), hashlib.sha256).hexdigest()
+    api('dmp', 'namespaces', dict(id=ns, display_name='demo Trace Publisher',
+        hashing_algorithm='hmac-sha256', subject_key_version=1, retention_months=3))
+    api('dmp', 'providers', dict(id=provider, display_name='demo Trace Media',
+        namespace=ns, license_version='demo-trace-v1'))
+    api('dmp', 'segments', dict(id=segment, provider_id=provider, name='demo Trace Readers'))
+    checksum = hashlib.sha256(f'{token}\t1\t{segment}\n'.encode()).hexdigest()
+    snap = api('dmp', 'snapshots', dict(provider_id=provider, namespace=ns,
+        schema_version=1, source_version='demo-trace-v1', expected_rows=1,
+        expected_checksum=checksum), internal=True)
+    path = 'snapshots/' + snap['snapshot_id']
+    api('dmp', path + '/rows', {'rows': [dict(subject_token=token, subject_key_version=1,
+        segment_ids=[segment])]}, internal=True)
+    for action in ('verify', 'publish'):
+        api('dmp', path + '/' + action, {}, internal=True)
+
+
 def verify():
     cases = sql("SELECT name,lower(hex(placement_id)),width_px,height_px FROM ssp_db.placement "
-                "WHERE published_version > 0 AND media_type='banner' ORDER BY name").splitlines()
+                "WHERE published_version > 0 AND media_type='banner' AND name NOT LIKE 'demo 07%' ORDER BY name").splitlines()
     if len(cases) != 4:
         raise RuntimeError('Expected four published placements')
     video = sql("SELECT count(*) FROM ssp_db.placement WHERE media_type='video' "
@@ -125,6 +149,24 @@ def verify():
         if response.status != 200:
             raise RuntimeError('Demo video is unavailable')
     print('demo 06 视频位已发布，VAST 与 MP4 可用。', flush=True)
+    audience_key = sql("SELECT lower(hex(placement_id)) FROM ssp_db.placement WHERE name LIKE 'demo 07%'")
+    if not audience_key:
+        raise RuntimeError('Expected a published demo audience placement')
+    for attempt in range(45):
+        try:
+            result = api('ssp', 'ad-requests', dict(placement_id=audience_key,
+                slot=dict(id='demo-audience', width=728, height=90),
+                page=dict(origin='https://publisher.test', path='/demo'),
+                consent=dict(source='test-fixture', value='sandbox-consent-demo-01')), sdk=True)
+            if result.get('status') == 'filled':
+                break
+        except urllib.error.HTTPError as error:
+            if error.code not in (404, 503) or attempt == 44:
+                raise
+        time.sleep(1)
+    else:
+        raise RuntimeError('Demo audience placement did not fill')
+    print('demo 07 受众解析广告位已发布并完成请求。', flush=True)
     video_key = sql("SELECT lower(hex(placement_id)) FROM ssp_db.placement WHERE name LIKE 'demo 06%'")
     for attempt in range(45):
         result = api('ssp', 'ad-requests', dict(placement_id=video_key,
@@ -215,6 +257,7 @@ def main():
     sql(seed)
     publish(seed)
     audience()
+    trace_audience()
     verify()
     print(origin + '/?mode=live')
 

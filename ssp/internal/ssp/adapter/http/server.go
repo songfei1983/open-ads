@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/songfei1983/open-ads/identity/securehttp"
+	"github.com/songfei1983/open-ads/identity/telemetry"
 	"io"
 	"log/slog"
 	"net/http"
@@ -64,12 +65,12 @@ func NewServer(cfg *config.Config, logger *slog.Logger) *Server {
 
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
-	handler := s.requestIDMiddleware(s.ingressDeadlineMiddleware(s.loggingMiddleware(s.recoveryMiddleware(mux))))
+	handler := s.requestIDMiddleware(s.ingressDeadlineMiddleware(s.loggingMiddleware(s.recoveryMiddleware(telemetry.Route(mux)))))
 
 	s.server = &http.Server{
 		TLSConfig:         cfg.TLS.Server(),
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
-		Handler:           handler,
+		Handler:           telemetry.Server(handler),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
@@ -130,6 +131,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /metrics", s.metrics.Handler)
 	mux.HandleFunc("POST /openrtb2/auction", s.handleOpenRTBAuction)
 	mux.HandleFunc("/sdk/v1/ad-requests", s.handleAdRequests)
+	mux.HandleFunc("POST /sdk/v1/traces", s.handleBrowserTrace)
 	mux.HandleFunc("POST /sdk/v1/impressions", s.handleImpression)
 	mux.HandleFunc("POST /sdk/v1/viewability", func(w http.ResponseWriter, r *http.Request) { s.tracker.HandleView(w, r) })
 	mux.HandleFunc("POST /internal/v1/supply/impressions", s.handleSupplyImpression)
@@ -301,6 +303,12 @@ func (s *Server) handleOpenRTBAuction(w http.ResponseWriter, r *http.Request) {
 		FloorCPMMicros: placement.FloorCPMMicros, TMax: budget,
 	})
 	ad, err := s.finalizeAuction(r, manifest, placement, outcome)
+	if outcome.Filled {
+		telemetry.Payload(r.Context(), "render.prepare", map[string]any{
+			"request_id": reqID, "auction_id": auctionID, "creative_id": outcome.Winner.CreativeID,
+			"media_type": placement.MediaType, "prepared": err == nil,
+		})
+	}
 	if !outcome.Filled {
 		writeJSON(w, http.StatusOK, map[string]any{"id": request.ID, "nbr": 2})
 		s.logAuction(reqID, auctionID, placement.ID, "no_fill", started)
@@ -383,6 +391,11 @@ func (s *Server) handleAdRequests(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &request, 64<<10) {
 		return
 	}
+	telemetry.Payload(r.Context(), "sdk.request", map[string]any{
+		"request_id": request.RequestID, "placement_id": request.PlacementID,
+		"slot_id": request.Slot.ID, "width": request.Slot.Width, "height": request.Slot.Height,
+		"consent_present": request.Consent.Value != "",
+	})
 	if domain.ValidateUUID32(request.RequestID) == nil {
 		reqID = request.RequestID
 		w.Header().Set("X-Request-ID", reqID)
@@ -417,8 +430,14 @@ func (s *Server) handleAdRequests(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", responseOrigin)
 		w.Header().Set("Vary", "Origin")
 	}
+	telemetry.RegisterBrowserTrace(r.Context())
 	started := time.Now()
-	segments, resolveErr := s.resolveAudience(r.Context(), reqID, placement, request)
+	audienceCtx, finishAudience := telemetry.Stage(r.Context(), "business", "ssp.audience.resolve")
+	segments, resolveErr := s.resolveAudience(audienceCtx, reqID, placement, request)
+	telemetry.Payload(audienceCtx, "audience.result", map[string]any{
+		"privacy_policy": placement.PrivacyPolicy, "segment_count": len(segments), "failed": resolveErr != nil,
+	})
+	finishAudience()
 	if resolveErr != nil {
 		s.logger.Warn("audience resolve failed; failing closed", slog.String("request_id", reqID), slog.Any("error", resolveErr))
 		writeNoFill(w, reqID, "audience_unavailable")
@@ -439,6 +458,10 @@ func (s *Server) handleAdRequests(w http.ResponseWriter, r *http.Request) {
 		Segments: segments,
 	})
 	ad, err := s.finalizeAuction(r, manifest, placement, outcome)
+	telemetry.Payload(r.Context(), "sdk.result", map[string]any{
+		"auction_id": auctionID, "filled": outcome.Filled, "creative_id": outcome.Winner.CreativeID,
+		"media_type": placement.MediaType, "finalize_failed": err != nil,
+	})
 	if !outcome.Filled {
 		writeNoFill(w, reqID, "no_fill")
 		s.logAuction(reqID, auctionID, placement.ID, "no_fill", started)

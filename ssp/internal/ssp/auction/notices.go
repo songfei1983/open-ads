@@ -3,6 +3,7 @@ package auction
 import (
 	"context"
 	"errors"
+	"github.com/songfei1983/open-ads/identity/telemetry"
 	"net/http"
 	"strconv"
 	"strings"
@@ -72,7 +73,7 @@ func (e *Engine) Notify(ctx context.Context, outcome Outcome) {
 func sendNotice(client *http.Client, request *http.Request, timeout time.Duration) (ok, retry bool, err error) {
 	ctx, cancel := context.WithTimeout(request.Context(), timeout)
 	defer cancel()
-	response, err := client.Do(request.Clone(ctx))
+	response, err := telemetry.Do(client, request.Clone(ctx), "ssp.dsp.notice")
 	if err != nil {
 		return false, errors.Is(err, context.DeadlineExceeded), err
 	}

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/songfei1983/open-ads/identity/telemetry"
 	"io"
 	"log/slog"
 	"net/http"
@@ -420,6 +421,9 @@ func (h *handler) deleteSnapshot(w http.ResponseWriter, r *http.Request, id stri
 }
 
 func (h *handler) resolveAudience(w http.ResponseWriter, r *http.Request) {
+	ctx, finishResolve := telemetry.Stage(r.Context(), "business", "dmp.audience.resolve")
+	defer finishResolve()
+	r = r.WithContext(ctx)
 	started := time.Now()
 	var input snapshot.ResolveInput
 	if !decode(w, r, &input) {
@@ -433,6 +437,12 @@ func (h *handler) resolveAudience(w http.ResponseWriter, r *http.Request) {
 	if !h.bindResolveTenant(w, r, &input) {
 		return
 	}
+	telemetry.Payload(ctx, "resolve.request", map[string]any{
+		"provider_id": input.ProviderID, "namespace": input.Namespace,
+		"purposes": input.Purposes, "max_segments": input.MaxSegments,
+		"request_id": input.RequestID, "requested_snapshot_id": input.SnapshotID,
+		"subject_present": input.SubjectToken != "",
+	})
 
 	leaseID, err := revocation.NewID()
 	if err != nil {
@@ -445,9 +455,11 @@ func (h *handler) resolveAudience(w http.ResponseWriter, r *http.Request) {
 		defer trace.Log(ctx, h.logger)
 	}
 	if h.gate != nil {
-		finish := observability.MeasureResolve(r.Context(), observability.ResolveAdmit)
-		admitErr := h.gate.Admit(r.Context(), input.Namespace, input.SubjectToken, leaseID)
+		gateCtx, finishGate := telemetry.Stage(r.Context(), "business", "dmp.resolve.admit")
+		finish := observability.MeasureResolve(gateCtx, observability.ResolveAdmit)
+		admitErr := h.gate.Admit(gateCtx, input.Namespace, input.SubjectToken, leaseID)
 		finish()
+		finishGate()
 		switch err := admitErr; {
 		case err == nil:
 			h.observeGate("admitted")
@@ -455,6 +467,7 @@ func (h *handler) resolveAudience(w http.ResponseWriter, r *http.Request) {
 			// A revoked subject never reaches storage: answer with no audience.
 			h.observeGate("denied")
 			h.observeResolve("denied", 0, started)
+			telemetry.Payload(ctx, "resolve.response", map[string]any{"status": "denied", "segment_count": 0, "segments": []snapshot.SegmentRef{}})
 			writeJSON(w, http.StatusOK, snapshot.ResolveResult{
 				RequestID: input.RequestID, ProviderID: input.ProviderID,
 				Segments: []snapshot.SegmentRef{}, ResolvedAt: time.Now().UTC(),
@@ -463,25 +476,33 @@ func (h *handler) resolveAudience(w http.ResponseWriter, r *http.Request) {
 		default:
 			h.observeGate("unavailable")
 			h.observeResolve("unavailable", 0, started)
+			telemetry.Payload(ctx, "resolve.response", map[string]any{"status": "admission_unavailable"})
 			h.gateUnavailable(w, r, err)
 			return
 		}
 	}
 
-	result, resolveErr := h.snapshots.Resolve(r.Context(), input)
+	resolveCtx, finishSnapshot := telemetry.Stage(r.Context(), "business", "dmp.resolve.snapshot")
+	result, resolveErr := h.snapshots.Resolve(resolveCtx, input)
+	finishSnapshot()
 
+	finalizeDenied := false
 	if h.gate != nil {
-		finish := observability.MeasureResolve(r.Context(), observability.ResolveFinalize)
-		finalizeErr := h.gate.Finalize(r.Context(), input.Namespace, input.SubjectToken, leaseID)
+		gateCtx, finishGate := telemetry.Stage(r.Context(), "business", "dmp.resolve.finalize")
+		finish := observability.MeasureResolve(gateCtx, observability.ResolveFinalize)
+		finalizeErr := h.gate.Finalize(gateCtx, input.Namespace, input.SubjectToken, leaseID)
 		finish()
+		finishGate()
 		if resolveErr == nil && finalizeErr != nil {
 			// The answer may only be released if the barrier still holds.
 			if errors.Is(finalizeErr, gate.ErrSubjectDenied) {
 				h.observeGate("finalize_denied")
+				finalizeDenied = true
 				result.Segments = []snapshot.SegmentRef{}
 			} else {
 				h.observeGate("finalize_unavailable")
 				h.observeResolve("unavailable", 0, started)
+				telemetry.Payload(ctx, "resolve.response", map[string]any{"status": "finalization_unavailable"})
 				h.gateUnavailable(w, r, finalizeErr)
 				return
 			}
@@ -491,10 +512,12 @@ func (h *handler) resolveAudience(w http.ResponseWriter, r *http.Request) {
 	if resolveErr != nil {
 		if errors.Is(resolveErr, snapshot.ErrNoPublication) {
 			h.observeResolve("no_publication", 0, started)
+			telemetry.Payload(ctx, "resolve.response", map[string]any{"status": "no_publication"})
 			writeError(w, observability.RequestIDFromContext(r.Context()), http.StatusServiceUnavailable, "no_published_snapshot", "no published snapshot serves this provider/namespace")
 			return
 		}
 		h.observeResolve("error", 0, started)
+		telemetry.Payload(ctx, "resolve.response", map[string]any{"status": "store_error"})
 		h.fail(w, r, resolveErr)
 		return
 	}
@@ -503,6 +526,22 @@ func (h *handler) resolveAudience(w http.ResponseWriter, r *http.Request) {
 	} else {
 		h.observeResolve("resolved", len(result.Segments), started)
 	}
+	status := "resolved"
+	if len(result.Segments) == 0 {
+		status = "empty"
+	}
+	if finalizeDenied {
+		status = "denied"
+	}
+	segments := result.Segments
+	if len(segments) > 32 {
+		segments = segments[:32]
+	}
+	telemetry.Payload(ctx, "resolve.response", map[string]any{
+		"status": status, "snapshot_id": result.SnapshotID, "provider_id": result.ProviderID,
+		"segment_count": len(result.Segments), "segments": segments,
+		"segments_truncated": len(segments) < len(result.Segments),
+	})
 	writeJSON(w, http.StatusOK, result)
 }
 
