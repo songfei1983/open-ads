@@ -2,6 +2,9 @@ import { audit } from "../ui/audit.mjs";
 import { test, expect } from "@playwright/test";
 const id = "a".repeat(32);
 const api = "http://127.0.0.1:8080/sdk/v1/ad-requests";
+const apiURL = new URL(api);
+const isApi = (url) => url.origin === apiURL.origin && url.pathname === apiURL.pathname;
+const isApiRequest = (request) => isApi(new URL(request.url()));
 const headers = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "Content-Type",
@@ -22,9 +25,11 @@ const demo = {
 const send = (page) =>
   page.getByRole("button", { name: "发送广告请求" }).click();
 const issues = new WeakMap();
+const traceBeacons = new WeakMap();
 test.beforeEach(async ({ page }) => {
   const errors = [];
   issues.set(page, errors);
+  traceBeacons.set(page, []);
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => {
     if (m.text().startsWith("CSP:")) errors.push(m.text());
@@ -48,6 +53,10 @@ test.beforeEach(async ({ page }) => {
       ],
     }),
   );
+  await page.route("**/sdk/v1/traces", (r) => {
+    traceBeacons.get(page).push(JSON.parse(r.request().postData() || "null"));
+    return r.fulfill({ status: 204, headers });
+  });
 });
 test.afterEach(({ page }) => expect(issues.get(page)).toEqual([]));
 for (const width of [1440, 390]) {
@@ -90,11 +99,13 @@ test("live request only after submit; safe summary, isolated frame and cleanup",
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   let calls = 0,
-    body;
-  await page.route(api, async (r) => {
+    body,
+    traceparent;
+  await page.route(isApi, async (r) => {
     if (r.request().method() === "POST") {
       calls++;
       body = r.request().postDataJSON();
+      traceparent = new URL(r.request().url()).searchParams.get("traceparent");
     }
     return r.fulfill({
       headers,
@@ -119,6 +130,12 @@ test("live request only after submit; safe summary, isolated frame and cleanup",
     "rendered",
   );
   expect(calls).toBe(1);
+  expect(traceparent).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
+  await expect.poll(() => traceBeacons.get(page).length).toBe(1);
+  expect(traceBeacons.get(page)[0]).toMatchObject({ traceparent, status: 200 });
+  expect(traceBeacons.get(page)[0].end_ms).toBeGreaterThanOrEqual(
+    traceBeacons.get(page)[0].start_ms,
+  );
   expect(body).toMatchObject({
     placement_id: id,
     slot: { id: "portal-live", width: 728, height: 90 },
@@ -149,7 +166,7 @@ for (const [name, status, json, message] of [
   ["unknown response", 200, { status: "wrong" }, "响应格式异常"],
 ]) {
   test(name, async ({ page }) => {
-    await page.route(api, (r) => r.fulfill({ status, headers, json }));
+    await page.route(isApi, (r) => r.fulfill({ status, headers, json }));
     await page.goto(live);
     await send(page);
     await expect(page.locator(".stage")).toContainText(message);
@@ -159,7 +176,7 @@ for (const [name, status, json, message] of [
 }
 test("timeout does not retry", async ({ page }) => {
   let count = 0;
-  await page.route(api, (r) => {
+  await page.route(isApi, (r) => {
     count++;
     return new Promise((resolve) => setTimeout(resolve, 1500)).then(() =>
       r.abort(),
@@ -173,12 +190,12 @@ test("timeout does not retry", async ({ page }) => {
 test("late live response cannot overwrite simulation", async ({ page }) => {
   let release;
   const gate = new Promise((resolve) => (release = resolve));
-  await page.route(api, async (r) => {
+  await page.route(isApi, async (r) => {
     await gate;
     await r.fulfill({ headers, json: { status: "no_fill" } });
   });
   await page.goto(live);
-  const requested = page.waitForRequest(api);
+  const requested = page.waitForRequest(isApiRequest);
   await send(page);
   await requested;
   await page.getByText("模拟响应").click();
@@ -197,14 +214,14 @@ test("live dimensions and explicit IDs survive simulation; editing aborts in-fli
   await expect(page.getByLabel("真实 Placement ID")).toHaveValue(id);
   let release;
   const gate = new Promise((resolve) => (release = resolve));
-  await page.route(api, async (r) => {
+  await page.route(isApi, async (r) => {
     await gate;
     await r.fulfill({ headers, json: { status: "no_fill" } });
   });
-  const requested = page.waitForRequest(api);
+  const requested = page.waitForRequest(isApiRequest);
   await send(page);
   await requested;
-  const failed = page.waitForEvent("requestfailed", (r) => r.url() === api);
+  const failed = page.waitForEvent("requestfailed", isApiRequest);
   await page.getByLabel("宽度 (px)").fill("728");
   release();
   await failed;

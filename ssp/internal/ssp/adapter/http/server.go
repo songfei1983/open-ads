@@ -430,6 +430,7 @@ func (s *Server) handleAdRequests(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", responseOrigin)
 		w.Header().Set("Vary", "Origin")
 	}
+	telemetry.RegisterBrowserTrace(r.Context())
 	started := time.Now()
 	audienceCtx, finishAudience := telemetry.Stage(r.Context(), "business", "ssp.audience.resolve")
 	segments, resolveErr := s.resolveAudience(audienceCtx, reqID, placement, request)

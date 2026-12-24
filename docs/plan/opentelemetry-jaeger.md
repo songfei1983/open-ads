@@ -104,20 +104,20 @@ DMP 的 `dmp.audience.resolve` 中，`payload.resolve.request` 包含请求 ID�
 | 服务名 | 固定 | open-ads-ssp、open-ads-dsp、open-ads-dmp |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | 空 | Collector 地址，启用时必须配置 |
 | 导出协议 | gRPC | 当前实现使用 OTLP gRPC |
-| `OTEL_TRACES_SAMPLER_ARG` | 0.01 | 根请求采样比例 |
+| `OTEL_TRACES_SAMPLER_ARG` | 0.01 | 根请求采样比例（浏览器根请求也由服务端决定） |
 | `TRACE_HTTP_DETAIL` | false | HTTP 阶段明细 |
 | `TRACE_STORAGE_DETAIL` | false | 存储调用阶段明细 |
 | `TRACE_BUSINESS_DETAIL` | false | 业务阶段明细 |
 | `TRACE_PAYLOAD_SUMMARY` | false | 有限字段的请求响应摘要 |
 | `TRACE_PAYLOAD_DETAIL` | false | 业务 Payload JSON，独立于摘要开关 |
 
-开发环境建议采样 100%，生产先从 1% 评估。根请求做采样决定，子请求继承。若未来采用尾采样，需让采集链路收齐同一 Trace 并评估内存与等待成本。头采样丢弃的数据无法由尾采样恢复。[Go 采样说明](https://opentelemetry.io/docs/languages/go/sampling/)
+开发环境建议采样 100%，生产先从 1% 评估。根请求做采样决定，子请求继承。浏览器 SDK 的 `traceparent` 只用于传播，不作为服务端采样依据；SSP 按配置比例重新决定 `/sdk/v1/ad-requests` 的浏览器根请求，其他上游的 W3C 父采样决定仍然继承。若未来采用尾采样，需让采集链路收齐同一 Trace 并评估内存与等待成本。头采样丢弃的数据无法由尾采样恢复。[Go 采样说明](https://opentelemetry.io/docs/languages/go/sampling/)
 
 ## 传播与生命周期
 
 使用 W3C Trace Context 的 `traceparent`、`tracestate`，在 HTTP 服务入口提取，在实际下游请求中注入。保留现有 request_id 供日志查询，使用带 context 的日志调用时自动附加 trace_id 和 span_id。Outbox 投递生成独立 Span，并在摘要开启时记录事件 ID 和尝试次数。跨重启的原始 Trace Link 尚未实现，可通过事件 ID 对照账本。服务退出时限时刷新批量导出器。导出失败不得阻塞竞价和结算。
 
-共享辅助包位于 `identity/telemetry`，各服务 main 初始化独立 Provider。HTTP 层包裹现有路由和客户端，业务层显式传递 context。保持原有超时和取消语义。热路径关闭时不构造摘要；启用后使用批量导出与有界队列，队列满时允许丢弃追踪数据并计数。
+共享辅助包位于 `identity/telemetry`，各服务 main 初始化独立 Provider。HTTP 层包裹现有路由和客户端，业务层显式传递 context。保持原有超时和取消语义。热路径关闭时不构造摘要；启用后使用批量导出与有界队列，队列满时由 OpenTelemetry SDK 丢弃追踪数据，不阻塞请求。
 
 ## 本地启用
 
@@ -131,7 +131,7 @@ docker compose -f deployments/docker-compose.yml \
 
 打开 [Jaeger](http://127.0.0.1:16686)，选择 `open-ads-ssp`、`open-ads-dsp` 或 `open-ads-dmp` 并搜索。通过测试投放发起真实请求。需要受众解析的请求才会显示 DMP。
 
-在 [测试投放](http://127.0.0.1:8083/ui/test) 选择「连接 API」并发送请求。测试台为每次请求生成 Trace ID，完成后上报 `sdk.requestAd`。在 Jaeger 选择 `open-ads-web-sdk`，或搜索 SSP 后打开对应 Trace，即可查看同一调用树中的 SDK、SSP 和实际调用的下游服务。真实 Web SDK 使用 `new OpenAdsSDK({ baseUrl, placementId, tracing: true })` 开启此功能。浏览器完成时间通过 SSP 的 beacon 接口转交采集器，页面关闭或网络异常时可能丢失该 Span。
+在 [测试投放](http://127.0.0.1:8083/ui/test) 选择「连接 API」并发送请求。测试台为每次请求生成 Trace ID，完成后上报 `sdk.requestAd`。在 Jaeger 选择 `open-ads-web-sdk`，或搜索 SSP 后打开对应 Trace，即可查看同一调用树中的 SDK、SSP 和实际调用的下游服务。真实 Web SDK 使用 `new OpenAdsSDK({ baseUrl, placementId, tracing: true })` 开启此功能。浏览器完成时间通过 SSP 的 beacon 接口转交采集器，页面关闭或网络异常时可能丢失该 Span。SSP 只为最近已接受且被采样的广告请求登记一次 beacon 资格，每个 Trace ID 和浏览器 Span ID 只能上报一次；未登记或重放的上报会被拒绝。
 
 常规横幅和视频演示广告位使用 `no_identity`，因此不会调用 DMP。选择 demo 07 并保留演示 consent，才会出现 DMP Span。SDK、SSP、DSP 和 DMP 各自使用独立 Span，通过父子关系共享 Trace ID。浏览器跨域预检不加入该调用树。
 

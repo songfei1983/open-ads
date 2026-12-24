@@ -17,6 +17,7 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 )
 
 func TestServiceResourceIncludesRuntime(t *testing.T) {
@@ -156,6 +157,14 @@ func TestBrowserSpanKeepsPropagatedIDs(t *testing.T) {
 	})
 	parent := "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
 	now := float64(time.Now().UnixMilli())
+	if RecordBrowserSpan(parent, now-10, now, 200) {
+		t.Fatal("unregistered browser span accepted")
+	}
+	registerBrowserParent(t, parent)
+	wrongSpan := "00-0123456789abcdef0123456789abcdef-ffffffffffffffff-01"
+	if RecordBrowserSpan(wrongSpan, now-10, now, 200) {
+		t.Fatal("browser span with wrong parent span ID accepted")
+	}
 	if !RecordBrowserSpan(parent, now-10, now, 200) {
 		t.Fatal("browser span rejected")
 	}
@@ -163,6 +172,134 @@ func TestBrowserSpanKeepsPropagatedIDs(t *testing.T) {
 	if len(spans) != 1 || spans[0].SpanContext().TraceID().String() != "0123456789abcdef0123456789abcdef" ||
 		spans[0].SpanContext().SpanID().String() != "0123456789abcdef" {
 		t.Fatal("browser span IDs differ from propagated context")
+	}
+	if RecordBrowserSpan(parent, now-10, now, 200) {
+		t.Fatal("replayed browser span accepted")
+	}
+}
+
+func registerBrowserParent(t *testing.T, parent string) {
+	t.Helper()
+	ctx := propagation.TraceContext{}.Extract(context.Background(), propagation.MapCarrier{"traceparent": parent})
+	sc := trace.SpanContextFromContext(ctx)
+	if !sc.IsValid() || !sc.IsSampled() {
+		t.Fatal("invalid test traceparent")
+	}
+	ctx = context.WithValue(ctx, browserOriginKey{}, browserOrigin{trace: sc.TraceID(), span: sc.SpanID()})
+	RegisterBrowserTrace(ctx)
+}
+
+func TestBrowserRootSamplingIsServerControlled(t *testing.T) {
+	oldProvider, oldProp, oldSettings, oldBrowser := otel.GetTracerProvider(), otel.GetTextMapPropagator(), settings.Load(), browserProvider.Load()
+	t.Cleanup(func() {
+		settings.Store(oldSettings)
+		browserProvider.Store(oldBrowser)
+		otel.SetTracerProvider(oldProvider)
+		otel.SetTextMapPropagator(oldProp)
+	})
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	settings.Store(&options{enabled: true})
+	for _, tc := range []struct {
+		name            string
+		ratio           float64
+		browser         bool
+		wantSampled     bool
+		wantBrowserSpan bool
+		traceID         string
+	}{
+		{"browser root is dropped at zero ratio", 0, true, false, false, "11111111111111111111111111111111"},
+		{"browser root is sampled at full ratio", 1, true, true, true, "22222222222222222222222222222222"},
+		{"remote sampled parent is still inherited", 0, false, true, false, "33333333333333333333333333333333"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := tracetest.NewSpanRecorder()
+			provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder), sdktrace.WithSampler(newSampler(tc.ratio)))
+			otel.SetTracerProvider(provider)
+			t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+
+			browserRecorder := tracetest.NewSpanRecorder()
+			browser := sdktrace.NewTracerProvider(sdktrace.WithIDGenerator(browserIDGenerator{}),
+				sdktrace.WithSpanProcessor(browserRecorder), sdktrace.WithSampler(sdktrace.AlwaysSample()))
+			browserProvider.Store(browser)
+			t.Cleanup(func() { _ = browser.Shutdown(context.Background()) })
+
+			var sampled bool
+			mux := http.NewServeMux()
+			mux.HandleFunc("POST /sdk/v1/ad-requests", func(w http.ResponseWriter, r *http.Request) {
+				sampled = trace.SpanContextFromContext(r.Context()).IsSampled()
+				RegisterBrowserTrace(r.Context())
+				w.WriteHeader(http.StatusNoContent)
+			})
+			parent := "00-" + tc.traceID + "-0123456789abcdef-01"
+			req := httptest.NewRequest(http.MethodPost, "http://example.test/sdk/v1/ad-requests", nil)
+			if tc.browser {
+				req.URL.RawQuery = "traceparent=" + parent
+			} else {
+				req.Header.Set("traceparent", parent)
+			}
+			Server(Route(mux)).ServeHTTP(httptest.NewRecorder(), req)
+
+			if sampled != tc.wantSampled {
+				t.Fatalf("server sampled = %v, want %v", sampled, tc.wantSampled)
+			}
+			wantRecorded := 0
+			if tc.wantSampled {
+				wantRecorded = 1
+			}
+			if got := len(recorder.Ended()); got != wantRecorded {
+				t.Fatalf("recorded server spans = %d, want %d", got, wantRecorded)
+			}
+			now := float64(time.Now().UnixMilli())
+			if got := RecordBrowserSpan(parent, now-10, now, 204); got != tc.wantBrowserSpan {
+				t.Fatalf("browser span accepted = %v, want %v", got, tc.wantBrowserSpan)
+			}
+			wantBrowserRecorded := 0
+			if tc.wantBrowserSpan {
+				wantBrowserRecorded = 1
+			}
+			if got := len(browserRecorder.Ended()); got != wantBrowserRecorded {
+				t.Fatalf("recorded browser spans = %d, want %d", got, wantBrowserRecorded)
+			}
+		})
+	}
+}
+
+func TestBackgroundFollowsAnyDetailSwitch(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder), sdktrace.WithSampler(sdktrace.AlwaysSample()))
+	oldProvider, oldSettings := otel.GetTracerProvider(), settings.Load()
+	t.Cleanup(func() {
+		settings.Store(oldSettings)
+		otel.SetTracerProvider(oldProvider)
+		_ = provider.Shutdown(context.Background())
+	})
+	otel.SetTracerProvider(provider)
+	for _, tc := range []struct {
+		name string
+		o    options
+		want bool
+	}{
+		{"business", options{enabled: true, business: true}, true},
+		{"http", options{enabled: true, http: true}, true},
+		{"storage", options{enabled: true, storage: true}, true},
+		{"no detail", options{enabled: true}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings.Store(&tc.o)
+			before := len(recorder.Ended())
+			ctx, finish := Background(context.Background(), "outbox.deliver")
+			if got := trace.SpanContextFromContext(ctx).IsValid(); got != tc.want {
+				t.Fatalf("background trace valid = %v, want %v", got, tc.want)
+			}
+			finish()
+			want := 0
+			if tc.want {
+				want = 1
+			}
+			if got := len(recorder.Ended()) - before; got != want {
+				t.Fatalf("background spans = %d, want %d", got, want)
+			}
+		})
 	}
 }
 
