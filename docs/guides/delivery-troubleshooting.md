@@ -67,6 +67,6 @@ flowchart TD
 | 2 | [SSP 应付](http://127.0.0.1:8083/ledger.html?view=payable) | 演示 4.20 USD CPM × 1 次曝光 ÷ 1,000 = 0.0042 USD，即 4,200 微美元 |
 | 3 | [计费 Outbox](http://127.0.0.1:8083/ledger.html?view=outbox) | 对照 [领取状态机](../design/LLD.md#计费-outbox-状态机)，确认重试或隔离原因 |
 | 4 | [DSP 消耗](http://127.0.0.1:8083/ledger.html?view=spend) | 排空后按相同来源事件和币种核对。UI 筛选仅覆盖当前返回的数据 |
-| 5 | [效果看板](http://127.0.0.1:8083/performance.html) | 运行 `make analytics` 并重新读取快照。以快照生成时间为准 |
+| 5 | [效果看板](http://127.0.0.1:8083/performance.html) | `batch` 每 5 分钟刷新快照；也可运行 `make analytics` 后重新读取。以快照生成时间为准 |
 
 如果客户端超时而账本已有记录，先按同一事件核实重放结果，避免重复补账。两侧金额相等也要核对请求接受数、隔离数和未处理通知。只有具备相应权限的操作人员才能按[值班手册](../plan/iteration-7/operations.md)处理隔离和冲正。排查材料不要包含原始令牌、签名 URL、订单或用户标识。

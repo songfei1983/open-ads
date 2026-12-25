@@ -47,7 +47,7 @@ flowchart TD
 1. 空库用户先执行 `make demo`。需要 Python 3 和 curl。安装会产生三笔演示曝光及重放，后续比较时以安装完成后的账本为基线。
 2. 打开 [连接 API](http://127.0.0.1:8083/?mode=live)，先试 demo 01，再试 demo 03。前者应展示 728×90 横幅，后者因底价返回 `no_fill`。遇到错误按[排查指南](delivery-troubleshooting.md)检查。
    视频示例为 demo 06，尺寸 640×360。选择后发送请求，DSP 通过关联的投放单元参与真实竞价，SSP 返回 VAST 4.2。播放器默认静音自动播放，点击“开启声音”可取消静音。开始播放后记录曝光并产生本地测试账务。浏览器若限制自动播放，可使用播放控件手动启动。可展开“查看实际 VAST XML”。DSP 的 `GET /admin/v1/vast-creatives` 和 `GET /admin/v1/vast-creatives/{id}/vast` 提供素材与 XML。在 DSP 广告素材页编辑视频时可预览并查看草稿 XML。保存草稿后点击发布，再使用“同步至 SSP”选择目标连接。视频草稿修改不会影响已发布版本。创建素材时通过 `line_item_id` 关联投放单元。
-3. 打开 [只读账务](http://127.0.0.1:8083/ledger.html?view=payable)。`make demo-report` 读取当前聚合，`make analytics` 刷新本地 [效果看板](http://127.0.0.1:8083/performance.html)。快照仅向属主及同组开放文件读取，在浏览器中对控制台访问者可见。
+3. 打开 [只读账务](http://127.0.0.1:8083/ledger.html?view=payable)。`make demo-report` 读取当前聚合；[效果看板](http://127.0.0.1:8083/performance.html) 的快照由 `batch` 服务在启动时及之后每 5 分钟自动刷新，也可用 `make analytics` 立即刷新。`batch` 依赖 MariaDB、ClickHouse、Valkey，用容器内 cron 调度并通过 Valkey 锁避免重复执行；用 `docker compose -f deployments/docker-compose.yml logs -f batch` 查看结果。快照仅向属主及同组开放文件读取，在浏览器中对控制台访问者可见。
 
 **已有数据卷**　开发 Compose 只在新建卷时执行[初始化清单](../../deployments/mariadb-init/02-apply-migrations.sql)。先核实备份与已执行版本。基于 SSP 000004、DSP 000007 的旧库分别按序补齐 [SSP 000005 和 000006](../../ssp/migrations/) 以及 [DSP 000008 和 000009](../../dsp/migrations/)。更早的库需要先补齐前置版本。创建存储过程与运行账号授权见[升级说明](../../deployments/scripts/shared-capacity.md#dsp-双预算结算与观测)。不要在已有业务数据的库里重复导入演示种子。
 
@@ -62,8 +62,9 @@ flowchart TD
 | DMP | `8082` | 受众解析、快照管理与身份撤回 |
 | Console | `8083` | SSP / DSP / DMP 管理界面及测试门户 |
 | MariaDB | `3306` | 独立的 `ssp_db` 与 `dsp_db` |
-| Valkey | `6379` | 热状态与跨实例协调；`ssp:` / `dsp:` / `dmp:` ACL 隔离 |
+| Valkey | `6379` | 热状态与跨实例协调；`ssp:` / `dsp:` / `dmp:` / `batch:` ACL 隔离 |
 | ClickHouse | `9000` / `8123` | DMP 原生协议 / HTTP 接口 |
+| Batch | — | Alpine cron 定时任务：投放快照刷新（启动时一次，之后每 5 分钟） |
 
 ## 投放与集成冒烟
 

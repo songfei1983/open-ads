@@ -1,0 +1,2 @@
+# Keep the Console delivery snapshot fresh while Compose is running.
+*/5 * * * * /usr/local/bin/run-job.sh analytics >> /proc/1/fd/1 2>&1

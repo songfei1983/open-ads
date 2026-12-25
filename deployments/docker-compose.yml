@@ -88,6 +88,42 @@ services:
       timeout: 3s
       retries: 5
 
+  # Periodic maintenance, started by Compose alongside the services. It reaches
+  # the databases over the Compose network (no Docker socket) and refreshes the
+  # local Console snapshot immediately, then every five minutes from cron.
+  batch:
+    build:
+      context: ..
+      dockerfile: deployments/batch/Dockerfile
+    image: open-ads-batch:dev
+    container_name: open-ads-batch
+    depends_on:
+      mariadb:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    environment:
+      OPENADS_ANALYTICS_DIRECT: "1"
+      MARIADB_HOST: "mariadb"
+      MARIADB_PORT: "3306"
+      MARIADB_USER: "root"
+      MARIADB_PASSWORD: "root_password"
+      CLICKHOUSE_HTTP_URL: "http://clickhouse:8123"
+      CLICKHOUSE_USER: "dmp_user"
+      CLICKHOUSE_PASSWORD: "dmp_clickhouse_password"
+      VALKEY_HOST: "valkey"
+      VALKEY_PORT: "6379"
+      VALKEY_USER: "batch"
+      VALKEY_PASSWORD: "batch_valkey_password"
+      BATCH_LOCK_TTL_SECONDS: "300"
+      OPENADS_SNAPSHOT_GID: "${OPENADS_SNAPSHOT_GID:-10004}"
+    volumes:
+      # The batch service atomically replaces only local-performance.json; the
+      # Console keeps its read-only view of the same directory.
+      - ../console/web:/app/console/web:rw
+
   # DSP service – built from the local Dockerfile.
   dsp:
     build:

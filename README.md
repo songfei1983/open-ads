@@ -65,9 +65,9 @@ OPENADS_SNAPSHOT_GID=$(id -g) docker compose -f deployments/docker-compose.yml u
 
 ### 查看投放效果
 
-运行 `make analytics`，打开 [投放效果看板](http://127.0.0.1:8083/performance.html)。页面按活动和币种展示每日曝光、点击、花费与归因结果。新投放后再次运行命令，然后点击「重新读取快照」。
+Compose 的 `batch` 服务在依赖的 MariaDB、ClickHouse、Valkey 健康后先刷新一次投放汇总，之后由 cron 每 5 分钟刷新；也可以随时运行 `make analytics` 手动刷新。打开 [投放效果看板](http://127.0.0.1:8083/performance.html)，页面按活动和币种展示每日曝光、点击、花费与归因结果。新投放后等待下一轮刷新，或运行命令后点击「重新读取快照」。`batch` 的轮次不会重叠（容器内文件锁加 Valkey 锁），刷新失败时保留上一份完整快照；用 `docker compose -f deployments/docker-compose.yml logs -f batch` 查看批次日志。
 
-本地快照以 `0640` 原子替换。`make demo` 和 `make infra-up` 默认将当前用户的主组加入开发版 Console。已有 Linux 环境若看不到快照，用上方启动命令更新容器，再运行 `make analytics`。目录继承其他组时，将 `OPENADS_SNAPSHOT_GID` 设为快照实际的数字组 ID。看板访问者仍可读取汇总数据，请勿对公网开放。
+本地快照以 `0640` 原子替换；`batch` 按 `OPENADS_SNAPSHOT_GID`（默认 `10004`）设置快照的读取组，与 Console 的 `group_add` 对应。`make demo` 和 `make infra-up` 默认将当前用户的主组加入开发版 Console，并同时传给 `batch`。已有 Linux 环境若看不到快照，用上方启动命令更新容器，再核对两边使用同一数字组 ID。看板访问者仍可读取汇总数据，请勿对公网开放。
 
 选择「demo · LTV 合成订单 · USD」可查看首购、复购和退款后的 90 天贡献。样例与投放账本分开。详见[本地同步与订单 CSV 格式](docs/reviews/measurement-web-tag-progress.md#p15-90-天贡献-ltv)。看板仅用于默认租户的本地沙箱。
 

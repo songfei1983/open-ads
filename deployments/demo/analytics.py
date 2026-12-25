@@ -12,6 +12,8 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import urllib.error
+import urllib.request
 
 HERE = Path(__file__).resolve().parent
 DC = ['docker', 'compose', '-f', str(HERE.parent / 'docker-compose.yml')]
@@ -21,6 +23,11 @@ KEY = ('kind', 'advertiser', 'campaign', 'currency', 'day')
 COUNTS = ('impressions', 'clicks', 'mature', 'converted', 'purchases',
           'spend_micros', 'net_revenue_micros')
 COLUMNS = 'advertiser,campaign,currency,customer_key,order_key,purchased_at,gross_micros,refund_micros,cost_micros'.split(',')
+
+
+def direct():
+    """The batch container reaches Compose services over the network, not Docker."""
+    return os.environ.get('OPENADS_ANALYTICS_DIRECT') == '1'
 
 
 def cohorts(stream, now):
@@ -80,6 +87,17 @@ def demo_orders():
 
 def daily():
     query = 'SET @daily=1;\n' + (HERE / 'performance.sql').read_text()
+    if direct():
+        env = os.environ.copy()
+        env['MYSQL_PWD'] = os.environ.get('MARIADB_PASSWORD', '')
+        result = subprocess.check_output(
+            ['mariadb', '--protocol=TCP', '-h', os.environ.get('MARIADB_HOST', 'mariadb'),
+             '-P', os.environ.get('MARIADB_PORT', '3306'),
+             '-u', os.environ.get('MARIADB_USER', 'root'), '--batch', '--skip-ssl'],
+            input=query, text=True, env=env)
+        return [dict(kind='delivery', advertiser=r['advertiser'], campaign=r['campaign'],
+                     currency=r['currency'], day=r['impression_day'], **{k: int(r[k]) for k in COUNTS})
+                for r in csv.DictReader(io.StringIO(result), delimiter='\t') if r['tenant'] == TENANT]
     result = subprocess.check_output(DC + ['exec', '-T', 'mariadb', 'sh', '-c',
         'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb -uroot -B'], input=query, text=True)
     return [dict(kind='delivery', advertiser=r['advertiser'], campaign=r['campaign'],
@@ -88,6 +106,20 @@ def daily():
 
 
 def ch(query, data=''):
+    if direct():
+        request = urllib.request.Request(
+            os.environ.get('CLICKHOUSE_HTTP_URL', 'http://clickhouse:8123'),
+            data=(query + ('\n' + data if data else '')).encode('utf-8'),
+            headers={
+                'X-ClickHouse-User': os.environ.get('CLICKHOUSE_USER', 'dmp_user'),
+                'X-ClickHouse-Key': os.environ.get('CLICKHOUSE_PASSWORD', ''),
+            },
+            method='POST')
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response:
+                return response.read().decode('utf-8')
+        except urllib.error.HTTPError as error:
+            raise RuntimeError(error.read().decode('utf-8', 'replace')) from error
     return subprocess.check_output(DC + ['exec', '-T', 'clickhouse', 'sh', '-c',
         'clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --query "$1"',
         'sh', query], input=data, text=True)
@@ -134,6 +166,10 @@ def write_snapshot(report, path):
             json.dump(report, out, sort_keys=True)
             out.flush()
             os.fchmod(out.fileno(), 0o640)
+            # In the batch container root replaces the bind-mounted snapshot.
+            # Give it the same reader group as the Console so 0640 stays private.
+            if os.geteuid() == 0 and os.environ.get('OPENADS_SNAPSHOT_GID'):
+                os.fchown(out.fileno(), -1, int(os.environ['OPENADS_SNAPSHOT_GID']))
         tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)
