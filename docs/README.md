@@ -14,6 +14,12 @@
 | 排查异常 | [按现象定位](guides/delivery-troubleshooting.md) | [阶段指标](../deployments/observability/README.md#如何定位结算延迟) → [运维手册](plan/iteration-7/operations.md) | 找出首先异常的阶段并复核两侧账本 |
 | 做发布前验证 | [分清压测规格](../deployments/scripts/shared-capacity.md) | [统一门禁](plan/iteration-9/release-gate.md) + [真实 E2E](../console/README.md#发布前真实服务-e2e) | 同一候选的各项证据齐全 |
 
+## 对外接入（当前为沙箱能力）
+
+- **外部 SSP / 聚合**：[外部 SSP 接入手册](guides/external-supply-onboarding.md) — 单 imp OpenRTB 2.6 请求、曝光 S2S 回调、账本核对。
+- **外部 DSP**：[外部 DSP 接入手册](guides/external-dsp-onboarding.md) — bidder 响应、创意白名单、nurl/lurl/burl。
+- **上线前必读**：[外部接入就绪度复核](reviews/external-onboarding-readiness-2026-12-25.md) — 已具备的能力、实测闭环、缺口与优先级。
+
 ## 哪些数据可以用于结算
 
 ```mermaid
