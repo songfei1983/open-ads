@@ -1,6 +1,6 @@
 # 安全扫描与结果上报
 
-[文档首页](../README.md) · [CodeQL](../../.github/workflows/codeql.yml) · [Scorecard](../../.github/workflows/scorecard.yml) · [Trivy](../../.github/workflows/trivy.yml)
+[文档首页](../README.md) · [CodeQL](../../.github/workflows/codeql.yml) · [Scorecard](../../.github/workflows/scorecard.yml) · [Trivy](../../.github/workflows/trivy.yml) · [SBOM](../../.github/workflows/sbom.yml)
 
 ## 如何读一次 PR 检查
 
@@ -49,12 +49,15 @@ Trivy依赖任务额外设置include-dev-deps，覆盖在CI中实际执行的Con
 | `.github/workflows/codeql.yml` | main/codex分支push、目标main的PR、每周一 | workflow_dispatch |
 | `.github/workflows/scorecard.yml` | main push、目标main的PR、分支保护变更、每周一 | workflow_dispatch |
 | `.github/workflows/trivy.yml` | main push、目标main的PR、每周一 | workflow_dispatch |
+| `.github/workflows/sbom.yml` | main push、目标main的PR、每周一 | workflow_dispatch |
 
 Trivy的四镜像任务在PR、main push及手动/定期运行中均执行。开发分支push不再重复触发Trivy，避免PR显示跳过镜像任务却仍被同一提交的push失败阻塞。使用普通pull_request事件及一次性Runner，不使用pull_request_target或额外Secrets；镜像仅本地构建，不推送仓库或触发部署。镜像任务显式选择runtime，避免扫到默认dev阶段或历史API镜像。
 
-CodeQL使用security-extended查询；Go在初始化分析后，使用GOWORK=off逐个构建identity、SSP、DSP、DMP、Console。清空式`go build -a`确保提取器观察实际编译；不在根目录假定存在go.mod。其他三类语言使用none构建模式。既有Go CI额外运行固定版本actionlint检查三份工作流。
+CodeQL使用security-extended查询；Go在初始化分析后，使用GOWORK=off逐个构建identity、SSP、DSP、DMP、Console。清空式`go build -a`确保提取器观察实际编译；不在根目录假定存在go.mod。其他三类语言使用none构建模式。既有Go CI额外运行固定版本actionlint检查四份工作流。
 
 Scorecard官方Action只支持默认分支的push和PR事件：PR采用本地checkout文件评估，main还可评估远程仓库元数据。权限不足或本地模式无法评价的项目不能视为通过；仓库完整状态以合并后的main报告核对。不使用pull_request_target执行PR代码，不使用个人管理令牌。
+
+SBOM工作流从仓库根运行Syft，按go.work发现identity、SSP、DSP、DMP、Console五个Go模块，同时读取Console与Console UI的npm锁文件，生成CycloneDX JSON工件`open-ads-sbom.cdx.json`并在运行摘要中显示组件数。仅当事件不是pull_request且ref为refs/heads/main时，才通过内置GITHUB_TOKEN向GitHub dependency submission API提交依赖快照；PR和非main ref只上传工件。该提交需要contents写权限，因此只授予这个job，checkout不保存凭据。工作流不运行Trivy、不生成SARIF，漏洞扫描仍由trivy.yml负责，避免旧的trivy-fs-sbom代码扫描类别再次产生过时配置。
 
 ## 结果与门禁
 
@@ -73,11 +76,12 @@ Scorecard官方Action只支持默认分支的push和PR事件：PR采用本地che
 gh workflow run codeql.yml --ref main
 gh workflow run scorecard.yml --ref main
 gh workflow run trivy.yml --ref main
+gh workflow run sbom.yml --ref main
 ```
 
-这里选择advanced setup，保持CodeQL Default setup关闭，避免两种配置互相覆盖。当前仓库是public；三个工作流使用内置GITHUB_TOKEN，不新增Secrets，不使用发布Environment。`security-events: write`仅允许上传安全分析，不允许修改仓库内容；checkout不保存凭据。
+这里选择advanced setup，保持CodeQL Default setup关闭，避免两种配置互相覆盖。当前仓库是public；四个工作流使用内置GITHUB_TOKEN，不新增Secrets，不使用发布Environment。`security-events: write`仅允许上传安全分析，不允许修改仓库内容；SBOM job需要`contents: write`提交依赖快照；checkout不保存凭据。
 
-仓库级设置核对入口：[Actions默认只读权限与外部贡献者策略](https://github.com/songfei1983/open-ads/settings/actions)、[main分支规则](https://github.com/songfei1983/open-ads/settings/branches)、[Secrets](https://github.com/songfei1983/open-ads/settings/secrets/actions)、[发布Environment](https://github.com/songfei1983/open-ads/settings/environments)。按单维护者约定，可要求自动检查通过，不强加第二人的人工审批；本次没有替维护者改动这些设置。扫描job需允许security-events上报，Scorecard额外只读actions/checks/pull-requests，无需contents/packages/id-token写权限。
+仓库级设置核对入口：[Actions默认只读权限与外部贡献者策略](https://github.com/songfei1983/open-ads/settings/actions)、[main分支规则](https://github.com/songfei1983/open-ads/settings/branches)、[Secrets](https://github.com/songfei1983/open-ads/settings/secrets/actions)、[发布Environment](https://github.com/songfei1983/open-ads/settings/environments)。按单维护者约定，可要求自动检查通过，不强加第二人的人工审批；本次没有替维护者改动这些设置。CodeQL与Trivy扫描job需允许security-events上报，Scorecard额外只读actions/checks/pull-requests；SBOM job为提交依赖快照需要contents写权限。其余job无需contents/packages/id-token写权限。
 
 安全页曾有7条未关闭Scorecard历史告警，最后分析提交为4d0728d，最近报告为2026-10-05。等main新分析成功后，按analysis_key和category核对覆盖；不再运行的旧配置可按GitHub的过时配置流程处理。不能直接批量把历史告警标成误报或用删除告警证明修复。
 

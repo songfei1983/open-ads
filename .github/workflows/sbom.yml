@@ -1,0 +1,64 @@
+name: SBOM Generation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sbom-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  sbom:
+    name: Generate SBOM
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      # The dependency submission API needs write access. Snapshots are only
+      # submitted from main; pull requests just upload the SBOM artifact.
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Generate CycloneDX SBOM with Syft
+        id: sbom
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          # Syft discovers the five Go modules via go.work and both npm lockfiles.
+          path: .
+          format: cyclonedx-json
+          output-file: sbom.cdx.json
+          artifact-name: open-ads-sbom.cdx.json
+          upload-artifact: true
+          upload-release-assets: false
+          dependency-snapshot: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+      - name: Summarize SBOM
+        env:
+          SNAPSHOT_UPLOADED: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          import os
+
+          with open("sbom.cdx.json", encoding="utf-8") as f:
+              sbom = json.load(f)
+
+          print("### SBOM summary")
+          print()
+          print(f"- Format: CycloneDX {sbom.get('specVersion', 'unknown')} JSON")
+          print(f"- Components: {len(sbom.get('components', []))}")
+          print("- Artifact: `open-ads-sbom.cdx.json`")
+          if os.environ["SNAPSHOT_UPLOADED"] == "true":
+              print("- GitHub dependency graph: snapshot submitted")
+          else:
+              print("- GitHub dependency graph: artifact only (no snapshot from pull requests or non-main refs)")
+          PY
