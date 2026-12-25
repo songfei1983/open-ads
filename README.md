@@ -20,6 +20,7 @@
   <a href="docs/README.md">图解与文档</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#系统能力">系统能力</a> ·
+  <a href="#对外接入">对外接入</a> ·
   <a href="#当前验收">当前验收</a> ·
   <a href="#文档导航">文档导航</a>
 </p>
@@ -104,6 +105,20 @@ flowchart TD
 
 看到 `filled` 只表示选出了广告。浏览器加载素材并上报有效曝光后，SSP 才记应付，DSP 收到计费通知后记消耗。两边入账有时间差。查看[投放与结算时序](docs/design/HLD.md#3-曝光与结算时序)或[根据现象排查](docs/guides/delivery-troubleshooting.md)。
 
+## 对外接入
+
+仓库提供面向外部 SSP / 聚合平台与外部 DSP 的 Sandbox 接入手册和验证边界：
+
+| 方向 | 从这里开始 | 内容 |
+| --- | --- | --- |
+| 外部 SSP / 聚合平台 | [外部 SSP 接入手册](docs/guides/external-supply-onboarding.md) | 单 imp OpenRTB 2.6 请求与响应、曝光 S2S 回调、签名与防重放、账本核对 |
+| 外部 DSP | [外部 DSP 接入手册](docs/guides/external-dsp-onboarding.md) | bidder 响应、创意白名单与审核、`nurl` / `lurl` / `burl`、per-endpoint 出站签名 |
+| DSP 入站 Seat 鉴权 | [DSP 入站 Seat 鉴权](docs/guides/dsp-inbound-seat-auth.md) | `DSP_INBOUND_SEATS`、v1 HMAC 签名与防重放、源 IP 白名单、响应 seat 回显 |
+| 对外 SLA 与观测（草案） | [建议目标、指标与告警、对账与争议流程](docs/guides/external-sla-observability.md) | 指标口径与 PromQL、UTC 对账、差异阈值；尚不是合同承诺 |
+| 上线前复核 | [外部接入就绪度复核](docs/reviews/external-onboarding-readiness-2026-12-25.md) | 已具备的能力、实测闭环、剩余缺口与优先级 |
+
+接入侧已支持 Supply 请求的 v1 签名与防重放、`SSP_PUBLIC_BASE_URL` 对外 URL 边界、限流/熔断与 `Retry-After`、`user` / `device` / `regs` 原样透传；DSP 侧支持 per-seat 入站鉴权、per-endpoint 出站签名、签名保护的 `/partner/v1` 创意自助上传与审核状态查询、Console 创意审核台，以及出站通知持久化与拍卖延迟观测。**当前仍是 Sandbox 能力**：尚未完成正式 SLA、容量压测和凭据轮换审计等事项，不能直接据此对外承诺生产接入。
+
 ## 当前验收
 
 [共享压测操作指南](deployments/scripts/shared-capacity.md) · 本地回归 **100 QPS**，日常跑 10 分钟，验收跑 30 分钟。正式发布 **300 QPS × 30 分钟**，要求窗口内实发 540,000 次 SDK 主请求。
@@ -135,6 +150,8 @@ flowchart TD
 | 你想做什么 | 从这里开始 |
 | --- | --- |
 | 启动服务、查看端口、跑通投放 | [本地开发指南](docs/guides/local-development.md) |
+| 接入外部 SSP / DSP 或查看对外 SLA | [外部 SSP 接入手册](docs/guides/external-supply-onboarding.md) · [外部 DSP 接入手册](docs/guides/external-dsp-onboarding.md) · [DSP 入站 Seat 鉴权](docs/guides/dsp-inbound-seat-auth.md) · [对外 SLA 与观测](docs/guides/external-sla-observability.md) |
+| 评估对外接入是否就绪 | [外部接入就绪度复核](docs/reviews/external-onboarding-readiness-2026-12-25.md) |
 | 理解领域、架构与设计契约 | [设计总览](docs/design/README.md) · [HLD](docs/design/HLD.md) · [LLD](docs/design/LLD.md) · [API 设计](docs/design/API.md) |
 | 执行完整发布前验证 | [统一手动发布门禁](docs/plan/iteration-9/release-gate.md) |
 | 查看安全扫描配置与发现 | [CodeQL / Scorecard / Trivy](docs/guides/security-scanning.md) |
