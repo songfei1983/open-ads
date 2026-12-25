@@ -113,6 +113,7 @@ type DSPEndpoint struct {
 	SigningSecret     string              `json:"signing_secret,omitempty"`
 	Priority          int                 `json:"priority"`
 	TimeoutMS         int                 `json:"timeout_ms"`
+	QPSLimit          int                 `json:"qps_limit"`
 	Status            string              `json:"status"`
 	Version           uint64              `json:"version"`
 	CreativeWhitelist map[string]Creative `json:"creative_whitelist"`
@@ -240,6 +241,9 @@ func Validate(manifest *Manifest) error {
 		}
 		if endpoint.TimeoutMS <= 0 || endpoint.TimeoutMS > 5000 {
 			return fmt.Errorf("dsp endpoint %q has an invalid timeout", id)
+		}
+		if endpoint.QPSLimit < 0 {
+			return fmt.Errorf("dsp endpoint %q has a negative QPS limit", id)
 		}
 		if _, ok := resourceStatus(endpoint.Status); !ok {
 			return fmt.Errorf("dsp endpoint %q has invalid status %q", id, endpoint.Status)

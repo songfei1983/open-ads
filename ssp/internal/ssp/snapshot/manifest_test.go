@@ -62,6 +62,16 @@ func TestValidateAcceptsCompleteManifest(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsNegativeDSPQPSLimit(t *testing.T) {
+	manifest := validManifest()
+	endpoint := manifest.DSPEndpoints[dspID]
+	endpoint.QPSLimit = -1
+	manifest.DSPEndpoints[dspID] = endpoint
+	if err := snapshot.Validate(manifest); err == nil || !strings.Contains(err.Error(), "negative QPS limit") {
+		t.Fatalf("expected negative QPS limit rejection, got %v", err)
+	}
+}
+
 func TestValidateRejectsUnsupportedPolicy(t *testing.T) {
 	manifest := validManifest()
 	policy := manifest.AuctionPolicies[policyID]

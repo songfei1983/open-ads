@@ -79,6 +79,18 @@ func TestValidateDSPEndpointRequiresSSRFAllowlist(t *testing.T) {
 	}
 }
 
+func TestValidateDSPEndpointRejectsNegativeQPSLimit(t *testing.T) {
+	input := DSPEndpointInput{Name: "DSP", BidURL: "https://dsp.test/openrtb2/bid", TimeoutMS: 50,
+		CallbackHosts: []string{"dsp.test"}, QPSLimit: -1}
+	if err := ValidateDSPEndpointInput(&input, true); err == nil {
+		t.Fatal("expected negative qps_limit rejection")
+	}
+	input.QPSLimit = 0
+	if err := ValidateDSPEndpointInput(&input, true); err != nil {
+		t.Fatalf("zero qps_limit means unlimited: %v", err)
+	}
+}
+
 func TestValidateDSPEndpointSigningSecret(t *testing.T) {
 	input := DSPEndpointInput{Name: "DSP", BidURL: "https://dsp.test/openrtb2/bid", TimeoutMS: 50,
 		CallbackHosts: []string{"dsp.test"}}

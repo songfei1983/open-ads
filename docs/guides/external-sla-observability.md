@@ -30,6 +30,7 @@ ID 或 endpoint ID 标签，避免高基数；跨实例先 `sum`，直方图先 
 | `open_ads_ssp_auctions_total` / `_filled_total` / `_no_fill_total` | 每个 auction 结果计数一次 |
 | `open_ads_ssp_auction_duration_seconds_{bucket,sum,count}` | auction engine 端到端耗时直方图；桶边界 10/25/50/75/100/150/200/250/500ms 及 `+Inf` |
 | `open_ads_ssp_dsp_calls_total` / `_dsp_errors_total` / `_dsp_timeouts_total` | 每次 DSP 询价的结果；timeout 计入超时率 |
+| `open_ads_ssp_dsp_qps_limited_total` | 被 endpoint 的 `qps_limit` 跳过、未发出询价的次数；不计入 `dsp_calls_total` 与超时率 |
 | `open_ads_ssp_bids_{invalid_response,below_floor,currency_mismatch,creative_rejected,deadline_expired}_total` | 被拒绝 bid 的原因；不是系统错误 |
 | `open_ads_ssp_notices_sent_total` / `_notices_failed_total` / `_notice_retries_total` | nurl/lurl 投递结果 |
 | `open_ads_ssp_notice_outbox_pending` / `_oldest_pending_seconds` / `_failed` | 持久化通知 outbox 的待投递数、最老待投递等待时长与终态失败数（每实例 gauge） |

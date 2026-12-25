@@ -37,6 +37,7 @@ opaque `reservation_ref`，并在 `burl` 中带回。
 | 询价 URL | `bid_url`，绝对 `http(s)` URL；生产应使用 HTTPS |
 | 回调主机白名单 | `callback_hosts`，裸 hostname、小写、可多个；**不要带协议、路径或端口**。`nurl` / `lurl` / `burl` 的 host 必须命中，否则整条 bid 被拒 |
 | 优先级 / 超时 | `priority`≥0（CPM 相同时数字小者优先）；`timeout_ms` 1–5000，缺省 50ms |
+| 询价 QPS 配额 | `qps_limit`≥0（整数，缺省 0=不限）；每个 endpoint 独立，配置 Valkey 后跨 SSP 副本共享 |
 | 端点 id | 32 位小写十六进制 `dsp_endpoint_id`，用于白名单同步与排障 |
 | 身份 / 席位 | 当前没有独立 seat API。`seatbid[].seat` 即使返回也不会被解析；不要靠它做身份验证。可在 endpoint 上设置只写的 `signing_secret`，用于验证 ADX 发出的询价/回调签名（不是入站 Seat 身份） |
 
@@ -268,10 +269,14 @@ X-OpenAds-Signature = "v1=" + hex(HMAC-SHA256(secret, canonical))
 全服务可选的 mTLS，不是每伙伴证书）；你的 bid URL 应放在受信网络中并只允许本方出口访问。
 上线前必须有每伙伴的鉴权、源 IP 约束和重放策略，这目前仍是缺口。
 
-**QPS / 熔断**：仍**没有**按 DSP endpoint 的 QPS 配额、削峰或采样。P0 已加入进程内 per-endpoint
-熔断：连续 `SSP_DSP_CIRCUIT_BREAKER_FAILURES`（默认 5）次 timeout/error 后，在
+**QPS / 熔断**：可在 DSP endpoint 上设置 `qps_limit`（整数 ≥0，缺省 0 为不限）。它限制本 SSP 对
+该 endpoint 每秒发出的 bid 询价数；配额耗尽的 endpoint 在该请求中被跳过（rejections 记
+`dsp_qps_limited`），不发送询价、不记 timeout/error、不触发熔断，不影响其它 endpoint。配置
+Valkey 后该配额跨 SSP 副本共享，否则为单实例 token bucket；被跳过的次数记
+`open_ads_ssp_dsp_qps_limited_total`，**不**计入 `open_ads_ssp_dsp_calls_total` 及超时率分母。
+P0 已加入进程内 per-endpoint 熔断：连续 `SSP_DSP_CIRCUIT_BREAKER_FAILURES`（默认 5）次 timeout/error 后，在
 `SSP_DSP_CIRCUIT_BREAKER_COOLDOWN_MS`（默认 1000ms）内跳过该 endpoint；冷却后放探针，成功才
-恢复。全部 active endpoint 仍会收到每个符合条件请求，容量应按全量业务规划，`priority` 只影响
+恢复。未超额（或 `qps_limit=0`）的全部 active endpoint 仍会收到每个符合条件请求，容量应按全量业务规划，`priority` 只影响
 同价排序。`open_ads_ssp_dsp_calls_total`、`..._dsp_timeouts_total`、`..._dsp_errors_total` 可用于观察。
 
 ## 4. 你的响应格式
@@ -432,7 +437,8 @@ timestamp 和 nonce。未配置时没有签名头（仅本地沙箱）。请用 
 - [ ] 检查 SSP 指标：`open_ads_ssp_dsp_calls_total`、`..._dsp_errors_total`、
       `..._dsp_timeouts_total`、`..._auctions_filled_total`、`..._notices_failed_total`、
       `..._notice_outbox_pending`、`..._notice_outbox_oldest_pending_seconds`、
-      `..._notice_outbox_failed`。
+      `..._notice_outbox_failed`、`..._dsp_qps_limited_total`。若设置了 `qps_limit`，超额窗口内
+      `..._dsp_qps_limited_total` 增长且该 endpoint 没有收到询价，不应计为超时/错误。
 - [ ] 联调记录：auction id、endpoint id、creative id、loss/burl 时间、金额与币种核对。
 
 ## 7. 已知边界（上线前必须补齐）
@@ -446,8 +452,9 @@ timestamp 和 nonce。未配置时没有签名头（仅本地沙箱）。请用 
   创意审核 API（`/admin/v1/dsp-endpoints/{id}/creative-reviews/...`）与不可变审核记录**，但
   仍**没有外部 DSP 自助凭据、自助审核后台/UI**。审核只能由本方管理员用 admin token 调用；
   没有 DCO、MRAID、第三方监测白名单（只有 callback host 白名单）。
-- 已加进程内 per-endpoint 熔断（阈值/冷却见上），**仍无** per-DSP QPS 配额、源 IP 白名单
-  （出站）和容量压测；沙箱测试不代表容量承诺。Supply/客户端 QPS 与签名 nonce 在配置 Valkey
+- 已加进程内 per-endpoint 熔断（阈值/冷却见上）与 per-endpoint `qps_limit`（0=不限，配置
+  Valkey 后跨实例共享；超限按 `dsp_qps_limited` 跳过），**仍无** 出站源 IP 白名单、削峰/采样
+  和容量压测；沙箱测试不代表容量承诺。Supply/客户端 QPS 与签名 nonce 在配置 Valkey
   后可跨实例共享（详见 Supply 手册）。
 - 没有 SLA 保证金、P95/P99 承诺、正式告警对接。可用内部指标观察，但外部协议尚未签约。
 - `user`/`device`/`regs` 已原样透传（含 DMP 分段），但没有 consent 强制校验、GPP/TCF 解码、

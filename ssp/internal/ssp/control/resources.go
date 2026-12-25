@@ -293,9 +293,9 @@ func (s *SQLStore) CreateDSPEndpoint(ctx context.Context, input DSPEndpointInput
 	idBytes, _ := hex.DecodeString(id)
 	callbacks, _ := jsonCallbacks(input.CallbackHosts)
 	_, err = s.db.ExecContext(ctx, `INSERT INTO dsp_endpoint
-		(tenant_id, dsp_endpoint_id, name, bid_url, openrtb_profile, callback_host_allowlist, signing_secret, priority, timeout_ms, status, version, published_version, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 1, 0, UTC_TIMESTAMP(6))`,
-		s.tenantID, idBytes, input.Name, input.BidURL, input.OpenRTBProfile, callbacks, optionalSecret(input.SigningSecret), input.Priority, input.TimeoutMS)
+		(tenant_id, dsp_endpoint_id, name, bid_url, openrtb_profile, callback_host_allowlist, signing_secret, priority, timeout_ms, qps_limit, status, version, published_version, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 1, 0, UTC_TIMESTAMP(6))`,
+		s.tenantID, idBytes, input.Name, input.BidURL, input.OpenRTBProfile, callbacks, optionalSecret(input.SigningSecret), input.Priority, input.TimeoutMS, input.QPSLimit)
 	if err != nil {
 		return DSPEndpoint{}, mapWriteError(err)
 	}
@@ -314,7 +314,7 @@ func (s *SQLStore) UpdateDSPEndpoint(ctx context.Context, id string, input DSPEn
 	callbacks, _ := jsonCallbacks(input.CallbackHosts)
 	secretSet := ""
 	args := []any{input.Name, input.BidURL, input.OpenRTBProfile, callbacks, input.Priority,
-		input.TimeoutMS, input.Status}
+		input.TimeoutMS, input.QPSLimit, input.Status}
 	if input.ClearSigningSecret {
 		secretSet = ", signing_secret = NULL"
 	} else if input.SigningSecret != "" {
@@ -324,7 +324,7 @@ func (s *SQLStore) UpdateDSPEndpoint(ctx context.Context, id string, input DSPEn
 	args = append(args, s.tenantID, idBytes, input.Version)
 	result, err := s.db.ExecContext(ctx, `UPDATE dsp_endpoint
 		SET name = ?, bid_url = ?, openrtb_profile = ?, callback_host_allowlist = ?, priority = ?,
-		timeout_ms = ?, status = ?, version = version + 1, updated_at = UTC_TIMESTAMP(6)`+secretSet+`
+		timeout_ms = ?, qps_limit = ?, status = ?, version = version + 1, updated_at = UTC_TIMESTAMP(6)`+secretSet+`
 		WHERE tenant_id = ? AND dsp_endpoint_id = ? AND version = ?`, args...)
 	if err != nil {
 		return DSPEndpoint{}, mapWriteError(err)
@@ -463,10 +463,10 @@ func (s *SQLStore) getDSPEndpoint(ctx context.Context, id string) (DSPEndpoint, 
 	var item DSPEndpoint
 	var signingConfigured int
 	err = s.db.QueryRowContext(ctx, `SELECT dsp_endpoint_id, name, bid_url, openrtb_profile, callback_host_allowlist,
-		(COALESCE(LENGTH(signing_secret), 0) > 0), priority, timeout_ms, status, version, published_version
+		(COALESCE(LENGTH(signing_secret), 0) > 0), priority, timeout_ms, qps_limit, status, version, published_version
 		FROM dsp_endpoint WHERE tenant_id = ? AND dsp_endpoint_id = ?`, s.tenantID, idBytes).
 		Scan(&idBytes, &item.Name, &item.BidURL, &item.OpenRTBProfile, &callbacks, &signingConfigured,
-			&item.Priority, &item.TimeoutMS, &item.Status, &item.Version, &item.PublishedVersion)
+			&item.Priority, &item.TimeoutMS, &item.QPSLimit, &item.Status, &item.Version, &item.PublishedVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DSPEndpoint{}, ErrNotFound
 	}

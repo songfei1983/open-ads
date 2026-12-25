@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/dmp"
+	"github.com/songfei1983/open-ads/ssp/internal/ssp/limiter"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/netguard"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/observability"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/requestauth"
@@ -153,6 +154,7 @@ type Engine struct {
 	BidSigningSecret    []byte
 	NoticeSigningSecret []byte
 	breaker             *dspCircuitBreaker
+	bidderLimiter       *limiter.Limiter
 }
 
 // Option customises engine construction.
@@ -172,6 +174,16 @@ func WithDSPCircuitBreaker(threshold int, cooldown time.Duration) Option {
 	return func(e *Engine) { e.breaker = newDSPCircuitBreaker(threshold, cooldown) }
 }
 
+// WithBidderQPSLimiter shares the server token-bucket limiter (and its optional
+// Valkey backend) across all outbound DSP bid calls.
+func WithBidderQPSLimiter(l *limiter.Limiter) Option {
+	return func(e *Engine) {
+		if l != nil {
+			e.bidderLimiter = l
+		}
+	}
+}
+
 // NewEngine builds an engine with bounded, non-redirecting HTTP clients.
 func NewEngine(metrics *observability.Metrics, logger *slog.Logger, options ...Option) *Engine {
 	if logger == nil {
@@ -182,6 +194,7 @@ func NewEngine(metrics *observability.Metrics, logger *slog.Logger, options ...O
 		Logger:        logger,
 		NoticeTimeout: 300 * time.Millisecond,
 		Now:           func() time.Time { return time.Now().UTC() },
+		bidderLimiter: limiter.New(),
 	}
 	for _, option := range options {
 		option(engine)
@@ -377,7 +390,13 @@ func (e *Engine) Run(ctx context.Context, manifest *snapshot.Manifest, request R
 	var candidates []Bid
 	for result := range results {
 		if result.err != nil {
-			e.observeDSPCall(result.outcome)
+			if result.outcome == "qps_limited" {
+				if e.Metrics != nil {
+					e.Metrics.ObserveDSPQPSLimited()
+				}
+			} else {
+				e.observeDSPCall(result.outcome)
+			}
 			outcome.Rejections = append(outcome.Rejections, "dsp_"+result.outcome)
 			continue
 		}
@@ -423,6 +442,10 @@ func (e *Engine) callBidder(ctx context.Context, endpoint snapshot.DSPEndpoint, 
 	ctx, finish := telemetry.Stage(ctx, "business", "ssp.dsp.exchange")
 	defer finish()
 	telemetry.Summary(ctx, attribute.String("dsp.endpoint_id", endpoint.ID))
+	if e.bidderLimiter != nil && endpoint.QPSLimit > 0 &&
+		!e.bidderLimiter.AllowContext(ctx, "dsp-bid:"+endpoint.ID, endpoint.QPSLimit) {
+		return bidderResult{endpoint: endpoint, err: errors.New("dsp bid qps limit exceeded"), outcome: "qps_limited"}
+	}
 	if e.breaker != nil {
 		if !e.breaker.allow(endpoint.ID, e.now()) {
 			return bidderResult{endpoint: endpoint, err: errors.New("dsp circuit open"), outcome: "circuit_open"}

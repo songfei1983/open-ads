@@ -33,6 +33,7 @@ type Metrics struct {
 	dspCalls             atomic.Uint64
 	dspErrors            atomic.Uint64
 	dspTimeouts          atomic.Uint64
+	dspQPSLimited        atomic.Uint64
 	invalidResponse      atomic.Uint64
 	belowFloor           atomic.Uint64
 	currencyMismatch     atomic.Uint64
@@ -114,6 +115,13 @@ func (m *Metrics) ObserveDSPCall(outcome string) {
 	case "timeout":
 		m.dspTimeouts.Add(1)
 	}
+}
+
+// ObserveDSPQPSLimited records a bidder skipped by its per-endpoint QPS quota.
+// It is deliberately not part of dsp_calls_total, so throttling a noisy bidder
+// does not change the denominator of the DSP timeout-rate objective.
+func (m *Metrics) ObserveDSPQPSLimited() {
+	m.dspQPSLimited.Add(1)
 }
 
 // ObserveBidRejected records why a bid was refused.
@@ -279,6 +287,7 @@ func (m *Metrics) Handler(w http.ResponseWriter, _ *http.Request) {
 	fmt.Fprintf(w, "open_ads_ssp_dsp_calls_total %d\n", m.dspCalls.Load())
 	fmt.Fprintf(w, "open_ads_ssp_dsp_errors_total %d\n", m.dspErrors.Load())
 	fmt.Fprintf(w, "open_ads_ssp_dsp_timeouts_total %d\n", m.dspTimeouts.Load())
+	fmt.Fprintf(w, "open_ads_ssp_dsp_qps_limited_total %d\n", m.dspQPSLimited.Load())
 	fmt.Fprintf(w, "open_ads_ssp_bids_invalid_response_total %d\n", m.invalidResponse.Load())
 	fmt.Fprintf(w, "open_ads_ssp_bids_below_floor_total %d\n", m.belowFloor.Load())
 	fmt.Fprintf(w, "open_ads_ssp_bids_currency_mismatch_total %d\n", m.currencyMismatch.Load())

@@ -152,6 +152,7 @@ type DSPEndpoint struct {
 	CallbackHosts           []string `json:"callback_hosts"`
 	Priority                int      `json:"priority"`
 	TimeoutMS               int      `json:"timeout_ms"`
+	QPSLimit                int      `json:"qps_limit"`
 	Status                  string   `json:"status"`
 	Version                 uint64   `json:"version"`
 	PublishedVersion        uint64   `json:"published_version"`
@@ -167,6 +168,7 @@ type DSPEndpointInput struct {
 	CallbackHosts      []string `json:"callback_hosts"`
 	Priority           int      `json:"priority"`
 	TimeoutMS          int      `json:"timeout_ms"`
+	QPSLimit           int      `json:"qps_limit"`
 	Status             string   `json:"status"`
 	Version            uint64   `json:"version"`
 	SigningSecret      string   `json:"signing_secret,omitempty"`
@@ -502,6 +504,9 @@ func ValidateDSPEndpointInput(input *DSPEndpointInput, creating bool) error {
 	}
 	if input.TimeoutMS < 1 || input.TimeoutMS > 5000 {
 		return invalidField("timeout_ms", "must be between 1 and 5000")
+	}
+	if input.QPSLimit < 0 {
+		return invalidField("qps_limit", "must not be negative")
 	}
 	if input.Priority < 0 {
 		return invalidField("priority", "must not be negative")

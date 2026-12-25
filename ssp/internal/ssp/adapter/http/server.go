@@ -81,6 +81,7 @@ func NewServer(cfg *config.Config, logger *slog.Logger) *Server {
 		s.auctionSlots = make(chan struct{}, cfg.MaxInflightAuctions)
 	}
 	engineOptions := []auction.Option{auction.WithClientTLS(cfg.TLS.Client())}
+	engineOptions = append(engineOptions, auction.WithBidderQPSLimiter(s.limiter))
 	if cfg.DSPCircuitBreakerFailures > 0 && cfg.DSPCircuitBreakerCooldown > 0 {
 		engineOptions = append(engineOptions, auction.WithDSPCircuitBreaker(cfg.DSPCircuitBreakerFailures, cfg.DSPCircuitBreakerCooldown))
 	}

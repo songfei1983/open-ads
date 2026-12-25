@@ -333,7 +333,8 @@ WHERE auction_id = '<请求 id>';
   JSON/Protobuf 私有封装。
 - 已有 supply 凭据 HMAC 签名 + Timestamp + Nonce（`v1`）、`SSP_PUBLIC_BASE_URL` 固定公网
   URL、`SSP_SUPPLY_ALLOWED_CIDRS` 源 IP 白名单、全局入站并发保护、Valkey 共享的 Supply
-  nonce/QPS（不可用时退回本进程状态）与 DSP endpoint 熔断；**仍无** per-endpoint 独立签名
+  nonce/QPS（不可用时退回本进程状态）、DSP endpoint 熔断与 per-endpoint `qps_limit`
+  （配置 Valkey 后共享）；**仍无** per-endpoint 独立签名
   密钥、凭据轮换审计。`rate_limit_per_second` 为 0 仍表示关闭限流。
 - mTLS 是全局可选配置，不是每 supply endpoint 的证书；TLS/HTTPS 应在可信入口终结。生产必须
   设置 `SSP_PUBLIC_BASE_URL`；未设置时仍会读 Host/`X-Forwarded-Proto`。
