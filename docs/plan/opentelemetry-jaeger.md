@@ -129,6 +129,8 @@ docker compose -f deployments/docker-compose.yml \
   --profile tracing up -d --build
 ```
 
+上面两条 `-f` 都要带。如果之后只带 `deployments/docker-compose.yml` 执行 `docker compose up -d`，Compose 会重建应用容器并移除 `OTEL_*` / `TRACE_*` 环境变量：Jaeger 里旧 service 名还在，但最近窗口看不到新 Trace。用原来的两条 `-f` 命令重新 `up -d`（无需 `--build`）即可恢复。可用 `docker inspect open-ads-ssp | grep -E 'OTEL_ENABLED|OTEL_EXPORTER_OTLP_ENDPOINT'` 确认环境变量；应用日志里的 `trace_id` / `span_id` 出现也说明追踪已开启。Jaeger 本地使用内存存储，重启或断档期间的历史 Trace 无法补回。
+
 打开 [Jaeger](http://127.0.0.1:16686)，选择 `open-ads-ssp`、`open-ads-dsp` 或 `open-ads-dmp` 并搜索。通过测试投放发起真实请求。需要受众解析的请求才会显示 DMP。
 
 在 [测试投放](http://127.0.0.1:8083/ui/test) 选择「连接 API」并发送请求。测试台为每次请求生成 Trace ID，完成后上报 `sdk.requestAd`。在 Jaeger 选择 `open-ads-web-sdk`，或搜索 SSP 后打开对应 Trace，即可查看同一调用树中的 SDK、SSP 和实际调用的下游服务。真实 Web SDK 使用 `new OpenAdsSDK({ baseUrl, placementId, tracing: true })` 开启此功能。浏览器完成时间通过 SSP 的 beacon 接口转交采集器，页面关闭或网络异常时可能丢失该 Span。SSP 只为最近已接受且被采样的广告请求登记一次 beacon 资格，每个 Trace ID 和浏览器 Span ID 只能上报一次；未登记或重放的上报会被拒绝。
