@@ -150,7 +150,8 @@ pending_creatives="$(curl --fail --silent -H "Authorization: Bearer ${SSP_ADMIN_
 import json, sys
 for entry in json.load(sys.stdin).get("whitelist", []):
     if entry.get("review_state") == "pending":
-        print(entry["creative_id"])')"
+        print(entry["creative_id"])
+')"
 while IFS= read -r creative_id; do
   [ -n "$creative_id" ] || continue
   curl --fail --silent -X POST \

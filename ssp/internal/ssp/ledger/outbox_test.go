@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/songfei1983/open-ads/identity/requestauth"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/ledger"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/observability"
-	"github.com/songfei1983/open-ads/identity/requestauth"
 )
 
 type recordedCall struct {

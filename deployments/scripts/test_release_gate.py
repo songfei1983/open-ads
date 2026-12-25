@@ -155,15 +155,24 @@ class ReleaseGateTests(unittest.TestCase):
     def test_fanout_uses_fresh_domain_and_syncs_both_endpoint_registries(self):
         environment = {'FILLED_PATH_SITE_DOMAIN': 'single.test', 'SSP_ADMIN_TOKEN': 'private-ssp', 'DSP_ADMIN_TOKEN': 'private-dsp'}
         responses = [io.BytesIO(json.dumps([{'id': 'endpoint-a'}, {'id': 'endpoint-b'}]).encode()),
-                     io.BytesIO(b'{"accepted_count":2}'), io.BytesIO(b'{"accepted_count":2}')]
+                     io.BytesIO(b'{"accepted_count":2}'),
+                     io.BytesIO(b'{"whitelist":[{"creative_id":"creative-a","review_state":"pending"}]}'),
+                     io.BytesIO(b'{}'),
+                     io.BytesIO(b'{"accepted_count":2}'),
+                     io.BytesIO(b'{"whitelist":[{"creative_id":"creative-b","review_state":"approved"}]}')]
         with (patch.object(component.subprocess, 'run') as seed,
               patch.object(component.urllib.request, 'urlopen', side_effect=responses) as request,
               patch.object(component.time, 'sleep')):
             component.prepare_fanout(environment)
         self.assertEqual(seed.call_args.kwargs['env']['FILLED_PATH_SITE_DOMAIN'], 'single-fanout.test')
         self.assertEqual(environment['FILLED_PATH_SITE_DOMAIN'], 'single.test')
-        synced = [json.loads(call.args[0].data)['dsp_endpoint_id'] for call in request.call_args_list[1:]]
+        synced = [json.loads(call.args[0].data)['dsp_endpoint_id'] for call in request.call_args_list
+                  if call.args[0].full_url.endswith('/ssp/creative-registry/sync')]
         self.assertEqual(synced, ['endpoint-a', 'endpoint-b'])
+        reviewed = [call.args[0].full_url for call in request.call_args_list
+                    if '/creative-reviews/' in call.args[0].full_url]
+        self.assertEqual(len(reviewed), 1)
+        self.assertIn('creative-a', reviewed[0])
 
     def test_failed_sandbox_still_releases_its_network_and_retains_original_exit(self):
         with tempfile.TemporaryDirectory() as directory:

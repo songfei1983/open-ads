@@ -13,9 +13,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/songfei1983/open-ads/identity/requestauth"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/auction"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/observability"
-	"github.com/songfei1983/open-ads/identity/requestauth"
 )
 
 const (
