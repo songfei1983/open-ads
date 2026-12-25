@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/observability"
+	"github.com/songfei1983/open-ads/ssp/internal/ssp/requestauth"
 )
 
 // Outbox statuses.
@@ -269,6 +270,8 @@ type Sender struct {
 	Logger      *slog.Logger
 	Now         func() time.Time
 	MaxAttempts uint32
+	// SigningSecret enables the v1 request signature on billable callbacks.
+	SigningSecret []byte
 }
 
 const (
@@ -425,6 +428,11 @@ func (s *Sender) send(ctx context.Context, item OutboxItem) (int, error) {
 		return 0, err
 	}
 	request.Header.Set("Content-Type", "application/json")
+	if len(s.SigningSecret) > 0 {
+		if err := requestauth.SignRequest(request, body, s.SigningSecret, s.now()); err != nil {
+			return 0, err
+		}
+	}
 	// A callback host must never bounce the delivery into an unvalidated
 	// target, so redirects are refused even if the injected client allows them.
 	client := s.Client

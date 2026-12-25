@@ -48,11 +48,14 @@ type RuntimeReader interface {
 // NewAdminHandler builds the tenant-scoped management API. Every request is
 // authenticated with the configured bearer token; no tenant is accepted from
 // the caller.
-func NewAdminHandler(store ManagementStore, bearerSecret string, runtime RuntimeReader, logger *slog.Logger) http.Handler {
+func NewAdminHandler(store ManagementStore, bearerSecret string, runtime RuntimeReader, logger *slog.Logger, options ...AdminOption) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	h := &handler{store: store, bearerSecret: bearerSecret, runtime: runtime, logger: logger}
+	for _, option := range options {
+		option(h)
+	}
 	return h.authenticate(http.HandlerFunc(h.dispatchAdmin))
 }
 
@@ -66,10 +69,12 @@ func NewInternalHandler(store ManagementStore, bearerSecret string, logger *slog
 }
 
 type handler struct {
-	store        ManagementStore
-	bearerSecret string
-	runtime      RuntimeReader
-	logger       *slog.Logger
+	store         ManagementStore
+	bearerSecret  string
+	runtime       RuntimeReader
+	logger        *slog.Logger
+	assetUploader CreativeAssetUploader
+	assetTenant   string
 }
 
 func (h *handler) authenticate(next http.Handler) http.Handler {
@@ -154,6 +159,12 @@ func (h *handler) dispatchAdmin(w http.ResponseWriter, r *http.Request) {
 			func(ctx context.Context, w http.ResponseWriter, r *http.Request) { h.listSupplyEndpoints(w, r) },
 			func(w http.ResponseWriter, r *http.Request) { h.createSupplyEndpoint(w, r) },
 			func(w http.ResponseWriter, r *http.Request, id string) { h.updateSupplyEndpoint(w, r, id) })
+	case "creative-assets":
+		if id == "" && action == "" && r.Method == http.MethodPost {
+			h.handleCreativeAssetUpload(w, r)
+			return
+		}
+		writeAPIError(w, http.StatusMethodNotAllowed, CodeInvalidRequest, "unsupported creative-assets method")
 	case "dsp-endpoints":
 		if id != "" && action == "creative-whitelist" && r.Method == http.MethodGet {
 			h.listCreativeWhitelist(w, r, id)

@@ -6,6 +6,7 @@ SOURCE /migrations/ssp/000003_ssp_ledger.up.sql;
 SOURCE /migrations/ssp/000004_ssp_ledger_audit.up.sql;
 SOURCE /migrations/ssp/000005_ssp_click.up.sql;
 SOURCE /migrations/ssp/000006_ssp_outbox_observation.up.sql;
+SOURCE /migrations/ssp/000007_ssp_dsp_signing_secret.up.sql;
 USE dsp_db;
 SOURCE /migrations/dsp/000001_init_dsp_schema.up.sql;
 SOURCE /migrations/dsp/000002_add_dsp_creative_asset_registry.up.sql;

@@ -174,7 +174,7 @@ func (s *SQLStore) listSupplyEndpoints(ctx context.Context) ([]SupplyEndpoint, e
 
 func (s *SQLStore) listDSPEndpoints(ctx context.Context) ([]DSPEndpoint, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT dsp_endpoint_id, name, bid_url, openrtb_profile, callback_host_allowlist,
-		priority, timeout_ms, status, version, published_version
+		(COALESCE(LENGTH(signing_secret), 0) > 0), priority, timeout_ms, status, version, published_version
 		FROM dsp_endpoint WHERE tenant_id = ? ORDER BY priority, name, dsp_endpoint_id`, s.tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("list dsp endpoints: %w", err)
@@ -184,12 +184,14 @@ func (s *SQLStore) listDSPEndpoints(ctx context.Context) ([]DSPEndpoint, error) 
 	for rows.Next() {
 		var id []byte
 		var callbacks []byte
+		var signingConfigured int
 		var item DSPEndpoint
-		if err := rows.Scan(&id, &item.Name, &item.BidURL, &item.OpenRTBProfile, &callbacks,
+		if err := rows.Scan(&id, &item.Name, &item.BidURL, &item.OpenRTBProfile, &callbacks, &signingConfigured,
 			&item.Priority, &item.TimeoutMS, &item.Status, &item.Version, &item.PublishedVersion); err != nil {
 			return nil, fmt.Errorf("scan dsp endpoint: %w", err)
 		}
 		item.ID = hex.EncodeToString(id)
+		item.SigningSecretConfigured = signingConfigured != 0
 		_ = json.Unmarshal(callbacks, &item.CallbackHosts)
 		if item.CallbackHosts == nil {
 			item.CallbackHosts = []string{}

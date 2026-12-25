@@ -247,7 +247,10 @@ services:
       # Sandbox peers live on the private Docker bridge, so the outbound
       # private-address guard is waived here. Keep it unset outside sandbox.
       SSP_ALLOW_PRIVATE_CALLBACKS: "true"
-      # Read-only view of the shared content-addressed DSP asset volume.
+      # Local legacy smoke scripts are unsigned; production defaults to signed Supply requests.
+      SSP_REQUIRE_SUPPLY_SIGNATURE: "false"
+      # Shared content-addressed asset volume. SSP render reads it; the validated
+      # admin upload endpoint writes into its tenant subtree.
       OPENADS_ASSET_STORE_ROOT: "/var/openads/assets/dsp-write"
     ports:
       - "127.0.0.1:8080:8080"
@@ -255,7 +258,8 @@ services:
       - ../ssp:/src
       - ../identity:/identity:ro
       - ../ssp/.air.toml:/src/.air.toml
-      - dsp_assets:/var/openads:ro
+      # Writable so POST /admin/v1/creative-assets can store validated images.
+      - dsp_assets:/var/openads:rw
     command: ["-c", ".air.toml"]
 
   # DMP service – built from the local Dockerfile.

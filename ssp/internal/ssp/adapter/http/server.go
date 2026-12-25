@@ -1,6 +1,7 @@
 package http
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -10,9 +11,12 @@ import (
 	"github.com/songfei1983/open-ads/identity/telemetry"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -24,6 +28,7 @@ import (
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/limiter"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/observability"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/render"
+	"github.com/songfei1983/open-ads/ssp/internal/ssp/requestauth"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/snapshot"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/token"
 )
@@ -43,7 +48,22 @@ type Server struct {
 	adminHandler    http.Handler
 	internalHandler http.Handler
 	limiter         *limiter.Limiter
+	auctionSlots    chan struct{}
+	nonceMu         sync.Mutex
+	nonces          map[string]time.Time
+	sharedValkey    sharedValkeyClient
 	isReady         atomic.Bool
+}
+
+type sharedValkeyClient interface {
+	Do(ctx context.Context, args ...string) (any, error)
+}
+
+// SetSharedValkey makes Supply token buckets and the signature nonce ledger
+// shared across SSP replicas through Valkey. It must be called before serving.
+func (s *Server) SetSharedValkey(client sharedValkeyClient) {
+	s.sharedValkey = client
+	s.limiter.SetRemote(client)
 }
 
 // NewServer initializes the HTTP server with routing, middleware and probes.
@@ -53,8 +73,15 @@ func NewServer(cfg *config.Config, logger *slog.Logger) *Server {
 		cfg:     cfg,
 		metrics: &observability.Metrics{},
 		limiter: limiter.New(),
+		nonces:  make(map[string]time.Time),
+	}
+	if cfg.MaxInflightAuctions > 0 {
+		s.auctionSlots = make(chan struct{}, cfg.MaxInflightAuctions)
 	}
 	engineOptions := []auction.Option{auction.WithClientTLS(cfg.TLS.Client())}
+	if cfg.DSPCircuitBreakerFailures > 0 && cfg.DSPCircuitBreakerCooldown > 0 {
+		engineOptions = append(engineOptions, auction.WithDSPCircuitBreaker(cfg.DSPCircuitBreakerFailures, cfg.DSPCircuitBreakerCooldown))
+	}
 	if cfg.AllowPrivateCallbacks {
 		engineOptions = append(engineOptions, auction.AllowPrivateTargets())
 	}
@@ -62,6 +89,12 @@ func NewServer(cfg *config.Config, logger *slog.Logger) *Server {
 	s.engine.AudienceKey = cfg.AudienceKey
 	s.engine.AudienceTenant = cfg.AdminTenantID
 	s.engine.AudienceURL = cfg.DSPURL + "/openrtb2/bid"
+	if cfg.DSPBidSigningSecret != "" {
+		s.engine.BidSigningSecret = []byte(cfg.DSPBidSigningSecret)
+	}
+	if cfg.DSPCallbackSigningSecret != "" {
+		s.engine.NoticeSigningSecret = []byte(cfg.DSPCallbackSigningSecret)
+	}
 
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
@@ -198,11 +231,26 @@ type supplyRequest struct {
 	} `json:"site"`
 	TMax int      `json:"tmax"`
 	Cur  []string `json:"cur"`
+	// Privacy/identity context is accepted as opaque OpenRTB JSON and forwarded
+	// unchanged to bidders. The SSP does not inspect identifiers or infer consent.
+	User   json.RawMessage `json:"user"`
+	Device json.RawMessage `json:"device"`
+	Regs   json.RawMessage `json:"regs"`
 }
 
 func (s *Server) handleOpenRTBAuction(w http.ResponseWriter, r *http.Request) {
 	reqID := observability.RequestIDFromContext(r.Context())
 	w.Header().Set("Cache-Control", "no-store")
+	if s.auctionSlots != nil {
+		select {
+		case s.auctionSlots <- struct{}{}:
+			defer func() { <-s.auctionSlots }()
+		default:
+			w.Header().Set("Retry-After", "1")
+			writeAPIError(w, http.StatusServiceUnavailable, "overloaded", "auction concurrency budget exhausted", reqID)
+			return
+		}
+	}
 	manifest, _, err := snapshot.Current()
 	if err != nil {
 		writeAPIError(w, http.StatusServiceUnavailable, "config_unavailable", "no published SSP configuration", reqID)
@@ -221,7 +269,12 @@ func (s *Server) handleOpenRTBAuction(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusUnauthorized, "unauthenticated", "supply credential is not valid", reqID)
 		return
 	}
-	if !s.limiter.Allow("supply:"+endpoint.ID, endpoint.RateLimitPerSecond) {
+	if !s.supplyIPAllowed(r) {
+		writeAPIError(w, http.StatusForbidden, "source_ip_not_allowed", "source IP is not allowlisted for Supply", reqID)
+		return
+	}
+	if !s.limiter.AllowContext(r.Context(), "supply:"+endpoint.ID, endpoint.RateLimitPerSecond) {
+		w.Header().Set("Retry-After", "1")
 		writeAPIError(w, http.StatusTooManyRequests, "rate_limited", "supply request rate exceeded", reqID)
 		return
 	}
@@ -232,8 +285,15 @@ func (s *Server) handleOpenRTBAuction(w http.ResponseWriter, r *http.Request) {
 	}
 	var request supplyRequest
 	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
-	decoder := json.NewDecoder(r.Body)
-	if err := decoder.Decode(&request); err != nil || request.ID == "" || len(request.ID) > 128 || len(request.Imp) != 1 {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "a single valid OpenRTB impression is required", reqID)
+		return
+	}
+	if !s.verifySupplySignature(w, r, endpoint, credential, body, reqID) {
+		return
+	}
+	if err := json.Unmarshal(body, &request); err != nil || request.ID == "" || len(request.ID) > 128 || len(request.Imp) != 1 {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "a single valid OpenRTB impression is required", reqID)
 		return
 	}
@@ -301,6 +361,7 @@ func (s *Server) handleOpenRTBAuction(w http.ResponseWriter, r *http.Request) {
 		SiteDomain: normalizeDomain(siteDomain), SitePage: sitePage,
 		Width: placement.Width, Height: placement.Height, Currency: placement.Currency,
 		FloorCPMMicros: placement.FloorCPMMicros, TMax: budget,
+		User: request.User, Device: request.Device, Regs: request.Regs,
 	})
 	ad, err := s.finalizeAuction(r, manifest, placement, outcome)
 	if outcome.Filled {
@@ -421,7 +482,8 @@ func (s *Server) handleAdRequests(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "slot size does not match the placement", reqID)
 		return
 	}
-	if s.cfg.ClientRateLimit > 0 && !s.limiter.Allow("client:"+placement.ID, s.cfg.ClientRateLimit) {
+	if s.cfg.ClientRateLimit > 0 && !s.limiter.AllowContext(r.Context(), "client:"+placement.ID, s.cfg.ClientRateLimit) {
+		w.Header().Set("Retry-After", "1")
 		writeAPIError(w, http.StatusTooManyRequests, "rate_limited", "client request rate exceeded", reqID)
 		return
 	}
@@ -581,7 +643,7 @@ func (s *Server) mintAd(r *http.Request, manifest *snapshot.Manifest, placement 
 	if err != nil {
 		return adTokens{}, err
 	}
-	origin := requestOrigin(r)
+	origin := s.requestOrigin(r)
 	return adTokens{
 		SupplyImpressionURL: origin + "/internal/v1/supply/impressions",
 		SupplyEventToken:    supplyToken,
@@ -636,10 +698,25 @@ func (s *Server) handleSupplyImpression(w http.ResponseWriter, r *http.Request) 
 	if credential == "" {
 		credential = bearerToken(r)
 	}
-	if _, ok := manifest.SupplyByCredentialHash(snapshot.HashSHA256Hex(credential)); credential == "" || !ok {
+	endpoint, ok := manifest.SupplyByCredentialHash(snapshot.HashSHA256Hex(credential))
+	if credential == "" || !ok {
 		writeAPIError(w, http.StatusUnauthorized, "unauthenticated", "supply credential is required", reqID)
 		return
 	}
+	if !s.supplyIPAllowed(r) {
+		writeAPIError(w, http.StatusForbidden, "source_ip_not_allowed", "source IP is not allowlisted for Supply", reqID)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "invalid supply impression body", reqID)
+		return
+	}
+	if !s.verifySupplySignature(w, r, endpoint, credential, body, reqID) {
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
 	s.tracker.Handle(w, r, token.AudienceSupplyEvent)
 }
 
@@ -771,7 +848,10 @@ func safeRoute(path string) string {
 	}
 }
 
-func requestOrigin(r *http.Request) string {
+func (s *Server) requestOrigin(r *http.Request) string {
+	if s.cfg.PublicBaseURL != "" {
+		return s.cfg.PublicBaseURL
+	}
 	if r.Host == "" {
 		return ""
 	}
@@ -782,6 +862,90 @@ func requestOrigin(r *http.Request) string {
 		scheme = proto
 	}
 	return scheme + "://" + r.Host
+}
+
+// verifySupplySignature enforces the Supply v1 HMAC contract when enabled (or
+// whenever the caller presents any signature header). The credential itself is
+// the per-endpoint signing secret, so it is never echoed in errors or logs.
+func (s *Server) verifySupplySignature(w http.ResponseWriter, r *http.Request, endpoint snapshot.SupplyEndpoint, credential string, body []byte, reqID string) bool {
+	presented := requestauth.HasAnySignature(r)
+	if !presented && !s.cfg.RequireSupplySignature {
+		return true
+	}
+	if !presented {
+		writeAPIError(w, http.StatusUnauthorized, "signature_required", "supply request signature is required", reqID)
+		return false
+	}
+	nonce, err := requestauth.Verify(r, body, []byte(credential), time.Now().UTC(), s.cfg.RequestSignatureTTL)
+	if err != nil {
+		code := "invalid_signature"
+		if errors.Is(err, requestauth.ErrTimestamp) {
+			code = "signature_expired"
+		}
+		writeAPIError(w, http.StatusUnauthorized, code, "supply request signature is missing, invalid or expired", reqID)
+		return false
+	}
+	if !s.consumeSupplyNonce(r.Context(), endpoint.ID, nonce, time.Now().UTC()) {
+		writeAPIError(w, http.StatusUnauthorized, "signature_replayed", "supply request nonce was already used", reqID)
+		return false
+	}
+	return true
+}
+
+func (s *Server) consumeSupplyNonce(ctx context.Context, endpointID, nonce string, now time.Time) bool {
+	if s.sharedValkey != nil {
+		ttl := s.cfg.RequestSignatureTTL
+		if ttl > 0 {
+			callCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+			value, err := s.sharedValkey.Do(callCtx, "SET", "ssp:nonce:"+endpointID+":"+nonce, "1", "NX", "PX", strconv.FormatInt(ttl.Milliseconds(), 10))
+			cancel()
+			if err == nil && value == "OK" {
+				return true
+			}
+			if err == nil {
+				return false
+			}
+			s.logger.Warn("shared nonce store unavailable; falling back to in-process replay check", slog.Any("error", err))
+		}
+	}
+	s.nonceMu.Lock()
+	defer s.nonceMu.Unlock()
+	if s.nonces == nil {
+		s.nonces = make(map[string]time.Time)
+	}
+	key := endpointID + "\x00" + nonce
+	if expires, ok := s.nonces[key]; ok && now.Before(expires) {
+		return false
+	}
+	if len(s.nonces) > 4096 {
+		for candidate, expires := range s.nonces {
+			if !now.Before(expires) {
+				delete(s.nonces, candidate)
+			}
+		}
+	}
+	s.nonces[key] = now.Add(s.cfg.RequestSignatureTTL)
+	return true
+}
+
+func (s *Server) supplyIPAllowed(r *http.Request) bool {
+	if len(s.cfg.SupplyAllowedCIDRs) == 0 {
+		return true
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	for _, network := range s.cfg.SupplyAllowedCIDRs {
+		if network.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 func bearerToken(r *http.Request) string {

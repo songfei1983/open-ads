@@ -21,8 +21,10 @@ const maxAssetBytes = 10 << 20
 
 var assetRefPattern = regexp.MustCompile(`^as:([0-9a-f]{32}):([0-9a-f]{64})$`)
 
-// ReadStore is the SSP's read-only view of the content-addressed asset volume
-// written by the DSP. It never trusts a path from the request.
+// ReadStore is the SSP's view of the shared content-addressed asset volume.
+// Normal rendering reads the DSP-written files. The admin upload path uses
+// Upload, which validates bytes before storing them. Paths from requests are
+// never trusted.
 type ReadStore struct {
 	root string
 }

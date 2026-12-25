@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/songfei1983/open-ads/identity/telemetry"
+	"github.com/songfei1983/open-ads/ssp/internal/ssp/requestauth"
 	"net/http"
 	"strconv"
 	"strings"
@@ -44,6 +45,10 @@ func (e *Engine) Notify(ctx context.Context, outcome Outcome) {
 			}
 			request.Header.Set("X-Notice-ID", notice.NoticeID)
 			request.Header.Set("Accept", "application/json")
+			if err := e.signNotice(request, notice.signingSecret); err != nil {
+				e.observeNotice(false, notice.NoticeID, err)
+				return
+			}
 			ok, retry, err := sendNotice(client, request, timeout)
 			if retry && notice.ReplaySafe && notice.NoticeID != "" && ctx.Err() == nil {
 				// Spread simultaneous timeouts using the stable notice digest.
@@ -58,6 +63,10 @@ func (e *Engine) Notify(ctx context.Context, outcome Outcome) {
 					if e.Metrics != nil {
 						e.Metrics.ObserveNoticeRetry()
 					}
+					if err := e.signNotice(request, notice.signingSecret); err != nil {
+						e.observeNotice(false, notice.NoticeID, err)
+						return
+					}
 					ok, _, err = sendNotice(client, request, timeout)
 					if ok && e.Logger != nil {
 						e.Logger.Info("DSP notice retry delivered", "notice_id", notice.NoticeID)
@@ -68,6 +77,17 @@ func (e *Engine) Notify(ctx context.Context, outcome Outcome) {
 		}()
 	}
 	wg.Wait()
+}
+
+func (e *Engine) signNotice(request *http.Request, endpointSecret string) error {
+	secret := e.NoticeSigningSecret
+	if endpointSecret != "" {
+		secret = []byte(endpointSecret)
+	}
+	if len(secret) == 0 {
+		return nil
+	}
+	return requestauth.SignRequest(request, nil, secret, e.now())
 }
 
 func sendNotice(client *http.Client, request *http.Request, timeout time.Duration) (ok, retry bool, err error) {

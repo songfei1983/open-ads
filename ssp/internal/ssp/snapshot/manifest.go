@@ -94,11 +94,14 @@ type SupplyEndpoint struct {
 
 // DSPEndpoint is one bidder plus its SSP-side creative whitelist.
 type DSPEndpoint struct {
-	ID                string              `json:"id"`
-	Name              string              `json:"name"`
-	BidURL            string              `json:"bid_url"`
-	OpenRTBProfile    string              `json:"openrtb_profile"`
-	CallbackHosts     []string            `json:"callback_hosts"`
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	BidURL         string   `json:"bid_url"`
+	OpenRTBProfile string   `json:"openrtb_profile"`
+	CallbackHosts  []string `json:"callback_hosts"`
+	// SigningSecret, when set, overrides the global outbound signing secrets for
+	// this endpoint (bid requests and nurl/lurl/burl callbacks).
+	SigningSecret     string              `json:"signing_secret,omitempty"`
 	Priority          int                 `json:"priority"`
 	TimeoutMS         int                 `json:"timeout_ms"`
 	Status            string              `json:"status"`

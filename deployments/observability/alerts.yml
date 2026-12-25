@@ -19,6 +19,58 @@ groups:
         annotations:
           summary: "Open Ads HTTP error rate is high"
           description: "More than five percent of requests have returned errors."
+      - alert: OpenAdsSSPAuctionLatencyP95High
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(open_ads_ssp_auction_duration_seconds_bucket[5m]))
+          ) > 0.15
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "SSP auction P95 latency above the 150ms internal target"
+          description: "Check SSP saturation, DSP timeouts, snapshot freshness and host pressure."
+      - alert: OpenAdsSSPAuctionLatencyP99High
+        expr: |
+          histogram_quantile(0.99,
+            sum by (le) (rate(open_ads_ssp_auction_duration_seconds_bucket[5m]))
+          ) > 0.25
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "SSP auction P99 latency above the 250ms internal target"
+          description: "Check the request budget, DSP slow tails and the Retry-After/overload counters."
+      - alert: OpenAdsSSPDSPTimeoutRateHigh
+        expr: |
+          (sum(rate(open_ads_ssp_dsp_timeouts_total[5m]))
+            / sum(rate(open_ads_ssp_dsp_calls_total[5m])) > 0.05)
+          and sum(rate(open_ads_ssp_dsp_calls_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 5% of SSP DSP calls are timing out"
+          description: "Check per-endpoint timeouts, circuit-breaker state and the bidder deadline header."
+      - alert: OpenAdsSSPAuctionFillRateLow
+        expr: |
+          (sum(rate(open_ads_ssp_auctions_filled_total[10m]))
+            / sum(rate(open_ads_ssp_auctions_total[10m])) < 0.05)
+          and sum(rate(open_ads_ssp_auctions_total[10m])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "SSP auction fill rate is below 5% at non-trivial traffic"
+          description: "Check snapshot active endpoints, floors, currency, creative validation and bidder availability."
+      - alert: OpenAdsSSPSnapshotStale
+        expr: max(open_ads_ssp_snapshot_staleness_seconds) > 60
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "SSP snapshot has been stale for more than 60 seconds"
+          description: "Check config outbox delivery, config publisher lease and MariaDB connectivity."
       - alert: OpenAdsNoticeDeliveryFailed
         expr: increase(open_ads_ssp_notices_failed_total[5m]) > 0
         labels:

@@ -38,7 +38,7 @@ opaque `reservation_ref`，并在 `burl` 中带回。
 | 回调主机白名单 | `callback_hosts`，裸 hostname、小写、可多个；**不要带协议、路径或端口**。`nurl` / `lurl` / `burl` 的 host 必须命中，否则整条 bid 被拒 |
 | 优先级 / 超时 | `priority`≥0（CPM 相同时数字小者优先）；`timeout_ms` 1–5000，缺省 50ms |
 | 端点 id | 32 位小写十六进制 `dsp_endpoint_id`，用于白名单同步与排障 |
-| 身份 / 席位 | 当前没有独立 seat API。`seatbid[].seat` 即使返回也不会被解析；不要靠它做身份验证 |
+| 身份 / 席位 | 当前没有独立 seat API。`seatbid[].seat` 即使返回也不会被解析；不要靠它做身份验证。可在 endpoint 上设置只写的 `signing_secret`，用于验证 ADX 发出的询价/回调签名（不是入站 Seat 身份） |
 
 ### 2.1 创建、发布 DSP endpoint（本方操作）
 
@@ -56,7 +56,8 @@ curl -sS -X POST "$SSP_BASE/admin/v1/dsp-endpoints" \
     "callback_hosts": ["dsp.example", "notify.dsp.example"],
     "priority": 10,
     "timeout_ms": 50,
-    "status": "active"
+    "status": "active",
+    "signing_secret": "replace-with-32-or-more-random-characters"
   }'
 
 curl -sS -X POST "$SSP_BASE/admin/v1/dsp-endpoints/$DSP_ENDPOINT_ID/publish" \
@@ -68,10 +69,16 @@ curl -sS -X POST "$SSP_BASE/admin/v1/dsp-endpoints/$DSP_ENDPOINT_ID/publish" \
 `status` 可设为 `draft` / `active` / `paused`。active 至少需要一个 callback host。发布后要等配置
 同步完成（`/readyz` 的版本前进、config outbox 清空）才生效。
 
-### 2.2 创意白名单登记（本方操作）
+`signing_secret` 可选、只写、32–256 字符：配置后该 endpoint 的询价 POST 与 nurl/lurl/burl 回调
+优先用它签名（覆盖全局 `SSP_DSP_BID_SIGNING_SECRET` / `SSP_DSP_CALLBACK_SIGNING_SECRET`）；
+不配置才回退全局 secret。GET 列表只返回 `signing_secret_configured:true|false`，不回显明文。
+更新时留空或省略表示沿用旧值；`"clear_signing_secret": true` 清除（不能与 `signing_secret`
+同时给出）。每个 endpoint 一个 secret 仍是 endpoint 级（不是 seat 级），请按伙伴分配独立 endpoint。
 
-当前**没有自助创意审核后台或审批流**；这是沙箱里的白名单登记接口，不是给外部方直接持有的
-公共 API。外部 DSP 把下列字段交本方审核后，由本方工程师调用：
+### 2.2 创意素材上传与白名单登记（本方操作）
+
+当前**没有自助创意审核后台或审批流**；这是沙箱里的管理员/内部登记接口，不是给外部方直接
+持有的公共 API。外部 DSP 把素材与下列字段交本方审核后，由本方工程师先上传素材、再调用：
 
 ```http
 POST /internal/v1/dsp-endpoints/{dsp_endpoint_id}/creative-registry:upsert
@@ -109,13 +116,29 @@ Content-Type: application/json
 | `landing_url` | 绝对 `http(s)` URL；`landing_url_host` 若填写必须等于它的 hostname |
 | `status` | `active` 或 `paused`（缺省 active）；已暂停创意不可出价 |
 
+**素材上传（SSP 管理员接口）**：可以先把静态图片上传到 SSP 资产卷，再把返回值填进上面的
+白名单登记：
+
+```bash
+curl -sS -X POST "$SSP_BASE/admin/v1/creative-assets" \
+  -H "Authorization: Bearer $SSP_ADMIN_TOKEN" \
+  -F "file=@banner.png"
+# 201: {"asset_ref":"as:<tenant>:<sha256>","asset_sha256":"<sha256>",
+#       "width_px":728,"height_px":90,"mime_type":"image/png","size_bytes":12345}
+```
+
+`POST /admin/v1/creative-assets` 只接受 `multipart/form-data` 的 `file` 字段，仅支持
+`image/png` / `image/jpeg`，文件 ≤ 10 MiB、宽高各 1–4096；宽高、SHA-256、`asset_ref` 都由
+SSP 从实际字节推导，不信任调用方声明。写入是 content-addressed 且幂等（相同字节返回相同
+`asset_ref`）。`tenant` 由管理令牌的租户决定，不能由请求指定。WebP 与 video/MP4 暂不能经该
+接口上传（MP4 仍可按既有共享资产卷流程预置）；该接口不是外部 DSP 自助凭据，仍由本方管理员
+代传。
+
 **素材边界（重要）**：SSP 的 display `adm` 不由 DSP 的 HTML 决定，而由 ADX 托管渲染器从
-共享资产卷读取 `asset_ref` 指向的静态图片（校验 sha256）并生成受管 iframe。资产卷是内部
-共享卷，当前**没有外部 DSP 的上传 API**，因此全托管的 display 创意需要本方运维先把素材预置到
-该卷（路径约定 `<root>/<tenant>/assets/<sha[0:2]>/<sha[2:4]>/<sha256>`）。若没有预置，即使
-白名单登记成功，渲染也可能失败。任意第三方 HTML / JS / MRAID tag 不支持。视频仅接受
-`video/mp4` 的 VAST 4.2，`adm` 必须是注册过的 VAST 文档且其 SHA-256 等于白名单的
-`asset_sha256`；平台不解析 VAST 语义，只校验摘要。
+共享资产卷读取 `asset_ref` 指向的静态图片（校验 sha256）并生成受管 iframe。若没有预置或
+上面上传成功，即使白名单登记成功，渲染也可能失败。任意第三方 HTML / JS / MRAID tag 不支持。
+视频仅接受 `video/mp4` 的 VAST 4.2，`adm` 必须是注册过的 VAST 文档且其 SHA-256 等于白名单
+的 `asset_sha256`；平台不解析 VAST 语义，只校验摘要。
 
 ## 3. ADX 发给你的询价请求
 
@@ -125,6 +148,9 @@ Content-Type: application/json
 Accept: application/json
 X-Request-ID: <auction id>
 X-OpenAds-Bid-Deadline-Ms: <绝对 Unix 毫秒截止时间>
+X-OpenAds-Timestamp: <Unix 秒>
+X-OpenAds-Nonce: <每次新生成的随机 nonce>
+X-OpenAds-Signature: v1=<hex>
 ```
 
 ```json
@@ -178,21 +204,39 @@ X-OpenAds-Bid-Deadline-Ms: <绝对 Unix 毫秒截止时间>
   的 `timeout_ms` 截短）。读取 body、排队、连接和写响应都必须在这之前完成；迟到会被当作超时。
   不要用本地时钟做唯一判断；以足够快速返回来满足它。
 - `site.domain` / `site.page` 可用作上下文定向；`site` 也可能不存在（例如配置未要求域名）。
-- 仅在 DMP 有匿名分段时会出现 `user.data[{"id":"openads-dmp","segment":[{"id":"...","name":"..."}]}]`。
-  除此之外**没有** `user` / `device` / `regs` / `source` 等身份、隐私或合规字段；不要假设会收到
-  `gdpr`、`tcf`、`usp`、`coppa`、GAID / IDFA / OAID。`ext`、`bcat` 等标准扩展也不在契约内。
+- `user` / `device` / `regs` 是 Supply 请求的**原样透传 JSON**（不解析、不归一化、不做 consent
+  准入）；`user` 还会合并 DMP 分段 `user.data[{"id":"openads-dmp","segment":[...]}]`。可能包含
+  `gdpr`、`tcf`、`usp`、`coppa`、GAID/IDFA/OAID 等，发包方必须先在合同中确认可用字段与责任。
+  `source`、`ext`、`bcat` 等未列出的字段仍不保证存在。
 - 不保证请求里有哪些可选 OpenRTB 字段；只依赖上例列出的字段。不要依赖 `baggage`、`wseat`、
   `test` 标记或点击宏。
+
+**询价签名（v1，生产必须开启）**：SSP 配了 `SSP_DSP_BID_SIGNING_SECRET`（至少 32 字符）后，
+每次询价的 JSON POST 都带 `X-OpenAds-Timestamp`、`X-OpenAds-Nonce`、`X-OpenAds-Signature`。
+独立配置值 `SSP_DSP_CALLBACK_SIGNING_SECRET` 用于 nurl/lurl/burl（见第 5 节）。签名算法：
+
+```
+canonical = v1 "\n" timestamp "\n" nonce "\n" METHOD "\n" lowercase(host) "\n" path?query "\n" hex(sha256(原始 body 字节))
+X-OpenAds-Signature = "v1=" + hex(HMAC-SHA256(secret, canonical))
+```
+
+`host` 要包含端口（若有）；询价 body 是收到的原始 JSON 字节（不要解码后再序列化），nonce 长度
+16–128、字符 `[A-Za-z0-9._-]`；时间戳窗口共用 `SSP_REQUEST_SIGNATURE_TTL_SECONDS`（默认 300 秒）。
+你侧必须校验时间窗，并用 nonce 缓存拒绝窗口内的重复请求。**优先级**：endpoint 的
+`signing_secret`（若设置）> 全局 `SSP_DSP_BID_SIGNING_SECRET` / `SSP_DSP_CALLBACK_SIGNING_SECRET`；
+每个 rollout 前应核对 SSP 返回的 `signing_secret_configured` 并确认验签。这是 endpoint 级密钥，
+不是 seat 级身份，也不能代替对 `/openrtb2/bid` 的入站 Seat/API key 鉴权。
+本地 Sandbox 默认未设置这两个 secret（旧行为不发签名头）；任何对外生产环境必须设置。
 
 **调用身份 / 网络**：本地 HTTP 沙箱的 `/openrtb2/bid` 没有按 DSP 的 API key/Seat 鉴权（仅支持
 全服务可选的 mTLS，不是每伙伴证书）；你的 bid URL 应放在受信网络中并只允许本方出口访问。
 上线前必须有每伙伴的鉴权、源 IP 约束和重放策略，这目前仍是缺口。
 
-**QPS**：当前 ad exchange 没有按 DSP endpoint 的 QPS 配额、削峰、采样或按 endpoint 的熔断器。
-每个 active endpoint 会收到每个符合条件请求的询价，因此容量应按全部流量规划；`priority`
-只用于同价排序，不会减少询价量。请在接单前书面确认可承载 QPS 与故障行为；本方需要在上线前
-补 per-DSP 限流（不是现有配置项）。`open_ads_ssp_dsp_calls_total`、`..._dsp_timeouts_total`、
-`..._dsp_errors_total` 可用于观察你的 endpoint。
+**QPS / 熔断**：仍**没有**按 DSP endpoint 的 QPS 配额、削峰或采样。P0 已加入进程内 per-endpoint
+熔断：连续 `SSP_DSP_CIRCUIT_BREAKER_FAILURES`（默认 5）次 timeout/error 后，在
+`SSP_DSP_CIRCUIT_BREAKER_COOLDOWN_MS`（默认 1000ms）内跳过该 endpoint；冷却后放探针，成功才
+恢复。全部 active endpoint 仍会收到每个符合条件请求，容量应按全量业务规划，`priority` 只影响
+同价排序。`open_ads_ssp_dsp_calls_total`、`..._dsp_timeouts_total`、`..._dsp_errors_total` 可用于观察。
 
 ## 4. 你的响应格式
 
@@ -273,7 +317,11 @@ ADX 对每个 bid 逐项校验；任何一项不满足，该 bid 被拒（不会
 ## 5. 通知与回调：nurl / lurl / burl
 
 三个回调都由 **ADX 调你**，不是由你调用 ADX。URL 必须直接返回 2xx；重定向一定失败。
-目前没有任何 HMAC/签名头；用 HTTPS、随机 URL 和 `X-Notice-ID` 查重。
+配置了该 endpoint 的 `signing_secret` 或全局 `SSP_DSP_CALLBACK_SIGNING_SECRET` 后，三类回调都带与第 3 节相同的 v1 签名头
+（`X-OpenAds-Timestamp` / `X-OpenAds-Nonce` / `X-OpenAds-Signature`），endpoint secret 优先：`nurl`/`lurl` 对
+**宏替换后的 URL**、空 body 签名；`burl` 对实际 JSON body 签名。每次重试都会生成新的
+timestamp 和 nonce。未配置时没有签名头（仅本地沙箱）。请用 HTTPS、随机 URL 和
+`X-Notice-ID` 查重，并校验签名。
 
 ### 5.1 竞赢 / 竞输（`nurl` / `lurl`）
 
@@ -281,7 +329,9 @@ ADX 对每个 bid 逐项校验；任何一项不满足，该 bid 被拒（不会
   - `${AUCTION_PRICE}` → 6 位小数 CPM 字符串（如 `4.200000`）；
   - `${AUCTION_LOSS}` → 整数 loss code。
   没有 `${AUCTION_ID}`、`${WINNING_PRICE}` 等其他宏，也不会替换你的 `adm` / VAST 或 `burl`。
-- 头：`X-Notice-ID: <每次通知的稳定 id>`、`Accept: application/json`。
+- 头：`X-Notice-ID: <每次通知的稳定 id>`、`Accept: application/json`；配了回调 secret 时
+  还带 `X-OpenAds-Timestamp`、`X-OpenAds-Nonce`、`X-OpenAds-Signature`（对宏替换后的 GET
+  URI + 空 body 计算；重试重签、nonce 不复用）。
 - 时序：竞价选胜者后，赢家有 `nurl` 就发赢家通知；合法输家有 `lurl` 发 102；校验失败
   且 `lurl` 的 host 在白名单内，也会发对应 loss code。给你做预算解冻用的主要是 loss 回调。
 - 成功 = 任意 2xx。一次通知等待 300ms（客户端总超时 500ms），不跟随重定向。
@@ -319,7 +369,8 @@ ADX 对每个 bid 逐项校验；任何一项不满足，该 bid 被拒（不会
   可能发生崩溃重投，不保证严格 exactly-once。
 - `burl` 的 host 同样必须在 `callback_hosts`；否则整个 bid 被拒。
 - 只有首次有效曝光会触发 `burl`，重复曝光不会重复计费；点击、可见性观察不会触发计费回调。
-- 没有签名。`reservation_ref` 是 bearer 语义的关联串；不要当公开凭据写入日志。
+- 配了该 endpoint 的 `signing_secret` 或全局 `SSP_DSP_CALLBACK_SIGNING_SECRET` 时，POST 带同款 v1 签名头，签名覆盖实际 JSON
+  body、`POST`、host 与 path（endpoint secret 优先）。`reservation_ref` 另有 bearer 语义，仍不要当公开凭据写入日志。
 
 ## 6. 你的联调验收清单
 
@@ -330,8 +381,10 @@ ADX 对每个 bid 逐项校验；任何一项不满足，该 bid 被拒（不会
       `ext.openads`，返回 200 并在本方渲染；display 是本方预置素材的 iframe，video 是 VAST。
 - [ ] 负向：低 floor、错尺寸、未登记 `crid`、错误 callback host 各自走 loss code
       100 / 101；无出价不导致 supply 5xx。
-- [ ] `nurl` 收到带已替换 `${AUCTION_PRICE}` 的 GET、`X-Notice-ID`；有输家时 `lurl` 收到
-      `${AUCTION_LOSS}`；2xx 后不再重复。
+- [ ] 用 DSP 侧保存的 endpoint `signing_secret`（或回退的全局 `SSP_DSP_BID_SIGNING_SECRET` / `SSP_DSP_CALLBACK_SIGNING_SECRET`）验签
+      `X-OpenAds-*`（时间窗 + nonce 去重）；`nurl` 收到带已替换 `${AUCTION_PRICE}` 的 GET、
+      `X-Notice-ID`；有输家时 `lurl` 收到 `${AUCTION_LOSS}`；2xx 后不再重复。
+- [ ] `burl` JSON POST 的 v1 签名覆盖原始 body，签名验过后按 `event_id` 幂等处理。
 - [ ] 真实曝光后 `burl` 收到一次 JSON；用 event_id 去重；模拟一次 500 → 看到重试；
       模拟 400 → 不重试并隔离。
 - [ ] 响应稳定在截止时间前（本机 `tmax≈80ms` / 默认 `timeout_ms=50ms` 的预算内）；
@@ -342,17 +395,24 @@ ADX 对每个 bid 逐项校验；任何一项不满足，该 bid 被拒（不会
 
 ## 7. 已知边界（上线前必须补齐）
 
-- **没有外部 DSP 的 Seat ID、API Key、请求签名或控制台**；现有 `seatbid[].seat` 不被解析。
-  `/openrtb2/bid` 只有可选全局 mTLS，不是每伙伴鉴权。
-- **没有对外创意上传/资产存储 API**。白名单的 `asset_ref` 属于本方共享资产卷；审核是人工
-  登记，没有审批工作流、DCO、MRAID、第三方监测白名单（只有 callback host 白名单）。
-- 没有 per-DSP QPS 配置、出口限流/熔断、源 IP 白名单、跨实例配额；沙箱测试不代表容量承诺。
+- **没有外部 DSP 的 Seat ID、API Key 或控制台**；现有 `seatbid[].seat` 不被解析。SSP 可对
+  询价与 nurl/lurl/burl 发 v1 签名：`dsp-endpoint.signing_secret` 为该 endpoint 覆盖（存入
+  `ssp_db`，只写不回显，迁移 000007），留空回退全局 `SSP_DSP_BID_SIGNING_SECRET` /
+  `SSP_DSP_CALLBACK_SIGNING_SECRET`。仍是 endpoint 级、不是 seat 级，也没有 `/openrtb2/bid`
+  的入站 Seat/API key 鉴权（只有可选全局 mTLS）。
+- **已有管理员的创意上传 API（`POST /admin/v1/creative-assets`，PNG/JPEG ≤10 MiB），但仍
+  没有外部 DSP 自助凭据、审核后台、审核状态流或审核记录**。上传后由本方人工审核并调用内部
+  白名单 upsert（`status` 只有 active/paused）；没有 DCO、MRAID、第三方监测白名单（只有
+  callback host 白名单）。
+- 已加进程内 per-endpoint 熔断（阈值/冷却见上），**仍无** per-DSP QPS 配额、源 IP 白名单
+  （出站）和容量压测；沙箱测试不代表容量承诺。Supply/客户端 QPS 与签名 nonce 在配置 Valkey
+  后可跨实例共享（详见 Supply 手册）。
 - 没有 SLA 保证金、P95/P99 承诺、正式告警对接。可用内部指标观察，但外部协议尚未签约。
-- 无 privacy 字段（GDPR/TCF、CCPA/USP、COPPA、GPP）、设备标识或 consent 透传；无 DMP 外的
-  受众身份。没有 `ads.txt`/`sellers.json`/`schain` 对齐或 IVT 过滤。
+- `user`/`device`/`regs` 已原样透传（含 DMP 分段），但没有 consent 强制校验、GPP/TCF 解码、
+  设备标识脱敏或审计。没有 `ads.txt`/`sellers.json`/`schain` 对齐或 IVT 过滤。
 - 响应是 OpenRTB 2.6 的受限子集：一个 imp、`at=1`、`cur` 字符串、无 `seat`、无原生/音频、
   无多素材响应；display 只接受静态图片且 `adm` 被忽略，video 只接受 VAST 4.2 / mp4。
-- 回调没有签名；`nurl`/`lurl` 只有一次有限重试；`burl` 是结构化 JSON 且无宏。
+- 回调已有可选的 endpoint/全局 v1 签名；`nurl`/`lurl` 只有一次有限重试；`burl` 是结构化 JSON 且无宏。
 - `dsp-endpoint` / 创意白名单只能由本方管理接口操作；无 delete。上线前需要把这些管理能力
   用最小权限的运营流程封装并对伙伴可见。
 

@@ -232,12 +232,12 @@ func (s *SQLStore) buildPublishedPayload(ctx context.Context, tx *sql.Tx, aggreg
 			ProtocolVersion: protocol, CredentialSHA256: hex.EncodeToString(credential), AllowedOrigins: decodeOrigins(origins),
 			RateLimitPerSecond: rate, Status: status, Version: version}, nil
 	case AggregateDSPEndpoint:
-		var name, bidURL, profile, status string
+		var name, bidURL, profile, status, signingSecret string
 		var callbacks []byte
 		var priority, timeout int
-		if err := tx.QueryRowContext(ctx, `SELECT name, bid_url, openrtb_profile, callback_host_allowlist, priority, timeout_ms, status
+		if err := tx.QueryRowContext(ctx, `SELECT name, bid_url, openrtb_profile, callback_host_allowlist, COALESCE(signing_secret, ''), priority, timeout_ms, status
 			FROM dsp_endpoint WHERE tenant_id = ? AND dsp_endpoint_id = ?`, s.tenantID, id).
-			Scan(&name, &bidURL, &profile, &callbacks, &priority, &timeout, &status); err != nil {
+			Scan(&name, &bidURL, &profile, &callbacks, &signingSecret, &priority, &timeout, &status); err != nil {
 			return nil, err
 		}
 		var hosts []string
@@ -247,7 +247,7 @@ func (s *SQLStore) buildPublishedPayload(ctx context.Context, tx *sql.Tx, aggreg
 			return nil, err
 		}
 		return snapshot.DSPEndpoint{ID: idText, Name: name, BidURL: bidURL, OpenRTBProfile: profile,
-			CallbackHosts: hosts, Priority: priority, TimeoutMS: timeout, Status: status,
+			CallbackHosts: hosts, SigningSecret: signingSecret, Priority: priority, TimeoutMS: timeout, Status: status,
 			Version: version, CreativeWhitelist: creatives}, nil
 	default:
 		return nil, &apiError{status: 404, code: CodeNotFound, message: "unknown resource type"}

@@ -79,6 +79,29 @@ func TestValidateDSPEndpointRequiresSSRFAllowlist(t *testing.T) {
 	}
 }
 
+func TestValidateDSPEndpointSigningSecret(t *testing.T) {
+	input := DSPEndpointInput{Name: "DSP", BidURL: "https://dsp.test/openrtb2/bid", TimeoutMS: 50,
+		CallbackHosts: []string{"dsp.test"}}
+	input.SigningSecret = "too-short"
+	if err := ValidateDSPEndpointInput(&input, true); err == nil {
+		t.Fatal("expected short signing secret rejection")
+	}
+	input.SigningSecret = strings.Repeat("s", 32)
+	input.ClearSigningSecret = true
+	if err := ValidateDSPEndpointInput(&input, true); err == nil {
+		t.Fatal("expected conflicting replace and clear rejection")
+	}
+	input.ClearSigningSecret = false
+	if err := ValidateDSPEndpointInput(&input, true); err != nil {
+		t.Fatalf("valid signing secret rejected: %v", err)
+	}
+	input.SigningSecret = ""
+	input.ClearSigningSecret = true
+	if err := ValidateDSPEndpointInput(&input, true); err != nil {
+		t.Fatalf("clearing the optional secret must be valid: %v", err)
+	}
+}
+
 func TestValidateCreativeRegistration(t *testing.T) {
 	entry := CreativeRegistration{
 		CreativeID: strings.Repeat("c", 32), AssetRef: "as:" + strings.Repeat("d", 32) + ":" + strings.Repeat("e", 64),

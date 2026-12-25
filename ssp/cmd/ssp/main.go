@@ -85,9 +85,10 @@ func main() {
 		}
 		server.SetLedger(ledgerStore)
 		billableOutbox := &ledger.Sender{
-			Metrics: server.Metrics(),
-			Store:   ledgerStore,
-			Logger:  logger,
+			Metrics:       server.Metrics(),
+			Store:         ledgerStore,
+			Logger:        logger,
+			SigningSecret: []byte(cfg.DSPCallbackSigningSecret),
 			Client: &http.Client{
 				Timeout: 2 * time.Second,
 				CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -104,6 +105,7 @@ func main() {
 			Address: cfg.ValkeyAddr, Username: cfg.ValkeyUser, Password: cfg.ValkeyPassword,
 			TLS: cfg.ValkeyTLS, Timeout: 2 * time.Second,
 		}
+		server.SetSharedValkey(valkeyClient)
 
 		var codec *token.Codec
 		if cfg.TokenKey != "" {
@@ -157,7 +159,13 @@ func main() {
 			adminMux.Handle("/admin/v1/billable-outbox/", ledgerAdmin)
 			adminMux.Handle("/admin/v1/publisher-payable", ledgerAdmin)
 			adminMux.Handle("/admin/v1/publisher-payable/", ledgerAdmin)
-			adminMux.Handle("/", control.NewAdminHandler(store, cfg.AdminToken, runtimeReader, logger))
+			var adminOptions []control.AdminOption
+			if assetStore, assetErr := render.NewReadStore(cfg.AssetStoreRoot); assetErr == nil {
+				adminOptions = append(adminOptions, control.WithCreativeAssetUploader(assetStore, store.TenantID()))
+			} else {
+				logger.Warn("creative asset upload endpoint is disabled", slog.Any("error", assetErr))
+			}
+			adminMux.Handle("/", control.NewAdminHandler(store, cfg.AdminToken, runtimeReader, logger, adminOptions...))
 			server.SetAdminHandler(adminMux)
 		} else {
 			logger.Warn("SSP management API is disabled; SSP_ADMIN_TOKEN is not configured")

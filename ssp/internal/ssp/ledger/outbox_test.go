@@ -15,6 +15,7 @@ import (
 
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/ledger"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/observability"
+	"github.com/songfei1983/open-ads/ssp/internal/ssp/requestauth"
 )
 
 type recordedCall struct {
@@ -307,4 +308,23 @@ func TestSenderSlowCallbackDoesNotBlockLaterItems(t *testing.T) {
 		}
 	}
 
+}
+
+func TestSenderSignsBillableCallbacks(t *testing.T) {
+	secret := []byte("0123456789abcdef0123456789abcdef")
+	var valid atomic.Int32
+	sender, _ := senderFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if _, err := requestauth.Verify(r, body, secret, time.Now(), time.Minute); err == nil {
+			valid.Add(1)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	sender.SigningSecret = secret
+	if sent, err := sender.Drain(context.Background()); err != nil || sent != 1 {
+		t.Fatalf("drain sent=%d err=%v, want 1/nil", sent, err)
+	}
+	if valid.Load() != 1 {
+		t.Fatalf("valid signed callbacks=%d, want 1", valid.Load())
+	}
 }

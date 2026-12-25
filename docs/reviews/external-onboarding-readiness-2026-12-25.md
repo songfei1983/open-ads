@@ -2,8 +2,9 @@
 
 日期：2026-12-25（Asia/Tokyo）　代码：当前分支 `eb11f51` + 工作树已有改动　结论：**沙箱闭环通过；对外正式接入未就绪**
 
-本次只做盘点、实测和文档，不改业务代码。对象是当前本机 Compose 环境（SSP `:8080`、DSP `:8081`），
-不覆盖公网、生产入口或第三方系统。数值与实际链路证据均来自当前实现和本轮实测；时间统一写成 UTC。
+初版只做盘点、实测和文档，不改业务代码；同日“补 P0”的后续代码改动与剩余缺口见第 7 节（第 2–5 节的表是初版快照，已被第 7 节更新）。
+对象是当前本机 Compose 环境（SSP `:8080`、DSP `:8081`），不覆盖公网、生产入口或第三方系统。
+数值与实际链路证据均来自本轮实测；时间统一写成 UTC。
 
 ## 1. 结论
 
@@ -168,3 +169,22 @@ WHERE event_type = 'win'
 
 未修改任何运行时代码、数据库 schema、Compose 配置或既有分析改动。本文的“通过”只对应
 2026-12-25 的本机工作树与上述命令，不对未来提交或其他环境作保证。
+
+## 7. P0 补齐进展（同日后续，代码已改）
+
+初版是只读复核；随后“补 P0”已对代码与两份手册做了以下修改（仍不是完整 P0）：
+
+| 项目 | 已实现 | 仍需注意 |
+|---|---|---|
+| Supply HMAC 签名 / 防重放 | `X-OpenAds-Timestamp` + `X-OpenAds-Nonce` + `X-OpenAds-Signature: v1=<hex>`；用该 endpoint 的 supply credential（SHA-256 前）作为 HMAC-SHA256 secret；canonical 见手册 3.1.1。`/openrtb2/auction` 与 `/internal/v1/supply/impressions` 都校验；`SSP_REQUIRE_SUPPLY_SIGNATURE` 默认 `true`，Compose 沙箱显式 `false` 以保留旧脚本；`SSP_REQUEST_SIGNATURE_TTL_SECONDS` 默认 300。配置 Valkey 时 nonce 用 `SET ssp:nonce:<endpoint>:<nonce> NX PX` 在副本间共享；Valkey 故障回落本进程。 | 无凭据轮换审计。 |
+| 源 IP allowlist | `SSP_SUPPLY_ALLOWED_CIDRS`（逗号分隔 CIDR，或单个 IP）在两条 supply 入口强制校验，失败 403 `source_ip_not_allowed`。只取 `RemoteAddr`，不信任 `X-Forwarded-For`。 | 全局一份清单，不是每 endpoint；可信入口必须保留客户端源地址，不能先匹配了代理 IP。 |
+| 对外 URL 边界 | `SSP_PUBLIC_BASE_URL` 非空时 render/click/impression URL 固定用它，不再看请求的 `Host` / `X-Forwarded-Proto`。 | 未设置时仍回退旧行为；生产必须显式设置并清洗入口头。 |
+| 过载 / 限流响应 | `SSP_MAX_INFLIGHT_AUCTIONS`（默认 512）保护 `/openrtb2/auction`，满载 503 `overloaded`；429 与 503 均有 `Retry-After: 1`；per-DSP 熔断（默认 5 次失败、1000ms 冷却），熔断时该 endpoint 记失败并跳过询价。Supply/Client token bucket 与签名 nonce 在配置 Valkey 后跨 SSP 副本共享（`ssp:rate:*` / `ssp:nonce:*`，Lua 原子填充）。 | 并发保护与熔断仍是单实例状态；Valkey 不可达时回落本进程限流/去重；不保证公平配额，不是容量承诺。 |
+| 隐私字段透传 | supply 请求的 `user`、`device`、`regs` 原样透传为 DSP 请求同名字段（保留字段类型）；DMP 匿名分段仍合并到 `user.data`，并在该 endpoint 配了 AudienceKey 时仅向它单独发送、不发通用广播。 | 仅透传，不解析/强制校验 consent、不做 IP 截断或标识脱敏；不改 DMP 行为，也未接 GPP/TCF 同意策略、品牌安全或 IVT。 |
+| DSP 出站询价/回调 v1 签名 | 可选全局 `SSP_DSP_BID_SIGNING_SECRET`（询价 POST）和 `SSP_DSP_CALLBACK_SIGNING_SECRET`（nurl/lurl/burl）；至少 32 字符。与 Supply 共用的 canonical：`v1\nts\nnonce\nMETHOD\nlower(host)\npath?query\nhex(sha256(body))`，`v1=` + hex HMAC-SHA256；询价头 `X-OpenAds-Timestamp/Nonce/Signature` 随请求发送；通知重试每次重签新 nonce。测试断言 bid/notice/burl 三类请求均可被 `requestauth.Verify` 验证。 | 全局共享 secret，不是 per-partner/seat；本地未配置时不发签名头（兼容旧沙箱）；外部 DSP 自己到 ADX 的回连没有入站 key/源 IP 白名单。 |
+| DSP endpoint 独立出站签名 | 迁移 `000007_ssp_dsp_signing_secret` 给 `dsp_endpoint` 加可写 `signing_secret`（32–256 字符）；create/update 支持 `signing_secret`，只写并仅返回 `signing_secret_configured`，空值沿用旧值，`clear_signing_secret:true` 清除。设置后该 endpoint 的 bid 询价和 nurl/lurl/burl 回调都优先用该密钥做 v1 签名，留空回退全局 `SSP_DSP_*_SIGNING_SECRET`。新增 auction 测试证明 endpoint secret 覆盖全局（询价 + 通知）、DTO 测试覆盖长度/清空互斥；docs/guides、docs/README、迁移清单已更新。已对本机 MariaDB 应用 000007 并实测：创建带 secret 的 draft 返回 `signing_secret_configured:true`、清空后 `false`、列表与响应都不回显明文；测试记录已清理。`make migration-check`、全量 `go test -count=1 ./ssp/...` 与 `go vet ./ssp/...` 通过。 | 仍是 endpoint 级密钥，不是 per-seat 身份；`/openrtb2/bid` 的入站 Seat/API key 鉴权仍缺，只有可选全局 mTLS。密钥明文存 `ssp_db`，没有轮换审计/加密与 KMS；全局回退仍共享。 |
+| 创意素材上传（管理员） | 新增 `POST /admin/v1/creative-assets`（admin token）：`multipart/form-data` 的 `file` 字段，PNG/JPEG ≤10 MiB、宽高 1–4096。SSP 用 `image.DecodeConfig` 和实际字节推导宽高、SHA-256、`asset_ref`，原子写入 content-addressed 资产卷；同字节幂等。无租户参数，租户取管理令牌对应 tenant。返回字段可直接填入现有创意白名单 upsert。`deployments/docker-compose.yml` 将 `dsp_assets` 卷对 SSP 改为 `rw`（原为 `ro`）。补 `render.Upload` 与 admin 路由测试，并在本机容器以 1x1 PNG 实测 201、未鉴权 401、文件落卷且 SHA 与响应一致。 | 仍无外部 DSP 自助上传凭据、审核后台、审核状态流/审核记录；WebP/MP4 上传不支持；审核仍是人工调用内部白名单 upsert（status 仅 active/paused）。 |
+| 对外 SLA 与观测（草案） | 新增 auction engine 端到端延迟直方图 `open_ads_ssp_auction_duration_seconds_{bucket,sum,count}`（10/25/50/75/100/150/200/250/500ms）；`alerts.yml` 增加 P95/P99、DSP 超时率、填充率、快照过期 5 条告警，`promtool check rules` 22 条规则通过；新增 `docs/guides/external-sla-observability.md`，约定建议目标（可用率 99.9%、P95≤150ms、P99≤250ms）、PromQL、UTC 对账、0.1% 差异阈值和争议流程；docs 首页已加链接。 | 仍是内部目标与告警文件，不是已签合同；无值班/通知路由、未压测；无对外对账导出；没有 per-tenant/endpoint SLA 隔离。 |
+| 回归测试 | 新增 Supply 签名/防重放/PublicBaseURL、隐私透传、DSP 熔断、Valkey 共享限流/nonce、DSP 出站签名、创意上传、auction 延迟直方图测试；`GOCACHE=/tmp/openads-gocache go test -count=1 ./ssp/...` 与 `go vet ./ssp/...` 通过。 | 默认 Go build cache 路径在本机权限受限，需要上述 `GOCACHE`。 |
+
+**仍未完成的 P0**：外部 DSP 的 per-seat 凭据共享之外的 Seat 隔离与入站鉴权、出站持久化重试/告警、外部 DSP 自助素材上传凭据与审核工作流/审核记录、正式 SLA 与告警/压测。管理员创意上传已可用，但手册“已知边界”仍保留这些缺口，不能当作外部生产承诺。

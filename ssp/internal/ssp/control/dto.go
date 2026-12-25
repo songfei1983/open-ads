@@ -145,28 +145,32 @@ type SupplyEndpointInput struct {
 
 // DSPEndpoint is the operator-facing bidder projection.
 type DSPEndpoint struct {
-	ID               string   `json:"id"`
-	Name             string   `json:"name"`
-	BidURL           string   `json:"bid_url"`
-	OpenRTBProfile   string   `json:"openrtb_profile"`
-	CallbackHosts    []string `json:"callback_hosts"`
-	Priority         int      `json:"priority"`
-	TimeoutMS        int      `json:"timeout_ms"`
-	Status           string   `json:"status"`
-	Version          uint64   `json:"version"`
-	PublishedVersion uint64   `json:"published_version"`
+	ID                      string   `json:"id"`
+	Name                    string   `json:"name"`
+	BidURL                  string   `json:"bid_url"`
+	OpenRTBProfile          string   `json:"openrtb_profile"`
+	CallbackHosts           []string `json:"callback_hosts"`
+	Priority                int      `json:"priority"`
+	TimeoutMS               int      `json:"timeout_ms"`
+	Status                  string   `json:"status"`
+	Version                 uint64   `json:"version"`
+	PublishedVersion        uint64   `json:"published_version"`
+	SigningSecretConfigured bool     `json:"signing_secret_configured"`
 }
 
-// DSPEndpointInput is the mutable bidder payload.
+// DSPEndpointInput is the mutable bidder payload. SigningSecret is write-only
+// and overrides the global outbound signing secrets for this endpoint.
 type DSPEndpointInput struct {
-	Name           string   `json:"name"`
-	BidURL         string   `json:"bid_url"`
-	OpenRTBProfile string   `json:"openrtb_profile"`
-	CallbackHosts  []string `json:"callback_hosts"`
-	Priority       int      `json:"priority"`
-	TimeoutMS      int      `json:"timeout_ms"`
-	Status         string   `json:"status"`
-	Version        uint64   `json:"version"`
+	Name               string   `json:"name"`
+	BidURL             string   `json:"bid_url"`
+	OpenRTBProfile     string   `json:"openrtb_profile"`
+	CallbackHosts      []string `json:"callback_hosts"`
+	Priority           int      `json:"priority"`
+	TimeoutMS          int      `json:"timeout_ms"`
+	Status             string   `json:"status"`
+	Version            uint64   `json:"version"`
+	SigningSecret      string   `json:"signing_secret,omitempty"`
+	ClearSigningSecret bool     `json:"clear_signing_secret,omitempty"`
 }
 
 // CreativeWhitelistEntry is the read-only SSP projection of the DSP registry.
@@ -468,6 +472,12 @@ func ValidateDSPEndpointInput(input *DSPEndpointInput, creating bool) error {
 	}
 	if input.Priority < 0 {
 		return invalidField("priority", "must not be negative")
+	}
+	if input.SigningSecret != "" && input.ClearSigningSecret {
+		return invalidField("signing_secret", "cannot be supplied together with clear_signing_secret")
+	}
+	if input.SigningSecret != "" && (len(input.SigningSecret) < 32 || len(input.SigningSecret) > 256) {
+		return invalidField("signing_secret", "must be 32 to 256 characters")
 	}
 	if !creating && input.Version == 0 {
 		return invalidField("version", "is required for updates")

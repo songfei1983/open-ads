@@ -43,6 +43,7 @@ type harness struct {
 	dmpCalls *atomic.Int32
 	asset    []byte
 	digest   string
+	cfg      *config.Config
 }
 
 func newHarness(t *testing.T, dmpStatus int) *harness {
@@ -166,7 +167,7 @@ func newBidHarness(t *testing.T, dmpStatus int, price float64, mint bool) *harne
 	srv.SetReady(true)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
-	return &harness{notices: notices, server: srv, ts: ts, dsp: dsp, dmpCalls: &dmpCalls, asset: asset, digest: digest}
+	return &harness{notices: notices, server: srv, ts: ts, dsp: dsp, dmpCalls: &dmpCalls, asset: asset, digest: digest, cfg: cfg}
 }
 
 func sha256Hex(payload []byte) string {

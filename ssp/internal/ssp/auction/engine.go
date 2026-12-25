@@ -30,6 +30,7 @@ import (
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/dmp"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/netguard"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/observability"
+	"github.com/songfei1983/open-ads/ssp/internal/ssp/requestauth"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/snapshot"
 )
 
@@ -62,6 +63,10 @@ type Request struct {
 	FloorCPMMicros   int64
 	TMax             time.Duration
 	Segments         []dmp.Segment
+	// User, Device and Regs carry OpenRTB privacy/identity context verbatim.
+	// They are forwarded only to endpoints whose bid URL is allowlisted by the
+	// operator; see the external DSP onboarding contract.
+	User, Device, Regs json.RawMessage
 }
 
 // Bid is a validated candidate.
@@ -82,6 +87,8 @@ type Bid struct {
 	LURL             string
 	Creative         snapshot.Creative
 	VAST             string
+
+	signingSecret string
 }
 
 // Notice is one deferred win or loss callback.
@@ -91,6 +98,8 @@ type Notice struct {
 	Reason      int
 	PriceMicros int64
 	NoticeID    string
+
+	signingSecret string
 }
 
 // Outcome is the complete auction result.
@@ -117,7 +126,8 @@ func (o *Outcome) RejectWinner() {
 	if winner.LURL != "" {
 		o.Notices = append(o.Notices, Notice{URL: winner.LURL, ReplaySafe: winner.NoticeReplaySafe,
 			Reason: LossExchangeFilter, PriceMicros: winner.CPMMicros,
-			NoticeID: noticeID(o.AuctionID, winner.EndpointID, winner.BidID, LossExchangeFilter)})
+			NoticeID:      noticeID(o.AuctionID, winner.EndpointID, winner.BidID, LossExchangeFilter),
+			signingSecret: winner.signingSecret})
 	}
 }
 
@@ -136,6 +146,11 @@ type Engine struct {
 	// on a private Docker network; it must stay false when the callback
 	// allowlist can point at internal infrastructure.
 	AllowPrivateTargets bool
+	// Outbound v1 request signing. Empty values keep the headers off for
+	// backwards-compatible local sandboxes.
+	BidSigningSecret    []byte
+	NoticeSigningSecret []byte
+	breaker             *dspCircuitBreaker
 }
 
 // Option customises engine construction.
@@ -148,6 +163,12 @@ func AllowPrivateTargets() Option {
 
 // WithClientTLS installs the workload credentials on bid and notice clients.
 func WithClientTLS(cfg *tls.Config) Option { return func(e *Engine) { e.ClientTLS = cfg } }
+
+// WithDSPCircuitBreaker opens one endpoint's circuit after threshold consecutive
+// bidder failures (transport error or timeout) and keeps it open for cooldown.
+func WithDSPCircuitBreaker(threshold int, cooldown time.Duration) Option {
+	return func(e *Engine) { e.breaker = newDSPCircuitBreaker(threshold, cooldown) }
+}
 
 // NewEngine builds an engine with bounded, non-redirecting HTTP clients.
 func NewEngine(metrics *observability.Metrics, logger *slog.Logger, options ...Option) *Engine {
@@ -185,13 +206,15 @@ func NewEngine(metrics *observability.Metrics, logger *slog.Logger, options ...O
 }
 
 type wireRequest struct {
-	ID   string    `json:"id"`
-	AT   int       `json:"at"`
-	TMax int       `json:"tmax,omitempty"`
-	Cur  []string  `json:"cur,omitempty"`
-	Imp  []wireImp `json:"imp"`
-	Site *wireSite `json:"site,omitempty"`
-	User *wireUser `json:"user,omitempty"`
+	ID     string          `json:"id"`
+	AT     int             `json:"at"`
+	TMax   int             `json:"tmax,omitempty"`
+	Cur    []string        `json:"cur,omitempty"`
+	Imp    []wireImp       `json:"imp"`
+	Site   *wireSite       `json:"site,omitempty"`
+	User   json.RawMessage `json:"user,omitempty"`
+	Device json.RawMessage `json:"device,omitempty"`
+	Regs   json.RawMessage `json:"regs,omitempty"`
 }
 
 type wireImp struct {
@@ -220,15 +243,6 @@ type wireBanner struct {
 type wireSite struct {
 	Domain string `json:"domain,omitempty"`
 	Page   string `json:"page,omitempty"`
-}
-
-type wireUser struct {
-	Data []wireData `json:"data,omitempty"`
-}
-
-type wireData struct {
-	ID      string        `json:"id"`
-	Segment []wireSegment `json:"segment"`
 }
 
 type wireSegment struct {
@@ -297,7 +311,12 @@ func (e *Engine) Run(ctx context.Context, manifest *snapshot.Manifest, request R
 			"loser_count": len(outcome.Losers), "rejections": outcome.Rejections,
 		})
 	}()
-	defer func() { outcome.Duration = e.now().Sub(started) }()
+	defer func() {
+		outcome.Duration = e.now().Sub(started)
+		if e.Metrics != nil {
+			e.Metrics.ObserveAuctionDuration(outcome.Duration)
+		}
+	}()
 	if manifest == nil {
 		outcome.Rejections = append(outcome.Rejections, "no_snapshot")
 		e.observeAuction("no_fill")
@@ -384,12 +403,14 @@ func (e *Engine) Run(ctx context.Context, manifest *snapshot.Manifest, request R
 	for _, loser := range outcome.Losers {
 		if loser.LURL != "" {
 			outcome.Notices = append(outcome.Notices, Notice{URL: loser.LURL, ReplaySafe: loser.NoticeReplaySafe, Reason: LossHigherBid,
-				PriceMicros: loser.CPMMicros, NoticeID: noticeID(request.AuctionID, loser.EndpointID, loser.BidID, LossHigherBid)})
+				PriceMicros: loser.CPMMicros, NoticeID: noticeID(request.AuctionID, loser.EndpointID, loser.BidID, LossHigherBid),
+				signingSecret: loser.signingSecret})
 		}
 	}
 	if outcome.Winner.NURL != "" {
 		outcome.Notices = append(outcome.Notices, Notice{URL: outcome.Winner.NURL, ReplaySafe: outcome.Winner.NoticeReplaySafe, Reason: 0,
-			PriceMicros: outcome.Winner.CPMMicros, NoticeID: noticeID(request.AuctionID, outcome.Winner.EndpointID, outcome.Winner.BidID, 0)})
+			PriceMicros: outcome.Winner.CPMMicros, NoticeID: noticeID(request.AuctionID, outcome.Winner.EndpointID, outcome.Winner.BidID, 0),
+			signingSecret: outcome.Winner.signingSecret})
 	}
 	outcome.Filled = true
 	e.observeAuction("filled")
@@ -400,6 +421,12 @@ func (e *Engine) callBidder(ctx context.Context, endpoint snapshot.DSPEndpoint, 
 	ctx, finish := telemetry.Stage(ctx, "business", "ssp.dsp.exchange")
 	defer finish()
 	telemetry.Summary(ctx, attribute.String("dsp.endpoint_id", endpoint.ID))
+	if e.breaker != nil {
+		if !e.breaker.allow(endpoint.ID, e.now()) {
+			return bidderResult{endpoint: endpoint, err: errors.New("dsp circuit open"), outcome: "circuit_open"}
+		}
+		defer func() { e.breaker.record(endpoint.ID, result.outcome, e.now()) }()
+	}
 	if telemetry.PayloadEnabled() {
 		var wire wireRequest
 		if json.Unmarshal(body, &wire) == nil {
@@ -468,6 +495,15 @@ func (e *Engine) callBidder(ctx context.Context, endpoint snapshot.DSPEndpoint, 
 		}
 		httpRequest.Header.Set(securehttp.BidDeadlineHeader, strconv.FormatInt(until.UnixMilli(), 10))
 	}
+	bidSecret := e.BidSigningSecret
+	if endpoint.SigningSecret != "" {
+		bidSecret = []byte(endpoint.SigningSecret)
+	}
+	if len(bidSecret) > 0 {
+		if err := requestauth.SignRequest(httpRequest, body, bidSecret, e.now()); err != nil {
+			return bidderResult{endpoint: endpoint, err: fmt.Errorf("sign bid request: %w", err), outcome: "error"}
+		}
+	}
 	client := e.Client
 	if client == nil {
 		client = http.DefaultClient
@@ -532,7 +568,7 @@ func (e *Engine) validateResponse(endpoint snapshot.DSPEndpoint, request Request
 	for _, seat := range response.SeatBid {
 		for _, wire := range seat.Bid {
 			bid := Bid{EndpointID: endpoint.ID, EndpointName: endpoint.Name, Priority: endpoint.Priority,
-				BidID: wire.ID, ImpID: wire.ImpID,
+				BidID: wire.ID, ImpID: wire.ImpID, signingSecret: endpoint.SigningSecret,
 				CampaignID: wire.CID, CreativeID: wire.Crid, Currency: currency, Reservation: wire.Ext.ReservationRef, NoticeReplaySafe: wire.Ext.NoticeReplaySafe && wire.Ext.ReservationRef != "",
 				BURL: wire.BURL, NURL: wire.NURL, LURL: wire.LURL}
 			reject := func(reason string, lossCode int) {
@@ -540,7 +576,7 @@ func (e *Engine) validateResponse(endpoint snapshot.DSPEndpoint, request Request
 				rejected = append(rejected, reason)
 				if wire.LURL != "" && endpoint.CallbackAllowed(wire.LURL) {
 					notices = append(notices, Notice{URL: wire.LURL, ReplaySafe: bid.NoticeReplaySafe, Reason: lossCode, PriceMicros: bid.CPMMicros,
-						NoticeID: noticeID(request.AuctionID, endpoint.ID, wire.ID, lossCode)})
+						NoticeID: noticeID(request.AuctionID, endpoint.ID, wire.ID, lossCode), signingSecret: bid.signingSecret})
 				}
 			}
 			if wire.ImpID != "1" {
@@ -696,7 +732,27 @@ func buildWireRequest(request Request) wireRequest {
 		for _, segment := range request.Segments {
 			segments = append(segments, wireSegment{ID: segment.ID, Name: segment.Name})
 		}
-		wire.User = &wireUser{Data: []wireData{{ID: "openads-dmp", Segment: segments}}}
+		user := map[string]json.RawMessage{}
+		if len(request.User) > 0 {
+			_ = json.Unmarshal(request.User, &user)
+			if user == nil {
+				user = map[string]json.RawMessage{}
+			}
+		}
+		if encoded, err := json.Marshal([]map[string]any{{"id": "openads-dmp", "segment": segments}}); err == nil {
+			user["data"] = encoded
+		}
+		if encoded, err := json.Marshal(user); err == nil {
+			wire.User = encoded
+		}
+	} else if len(request.User) > 0 {
+		wire.User = request.User
+	}
+	if len(request.Device) > 0 {
+		wire.Device = request.Device
+	}
+	if len(request.Regs) > 0 {
+		wire.Regs = request.Regs
 	}
 	return wire
 }

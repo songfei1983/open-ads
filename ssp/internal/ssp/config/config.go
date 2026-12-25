@@ -4,6 +4,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"github.com/songfei1983/open-ads/identity/securehttp"
+	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -49,6 +51,28 @@ type Config struct {
 	// AllowPrivateCallbacks waives the outbound private-address guard. It is a
 	// sandbox-only switch: peers live on a private container network there.
 	AllowPrivateCallbacks bool
+	// PublicBaseURL is the externally reachable SSP origin. When set, every
+	// callback URL minted by the server uses it instead of request Host or
+	// X-Forwarded-Proto. Production deployments must set it behind a proxy.
+	PublicBaseURL string
+	// RequestSignatureTTL is the allowed clock skew for signed Supply calls.
+	RequestSignatureTTL time.Duration
+	// RequireSupplySignature rejects unsigned Supply requests. Signing is on by
+	// default; the local Compose sandbox may opt out explicitly.
+	RequireSupplySignature bool
+	// SupplyAllowedCIDRs, when non-empty, restricts both Supply ingress routes
+	// to the listed source networks. Empty means no source-IP restriction.
+	SupplyAllowedCIDRs []*net.IPNet
+	// MaxInflightAuctions bounds concurrent bidding requests. Zero disables the
+	// guard (tests and explicit opt-out only).
+	MaxInflightAuctions int
+	// DSP circuit breaker. Zero failures disables the breaker (tests only).
+	DSPCircuitBreakerFailures int
+	DSPCircuitBreakerCooldown time.Duration
+	// Outbound DSP request signing keys. Empty disables the signature headers;
+	// external integrations must configure them and verify the v1 signature.
+	DSPBidSigningSecret      string
+	DSPCallbackSigningSecret string
 
 	// Read-only creative asset store shared with the DSP writer.
 	AssetStoreRoot string
@@ -137,6 +161,34 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	supplyAllowedCIDRs, err := parseCIDRList(getEnv("SSP_SUPPLY_ALLOWED_CIDRS", ""))
+	if err != nil {
+		return nil, err
+	}
+	requestSignatureTTL, err := getEnvInt("SSP_REQUEST_SIGNATURE_TTL_SECONDS", 300)
+	if err != nil {
+		return nil, err
+	}
+	requireSupplySignature := true
+	if raw := strings.TrimSpace(os.Getenv("SSP_REQUIRE_SUPPLY_SIGNATURE")); raw != "" {
+		parsed, parseErr := strconv.ParseBool(raw)
+		if parseErr != nil {
+			return nil, fmt.Errorf("invalid boolean environment variable SSP_REQUIRE_SUPPLY_SIGNATURE: %w", parseErr)
+		}
+		requireSupplySignature = parsed
+	}
+	maxInflight, err := getEnvInt("SSP_MAX_INFLIGHT_AUCTIONS", 512)
+	if err != nil {
+		return nil, err
+	}
+	breakerFailures, err := getEnvInt("SSP_DSP_CIRCUIT_BREAKER_FAILURES", 5)
+	if err != nil {
+		return nil, err
+	}
+	breakerCooldown, err := getEnvInt("SSP_DSP_CIRCUIT_BREAKER_COOLDOWN_MS", 1000)
+	if err != nil {
+		return nil, err
+	}
 	cfg := &Config{
 		TLS:             workloadTLS,
 		ServiceName:     getEnv("SERVICE_NAME", "open-ads-ssp"),
@@ -163,22 +215,31 @@ func Load() (*Config, error) {
 
 		// Sandbox-only: every peer sits on a private container network, so the
 		// outbound private-address guard must be waived explicitly.
-		AllowPrivateCallbacks: allowPrivateCallbacks,
-		AssetStoreRoot:        getEnv("OPENADS_ASSET_STORE_ROOT", "/var/openads/assets/ssp-read"),
-		TokenKey:              strings.TrimSpace(getEnv("SSP_TOKEN_KEY", "")),
-		TokenKeyVersion:       uint32(tokenKeyVersion),
-		RenderTokenTTL:        time.Duration(renderTokenTTL) * time.Second,
-		EventTokenTTL:         time.Duration(eventTokenTTL) * time.Second,
-		DMPNamespace:          getEnv("SSP_DMP_NAMESPACE", "publisher-account-v1"),
-		DMPProviderID:         getEnv("SSP_DMP_PROVIDER_ID", ""),
-		DMPTenantID:           getEnv("SSP_DMP_TENANT_ID", "tenant-default"),
-		SubjectHMACKey:        strings.TrimSpace(getEnv("SSP_SUBJECT_HMAC_KEY", "")),
-		MaxSegments:           maxSegments,
-		ClientRateLimit:       clientRateLimit,
-		AuctionTimeout:        time.Duration(auctionTimeout) * time.Millisecond,
-		DMPTimeout:            time.Duration(dmpTimeout) * time.Millisecond,
-		DSPTimeout:            time.Duration(dspTimeout) * time.Millisecond,
-		LogLevel:              getEnv("LOG_LEVEL", "INFO"),
+		AllowPrivateCallbacks:     allowPrivateCallbacks,
+		PublicBaseURL:             strings.TrimRight(getEnv("SSP_PUBLIC_BASE_URL", ""), "/"),
+		RequestSignatureTTL:       time.Duration(requestSignatureTTL) * time.Second,
+		RequireSupplySignature:    requireSupplySignature,
+		SupplyAllowedCIDRs:        supplyAllowedCIDRs,
+		MaxInflightAuctions:       maxInflight,
+		DSPCircuitBreakerFailures: breakerFailures,
+		DSPCircuitBreakerCooldown: time.Duration(breakerCooldown) * time.Millisecond,
+		DSPBidSigningSecret:       getEnv("SSP_DSP_BID_SIGNING_SECRET", ""),
+		DSPCallbackSigningSecret:  getEnv("SSP_DSP_CALLBACK_SIGNING_SECRET", ""),
+		AssetStoreRoot:            getEnv("OPENADS_ASSET_STORE_ROOT", "/var/openads/assets/ssp-read"),
+		TokenKey:                  strings.TrimSpace(getEnv("SSP_TOKEN_KEY", "")),
+		TokenKeyVersion:           uint32(tokenKeyVersion),
+		RenderTokenTTL:            time.Duration(renderTokenTTL) * time.Second,
+		EventTokenTTL:             time.Duration(eventTokenTTL) * time.Second,
+		DMPNamespace:              getEnv("SSP_DMP_NAMESPACE", "publisher-account-v1"),
+		DMPProviderID:             getEnv("SSP_DMP_PROVIDER_ID", ""),
+		DMPTenantID:               getEnv("SSP_DMP_TENANT_ID", "tenant-default"),
+		SubjectHMACKey:            strings.TrimSpace(getEnv("SSP_SUBJECT_HMAC_KEY", "")),
+		MaxSegments:               maxSegments,
+		ClientRateLimit:           clientRateLimit,
+		AuctionTimeout:            time.Duration(auctionTimeout) * time.Millisecond,
+		DMPTimeout:                time.Duration(dmpTimeout) * time.Millisecond,
+		DSPTimeout:                time.Duration(dspTimeout) * time.Millisecond,
+		LogLevel:                  getEnv("LOG_LEVEL", "INFO"),
 	}
 	if !validLogLevel(cfg.LogLevel) {
 		return nil, fmt.Errorf("invalid log level: %q", cfg.LogLevel)
@@ -201,6 +262,31 @@ func Load() (*Config, error) {
 	}
 	if cfg.ClientRateLimit < 0 {
 		return nil, fmt.Errorf("SSP_CLIENT_RATE_LIMIT_PER_SECOND must not be negative")
+	}
+	if cfg.RequestSignatureTTL <= 0 {
+		return nil, fmt.Errorf("SSP_REQUEST_SIGNATURE_TTL_SECONDS must be positive")
+	}
+	if cfg.MaxInflightAuctions < 0 {
+		return nil, fmt.Errorf("SSP_MAX_INFLIGHT_AUCTIONS must not be negative")
+	}
+	if cfg.DSPCircuitBreakerFailures < 0 || cfg.DSPCircuitBreakerCooldown < 0 {
+		return nil, fmt.Errorf("DSP circuit breaker settings must not be negative")
+	}
+	if cfg.DSPCircuitBreakerFailures > 0 && cfg.DSPCircuitBreakerCooldown == 0 {
+		return nil, fmt.Errorf("SSP_DSP_CIRCUIT_BREAKER_COOLDOWN_MS must be positive when the breaker is enabled")
+	}
+	if cfg.DSPBidSigningSecret != "" && len(cfg.DSPBidSigningSecret) < 32 {
+		return nil, fmt.Errorf("SSP_DSP_BID_SIGNING_SECRET must be at least 32 characters")
+	}
+	if cfg.DSPCallbackSigningSecret != "" && len(cfg.DSPCallbackSigningSecret) < 32 {
+		return nil, fmt.Errorf("SSP_DSP_CALLBACK_SIGNING_SECRET must be at least 32 characters")
+	}
+	if cfg.PublicBaseURL != "" {
+		origin, err := url.Parse(cfg.PublicBaseURL)
+		if err != nil || origin.Host == "" || (origin.Scheme != "http" && origin.Scheme != "https") || origin.RawQuery != "" || origin.Fragment != "" || (origin.Path != "" && origin.Path != "/") || origin.User != nil {
+			return nil, fmt.Errorf("SSP_PUBLIC_BASE_URL must be a bare http(s) origin without path, query or userinfo")
+		}
+		cfg.PublicBaseURL = origin.Scheme + "://" + origin.Host
 	}
 	if cfg.TokenKey != "" {
 		key, err := hex.DecodeString(cfg.TokenKey)
@@ -246,6 +332,29 @@ func validLogLevel(level string) bool {
 	default:
 		return false
 	}
+}
+
+func parseCIDRList(value string) ([]*net.IPNet, error) {
+	var networks []*net.IPNet
+	for _, raw := range strings.Split(value, ",") {
+		part := strings.TrimSpace(raw)
+		if part == "" {
+			continue
+		}
+		if ip := net.ParseIP(part); ip != nil {
+			if ip.To4() != nil {
+				part += "/32"
+			} else {
+				part += "/128"
+			}
+		}
+		_, network, err := net.ParseCIDR(part)
+		if err != nil {
+			return nil, fmt.Errorf("invalid SSP_SUPPLY_ALLOWED_CIDRS entry %q: %w", raw, err)
+		}
+		networks = append(networks, network)
+	}
+	return networks, nil
 }
 
 func getEnv(key, defaultVal string) string {

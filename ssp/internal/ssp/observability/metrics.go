@@ -10,6 +10,10 @@ import (
 
 var metricBuckets = [...]float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25}
 
+// auctionBuckets cover the full request budget plus a deliberate over-budget
+// tail so p95/p99 can be observed without relying on the all-routes HTTP metric.
+var auctionBuckets = [...]float64{0.01, 0.025, 0.05, 0.075, 0.1, 0.15, 0.2, 0.25, 0.5}
+
 // Metrics contains low-cardinality SSP metrics. Labels are fixed so a hostile
 // request cannot create unbounded series.
 type Metrics struct {
@@ -23,28 +27,30 @@ type Metrics struct {
 	durationNanos                          atomic.Uint64
 	buckets                                [len(metricBuckets) + 1]atomic.Uint64
 
-	auctions          atomic.Uint64
-	filled            atomic.Uint64
-	noFill            atomic.Uint64
-	dspCalls          atomic.Uint64
-	dspErrors         atomic.Uint64
-	dspTimeouts       atomic.Uint64
-	invalidResponse   atomic.Uint64
-	belowFloor        atomic.Uint64
-	currencyMismatch  atomic.Uint64
-	creativeRejected  atomic.Uint64
-	deadlineExpired   atomic.Uint64
-	noticesSent       atomic.Uint64
-	noticeRetries     atomic.Uint64
-	noticesFailed     atomic.Uint64
-	rendersServed     atomic.Uint64
-	rendersFailed     atomic.Uint64
-	assetsTampered    atomic.Uint64
-	snapshotLoads     atomic.Uint64
-	snapshotErrors    atomic.Uint64
-	configSyncs       atomic.Uint64
-	snapshotStaleMS   atomic.Int64
-	loadDurationNanos atomic.Uint64
+	auctions             atomic.Uint64
+	filled               atomic.Uint64
+	noFill               atomic.Uint64
+	dspCalls             atomic.Uint64
+	dspErrors            atomic.Uint64
+	dspTimeouts          atomic.Uint64
+	invalidResponse      atomic.Uint64
+	belowFloor           atomic.Uint64
+	currencyMismatch     atomic.Uint64
+	creativeRejected     atomic.Uint64
+	deadlineExpired      atomic.Uint64
+	noticesSent          atomic.Uint64
+	noticeRetries        atomic.Uint64
+	noticesFailed        atomic.Uint64
+	rendersServed        atomic.Uint64
+	rendersFailed        atomic.Uint64
+	assetsTampered       atomic.Uint64
+	snapshotLoads        atomic.Uint64
+	snapshotErrors       atomic.Uint64
+	configSyncs          atomic.Uint64
+	snapshotStaleMS      atomic.Int64
+	loadDurationNanos    atomic.Uint64
+	auctionDurationNanos atomic.Uint64
+	auctionBuckets       [len(auctionBuckets) + 1]atomic.Uint64
 }
 
 // Observe records one completed HTTP request.
@@ -62,6 +68,24 @@ func (m *Metrics) Observe(status int, duration time.Duration) {
 		}
 	}
 	m.buckets[len(metricBuckets)].Add(1)
+}
+
+// ObserveAuctionDuration records the end-to-end auction engine latency. It is
+// independent of the all-route HTTP histogram so SLA queries can exclude admin
+// and render traffic.
+func (m *Metrics) ObserveAuctionDuration(duration time.Duration) {
+	if duration < 0 {
+		duration = 0
+	}
+	m.auctionDurationNanos.Add(uint64(duration))
+	seconds := duration.Seconds()
+	for i, bound := range auctionBuckets {
+		if seconds <= bound {
+			m.auctionBuckets[i].Add(1)
+			return
+		}
+	}
+	m.auctionBuckets[len(auctionBuckets)].Add(1)
 }
 
 // ObserveAudienceResolve records one DMP audience resolution call.
@@ -219,6 +243,15 @@ func (m *Metrics) Handler(w http.ResponseWriter, _ *http.Request) {
 	fmt.Fprintf(w, "open_ads_ssp_auctions_total %d\n", m.auctions.Load())
 	fmt.Fprintf(w, "open_ads_ssp_auctions_filled_total %d\n", m.filled.Load())
 	fmt.Fprintf(w, "open_ads_ssp_auctions_no_fill_total %d\n", m.noFill.Load())
+	fmt.Fprintf(w, "open_ads_ssp_auction_duration_seconds_sum %.9f\n", float64(m.auctionDurationNanos.Load())/float64(time.Second))
+	fmt.Fprintf(w, "open_ads_ssp_auction_duration_seconds_count %d\n", m.auctions.Load())
+	var auctionCumulative uint64
+	for i, bound := range auctionBuckets {
+		auctionCumulative += m.auctionBuckets[i].Load()
+		fmt.Fprintf(w, "open_ads_ssp_auction_duration_seconds_bucket{le=\"%.3f\"} %d\n", bound, auctionCumulative)
+	}
+	auctionCumulative += m.auctionBuckets[len(auctionBuckets)].Load()
+	fmt.Fprintf(w, "open_ads_ssp_auction_duration_seconds_bucket{le=\"+Inf\"} %d\n", auctionCumulative)
 	fmt.Fprintf(w, "open_ads_ssp_dsp_calls_total %d\n", m.dspCalls.Load())
 	fmt.Fprintf(w, "open_ads_ssp_dsp_errors_total %d\n", m.dspErrors.Load())
 	fmt.Fprintf(w, "open_ads_ssp_dsp_timeouts_total %d\n", m.dspTimeouts.Load())

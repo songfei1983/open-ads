@@ -136,12 +136,59 @@ X-Request-ID: 0123456789abcdef0123456789abcdef
 | `site.domain` / `site.page` | 视配置 | `property.external_id` 非空时，域名必须匹配；优先 `site.domain`，无 domain 时取 page 的 hostname。建议始终传 `domain`。 |
 | `tmax` | 否 | 本次 HTTP 的总预算（毫秒）。实际预算取 `tmax` 与 SSP 配置 `AUCTION_TIMEOUT_MS` 的较小值；当前本机默认 80ms。 |
 | `cur` | 否 | 非空时必须是只含或包含该 placement 的币种（当前样例为 `USD`）。不改变底价币种。 |
+| `user` / `device` / `regs` | 否 | **原样透传**到 DSP bid 请求的对应顶层 JSON 字段（`user.data` 会合并 SSP 的 DMP 分段）。SSP 不解析 TCF/GDPR、USP、COPPA、GPP 或设备标识，也不做准入/拒绝判定；合规判定由接入双方在合同层承担。 |
 
-不要依赖以下未纳入的字段：请求的 `bidfloor` 不会覆盖 placement 底价；未知字段全部被忽略，
-包括 `user`、`device`、`regs`、`source`、`ext`、`bcat`、多 `imp` 等。**不可用 supply 请求
-透传 GDPR/TCF、CCPA/USP、COPPA、GPP 或设备标识**；当前实现不解析它们，也不向 DSP 转发。
+`bidfloor` 不会覆盖 placement 底价；`source`、`ext`、`bcat`、多 `imp` 等未列入上表的字段被忽略。
 display 素材仅支持 `image/png`、`image/jpeg`、`image/webp`；视频仅支持 `video/mp4` 的 VAST 4.2。
 没有原生、音频、MRAID、deeplink、Universal Link 或微信小程序跳转规范。
+
+### 3.1.1 请求签名、防重放与网络边界（P0）
+
+`/openrtb2/auction` 与 `/internal/v1/supply/impressions` 支持同一套 `v1` HMAC 签名。默认
+`SSP_REQUIRE_SUPPLY_SIGNATURE=true`（本机旧版 Compose 沙箱显式设 false 以兼容脚本）。签名
+密钥就是该 supply endpoint 的 `X-Supply-Key` / `Authorization: Bearer` 凭据，不新增第二份密钥。
+
+请求必须带三个头：`X-OpenAds-Timestamp`（Unix 秒）、`X-OpenAds-Nonce`（16–128 位
+`[A-Za-z0-9._-]`）、`X-OpenAds-Signature: v1=<hex>`。规范化串（字段之间用 `\n`）为：
+
+```
+v1
+<timestamp>
+<nonce>
+<UPPER(METHOD)>
+<lower(host，含端口)>
+<原始 path?query>
+<lower(hex(sha256(原始字节 body)))>
+```
+
+计算 `HMAC-SHA256(secret=supply credential, canonical)`，转小写 hex 并加 `v1=`。时间差超过
+`SSP_REQUEST_SIGNATURE_TTL_SECONDS`（默认 300 秒）拒绝。每个 supply endpoint 的同一 nonce 在
+TTL 内只能成功一次；重放返回 `401 signature_replayed`。配置 Valkey 后（SSP 启动时默认设置），
+nonce 使用 `SET ssp:nonce:<endpoint-id>:<nonce> 1 NX PX <ttl-ms>` 写入，所有共享同一 Valkey 的
+SSP 副本能够共用防重放窗口；Valkey 报错时记录 warning 并退回到本进程内存去重（降级期间不是
+跨实例强保证）。
+缺少签名或已开启签名时无签名头返回 `401 signature_required`；签名错误/过期分别为
+`invalid_signature` / `signature_expired`。只要出现任意签名头，即使开关关闭也会验证，避免
+部分签名请求回退成未认证旧流量。
+
+- `SSP_PUBLIC_BASE_URL` 设为公网 `https://<host>` 后，渲染/曝光 URL 只用它生成，不再使用
+  `Host` 或 `X-Forwarded-Proto`。未设置时仍兼容旧行为（存在 Host 头污染风险，生产必须设置）。
+- `SSP_SUPPLY_ALLOWED_CIDRS`（逗号分隔 CIDR 列表）非空时，两条 supply 入站按 TCP
+  `RemoteAddr` 的源 IP 允许/拒绝，不信任 `X-Forwarded-For`；拒绝为 `403 source_ip_not_allowed`。
+  必须在可信入口处保留源地址（或只允许入口地址作为 CIDR）。
+- 入站并发保护：`SSP_MAX_INFLIGHT_AUCTIONS`（默认 512）耗尽返回 `503 overloaded` +
+  `Retry-After: 1`。DSP 出站按 endpoint 熔断：连续 `SSP_DSP_CIRCUIT_BREAKER_FAILURES`
+  （默认 5）次 timeout/error 后 `SSP_DSP_CIRCUIT_BREAKER_COOLDOWN_MS`（默认 1000ms）内
+  跳过该 endpoint；超时/错误会使 circuit 打开，冷却后只放探针，成功才恢复。
+
+- Supply `rate_limit_per_second` 在配置 Valkey 由 Lua 原子 token bucket 执行（key
+  `ssp:rate:supply:<endpoint-id>`，使用 Valkey 的 `TIME` 填充），因此同一 endpoint 的各个 SSP
+  副本共享跨实例配额，0 仍表示关闭。客户端 SDK 配额同理。Valkey 不可达时退回本进程令牌桶
+  （局部仍限流，但不再跨实例强保证）。Valkey 连接沿用 `VALKEY_ADDR`、`SSP_VALKEY_USER`、
+  `SSP_VALKEY_PASSWORD`、`SSP_VALKEY_TLS`。
+
+**仍未完成**：每 DSP 伙伴 API key/Seat 级鉴权、认证凭据轮换审计接口、出站通知 HMAC；429/503 的
+`Retry-After: 1` 只是建议值，接入方仍须指数退避。
 
 ### 3.2 成功：有填充
 
@@ -200,10 +247,10 @@ HTTP 200：
 | HTTP | `code` | 触发 | 接入方处理 |
 |---|---|---|---|
 | 400 | `invalid_request` | JSON/ID/单 imp/尺寸/币种/tagid 不合法 | 修请求，不重试 |
-| 401 | `unauthenticated` | 缺少或错误 supply 凭据 | 修凭据；不要反复重试 |
-| 403 | `origin_not_allowed`、`supply_mismatch` | Origin 未在白名单；域名/placement 不属于该 endpoint | 修映射/白名单 |
-| 429 | `rate_limited` | 本实例的 per-endpoint 令牌桶已空 | 指数退避；**无 `Retry-After` 头** |
-| 503 | `config_unavailable` | 尚无已发布配置、端点无 property 或依赖不可用 | 低频指数退避 |
+| 401 | `unauthenticated`、`signature_required`、`invalid_signature`、`signature_expired`、`signature_replayed` | 凭据缺失/错误；缺签名、签名不匹配/过期或 nonce 重放 | 修签名或凭据；`signature_replayed` 请换新 nonce/请求，不自动重放 |
+| 403 | `origin_not_allowed`、`supply_mismatch`、`source_ip_not_allowed` | Origin 未在白名单；域名/placement 不属于 endpoint；源 IP 不在 CIDR | 修映射/白名单，不重试 |
+| 429 | `rate_limited` | 本实例的 per-endpoint 令牌桶已空 | `Retry-After: 1` 收到后仍需指数退避 |
+| 503 | `config_unavailable`、`overloaded` | 尚无已发布配置/无 property；或入站并发额度耗尽 | 读 `Retry-After: 1`，低频指数退避 |
 | 500 | `internal_error` | 例如无法生成 auction id | 退避后按**新请求**处理 |
 
 `tmax` 不是重试预算。总超时很短（沙箱 80ms；单个 DSP 端点默认 50ms），连接池、DNS 和
@@ -284,12 +331,14 @@ WHERE auction_id = '<请求 id>';
 
 - 只有 OpenRTB 2.6 的受限单 imp 子集；无 OpenRTB 3.0、无完整 OpenRTB 一致性认证，也无其他
   JSON/Protobuf 私有封装。
-- 无 partner 级签名（Timestamp + Nonce）、无单独 App/Seat ID 鉴权、无源 IP 白名单、无全局 QPS
-  或跨实例限流、无熔断 SLA。`rate_limit_per_second` 是本进程内存令牌桶，0 表示关闭限流；
-  多副本共享配额、生产级 `Retry-After` 和告警阈值未做。
-- mTLS 是全局可选配置，不是每 supply endpoint 的证书；TLS/HTTPS 应在可信入口终结，并必须
-  清洗/保留 `Host` 与 `X-Forwarded-Proto`，因为响应 URL 由它们生成。
-- 无 TCF/GDPR、CCPA/USP、COPPA 字段透传；无设备标识（GAID/IDFA/OAID）透传或脱敏协议。
+- 已有 supply 凭据 HMAC 签名 + Timestamp + Nonce（`v1`）、`SSP_PUBLIC_BASE_URL` 固定公网
+  URL、`SSP_SUPPLY_ALLOWED_CIDRS` 源 IP 白名单、全局入站并发保护、Valkey 共享的 Supply
+  nonce/QPS（不可用时退回本进程状态）与 DSP endpoint 熔断；**仍无** per-endpoint 独立签名
+  密钥、凭据轮换审计。`rate_limit_per_second` 为 0 仍表示关闭限流。
+- mTLS 是全局可选配置，不是每 supply endpoint 的证书；TLS/HTTPS 应在可信入口终结。生产必须
+  设置 `SSP_PUBLIC_BASE_URL`；未设置时仍会读 Host/`X-Forwarded-Proto`。
+- `user`/`device`/`regs` 原样透传，但尚未做 consent 强制校验、GPP/TCF 解码或设备标识脱敏；
+  不接受受限流量之前需在商业与技术上单独评审。
 - 无 `app` / `bundle` / app-ads.txt 对齐；无 ads.txt / sellers.json / schain/SupplyChain；
   无 SIVT/IVT、黑名单同步、广告主/行业/域名/Bundle 屏蔽列表。
 - 无多素材/原生/DCO，无 MRAID/deeplink/Universal Link/微信小程序跳转；无独立创意审核流程

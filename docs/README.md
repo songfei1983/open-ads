@@ -17,8 +17,9 @@
 ## 对外接入（当前为沙箱能力）
 
 - **外部 SSP / 聚合**：[外部 SSP 接入手册](guides/external-supply-onboarding.md) — 单 imp OpenRTB 2.6 请求、曝光 S2S 回调、账本核对。
-- **外部 DSP**：[外部 DSP 接入手册](guides/external-dsp-onboarding.md) — bidder 响应、创意白名单、nurl/lurl/burl。
+- **外部 DSP**：[外部 DSP 接入手册](guides/external-dsp-onboarding.md) — bidder 响应、创意白名单、nurl/lurl/burl、per-endpoint 出站签名密钥。
 - **上线前必读**：[外部接入就绪度复核](reviews/external-onboarding-readiness-2026-12-25.md) — 已具备的能力、实测闭环、缺口与优先级。
+- **对外 SLA 与观测（草案）**：[建议目标、指标与告警、对账/争议流程](guides/external-sla-observability.md) — 签约前参考，不是合同承诺。
 
 ## 哪些数据可以用于结算
 

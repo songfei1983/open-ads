@@ -1,0 +1,37 @@
+package observability
+
+import (
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestMetricsExposeAuctionDurationHistogram(t *testing.T) {
+	metrics := &Metrics{}
+	metrics.ObserveAuction("filled")
+	metrics.ObserveAuctionDuration(15 * time.Millisecond)
+	recorder := httptest.NewRecorder()
+	metrics.Handler(recorder, httptest.NewRequest("GET", "/metrics", nil))
+	body := recorder.Body.String()
+	for _, expected := range []string{
+		"open_ads_ssp_auction_duration_seconds_count 1\n",
+		"open_ads_ssp_auction_duration_seconds_sum 0.015000000\n",
+		"open_ads_ssp_auction_duration_seconds_bucket{le=\"0.010\"} 0\n",
+		"open_ads_ssp_auction_duration_seconds_bucket{le=\"0.025\"} 1\n",
+		"open_ads_ssp_auction_duration_seconds_bucket{le=\"+Inf\"} 1\n",
+	} {
+		if !strings.Contains(body, expected) {
+			t.Fatalf("metrics output missing %q", expected)
+		}
+	}
+	metrics.ObserveAuction("no_fill")
+	metrics.ObserveAuctionDuration(600 * time.Millisecond)
+	recorder = httptest.NewRecorder()
+	metrics.Handler(recorder, httptest.NewRequest("GET", "/metrics", nil))
+	body = recorder.Body.String()
+	if !strings.Contains(body, "open_ads_ssp_auction_duration_seconds_bucket{le=\"+Inf\"} 2\n") ||
+		!strings.Contains(body, "open_ads_ssp_auction_duration_seconds_bucket{le=\"0.500\"} 1\n") {
+		t.Fatal("over-budget auction was not placed only in the +Inf bucket")
+	}
+}

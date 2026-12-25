@@ -17,6 +17,7 @@ type Limiter struct {
 	mu      sync.Mutex
 	buckets map[string]*bucket
 	now     func() time.Time
+	remote  remoteCaller
 }
 
 // New returns an empty limiter.
