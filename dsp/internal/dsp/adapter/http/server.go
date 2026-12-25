@@ -6,13 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"github.com/songfei1983/open-ads/identity/audience"
+	"github.com/songfei1983/open-ads/identity/requestauth"
 	"github.com/songfei1983/open-ads/identity/securehttp"
 	"github.com/songfei1983/open-ads/identity/telemetry"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -52,16 +55,25 @@ type Server struct {
 	assetStore        *assets.FileStore
 	settlementStore   SettlementStore
 	noticeWrites      noticeWrites
+	inboundSeats      map[string]config.InboundSeat
+	seatNonceMu       sync.Mutex
+	seatNonces        map[string]time.Time
 	isReady           atomic.Bool
 }
 
 // NewServer initializes the HTTP server with router, middlewares, and probes.
 func NewServer(cfg *config.Config, logger *slog.Logger) *Server {
+	inboundSeats := make(map[string]config.InboundSeat, len(cfg.InboundSeats))
+	for _, seat := range cfg.InboundSeats {
+		inboundSeats[seat.SeatID] = seat
+	}
 	s := &Server{
-		logger:     logger,
-		cfg:        cfg,
-		metrics:    &observability.Metrics{},
-		decisioner: decision.NoBidDecisioner{},
+		logger:       logger,
+		cfg:          cfg,
+		metrics:      &observability.Metrics{},
+		decisioner:   decision.NoBidDecisioner{},
+		inboundSeats: inboundSeats,
+		seatNonces:   make(map[string]time.Time),
 	}
 
 	if cfg.ShadowPath != "" || cfg.ShadowDigest != "" {
@@ -209,7 +221,23 @@ func (s *Server) handleOpenRTBBid(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
 	body, readErr := io.ReadAll(r.Body)
-	if readErr != nil || json.Unmarshal(body, &req) != nil || req.ID == "" || len(req.Imp) == 0 {
+	if readErr != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"code":       "invalid_request",
+			"message":    "invalid OpenRTB request",
+			"request_id": reqID,
+		})
+		return
+	}
+	seatID := "dsp-seat-acme"
+	if len(s.inboundSeats) > 0 {
+		authenticated, ok := s.authenticateInboundSeat(w, r, body)
+		if !ok {
+			return
+		}
+		seatID = authenticated
+	}
+	if json.Unmarshal(body, &req) != nil || req.ID == "" || len(req.Imp) == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{
 			"code":       "invalid_request",
 			"message":    "invalid OpenRTB request",
@@ -374,7 +402,7 @@ func (s *Server) handleOpenRTBBid(w http.ResponseWriter, r *http.Request) {
 						"ext":   ext,
 					},
 				},
-				"seat": "dsp-seat-acme",
+				"seat": seatID,
 			},
 		},
 		"bidid": result.BidID,
@@ -390,6 +418,85 @@ func (s *Server) handleOpenRTBBid(w http.ResponseWriter, r *http.Request) {
 		ctr, cvr, ok := s.shadow.Score(id)
 		s.metrics.Shadow.Observe(ctr, cvr, ok, s.shadow.Cold(id), time.Since(started))
 	}
+}
+
+// authenticateInboundSeat enforces the per-seat contract for POST
+// /openrtb2/bid when DSP_INBOUND_SEATS is configured. A valid request needs
+// the seat header, a source address allowed by that seat, a fresh v1 HMAC
+// signature over the exact body, and a nonce that has not been accepted
+// before inside the signature window.
+func (s *Server) authenticateInboundSeat(w http.ResponseWriter, r *http.Request, body []byte) (string, bool) {
+	reqID := observability.RequestIDFromContext(r.Context())
+	fail := func(status int, code, message string) (string, bool) {
+		writeJSON(w, status, map[string]string{
+			"code": code, "message": message, "request_id": reqID,
+		})
+		return "", false
+	}
+	seatID := strings.TrimSpace(r.Header.Get(requestauth.HeaderSeatID))
+	if seatID == "" {
+		return fail(http.StatusUnauthorized, "seat_required", "X-OpenAds-Seat-ID is required")
+	}
+	seat, ok := s.inboundSeats[seatID]
+	if !ok {
+		return fail(http.StatusUnauthorized, "unknown_seat", "seat is not registered with this DSP")
+	}
+	if !inboundSeatIPAllowed(seat, r.RemoteAddr) {
+		return fail(http.StatusForbidden, "source_ip_not_allowed", "source address is not allowed for this seat")
+	}
+	if !requestauth.HasAnySignature(r) {
+		return fail(http.StatusUnauthorized, "signature_required", "OpenAds request signature is required")
+	}
+	now := time.Now().UTC()
+	nonce, err := requestauth.Verify(r, body, []byte(seat.APIKey), now, s.cfg.InboundSignatureTTL)
+	if err != nil {
+		if errors.Is(err, requestauth.ErrTimestamp) {
+			return fail(http.StatusUnauthorized, "signature_expired", "request timestamp is outside the allowed window")
+		}
+		return fail(http.StatusUnauthorized, "invalid_signature", "OpenAds request signature is invalid")
+	}
+	if !s.acceptInboundSeatNonce(seatID, nonce, now) {
+		return fail(http.StatusUnauthorized, "signature_replayed", "request nonce has already been used")
+	}
+	return seatID, true
+}
+
+func (s *Server) acceptInboundSeatNonce(seatID, nonce string, now time.Time) bool {
+	s.seatNonceMu.Lock()
+	defer s.seatNonceMu.Unlock()
+	key := seatID + "\x00" + nonce
+	if expiry, ok := s.seatNonces[key]; ok && expiry.After(now) {
+		return false
+	}
+	if len(s.seatNonces) >= 4096 {
+		for existing, expiry := range s.seatNonces {
+			if !expiry.After(now) {
+				delete(s.seatNonces, existing)
+			}
+		}
+	}
+	s.seatNonces[key] = now.Add(s.cfg.InboundSignatureTTL)
+	return true
+}
+
+func inboundSeatIPAllowed(seat config.InboundSeat, remoteAddr string) bool {
+	if len(seat.AllowedNets) == 0 {
+		return true
+	}
+	host, _, err := net.SplitHostPort(strings.TrimSpace(remoteAddr))
+	if err != nil {
+		host = strings.TrimSpace(remoteAddr)
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	for _, network := range seat.AllowedNets {
+		if network.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // handleRender serves the underlying asset of an active published creative.

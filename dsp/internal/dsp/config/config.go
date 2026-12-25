@@ -60,6 +60,12 @@ type Config struct {
 	// Bidder timeouts
 	BidTimeout time.Duration
 
+	// Inbound seat authentication for POST /openrtb2/bid. Empty InboundSeats
+	// keeps the development-only legacy mode; production requires at least one
+	// seat.
+	InboundSeats        []InboundSeat
+	InboundSignatureTTL time.Duration
+
 	// Observability
 	LogLevel string
 }
@@ -97,6 +103,17 @@ func Load() (*Config, error) {
 	creativeWhitelist, err := parseCreativeWhitelist(os.Getenv("DSP_CREATIVE_WHITELIST"))
 	if err != nil {
 		return nil, err
+	}
+	inboundSeats, err := parseInboundSeats(os.Getenv("DSP_INBOUND_SEATS"))
+	if err != nil {
+		return nil, err
+	}
+	inboundSignatureTTL, err := getEnvInt("DSP_INBOUND_SIGNATURE_TTL_SECONDS", 300)
+	if err != nil {
+		return nil, err
+	}
+	if inboundSignatureTTL < 1 || inboundSignatureTTL > 3600 {
+		return nil, fmt.Errorf("DSP_INBOUND_SIGNATURE_TTL_SECONDS must be between 1 and 3600")
 	}
 	// DSP_VALKEY_ADDR is the canonical key; VALKEY_ADDR is a legacy fallback.
 	valkeyAddr := os.Getenv("DSP_VALKEY_ADDR")
@@ -143,6 +160,8 @@ func Load() (*Config, error) {
 		LeaseTokenKey:        leaseTokenKey,
 		SettlementCacheEpoch: strings.TrimSpace(getEnv("DSP_SETTLEMENT_CACHE_EPOCH", "")),
 		BidTimeout:           time.Duration(bidTimeout) * time.Millisecond,
+		InboundSeats:         inboundSeats,
+		InboundSignatureTTL:  time.Duration(inboundSignatureTTL) * time.Second,
 		LogLevel:             getEnv("LOG_LEVEL", "INFO"),
 	}
 	if !validLogLevel(cfg.LogLevel) {
@@ -157,6 +176,9 @@ func Load() (*Config, error) {
 	}
 	if cfg.BidTimeout <= 0 {
 		return nil, fmt.Errorf("bid timeout must be positive")
+	}
+	if cfg.Environment == "production" && len(cfg.InboundSeats) == 0 {
+		return nil, fmt.Errorf("DSP_INBOUND_SEATS is required when ENVIRONMENT=production")
 	}
 	adminEnabled := cfg.AdminToken != ""
 	if cfg.AudienceKey != "" && (len(cfg.AudienceKey) < 32 || cfg.AdminTenantID == "") {

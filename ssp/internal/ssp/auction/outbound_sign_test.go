@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/auction"
-	"github.com/songfei1983/open-ads/ssp/internal/ssp/requestauth"
+	"github.com/songfei1983/open-ads/identity/requestauth"
 )
 
 func TestOutboundBidRequestIsSigned(t *testing.T) {

@@ -3,8 +3,8 @@ package auction
 import (
 	"context"
 	"errors"
+	"github.com/songfei1983/open-ads/identity/requestauth"
 	"github.com/songfei1983/open-ads/identity/telemetry"
-	"github.com/songfei1983/open-ads/ssp/internal/ssp/requestauth"
 	"net/http"
 	"strconv"
 	"strings"

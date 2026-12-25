@@ -41,7 +41,7 @@ opaque `reservation_ref`，并在 `burl` 中带回。
 | 询价 QPS 配额 | `qps_limit`≥0（整数，缺省 0=不限）；每个 endpoint 独立，配置 Valkey 后跨 SSP 副本共享 |
 | 伙伴接口 QPS / 来源 IP | `partner_qps_limit`≥0（缺省 0=不限）与 `partner_allowed_cidrs`（CIDR 或单 IP 数组，最多 64 条，空=不限）只约束 `/partner/v1/...` 创意自助接口；与询价 `qps_limit` 独立。超额 429 `partner_rate_limited` + `Retry-After: 1`；来源 IP 不在白名单 403 `source_ip_not_allowed` |
 | 端点 id | 32 位小写十六进制 `dsp_endpoint_id`，用于白名单同步与排障 |
-| 身份 / 席位 | 当前没有独立 seat API。`seatbid[].seat` 即使返回也不会被解析；不要靠它做身份验证。可在 endpoint 上设置只写的 `signing_secret`，用于验证 ADX 发出的询价/回调签名，也用于给 `/partner/v1/dsp-endpoints/{id}/...` 创意自助请求签名（不是入站 Seat 身份） |
+| 身份 / 席位 | SSP 不解析竞价响应里的 `seatbid[].seat`，也不据它做鉴权；不要依赖该字段做身份。可在 endpoint 上设置只写的 `signing_secret`，用于验证 ADX 发出的询价/回调签名，也用于给 `/partner/v1/dsp-endpoints/{id}/...` 创意自助请求签名。内置 DSP 的 `/openrtb2/bid` 另支持 `DSP_INBOUND_SEATS` 入站 seat 鉴权（见 [DSP 入站 Seat 鉴权](dsp-inbound-seat-auth.md)） |
 
 ### 2.1 创建、发布 DSP endpoint（本方操作）
 
@@ -338,14 +338,17 @@ X-OpenAds-Signature = "v1=" + hex(HMAC-SHA256(secret, canonical))
 你侧必须校验时间窗，并用 nonce 缓存拒绝窗口内的重复请求。**优先级**：endpoint 的
 `signing_secret`（若设置）> 全局 `SSP_DSP_BID_SIGNING_SECRET` / `SSP_DSP_CALLBACK_SIGNING_SECRET`；
 每个 rollout 前应核对 SSP 返回的 `signing_secret_configured` 并确认验签。这是 endpoint 级密钥，
-不是 seat 级身份，也不能代替对 `/openrtb2/bid` 的入站 Seat/API key 鉴权。
+用于 SSP 向 DSP 的出站签名与 DSP 对 `/partner/v1` 的签名，**不用于** DSP `/openrtb2/bid` 的
+入站 seat 鉴权；后者由 DSP 侧 `DSP_INBOUND_SEATS` 单独配置（见
+[DSP 入站 Seat 鉴权](dsp-inbound-seat-auth.md)）。
 本地 Sandbox 默认未设置这两个 secret（旧行为不发签名头）；任何对外生产环境必须设置。
 
-**调用身份 / 网络**：本地 HTTP 沙箱的 `/openrtb2/bid` 没有按 DSP 的 API key/Seat 鉴权（仅支持
-全服务可选的 mTLS，不是每伙伴证书）；你的 bid URL 应放在受信网络中并只允许本方出口访问。
-该 `/openrtb2/bid` 是内置 DSP 参考入口，不属于外部 DSP 对接面；外部 DSP 主动调用的
-`/partner/v1` 已要求 v1 签名 + nonce，并支持 endpoint 级 `partner_allowed_cidrs` 与
-`partner_qps_limit`（迁移 000011）。没有 per-seat 入站 API key 仍是已知缺口。
+**调用身份 / 网络**：本仓库内置 DSP 的 `/openrtb2/bid` 在配置 `DSP_INBOUND_SEATS` 后，会校验
+`X-OpenAds-Seat-ID`、该 seat 的 v1 HMAC 签名/nonce 重放，并可按 seat 限制 `allowed_cidrs`；有效响应
+的 `seatbid[].seat` 回显认证 seat。留空时沙箱保留旧的无入站鉴权行为，`ENVIRONMENT=production`
+留空会让配置加载失败。该入口是内置 DSP 的参考入口，不是外部 DSP 的对接面；你的 bid URL 应放在
+受信网络中，并只允许本方出口访问。外部 DSP 主动调用的 `/partner/v1` 仍要求 endpoint 级 v1
+签名 + nonce，并支持 `partner_allowed_cidrs` 与 `partner_qps_limit`（迁移 000011）。
 
 **QPS / 熔断**：可在 DSP endpoint 上设置 `qps_limit`（整数 ≥0，缺省 0 为不限）。它限制本 SSP 对
 该 endpoint 每秒发出的 bid 询价数；配额耗尽的 endpoint 在该请求中被跳过（rejections 记
@@ -521,12 +524,14 @@ timestamp 和 nonce。未配置时没有签名头（仅本地沙箱）。请用 
 
 ## 7. 已知边界（上线前必须补齐）
 
-- **没有外部 DSP 的 Seat ID 或控制台**；现有 `seatbid[].seat` 不被解析。SSP 可对询价与
+- **SSP 不解析外部 DSP 的 `seatbid[].seat`，也没有外部 DSP 的控制台**；该字段不用于 SSP 侧身份
+  验证。SSP 可对询价与
   nurl/lurl/burl 发 v1 签名：`dsp-endpoint.signing_secret` 为该 endpoint 覆盖（存入
   `ssp_db`，只写不回显，迁移 000007），留空回退全局 `SSP_DSP_BID_SIGNING_SECRET` /
   `SSP_DSP_CALLBACK_SIGNING_SECRET`。同一个 secret 也用于验证 DSP 对
   `/partner/v1/dsp-endpoints/{id}/...` 创意自助请求的 v1 签名；仍是 endpoint 级、不是 seat
-  级，也没有 `/openrtb2/bid` 的入站 Seat/API key 鉴权（只有可选全局 mTLS）。secret 明文存在
+  级。内置 DSP 的 `/openrtb2/bid` 已可配置独立的入站 seat HMAC/CIDR 校验（见
+  [DSP 入站 Seat 鉴权](dsp-inbound-seat-auth.md)），nonce 去重只在单进程内。secret 明文存在
   `ssp_db`，没有轮换审计或 KMS。
 - **已提供外部 DSP 创意自助接口**：用 endpoint `signing_secret` 签名后可
   `POST .../creative-assets`（raw PNG/JPEG ≤10 MiB）、`POST .../creative-registry`（登记/更新，

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/songfei1983/open-ads/ssp/internal/ssp/requestauth"
+	"github.com/songfei1983/open-ads/identity/requestauth"
 )
 
 const signedSupplyBody = `{"id":"rtb-signed-1","imp":[{"id":"1","tagid":"` + testPlacement + `","banner":{"w":728,"h":90}}],"site":{"domain":"publisher.test"},"tmax":120}`

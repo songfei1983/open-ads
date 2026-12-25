@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/songfei1983/open-ads/identity/requestauth"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/auction"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/config"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/dmp"
@@ -29,7 +30,6 @@ import (
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/noticeoutbox"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/observability"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/render"
-	"github.com/songfei1983/open-ads/ssp/internal/ssp/requestauth"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/snapshot"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/token"
 )

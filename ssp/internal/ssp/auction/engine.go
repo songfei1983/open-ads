@@ -27,11 +27,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/songfei1983/open-ads/identity/requestauth"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/dmp"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/limiter"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/netguard"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/observability"
-	"github.com/songfei1983/open-ads/ssp/internal/ssp/requestauth"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/snapshot"
 )
 
