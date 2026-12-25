@@ -77,8 +77,9 @@ curl -sS -X POST "$SSP_BASE/admin/v1/dsp-endpoints/$DSP_ENDPOINT_ID/publish" \
 
 ### 2.2 创意素材上传与白名单登记（本方操作）
 
-当前**没有自助创意审核后台或审批流**；这是沙箱里的管理员/内部登记接口，不是给外部方直接
-持有的公共 API。外部 DSP 把素材与下列字段交本方审核后，由本方工程师先上传素材、再调用：
+当前已有管理员**创意审核状态流与审计记录**，但没有自助审核后台/UI；下面仍是管理员/内部
+登记接口，不是给外部方直接持有的公共 API。外部 DSP 把素材与下列字段交本方审核后，由本方
+工程师先上传素材、再调用：
 
 ```http
 POST /internal/v1/dsp-endpoints/{dsp_endpoint_id}/creative-registry:upsert
@@ -103,8 +104,10 @@ Content-Type: application/json
 ```
 
 通道返回 `accepted_count` 与 `rejected:[{creative_id,reason}]`；成功后不必再手动 publish 创意，
-但应等新快照生效。管理员可 `GET /admin/v1/dsp-endpoints/{dsp_endpoint_id}/creative-whitelist` 查看当前
-白名单。准入字段约束：
+但应等新快照生效。**新注册的创意初始为 `review_state=pending`，不会参与竞价**；已有的
+`approved` 创意只有在上表字段与 `status` 均未变化时才保留批准，任一内容变化都会重置回
+`pending`。管理员可 `GET /admin/v1/dsp-endpoints/{dsp_endpoint_id}/creative-whitelist` 查看当前
+白名单（含 `review_state`）。准入字段约束：
 
 | 字段 | 约束 |
 |---|---|
@@ -115,6 +118,39 @@ Content-Type: application/json
 | `mime_type` | `image/png`、`image/jpeg`、`image/webp`、`video/mp4` 之一 |
 | `landing_url` | 绝对 `http(s)` URL；`landing_url_host` 若填写必须等于它的 hostname |
 | `status` | `active` 或 `paused`（缺省 active）；已暂停创意不可出价 |
+| `review_state` | 只读：`pending` / `approved` / `rejected`；**只有 `status=active` 且 `review_state=approved` 才能出价** |
+
+#### 创意审核（管理员接口）
+
+管理员对已登记的创意做批准或拒绝，并留下不可变的审核记录：
+
+```http
+POST /admin/v1/dsp-endpoints/{dsp_endpoint_id}/creative-reviews/{creative_id}
+Authorization: Bearer <SSP_ADMIN_TOKEN>
+Content-Type: application/json
+```
+
+```json
+{"decision":"approve","reviewer":"ops@example.test","note":"静态图已人工复核"}
+```
+
+`decision` 接受 `approve` / `reject`（也接受 `approved` / `rejected`）；`reviewer` 必填、1–128
+字符，`note` 可选、≤512 字符。成功返回
+`{"dsp_endpoint_id":"…","creative_id":"…","review_state":"approved","version":N}`。每次决策在同一
+事务中更新白名单 `review_state`、写入 `dsp_endpoint_creative_review` 审计行、bump endpoint
+版本并发布新快照；不会因为 `rejected` 而删除白名单记录（便于审计和重新提交）。
+
+查看审核历史：
+
+- `GET /admin/v1/dsp-endpoints/{dsp_endpoint_id}/creative-reviews`（可用 `?creative_id=` 过滤）
+- `GET /admin/v1/dsp-endpoints/{dsp_endpoint_id}/creative-reviews/{creative_id}`
+
+```json
+{"dsp_endpoint_id":"…","reviews":[{"review_id":12,"creative_id":"…","decision":"approved","reviewer":"ops@example.test","note":"静态图已人工复核","reviewed_at":"2026-12-25T00:00:00Z"}]}
+```
+
+`review_state=pending|rejected` 的创意仍出现在白名单中但无法通过出价校验（会得到
+`creative_not_whitelisted`）。迁移 000008 会回填存量行为 `approved` 以避免升级时断流。
 
 **素材上传（SSP 管理员接口）**：可以先把静态图片上传到 SSP 资产卷，再把返回值填进上面的
 白名单登记：
@@ -400,10 +436,10 @@ timestamp 和 nonce。未配置时没有签名头（仅本地沙箱）。请用 
   `ssp_db`，只写不回显，迁移 000007），留空回退全局 `SSP_DSP_BID_SIGNING_SECRET` /
   `SSP_DSP_CALLBACK_SIGNING_SECRET`。仍是 endpoint 级、不是 seat 级，也没有 `/openrtb2/bid`
   的入站 Seat/API key 鉴权（只有可选全局 mTLS）。
-- **已有管理员的创意上传 API（`POST /admin/v1/creative-assets`，PNG/JPEG ≤10 MiB），但仍
-  没有外部 DSP 自助凭据、审核后台、审核状态流或审核记录**。上传后由本方人工审核并调用内部
-  白名单 upsert（`status` 只有 active/paused）；没有 DCO、MRAID、第三方监测白名单（只有
-  callback host 白名单）。
+- **已有管理员的创意上传 API（`POST /admin/v1/creative-assets`，PNG/JPEG ≤10 MiB）、
+  创意审核 API（`/admin/v1/dsp-endpoints/{id}/creative-reviews/...`）与不可变审核记录**，但
+  仍**没有外部 DSP 自助凭据、自助审核后台/UI**。审核只能由本方管理员用 admin token 调用；
+  没有 DCO、MRAID、第三方监测白名单（只有 callback host 白名单）。
 - 已加进程内 per-endpoint 熔断（阈值/冷却见上），**仍无** per-DSP QPS 配额、源 IP 白名单
   （出站）和容量压测；沙箱测试不代表容量承诺。Supply/客户端 QPS 与签名 nonce 在配置 Valkey
   后可跨实例共享（详见 Supply 手册）。

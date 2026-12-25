@@ -36,6 +36,8 @@ type ManagementStore interface {
 	Publish(context.Context, string, string, uint64) (string, error)
 	ListCreativeWhitelist(context.Context, string) (CreativeWhitelistResponse, error)
 	UpsertCreativeRegistry(context.Context, string, []CreativeRegistration) (int, error)
+	ReviewCreative(context.Context, string, string, CreativeReviewDecision) (CreativeReviewResult, error)
+	ListCreativeReviews(context.Context, string, string) (CreativeReviewHistoryResponse, error)
 	ListOutbox(context.Context, string, int) ([]OutboxEvent, error)
 	RetryOutbox(context.Context, string) error
 }
@@ -168,6 +170,28 @@ func (h *handler) dispatchAdmin(w http.ResponseWriter, r *http.Request) {
 	case "dsp-endpoints":
 		if id != "" && action == "creative-whitelist" && r.Method == http.MethodGet {
 			h.listCreativeWhitelist(w, r, id)
+			return
+		}
+		if id != "" && action == "creative-reviews" {
+			creativeID := ""
+			if len(segments) > 3 {
+				creativeID = segments[3]
+			}
+			switch r.Method {
+			case http.MethodGet:
+				if creativeID == "" {
+					creativeID = r.URL.Query().Get("creative_id")
+				}
+				h.listCreativeReviews(w, r, id, creativeID)
+			case http.MethodPost:
+				if creativeID == "" {
+					writeAPIError(w, http.StatusBadRequest, CodeInvalidRequest, "creative_id path segment is required")
+					return
+				}
+				h.reviewCreative(w, r, id, creativeID)
+			default:
+				writeAPIError(w, http.StatusMethodNotAllowed, CodeInvalidRequest, "unsupported creative-reviews method")
+			}
 			return
 		}
 		h.handleCollection(w, r, id, action, AggregateDSPEndpoint,
@@ -390,6 +414,24 @@ func (h *handler) updateDSPEndpoint(w http.ResponseWriter, r *http.Request, id s
 
 func (h *handler) listCreativeWhitelist(w http.ResponseWriter, r *http.Request, id string) {
 	response, err := h.store.ListCreativeWhitelist(r.Context(), id)
+	h.respond(w, response, err)
+}
+
+func (h *handler) reviewCreative(w http.ResponseWriter, r *http.Request, endpointID, creativeID string) {
+	var input CreativeReviewDecision
+	if !decodeBody(w, r, &input) {
+		return
+	}
+	if err := ValidateCreativeReviewDecision(&input); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	result, err := h.store.ReviewCreative(r.Context(), endpointID, creativeID, input)
+	h.respond(w, result, err)
+}
+
+func (h *handler) listCreativeReviews(w http.ResponseWriter, r *http.Request, endpointID, creativeID string) {
+	response, err := h.store.ListCreativeReviews(r.Context(), endpointID, creativeID)
 	h.respond(w, response, err)
 }
 

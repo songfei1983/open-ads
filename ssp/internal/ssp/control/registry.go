@@ -16,7 +16,7 @@ type queryer interface {
 
 func (s *SQLStore) loadWhitelist(ctx context.Context, q queryer, endpointID []byte) (map[string]snapshot.Creative, error) {
 	rows, err := q.QueryContext(ctx, `SELECT creative_id, asset_ref, asset_sha256, width_px, height_px,
-		mime_type, landing_url_host, landing_url, status, version
+		mime_type, landing_url_host, landing_url, status, review_state, version
 		FROM dsp_endpoint_creative_whitelist WHERE tenant_id = ? AND dsp_endpoint_id = ?`, s.tenantID, endpointID)
 	if err != nil {
 		return nil, fmt.Errorf("load creative whitelist: %w", err)
@@ -27,7 +27,7 @@ func (s *SQLStore) loadWhitelist(ctx context.Context, q queryer, endpointID []by
 		var id, hash []byte
 		var creative snapshot.Creative
 		if err := rows.Scan(&id, &creative.AssetRef, &hash, &creative.Width, &creative.Height,
-			&creative.MIMEType, &creative.LandingURLHost, &creative.LandingURL, &creative.Status, &creative.Version); err != nil {
+			&creative.MIMEType, &creative.LandingURLHost, &creative.LandingURL, &creative.Status, &creative.ReviewState, &creative.Version); err != nil {
 			return nil, fmt.Errorf("scan creative whitelist: %w", err)
 		}
 		creative.ID = hex.EncodeToString(id)
@@ -51,7 +51,7 @@ func (s *SQLStore) ListCreativeWhitelist(ctx context.Context, endpointID string)
 		return CreativeWhitelistResponse{}, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT creative_id, asset_ref, asset_sha256, width_px, height_px,
-		mime_type, landing_url_host, status, version
+		mime_type, landing_url_host, status, review_state, version
 		FROM dsp_endpoint_creative_whitelist WHERE tenant_id = ? AND dsp_endpoint_id = ?
 		ORDER BY creative_id`, s.tenantID, idBytes)
 	if err != nil {
@@ -63,7 +63,7 @@ func (s *SQLStore) ListCreativeWhitelist(ctx context.Context, endpointID string)
 		var id, hash []byte
 		var entry CreativeWhitelistEntry
 		if err := rows.Scan(&id, &entry.AssetRef, &hash, &entry.Width, &entry.Height,
-			&entry.MIMEType, &entry.LandingURLHost, &entry.Status, &entry.Version); err != nil {
+			&entry.MIMEType, &entry.LandingURLHost, &entry.Status, &entry.ReviewState, &entry.Version); err != nil {
 			return CreativeWhitelistResponse{}, fmt.Errorf("scan creative whitelist: %w", err)
 		}
 		entry.CreativeID = hex.EncodeToString(id)
@@ -113,14 +113,20 @@ func (s *SQLStore) UpsertCreativeRegistry(ctx context.Context, endpointID string
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO dsp_endpoint_creative_whitelist
 			(tenant_id, dsp_endpoint_id, creative_id, asset_ref, asset_sha256, width_px, height_px,
-			 mime_type, landing_url_host, landing_url, status, version, synced_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))
-			ON DUPLICATE KEY UPDATE asset_ref = VALUES(asset_ref), asset_sha256 = VALUES(asset_sha256),
+			 mime_type, landing_url_host, landing_url, status, review_state, version, synced_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))
+			ON DUPLICATE KEY UPDATE review_state = IF(asset_ref = VALUES(asset_ref)
+				AND asset_sha256 = VALUES(asset_sha256) AND width_px = VALUES(width_px)
+				AND height_px = VALUES(height_px) AND mime_type = VALUES(mime_type)
+				AND landing_url_host = VALUES(landing_url_host) AND landing_url = VALUES(landing_url)
+				AND status = VALUES(status), review_state, 'pending'),
+			asset_ref = VALUES(asset_ref), asset_sha256 = VALUES(asset_sha256),
 			width_px = VALUES(width_px), height_px = VALUES(height_px), mime_type = VALUES(mime_type),
 			landing_url_host = VALUES(landing_url_host), landing_url = VALUES(landing_url),
 			status = VALUES(status), version = GREATEST(version, VALUES(version)), synced_at = UTC_TIMESTAMP(6)`,
 			s.tenantID, idBytes, creativeID, entry.AssetRef, hash, entry.Width, entry.Height,
-			entry.MIMEType, entry.LandingURLHost, entry.LandingURL, entry.Status, entry.Version); err != nil {
+			entry.MIMEType, entry.LandingURLHost, entry.LandingURL, entry.Status,
+			snapshot.ReviewStatePending, entry.Version); err != nil {
 			return 0, mapWriteError(err)
 		}
 		accepted++

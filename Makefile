@@ -64,6 +64,8 @@ migration-check:
 	@test -s ssp/migrations/000006_ssp_outbox_observation.down.sql
 	@test -s ssp/migrations/000007_ssp_dsp_signing_secret.up.sql
 	@test -s ssp/migrations/000007_ssp_dsp_signing_secret.down.sql
+	@test -s ssp/migrations/000008_ssp_creative_review.up.sql
+	@test -s ssp/migrations/000008_ssp_creative_review.down.sql
 	@test -s dsp/migrations/000001_init_dsp_schema.up.sql
 	@test -s dsp/migrations/000001_init_dsp_schema.down.sql
 	@test -s dsp/migrations/000002_add_dsp_creative_asset_registry.up.sql

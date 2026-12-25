@@ -22,6 +22,15 @@ const (
 	StatusPaused = "paused"
 )
 
+// Manual creative review states. Only an approved, active creative is
+// biddable; pending and rejected entries stay in the manifest so operators
+// can inspect them without allowing the DSP to bid with them.
+const (
+	ReviewStatePending  = "pending"
+	ReviewStateApproved = "approved"
+	ReviewStateRejected = "rejected"
+)
+
 // Auction policy values supported by the sandbox profile.
 const (
 	TieBreakerPriorityThenHash = "dsp_priority_then_ssp_hash"
@@ -120,6 +129,7 @@ type Creative struct {
 	LandingURLHost string `json:"landing_url_host"`
 	LandingURL     string `json:"landing_url"`
 	Status         string `json:"status"`
+	ReviewState    string `json:"review_state,omitempty"`
 	Version        uint64 `json:"version"`
 }
 
@@ -259,6 +269,11 @@ func Validate(manifest *Manifest) error {
 			if _, ok := resourceStatus(creative.Status); !ok {
 				return fmt.Errorf("creative %q has invalid status %q", creativeID, creative.Status)
 			}
+			switch creative.ReviewState {
+			case "", ReviewStatePending, ReviewStateApproved, ReviewStateRejected:
+			default:
+				return fmt.Errorf("creative %q has invalid review state %q", creativeID, creative.ReviewState)
+			}
 		}
 	}
 	return nil
@@ -351,6 +366,11 @@ func (m *Manifest) ActiveDSPEndpoints() []DSPEndpoint {
 func (e DSPEndpoint) ActiveCreative(creativeID string) (Creative, bool) {
 	creative, ok := e.CreativeWhitelist[creativeID]
 	if !ok || creative.Status != StatusActive {
+		return Creative{}, false
+	}
+	// Empty review state is the legacy compatibility form (pre-review snapshots
+	// and test fixtures). New snapshots always carry an explicit state.
+	if creative.ReviewState != "" && creative.ReviewState != ReviewStateApproved {
 		return Creative{}, false
 	}
 	return creative, true

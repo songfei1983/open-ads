@@ -160,3 +160,36 @@ func TestCallbackAllowedRejectsUnsafeTargets(t *testing.T) {
 		}
 	}
 }
+
+func TestActiveCreativeRequiresApprovedReviewState(t *testing.T) {
+	manifest := validManifest()
+	endpoint := manifest.DSPEndpoints[dspID]
+	creative := endpoint.CreativeWhitelist[creativeID]
+	creative.ReviewState = snapshot.ReviewStatePending
+	endpoint.CreativeWhitelist[creativeID] = creative
+	manifest.DSPEndpoints[dspID] = endpoint
+
+	if _, ok := endpoint.ActiveCreative(creativeID); ok {
+		t.Fatal("pending creative must not be bid-active")
+	}
+	creative.ReviewState = snapshot.ReviewStateRejected
+	endpoint.CreativeWhitelist[creativeID] = creative
+	if _, ok := endpoint.ActiveCreative(creativeID); ok {
+		t.Fatal("rejected creative must not be bid-active")
+	}
+	creative.ReviewState = snapshot.ReviewStateApproved
+	endpoint.CreativeWhitelist[creativeID] = creative
+	if _, ok := endpoint.ActiveCreative(creativeID); !ok {
+		t.Fatal("approved active creative should be bid-active")
+	}
+	if err := snapshot.Validate(manifest); err != nil {
+		t.Fatalf("approved review state should validate: %v", err)
+	}
+
+	creative.ReviewState = "pending_review"
+	endpoint.CreativeWhitelist[creativeID] = creative
+	manifest.DSPEndpoints[dspID] = endpoint
+	if err := snapshot.Validate(manifest); err == nil || !strings.Contains(err.Error(), "invalid review state") {
+		t.Fatalf("expected invalid review state error, got %v", err)
+	}
+}

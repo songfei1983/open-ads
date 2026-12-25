@@ -183,6 +183,7 @@ type CreativeWhitelistEntry struct {
 	MIMEType       string `json:"mime_type"`
 	LandingURLHost string `json:"landing_url_host"`
 	Status         string `json:"status"`
+	ReviewState    string `json:"review_state"`
 	Version        uint64 `json:"version"`
 }
 
@@ -221,6 +222,38 @@ type CreativeRegistryRejection struct {
 type CreativeRegistryResult struct {
 	AcceptedCount int                         `json:"accepted_count"`
 	Rejected      []CreativeRegistryRejection `json:"rejected"`
+}
+
+// CreativeReviewDecision is the admin review action for one registered
+// creative. Decision accepts approve/reject (or approved/rejected).
+type CreativeReviewDecision struct {
+	Decision string `json:"decision"`
+	Reviewer string `json:"reviewer"`
+	Note     string `json:"note"`
+}
+
+// CreativeReviewEvent is one immutable entry in the review audit log.
+type CreativeReviewEvent struct {
+	ReviewID   uint64 `json:"review_id"`
+	CreativeID string `json:"creative_id"`
+	Decision   string `json:"decision"`
+	Reviewer   string `json:"reviewer"`
+	Note       string `json:"note"`
+	ReviewedAt string `json:"reviewed_at"`
+}
+
+// CreativeReviewHistoryResponse is the readable creative review audit trail.
+type CreativeReviewHistoryResponse struct {
+	DSPEndpointID string                `json:"dsp_endpoint_id"`
+	Reviews       []CreativeReviewEvent `json:"reviews"`
+}
+
+// CreativeReviewResult reports the state after one review decision.
+type CreativeReviewResult struct {
+	DSPEndpointID string `json:"dsp_endpoint_id"`
+	CreativeID    string `json:"creative_id"`
+	ReviewState   string `json:"review_state"`
+	Version       uint64 `json:"version"`
 }
 
 // PublishRequest is the optional body of a publish action.
@@ -522,6 +555,30 @@ func ValidateCreativeRegistration(entry *CreativeRegistration) error {
 	}
 	if entry.Status != snapshot.StatusActive && entry.Status != snapshot.StatusPaused {
 		return &apiError{status: 422, code: CodeUnsupportedCreative, message: "status must be active or paused"}
+	}
+	return nil
+}
+
+func ValidateCreativeReviewDecision(input *CreativeReviewDecision) error {
+	if input == nil {
+		return invalidField("decision", "must be approve or reject")
+	}
+	decision := strings.ToLower(strings.TrimSpace(input.Decision))
+	switch decision {
+	case "approve", "approved":
+		input.Decision = snapshot.ReviewStateApproved
+	case "reject", "rejected":
+		input.Decision = snapshot.ReviewStateRejected
+	default:
+		return invalidField("decision", "must be approve or reject")
+	}
+	input.Reviewer = strings.TrimSpace(input.Reviewer)
+	if input.Reviewer == "" || len(input.Reviewer) > 128 {
+		return invalidField("reviewer", "must be 1-128 characters")
+	}
+	input.Note = strings.TrimSpace(input.Note)
+	if len(input.Note) > 512 {
+		return invalidField("note", "must be at most 512 characters")
 	}
 	return nil
 }
