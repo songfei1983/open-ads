@@ -151,6 +151,11 @@ docker compose -f deployments/docker-compose.yml \
 
 Jaeger 的 Tags 记录的是选定字段的 JSON 摘要，完整原始请求和响应正文不会自动采集。DMP 返回分群后，还需核对 DSP 的 `segment_count`，当前本地示例仍可能为 0。
 
+客户端出站请求失败时，`ssp.dsp.bid` span 的 Status message 会写明
+`request failed: <底层错误>`，并带 `error.type`、`error.message` 属性和 `exception` 事件。
+父 span `ssp.dsp.exchange` 的 `dsp.endpoint_id` 说明是哪一个 DSP 端点失败。旧版本只写
+`request failed`，看不到具体原因；这类旧 Trace 仍需回查当次服务日志。
+
 本地 Chrome 实测广告填充成功，DMP 返回 1 个分群，同一 Trace 包含 SDK、SSP、DMP、DSP。当前本地 DSP 决策收到 0 个分群，受众传递尚未通过此环境的端到端验收。
 
 覆盖文件默认启用所有明细并使用 100% 采样。可在命令前设置 `OTEL_ENABLED=false` 或调整各明细开关及 `OTEL_TRACES_SAMPLER_ARG`。不加载覆盖文件时应用默认关闭追踪。Jaeger 本地使用内存存储，重启后数据丢失。

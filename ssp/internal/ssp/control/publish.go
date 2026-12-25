@@ -48,6 +48,16 @@ func specFor(aggregateType string) (aggregateSpec, bool) {
 	}
 }
 
+// publicationStatus preserves a paused resource across a publish; otherwise
+// publishing a pause would silently turn the resource active again. Draft
+// resources become active when first published.
+func publicationStatus(current string) string {
+	if current == snapshot.StatusPaused {
+		return snapshot.StatusPaused
+	}
+	return snapshot.StatusActive
+}
+
 // Publish validates the aggregate and its references, advances its version and
 // writes both the immutable projection and an outbox event in one transaction.
 func (s *SQLStore) Publish(ctx context.Context, aggregateType, id string, requestedVersion uint64) (string, error) {
@@ -66,9 +76,10 @@ func (s *SQLStore) Publish(ctx context.Context, aggregateType, id string, reques
 	defer tx.Rollback()
 
 	var currentVersion uint64
-	row := tx.QueryRowContext(ctx, fmt.Sprintf(`SELECT version FROM %s WHERE tenant_id = ? AND %s = ? FOR UPDATE`,
+	var currentStatus string
+	row := tx.QueryRowContext(ctx, fmt.Sprintf(`SELECT version, status FROM %s WHERE tenant_id = ? AND %s = ? FOR UPDATE`,
 		spec.table, spec.idColumn), s.tenantID, idBytes)
-	if err := row.Scan(&currentVersion); errors.Is(err, sql.ErrNoRows) {
+	if err := row.Scan(&currentVersion, &currentStatus); errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	} else if err != nil {
 		return "", fmt.Errorf("lock resource for publish: %w", err)
@@ -80,10 +91,11 @@ func (s *SQLStore) Publish(ctx context.Context, aggregateType, id string, reques
 		return "", err
 	}
 	newVersion := currentVersion + 1
+	nextStatus := publicationStatus(currentStatus)
 	result, err := tx.ExecContext(ctx, fmt.Sprintf(`UPDATE %s
-		SET status = 'active', version = ?, published_version = ?, updated_at = UTC_TIMESTAMP(6)
+		SET status = ?, version = ?, published_version = ?, updated_at = UTC_TIMESTAMP(6)
 		WHERE tenant_id = ? AND %s = ?`, spec.table, spec.idColumn),
-		newVersion, newVersion, s.tenantID, idBytes)
+		nextStatus, newVersion, newVersion, s.tenantID, idBytes)
 	if err != nil {
 		return "", mapWriteError(err)
 	}

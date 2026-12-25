@@ -73,6 +73,8 @@ curl -sS -X POST "$SSP_BASE/admin/v1/dsp-endpoints/$DSP_ENDPOINT_ID/publish" \
 创建返回 `id` 与 `version`。更新用 `PUT` 并带旧 `version`，再发布新版本；没有 `DELETE` 接口。
 `status` 可设为 `draft` / `active` / `paused`。active 至少需要一个 callback host。发布后要等配置
 同步完成（`/readyz` 的版本前进、config outbox 清空）才生效。
+发布时 `paused` 会保持暂停，`draft` / `active` 会发布为 `active`；暂停或恢复都先 `PUT` 状态，再调用
+同一 endpoint 的 `/publish`。
 
 `signing_secret` 可选、只写、32–256 字符：配置后该 endpoint 的询价 POST 与 nurl/lurl/burl 回调
 优先用它签名（覆盖全局 `SSP_DSP_BID_SIGNING_SECRET` / `SSP_DSP_CALLBACK_SIGNING_SECRET`）；

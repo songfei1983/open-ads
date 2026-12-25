@@ -5,11 +5,13 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptrace"
+	"net/url"
 	"os"
 	"runtime"
 	"strconv"
@@ -453,7 +455,7 @@ func Do(client *http.Client, req *http.Request, operation string) (*http.Respons
 	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(cloned.Header))
 	response, err := client.Do(cloned)
 	if err != nil {
-		span.SetStatus(codes.Error, "request failed")
+		recordHTTPClientError(span, err)
 		span.End()
 		return nil, err
 	}
@@ -467,6 +469,28 @@ func Do(client *http.Client, req *http.Request, operation string) (*http.Respons
 	}
 	response.Body = &spanBody{ReadCloser: response.Body, span: span}
 	return response, nil
+}
+
+// recordHTTPClientError keeps the actionable transport error on the client
+// span. The URL is omitted because bid URLs may contain query credentials.
+func recordHTTPClientError(span trace.Span, err error) {
+	message := err.Error()
+	errorType := fmt.Sprintf("%T", err)
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr.Err != nil {
+		err = urlErr.Err
+		message = err.Error()
+		errorType = fmt.Sprintf("%T", err)
+	}
+	if len(message) > 512 {
+		message = strings.ToValidUTF8(message[:512], "")
+	}
+	span.RecordError(err)
+	span.SetAttributes(
+		attribute.String("error.type", errorType),
+		attribute.String("error.message", message),
+	)
+	span.SetStatus(codes.Error, "request failed: "+message)
 }
 
 type spanBody struct {
