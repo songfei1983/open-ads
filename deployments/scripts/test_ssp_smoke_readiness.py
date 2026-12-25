@@ -1,4 +1,6 @@
 """Smoke readiness follows outbox delivery and a subsequent successful refresh."""
+import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -49,7 +51,8 @@ class ReadinessRegression(unittest.TestCase):
                 self.reply(404, {})
 
             def do_POST(self):
-                body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                raw_body = self.rfile.read(int(self.headers['Content-Length']))
+                body = json.loads(raw_body)
                 if self.path.endswith('/publish'):
                     state['published'] += 1
                     # Each distinct new aggregate advances from version 1 to 2, independently of batching.
@@ -60,6 +63,18 @@ class ReadinessRegression(unittest.TestCase):
                 if self.path == '/openrtb2/auction':
                     state['supply_calls'] += 1
                     if self.headers.get('X-Supply-Key') != 'supply-fixture' or not state['installed']:
+                        return self.reply(401, {})
+                    timestamp = self.headers.get('X-OpenAds-Timestamp', '')
+                    nonce = self.headers.get('X-OpenAds-Nonce', '')
+                    signature = self.headers.get('X-OpenAds-Signature', '')
+                    canonical = '\n'.join((
+                        'v1', timestamp, nonce, 'POST', self.headers.get('Host', '').lower(),
+                        self.path, hashlib.sha256(raw_body).hexdigest(),
+                    ))
+                    expected = 'v1=' + hmac.new(
+                        b'supply-fixture', canonical.encode(), hashlib.sha256
+                    ).hexdigest()
+                    if not hmac.compare_digest(signature, expected):
                         return self.reply(401, {})
                     return self.reply(200, {'id': body['id'], 'nbr': 2})
                 if self.path == '/sdk/v1/ad-requests':

@@ -17,6 +17,30 @@ json_field() {
   python3 -c 'import json,sys; print(json.load(sys.stdin).get(sys.argv[1],""))' "$1"
 }
 
+# Populate SIGN_TIMESTAMP / SIGN_NONCE / SIGN_SIGNATURE for one Supply request.
+# Recompute these for every request: replaying a nonce is rejected by the SSP.
+sign_supply_request() {
+  local method="$1" url="$2" body="$3" secret="$4"
+  IFS=$'\t' read -r SIGN_TIMESTAMP SIGN_NONCE SIGN_SIGNATURE < <(
+    python3 - "$method" "$url" "$body" "$secret" <<'PY'
+import hashlib, hmac, secrets, sys, time
+from urllib.parse import urlsplit
+
+method, url, body, secret = sys.argv[1:]
+target = urlsplit(url)
+request_uri = target.path or "/"
+if target.query:
+    request_uri += "?" + target.query
+timestamp = str(int(time.time()))
+nonce = secrets.token_hex(16)
+digest = hashlib.sha256(body.encode()).hexdigest()
+canonical = "\n".join(("v1", timestamp, nonce, method.upper(), target.netloc.lower(), request_uri, digest))
+signature = "v1=" + hmac.new(secret.encode(), canonical.encode(), hashlib.sha256).hexdigest()
+print(timestamp, nonce, signature, sep="\t")
+PY
+  )
+}
+
 wait_for() {
   local url="$1" expected="$2" attempts="${3:-30}"
   for _ in $(seq 1 "$attempts"); do
@@ -102,7 +126,12 @@ echo "$ready"
 echo "==> supply ingress"
 supply_body="{\"id\":\"ci-supply-1\",\"imp\":[{\"id\":\"1\",\"tagid\":\"$placement\",\"banner\":{\"w\":728,\"h\":90}}],\"site\":{\"domain\":\"publisher.test\",\"page\":\"https://publisher.test/demo\"},\"tmax\":120,\"cur\":[\"USD\"]}"
 test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/openrtb2/auction" -H 'Content-Type: application/json' -H "X-Supply-Key: wrong-credential-0123456789" -d "$supply_body")" = "401"
-response="$(curl --fail --silent -X POST "$BASE/openrtb2/auction" -H 'Content-Type: application/json' -H "X-Supply-Key: $SUPPLY_KEY" -d "$supply_body")"
+sign_supply_request POST "$BASE/openrtb2/auction" "$supply_body" "$SUPPLY_KEY"
+response="$(curl --fail --silent -X POST "$BASE/openrtb2/auction" -H 'Content-Type: application/json' \
+  -H "X-Supply-Key: $SUPPLY_KEY" \
+  -H "X-OpenAds-Timestamp: $SIGN_TIMESTAMP" \
+  -H "X-OpenAds-Nonce: $SIGN_NONCE" \
+  -H "X-OpenAds-Signature: $SIGN_SIGNATURE" -d "$supply_body")"
 echo "$response"
 echo "$response" | grep -q '"id":"ci-supply-1"'
 echo "$response" | grep -q '"nbr":2'

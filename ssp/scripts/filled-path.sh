@@ -39,6 +39,30 @@ else:
     print("")' "$1"
 }
 
+# Populate SIGN_TIMESTAMP / SIGN_NONCE / SIGN_SIGNATURE for one Supply request.
+# Recompute these for every request: replaying a nonce is rejected by the SSP.
+sign_supply_request() {
+  local method="$1" url="$2" body="$3" secret="$4"
+  IFS=$'\t' read -r SIGN_TIMESTAMP SIGN_NONCE SIGN_SIGNATURE < <(
+    python3 - "$method" "$url" "$body" "$secret" <<'PY'
+import hashlib, hmac, secrets, sys, time
+from urllib.parse import urlsplit
+
+method, url, body, secret = sys.argv[1:]
+target = urlsplit(url)
+request_uri = target.path or "/"
+if target.query:
+    request_uri += "?" + target.query
+timestamp = str(int(time.time()))
+nonce = secrets.token_hex(16)
+digest = hashlib.sha256(body.encode()).hexdigest()
+canonical = "\n".join(("v1", timestamp, nonce, method.upper(), target.netloc.lower(), request_uri, digest))
+signature = "v1=" + hmac.new(secret.encode(), canonical.encode(), hashlib.sha256).hexdigest()
+print(timestamp, nonce, signature, sep="\t")
+PY
+  )
+}
+
 wait_for() {
   local url="$1" expected="$2" attempts="${3:-40}"
   for _ in $(seq 1 "$attempts"); do
@@ -262,7 +286,12 @@ test "$(curl -s -o /dev/null -w '%{redirect_url}' "$click_url")" = "$location"
 
 echo "==> supply ingress returns a seat bid"
 supply_body="{\"id\":\"filled-path-supply-1\",\"imp\":[{\"id\":\"1\",\"tagid\":\"$placement\",\"banner\":{\"w\":728,\"h\":90}}],\"site\":{\"domain\":\"$SITE_DOMAIN\",\"page\":\"$SITE_ORIGIN/demo\"},\"tmax\":120,\"cur\":[\"USD\"]}"
-supply_response="$(curl -s -w '\n%{http_code}' -X POST "$SSP_BASE/openrtb2/auction" -H 'Content-Type: application/json' -H "X-Supply-Key: $SUPPLY_KEY" -d "$supply_body")"
+sign_supply_request POST "$SSP_BASE/openrtb2/auction" "$supply_body" "$SUPPLY_KEY"
+supply_response="$(curl -s -w '\n%{http_code}' -X POST "$SSP_BASE/openrtb2/auction" -H 'Content-Type: application/json' \
+  -H "X-Supply-Key: $SUPPLY_KEY" \
+  -H "X-OpenAds-Timestamp: $SIGN_TIMESTAMP" \
+  -H "X-OpenAds-Nonce: $SIGN_NONCE" \
+  -H "X-OpenAds-Signature: $SIGN_SIGNATURE" -d "$supply_body")"
 supply_code="${supply_response##*$'\n'}"
 response="${supply_response%$'\n'*}"
 echo "$response" | grep -q '"seatbid"'
@@ -273,12 +302,20 @@ import json, sys
 print(json.load(sys.stdin)["seatbid"][0]["bid"][0]["ext"]["openads"]["event_token"])
 ')"
 supply_impression="{\"event_token\":\"$supply_token\"}"
+sign_supply_request POST "$SSP_BASE/internal/v1/supply/impressions" "$supply_impression" "$SUPPLY_KEY"
 first_supply="$(curl --fail --silent -X POST "$SSP_BASE/internal/v1/supply/impressions" \
-  -H 'Content-Type: application/json' -H "X-Supply-Key: $SUPPLY_KEY" -d "$supply_impression")"
+  -H 'Content-Type: application/json' -H "X-Supply-Key: $SUPPLY_KEY" \
+  -H "X-OpenAds-Timestamp: $SIGN_TIMESTAMP" \
+  -H "X-OpenAds-Nonce: $SIGN_NONCE" \
+  -H "X-OpenAds-Signature: $SIGN_SIGNATURE" -d "$supply_impression")"
 echo "$first_supply"
 echo "$first_supply" | grep -q '"status":"accepted"'
+sign_supply_request POST "$SSP_BASE/internal/v1/supply/impressions" "$supply_impression" "$SUPPLY_KEY"
 second_supply="$(curl --fail --silent -X POST "$SSP_BASE/internal/v1/supply/impressions" \
-  -H 'Content-Type: application/json' -H "X-Supply-Key: $SUPPLY_KEY" -d "$supply_impression")"
+  -H 'Content-Type: application/json' -H "X-Supply-Key: $SUPPLY_KEY" \
+  -H "X-OpenAds-Timestamp: $SIGN_TIMESTAMP" \
+  -H "X-OpenAds-Nonce: $SIGN_NONCE" \
+  -H "X-OpenAds-Signature: $SIGN_SIGNATURE" -d "$supply_impression")"
 echo "$second_supply"
 echo "$second_supply" | grep -q '"status":"duplicate"'
 test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$SSP_BASE/internal/v1/supply/impressions" \
