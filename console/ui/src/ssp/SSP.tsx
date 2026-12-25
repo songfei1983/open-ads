@@ -16,11 +16,13 @@ import {
   load,
   testURL,
   waitForPublish,
+  whitelist,
   type Data,
   type Kind,
   type Item,
 } from "./api";
 import { Editor, Publish, Tag, Retry, Whitelist, type Update } from "./Actions";
+import { reviewLabel, ReviewCreative, type ReviewPair } from "./Review";
 import "./ssp.css";
 
 const pages = {
@@ -30,6 +32,11 @@ const pages = {
     "查看已登记的供给资源与实例同步进度。只有发布后的快照参与竞价。",
   ],
   ...resources,
+  reviews: [
+    "创意审核",
+    "",
+    "审核外部 DSP 登记的素材。仅审核通过的素材参与竞价；通过或拒绝都会写入审核记录并刷新快照。",
+  ],
   outbox: [
     "配置发布",
     "",
@@ -181,7 +188,9 @@ function ResourceTable({
                     r.version === r.published_version && <Tag row={r} />}
                 </>
               )}
-              {kind === "dsp-endpoints" && <Whitelist id={r.id} />}
+              {kind === "dsp-endpoints" && (
+                <Whitelist id={r.id} name={r.name} update={controls.update} />
+              )}
             </div>
           ),
         },
@@ -249,6 +258,99 @@ function Outbox({ data, ...controls }: Controls & { data: Data }) {
         ]}
       />
     </section>
+  );
+}
+
+function CreativeReviewQueue({
+  data,
+  update,
+}: {
+  data: Data;
+  update: Update;
+}) {
+  const endpointKey = data["dsp-endpoints"].map((e) => e.id).join(",");
+  const query = useQuery({
+    queryKey: ["ssp", "creative-reviews", endpointKey],
+    queryFn: async ({ signal }) =>
+      Promise.all(
+        data["dsp-endpoints"].map(async (endpoint) => ({
+          endpoint: { id: endpoint.id, name: endpoint.name },
+          creatives: await whitelist(endpoint.id, signal),
+        })),
+      ),
+    retry: false,
+    gcTime: 0,
+  });
+  if (query.isError) return <Alert title="无法读取创意审核队列">{query.error.message}</Alert>;
+  if (!query.data) return <Skeleton label="正在读取 DSP 创意审核队列…" />;
+  const pairs: ReviewPair[] = query.data.flatMap(({ endpoint, creatives }) =>
+    creatives.map((creative) => ({ endpoint, creative })),
+  );
+  const ordered = [...pairs].sort(
+    (a, b) =>
+      Number(b.creative.review_state === "pending") -
+      Number(a.creative.review_state === "pending"),
+  );
+  const count = (state: string) =>
+    pairs.filter((p) => p.creative.review_state === state).length;
+  const refresh = async () => {
+    await query.refetch();
+  };
+  return (
+    <>
+      <section className="panel stats">
+        <MetricCard label="待审核" value={count("pending")} note="待运营人工审核" />
+        <MetricCard label="已通过" value={count("approved")} note="可参与竞价" />
+        <MetricCard label="已拒绝" value={count("rejected")} note="已排除出竞价" />
+      </section>
+      <section className="panel">
+        <h2 className="pad">创意审核队列</h2>
+        <DataTable
+          label="创意审核队列"
+          data={ordered}
+          rowId={(r) => r.endpoint.id + ":" + r.creative.creative_id}
+          columns={[
+            { header: "DSP 连接", accessorFn: (r) => r.endpoint.name },
+            {
+              header: "素材",
+              accessorFn: (r) => r.creative.creative_id,
+              cell: ({ row: { original: r } }) => (
+                <ResourceID value={r.creative.creative_id} />
+              ),
+            },
+            {
+              header: "素材资源",
+              accessorFn: (r) => r.creative.asset_ref,
+            },
+            {
+              header: "尺寸",
+              accessorFn: (r) =>
+                r.creative.width_px + " × " + r.creative.height_px,
+            },
+            { header: "MIME", accessorFn: (r) => r.creative.mime_type },
+            {
+              header: "落地页域名",
+              accessorFn: (r) => r.creative.landing_url_host,
+            },
+            {
+              header: "审核状态",
+              accessorFn: (r) => reviewLabel(r.creative.review_state),
+            },
+            {
+              header: "操作",
+              cell: ({ row: { original: r } }) => (
+                <ReviewCreative
+                  endpoint={r.endpoint}
+                  creative={r.creative}
+                  update={update}
+                  refresh={refresh}
+                />
+              ),
+            },
+          ]}
+        />
+      </section>
+    </>
   );
 }
 export default function SSP() {
@@ -400,6 +502,9 @@ export default function SSP() {
                 update={update}
               />
             </section>
+          )}
+          {page === "reviews" && (
+            <CreativeReviewQueue data={data} update={update} />
           )}
           {(page === "overview" || page === "outbox") && (
             <Outbox data={data} update={update} busy={busy} />

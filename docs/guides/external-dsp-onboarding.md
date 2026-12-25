@@ -151,7 +151,8 @@ X-OpenAds-Signature: ...
 `pending` / `approved` / `rejected`。路径里的 endpoint id 与签名 secret 绑定，只能读取/修改
 本 endpoint 的创意。未知 endpoint 为 404；错误签名、过期或缺少签名为 401；请求体过大为 413
 `request_too_large`；非法图片为 415 `unsupported_creative` 或 422 `invalid_request`。
-该接口目前没有单独的控制台/UI、审核 SLA 或 DCO 能力。
+本方审核员可通过 Console 的 **SSP → 创意审核** 页面查看待审队列并批准/拒绝；审核响应时限
+是运营目标而非合同 SLA，见 [对外 SLA 与观测](external-sla-observability.md)。当前没有 DCO 能力。
 
 #### 2.2.2 本方管理员/内部通道（人工运营）
 
@@ -536,8 +537,10 @@ timestamp 和 nonce。未配置时没有签名头（仅本地沙箱）。请用 
 - **已提供外部 DSP 创意自助接口**：用 endpoint `signing_secret` 签名后可
   `POST .../creative-assets`（raw PNG/JPEG ≤10 MiB）、`POST .../creative-registry`（登记/更新，
   自动转 `pending`）与 `GET .../creative-registry`（查看 `review_state`）。管理员仍负责
-  `/admin/v1/dsp-endpoints/{id}/creative-reviews/...` 的人工审核与不可变审核记录；**仍无审核
-  后台/UI、审核 SLA、审核超时通知**。没有 DCO、MRAID、第三方监测白名单（只有 callback host
+  `/admin/v1/dsp-endpoints/{id}/creative-reviews/...` 的人工审核与不可变审核记录，也可用 Console
+  的 **SSP → 创意审核** 页面处理待审队列；审核时限见
+  [对外 SLA 与观测](external-sla-observability.md)。**仍无外部 DSP 独立审核后台、可承诺的审核
+  SLA、自动超时通知或双人复核**。没有 DCO、MRAID、第三方监测白名单（只有 callback host
   白名单）。partner API 已支持 endpoint 级 `partner_qps_limit` / `partner_allowed_cidrs`
   （迁移 000011，只作用于 `/partner/v1`）；仍没有逐请求审计日志、每 endpoint 独立 RSA/
   API key 或 seat 级身份。

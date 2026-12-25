@@ -61,6 +61,23 @@ sum(rate(open_ads_ssp_auctions_filled_total[10m]))
 `docker run --rm --entrypoint promtool -w /work -v "$PWD/deployments/observability:/work" prom/prometheus:v3.5.0 check rules /work/alerts.yml`
 校验规则（本次改动已通过，24 条规则成功解析）。
 
+## 2.1 创意审核时限（内部运营目标，不是合同 SLA）
+
+适用于外部 DSP 通过 `/partner/v1` 上传或登记后处于 `review_state=pending` 的创意（含变更后
+重新进入待审的创意）。本方审核员在 Console 的 **SSP → 创意审核** 页面处理待审队列，页面
+按待审优先排序，并可填写审核人、备注后批准或拒绝；等价的管理接口见
+[外部 DSP 接入手册](external-dsp-onboarding.md#创意审核管理员接口)。
+
+| 运营目标 | 建议口径 |
+|---|---|
+| 首次处理 | 双方约定的工作时间内 4 小时（双方可在启动会上改成更严格的值） |
+| 拒绝反馈 | 审核记录的 `note` 写明原因；DSP 修正后可重新登记并重新进入待审 |
+| 超时升级 | 超过目标时间由双方接入联系人人工升级；当前没有自动超时通知或审核工单 |
+
+该时限是内部运营目标，**不是已签 SLA**，没有自动超时告警、强制审核截止、双人复核或补充材料
+流程；上线前需在合同附件中确定工作时间、联系人与升级渠道。`pending` 或 `rejected` 的创意
+不会参与竞价，重新登记/修改会使创意回到 `pending`。
+
 ## 3. 对账、差异与争议
 
 1. **时区与粒度**：统一 UTC；按 `occurred_at`（不是收到时间）归属日/月；按 tenant、DSP endpoint、

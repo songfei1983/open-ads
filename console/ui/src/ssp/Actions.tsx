@@ -15,6 +15,7 @@ import {
   type Item,
   type Kind,
 } from "./api";
+import { ReviewCreative, reviewLabel } from "./Review";
 
 export type Update = (
   message: string,
@@ -361,7 +362,15 @@ export function Tag({ row }: { row: Item }) {
     </Drawer>
   );
 }
-function CreativeList({ id }: { id: string }) {
+function CreativeList({
+  id,
+  name,
+  update,
+}: {
+  id: string;
+  name: string;
+  update: Update;
+}) {
   const query = useQuery({
     queryKey: ["ssp", "whitelist", id],
     queryFn: ({ signal }) => whitelist(id, signal),
@@ -382,19 +391,44 @@ function CreativeList({ id }: { id: string }) {
         { header: "MIME", accessorKey: "mime_type" },
         { header: "落地页域名", accessorKey: "landing_url_host" },
         { header: "状态", accessorKey: "status" },
+        {
+          header: "审核状态",
+          accessorFn: (r) => reviewLabel(r.review_state),
+        },
         { header: "版本", accessorKey: "version" },
+        {
+          header: "审核",
+          cell: ({ row: { original: r } }) => (
+            <ReviewCreative
+              endpoint={{ id, name }}
+              creative={r}
+              update={update}
+              refresh={async () => {
+                await query.refetch();
+              }}
+            />
+          ),
+        },
       ]}
     />
   );
 }
-export function Whitelist({ id }: { id: string }) {
+export function Whitelist({
+  id,
+  name,
+  update,
+}: {
+  id: string;
+  name: string;
+  update: Update;
+}) {
   return (
     <Drawer
       title="DSP 素材白名单"
       description="只读 · 由 DSP 内部同步更新。"
       trigger={<Button variant="ghost">白名单</Button>}
     >
-      <CreativeList id={id} />
+      <CreativeList id={id} name={name} update={update} />
     </Drawer>
   );
 }

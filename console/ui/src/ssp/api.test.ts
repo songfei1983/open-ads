@@ -1,5 +1,12 @@
-import { it, expect } from "vitest";
-import { loaded, isKind, payload, tag, testURL } from "./api";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  loaded,
+  isKind,
+  payload,
+  reviewCreative,
+  tag,
+  testURL,
+} from "./api";
 const row = {
   id: "a".repeat(32),
   name: "demo",
@@ -72,4 +79,36 @@ it("matches the publisher origin and only embeds trusted syntax", () => {
   expect(tag(row, origin)).toContain(origin + "/sdk/v1/openads-tag.js");
   expect(tag(row, "https://user@publisher.test")).toBe("");
   expect(tag({ ...row, id: '" onclick="' }, origin)).toBe("");
+});
+afterEach(() => vi.restoreAllMocks());
+it("posts an audited review decision to the creative-specific route", async () => {
+  const spy = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(
+      new Response(JSON.stringify({ review_state: "approved" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+  const endpointID = "a".repeat(32),
+    creativeID = "b".repeat(32);
+  await reviewCreative(endpointID, creativeID, {
+    decision: "approve",
+    reviewer: "ops@example.test",
+    note: "素材合规",
+  });
+  expect(spy).toHaveBeenCalledOnce();
+  const [url, init] = spy.mock.calls[0];
+  expect(String(url)).toBe(
+    "/api/ssp/admin/v1/dsp-endpoints/" +
+      endpointID +
+      "/creative-reviews/" +
+      creativeID,
+  );
+  expect(init).toMatchObject({ method: "POST", redirect: "error" });
+  expect(JSON.parse(String(init?.body))).toEqual({
+    decision: "approve",
+    reviewer: "ops@example.test",
+    note: "素材合规",
+  });
 });

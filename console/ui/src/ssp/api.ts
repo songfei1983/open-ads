@@ -101,8 +101,10 @@ const creative = z.object({
   mime_type: z.string(),
   landing_url_host: z.string(),
   status: z.string(),
+  review_state: z.string().optional(),
   version: z.int(),
 });
+export type Creative = z.infer<typeof creative>;
 export async function request(
   path: string,
   options: RequestInit = {},
@@ -198,6 +200,20 @@ export async function whitelist(key: string, signal: AbortSignal) {
         signal,
       }),
     ).whitelist ?? []
+  );
+}
+export async function reviewCreative(
+  endpointID: string,
+  creativeID: string,
+  input: { decision: "approve" | "reject"; reviewer: string; note?: string },
+  signal?: AbortSignal,
+) {
+  return request(
+    "dsp-endpoints/" +
+      id.parse(endpointID) +
+      "/creative-reviews/" +
+      id.parse(creativeID),
+    { method: "POST", body: JSON.stringify(input), signal },
   );
 }
 export function loaded(r: Data["instances"][number], version: string) {
