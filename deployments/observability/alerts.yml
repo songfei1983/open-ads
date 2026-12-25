@@ -77,6 +77,21 @@ groups:
           severity: warning
         annotations:
           summary: "SSP notice failures on {{ $labels.instance }} in the last five minutes"
+      - alert: OpenAdsNoticeOutboxStalled
+        expr: max(open_ads_ssp_notice_outbox_oldest_pending_seconds) > 30
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "DSP notices are waiting in the durable outbox on {{ $labels.instance }}"
+          description: "No worker has delivered the oldest pending notice for more than 30 seconds. Check SSP logs, the ssp_notice_outbox table and MariaDB connectivity."
+      - alert: OpenAdsNoticeOutboxFailed
+        expr: increase(open_ads_ssp_notice_outbox_failed[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "DSP notices reached terminal failure in the outbox on {{ $labels.instance }}"
+          description: "Inspect ssp_notice_outbox.last_error_class and the callback host allowlist; retry budget is eight attempts."
       - alert: OpenAdsDSPConnectionPressure
         expr: |
           (open_ads_dsp_db_in_use_connections / (open_ads_dsp_db_max_open_connections > 0) > 0.9)

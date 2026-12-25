@@ -32,6 +32,7 @@ ID 或 endpoint ID 标签，避免高基数；跨实例先 `sum`，直方图先 
 | `open_ads_ssp_dsp_calls_total` / `_dsp_errors_total` / `_dsp_timeouts_total` | 每次 DSP 询价的结果；timeout 计入超时率 |
 | `open_ads_ssp_bids_{invalid_response,below_floor,currency_mismatch,creative_rejected,deadline_expired}_total` | 被拒绝 bid 的原因；不是系统错误 |
 | `open_ads_ssp_notices_sent_total` / `_notices_failed_total` / `_notice_retries_total` | nurl/lurl 投递结果 |
+| `open_ads_ssp_notice_outbox_pending` / `_oldest_pending_seconds` / `_failed` | 持久化通知 outbox 的待投递数、最老待投递等待时长与终态失败数（每实例 gauge） |
 | `open_ads_ssp_impression_reports_total{source,outcome}` | `source=sdk|supply`，`outcome=accepted|duplicate|rejected|unavailable` |
 | `open_ads_ssp_snapshot_staleness_seconds` | 本实例快照已过期时长；搭配 `_snapshot_load_errors_total` |
 | `open_ads_http_request_duration_seconds_bucket` | 全路由 HTTP 延迟；含 admin/render，不能代替上面的 auction 直方图 |
@@ -53,10 +54,11 @@ sum(rate(open_ads_ssp_auctions_filled_total[10m]))
 ```
 
 `alerts.yml` 已加入以下运营告警：P95 > 150ms 持续 10m、P99 > 250ms 持续 10m、DSP 超时率
-> 5% 持续 5m、10m 填充率 < 5% 且对应 auction 速率 > 0.1/s、快照过期 > 60s 持续 5m。阈值是
+> 5% 持续 5m、10m 填充率 < 5% 且对应 auction 速率 > 0.1/s、快照过期 > 60s 持续 5m、
+通知 outbox 最老待投递 > 30s 持续 2m、5m 内出现通知 outbox 终态失败。阈值是
 **内部告警信号**，不是合同赔偿标准。用
 `docker run --rm --entrypoint promtool -w /work -v "$PWD/deployments/observability:/work" prom/prometheus:v3.5.0 check rules /work/alerts.yml`
-校验规则（本次改动已通过，22 条规则成功解析）。
+校验规则（本次改动已通过，24 条规则成功解析）。
 
 ## 3. 对账、差异与争议
 

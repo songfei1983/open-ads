@@ -72,6 +72,22 @@ def prepare_fanout(environment):
         with urllib.request.urlopen(request, timeout=10) as response:
             if json.load(response)['accepted_count'] < 1:
                 raise RuntimeError('fanout endpoint has no accepted creatives')
+        request = urllib.request.Request(
+            f'http://127.0.0.1:8080/admin/v1/dsp-endpoints/{endpoint["id"]}/creative-whitelist',
+            headers={'Authorization': 'Bearer ' + environment['SSP_ADMIN_TOKEN']})
+        with urllib.request.urlopen(request, timeout=10) as response:
+            whitelist = json.load(response).get('whitelist', [])
+        for entry in whitelist:
+            if entry.get('review_state') != 'pending':
+                continue
+            request = urllib.request.Request(
+                f'http://127.0.0.1:8080/admin/v1/dsp-endpoints/{endpoint["id"]}/creative-reviews/{entry["creative_id"]}',
+                data=json.dumps({'decision': 'approve', 'reviewer': 'component-sandbox',
+                                 'note': 'automated local sandbox approval'}).encode(),
+                headers={'Authorization': 'Bearer ' + environment['SSP_ADMIN_TOKEN'],
+                         'Content-Type': 'application/json'})
+            with urllib.request.urlopen(request, timeout=10) as response:
+                json.load(response)
     time.sleep(2)  # Allow both one-second SSP manifest polls before the measured window.
 
 

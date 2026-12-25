@@ -28,6 +28,7 @@ import (
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/domain"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/ledger"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/netguard"
+	"github.com/songfei1983/open-ads/ssp/internal/ssp/noticeoutbox"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/observability"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/render"
 	sspRuntime "github.com/songfei1983/open-ads/ssp/internal/ssp/runtime"
@@ -84,6 +85,20 @@ func main() {
 			os.Exit(1)
 		}
 		server.SetLedger(ledgerStore)
+		noticeStore, err := noticeoutbox.NewStore(db, cfg.AdminTenantID)
+		if err != nil {
+			logger.Error("failed to initialize the SSP notice outbox", slog.Any("error", err))
+			os.Exit(1)
+		}
+		server.SetNoticeOutbox(noticeStore)
+		noticeSender := &noticeoutbox.Sender{
+			Metrics:       server.Metrics(),
+			Store:         noticeStore,
+			Client:        server.NoticeHTTPClient(),
+			Timeout:       server.NoticeTimeout(),
+			Logger:        logger,
+			SigningSecret: []byte(cfg.DSPCallbackSigningSecret),
+		}
 		billableOutbox := &ledger.Sender{
 			Metrics:       server.Metrics(),
 			Store:         ledgerStore,
@@ -185,6 +200,7 @@ func main() {
 		stopWorker = cancel
 		go refreshConfig(workerCtx, server, store, valkeyClient, cfg, instanceID, logger)
 		go billableOutbox.Run(workerCtx, time.Second)
+		go noticeSender.Run(workerCtx, time.Second)
 	} else {
 		logger.Warn("SSP config refresh is disabled; configure SSP_ADMIN_TENANT_ID")
 		server.SetReady(true)

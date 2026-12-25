@@ -370,10 +370,14 @@ timestamp 和 nonce。未配置时没有签名头（仅本地沙箱）。请用 
   URI + 空 body 计算；重试重签、nonce 不复用）。
 - 时序：竞价选胜者后，赢家有 `nurl` 就发赢家通知；合法输家有 `lurl` 发 102；校验失败
   且 `lurl` 的 host 在白名单内，也会发对应 loss code。给你做预算解冻用的主要是 loss 回调。
+- 通知先写入 `ssp_notice_outbox` 再返回竞价结果，由后台 worker 投递；SSP 进程重启或短暂
+  回调故障不会使其丢失。worker 以 1 分钟租约认领记录；若进程在回写状态前崩溃，租约到期后
+  同一 `X-Notice-ID` 可能再次投递。请把通知当作**至少一次**并幂等去重。
 - 成功 = 任意 2xx。一次通知等待 300ms（客户端总超时 500ms），不跟随重定向。
 - 只有 `ext.notice_replay_safe == true` **且** `reservation_ref` 非空时，ADX 才把该通知视为
-  可重试；仅在 5xx（500/502/503/504）或超时后重试**一次**，延迟由 NoticeID 计算（约
-  25–74ms）。429 及 4xx 不重试。若不能承受同一通知重放，请不要声明 replay safe。
+  可重试。可重试结果是 429、任意 5xx、网络错误或超时；最多尝试 8 次，首次失败后约 1s
+  起指数退避（1s、2s、4s…，第 8 次尝试前最长 128s）。其他 4xx 不重试并直接进入 failed。
+  若不能承受同一通知重放，请不要声明 replay safe（它仍会被尝试一次，失败后不再重试）。
 - Loss code：`100` 低于底价、`101` 交易所过滤（格式/币种/创意/回调域名/无效响应等）、
   `102` 有更高出价、`2` 机会过期。
 - 没有 nurl/lurl 时 ADX 不会回调你；不会因为你没有回调而取消竞价。
@@ -426,7 +430,9 @@ timestamp 和 nonce。未配置时没有签名头（仅本地沙箱）。请用 
 - [ ] 响应稳定在截止时间前（本机 `tmax≈80ms` / 默认 `timeout_ms=50ms` 的预算内）；
       超时/无应答只会造成 no-fill，不会得到 ADX 的主动重试。
 - [ ] 检查 SSP 指标：`open_ads_ssp_dsp_calls_total`、`..._dsp_errors_total`、
-      `..._dsp_timeouts_total`、`..._auctions_filled_total`、`..._notices_failed_total`。
+      `..._dsp_timeouts_total`、`..._auctions_filled_total`、`..._notices_failed_total`、
+      `..._notice_outbox_pending`、`..._notice_outbox_oldest_pending_seconds`、
+      `..._notice_outbox_failed`。
 - [ ] 联调记录：auction id、endpoint id、creative id、loss/burl 时间、金额与币种核对。
 
 ## 7. 已知边界（上线前必须补齐）
@@ -448,7 +454,8 @@ timestamp 和 nonce。未配置时没有签名头（仅本地沙箱）。请用 
   设备标识脱敏或审计。没有 `ads.txt`/`sellers.json`/`schain` 对齐或 IVT 过滤。
 - 响应是 OpenRTB 2.6 的受限子集：一个 imp、`at=1`、`cur` 字符串、无 `seat`、无原生/音频、
   无多素材响应；display 只接受静态图片且 `adm` 被忽略，video 只接受 VAST 4.2 / mp4。
-- 回调已有可选的 endpoint/全局 v1 签名；`nurl`/`lurl` 只有一次有限重试；`burl` 是结构化 JSON 且无宏。
+- 回调已有可选的 endpoint/全局 v1 签名；`nurl`/`lurl` 已由 `ssp_notice_outbox` 持久化并按
+  replay-safe 规则重试（见 5.1）；`burl` 是结构化 JSON 且无宏。
 - `dsp-endpoint` / 创意白名单只能由本方管理接口操作；无 delete。上线前需要把这些管理能力
   用最小权限的运营流程封装并对伙伴可见。
 

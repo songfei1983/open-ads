@@ -125,3 +125,16 @@ func expandNoticeURL(raw string, notice Notice) string {
 	expanded := strings.ReplaceAll(raw, "${AUCTION_PRICE}", FormatCPMMicros(notice.PriceMicros))
 	return strings.ReplaceAll(expanded, "${AUCTION_LOSS}", strconv.Itoa(notice.Reason))
 }
+
+// DeliveryURL returns the nurl/lurl with the mandatory auction macros expanded.
+// The durable notice outbox uses this at send time.
+func (n Notice) DeliveryURL() string { return expandNoticeURL(n.URL, n) }
+
+// SigningSecretBytes exposes the endpoint-specific callback secret to the
+// outbox without exporting the field to JSON or logs.
+func (n Notice) SigningSecretBytes() []byte {
+	if n.signingSecret == "" {
+		return nil
+	}
+	return []byte(n.signingSecret)
+}

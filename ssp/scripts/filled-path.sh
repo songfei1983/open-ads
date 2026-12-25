@@ -142,6 +142,22 @@ sync="$(curl --fail --silent -X POST "$DSP_BASE/admin/v1/ssp/creative-registry/s
   "${dsp_auth[@]}" -d "{\"dsp_endpoint_id\":\"$dsp_endpoint\"}")"
 echo "$sync"
 echo "$sync" | grep -qE '"accepted_count":[1-9]'
+# New or changed registrations start in review_state=pending (round-6 P0
+# creative review). This script is a self-contained sandbox operator, so it
+# approves the fresh endpoint's pending entries before running traffic.
+pending_creatives="$(curl --fail --silent -H "Authorization: Bearer ${SSP_ADMIN_TOKEN}" \
+  "$SSP_BASE/admin/v1/dsp-endpoints/$dsp_endpoint/creative-whitelist" | python3 -c '
+import json, sys
+for entry in json.load(sys.stdin).get("whitelist", []):
+    if entry.get("review_state") == "pending":
+        print(entry["creative_id"])')"
+while IFS= read -r creative_id; do
+  [ -n "$creative_id" ] || continue
+  curl --fail --silent -X POST \
+    "$SSP_BASE/admin/v1/dsp-endpoints/$dsp_endpoint/creative-reviews/$creative_id" \
+    "${ssp_auth[@]}" \
+    -d '{"decision":"approve","reviewer":"filled-path-smoke","note":"automated local smoke approval"}' >/dev/null
+done <<<"$pending_creatives"
 
 echo "==> waiting for the filled manifest"
 wait_for "$SSP_BASE/readyz" 200 60

@@ -253,6 +253,12 @@ def main():
         if status not in expected:raise RuntimeError(f'{service} {path}: status {status}, expected {expected}')
         try:return json.loads(raw) if raw else {}
         except json.JSONDecodeError:return {}
+    def approve_pending_creatives(endpoint):
+        listing=api('ssp',f'/admin/v1/dsp-endpoints/{endpoint}/creative-whitelist')
+        for entry in listing.get('whitelist',[]):
+            if entry.get('review_state')!='pending':continue
+            api('ssp',f'/admin/v1/dsp-endpoints/{endpoint}/creative-reviews/{entry["creative_id"]}',
+                {'decision':'approve','reviewer':'shared-sandbox','note':'automated local sandbox approval'},expected=(200,201))
     def metrics(service):
         request=urllib.request.Request(f'https://127.0.0.1:{ports[service]}/metrics')
         with urllib.request.urlopen(request,context=contexts['operator'],timeout=3) as response:lines=response.read().decode().splitlines()
@@ -378,6 +384,7 @@ def main():
         fixture=json.loads(performance_fixture.read_text())
         for endpoint in api('ssp','/admin/v1/dsp-endpoints'):
             api('dspa','/admin/v1/ssp/creative-registry/sync',{'dsp_endpoint_id':endpoint['id']},expected=(200,))
+            approve_pending_creatives(endpoint['id'])
         for role in ('dspa','dspb'):
             if args.shadow_fixture:
                 prior = metrics(role)

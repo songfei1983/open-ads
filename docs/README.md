@@ -13,6 +13,7 @@
 | 阅读后端代码 | [服务与数据归属](design/README.md#5-组件视图) | [调用时序](design/HLD.md) → [实现细节](design/LLD.md) | 能追踪从候选召回到结算的事务边界 |
 | 排查异常 | [按现象定位](guides/delivery-troubleshooting.md) | [阶段指标](../deployments/observability/README.md#如何定位结算延迟) → [运维手册](plan/iteration-7/operations.md) | 找出首先异常的阶段并复核两侧账本 |
 | 做发布前验证 | [分清压测规格](../deployments/scripts/shared-capacity.md) | [统一门禁](plan/iteration-9/release-gate.md) + [真实 E2E](../console/README.md#发布前真实服务-e2e) | 同一候选的各项证据齐全 |
+| 评估 GCP 免费部署 | [GCP 免费层与 CI/CD 方案（草案）](guides/gcp-free-tier-cicd.md) | [发布门禁](plan/iteration-9/release-gate.md) · [安全扫描](guides/security-scanning.md) | 能说清免费边界、需要收缩的范围和未验证项 |
 
 ## 对外接入（当前为沙箱能力）
 

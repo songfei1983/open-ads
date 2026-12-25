@@ -26,6 +26,7 @@ import (
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/domain"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/ledger"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/limiter"
+	"github.com/songfei1983/open-ads/ssp/internal/ssp/noticeoutbox"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/observability"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/render"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/requestauth"
@@ -43,6 +44,7 @@ type Server struct {
 	codec           *token.Codec
 	tracker         *render.Tracker
 	ledger          *ledger.Store
+	noticeQueue     *noticeoutbox.Store
 	renderer        *render.Renderer
 	dmp             *dmp.Adapter
 	adminHandler    http.Handler
@@ -140,6 +142,10 @@ func (s *Server) SetLedger(store *ledger.Store) {
 	}
 }
 
+// SetNoticeOutbox installs durable win/loss notice delivery. When it is not
+// installed, finalizeAuction preserves the legacy in-process best-effort path.
+func (s *Server) SetNoticeOutbox(store *noticeoutbox.Store) { s.noticeQueue = store }
+
 // SetRenderer installs the read-only creative renderer.
 func (s *Server) SetRenderer(renderer *render.Renderer) { s.renderer = renderer }
 
@@ -157,6 +163,12 @@ func (s *Server) Handler() http.Handler { return s.server.Handler }
 
 // Metrics returns the observability instance.
 func (s *Server) Metrics() *observability.Metrics { return s.metrics }
+
+// NoticeHTTPClient returns the hardened client used for nurl/lurl delivery.
+func (s *Server) NoticeHTTPClient() *http.Client { return s.engine.NoticeClient }
+
+// NoticeTimeout returns the per-notice HTTP timeout.
+func (s *Server) NoticeTimeout() time.Duration { return s.engine.NoticeTimeout }
 
 func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
@@ -582,9 +594,39 @@ func (s *Server) finalizeAuction(r *http.Request, manifest *snapshot.Manifest, p
 		}
 	}
 	if len(outcome.Notices) > 0 {
-		go s.engine.Notify(context.Background(), outcome)
+		s.dispatchNotices(r.Context(), outcome)
 	}
 	return ad, err
+}
+
+func (s *Server) dispatchNotices(ctx context.Context, outcome auction.Outcome) {
+	if len(outcome.Notices) == 0 {
+		return
+	}
+	if s.noticeQueue == nil {
+		go s.engine.Notify(context.Background(), outcome)
+		return
+	}
+	items := make([]noticeoutbox.Item, 0, len(outcome.Notices))
+	for _, notice := range outcome.Notices {
+		items = append(items, noticeoutbox.Item{
+			NoticeID: notice.NoticeID, EndpointID: notice.EndpointID, AuctionID: outcome.AuctionID,
+			BidID: notice.BidID, URLTemplate: notice.URL, Reason: notice.Reason,
+			PriceMicros: notice.PriceMicros, ReplaySafe: notice.ReplaySafe,
+			SigningSecret: notice.SigningSecretBytes(),
+		})
+	}
+	// Persist before the response leaves the handler. The request context can
+	// be canceled as soon as the write completes, so a short detached timeout
+	// is intentional; if storage is unavailable, preserve the old best effort
+	// path instead of silently dropping the notice.
+	enqueueCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 500*time.Millisecond)
+	defer cancel()
+	if _, err := s.noticeQueue.Enqueue(enqueueCtx, items, time.Now().UTC()); err != nil {
+		s.logger.Error("failed to persist DSP notices; using in-process fallback",
+			"auction_id", outcome.AuctionID, "notice_count", len(items), "error_class", "enqueue")
+		go s.engine.Notify(context.Background(), outcome)
+	}
 }
 
 func (s *Server) mintAd(r *http.Request, manifest *snapshot.Manifest, placement snapshot.Placement, outcome auction.Outcome) (adTokens, error) {

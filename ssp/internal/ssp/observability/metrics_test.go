@@ -35,3 +35,31 @@ func TestMetricsExposeAuctionDurationHistogram(t *testing.T) {
 		t.Fatal("over-budget auction was not placed only in the +Inf bucket")
 	}
 }
+
+func TestMetricsExposeNoticeOutboxState(t *testing.T) {
+	metrics := &Metrics{}
+	metrics.SetNoticeOutboxBacklog(3, 1500*time.Millisecond)
+	metrics.SetNoticeOutboxFailed(2)
+	recorder := httptest.NewRecorder()
+	metrics.Handler(recorder, httptest.NewRequest("GET", "/metrics", nil))
+	body := recorder.Body.String()
+	for _, expected := range []string{
+		"open_ads_ssp_notice_outbox_pending 3\n",
+		"open_ads_ssp_notice_outbox_oldest_pending_seconds 1.500\n",
+		"open_ads_ssp_notice_outbox_failed 2\n",
+	} {
+		if !strings.Contains(body, expected) {
+			t.Fatalf("metrics output missing %q", expected)
+		}
+	}
+	metrics.SetNoticeOutboxBacklog(-1, -time.Second)
+	metrics.SetNoticeOutboxFailed(-1)
+	recorder = httptest.NewRecorder()
+	metrics.Handler(recorder, httptest.NewRequest("GET", "/metrics", nil))
+	body = recorder.Body.String()
+	if !strings.Contains(body, "open_ads_ssp_notice_outbox_pending 0\n") ||
+		!strings.Contains(body, "open_ads_ssp_notice_outbox_oldest_pending_seconds 0.000\n") ||
+		!strings.Contains(body, "open_ads_ssp_notice_outbox_failed 0\n") {
+		t.Fatal("negative notice outbox gauges were not clamped to zero")
+	}
+}

@@ -98,6 +98,8 @@ type Notice struct {
 	Reason      int
 	PriceMicros int64
 	NoticeID    string
+	EndpointID  string
+	BidID       string
 
 	signingSecret string
 }
@@ -125,7 +127,7 @@ func (o *Outcome) RejectWinner() {
 	o.Notices = slices.DeleteFunc(o.Notices, func(n Notice) bool { return n.Reason == 0 })
 	if winner.LURL != "" {
 		o.Notices = append(o.Notices, Notice{URL: winner.LURL, ReplaySafe: winner.NoticeReplaySafe,
-			Reason: LossExchangeFilter, PriceMicros: winner.CPMMicros,
+			Reason: LossExchangeFilter, PriceMicros: winner.CPMMicros, EndpointID: winner.EndpointID, BidID: winner.BidID,
 			NoticeID:      noticeID(o.AuctionID, winner.EndpointID, winner.BidID, LossExchangeFilter),
 			signingSecret: winner.signingSecret})
 	}
@@ -403,13 +405,13 @@ func (e *Engine) Run(ctx context.Context, manifest *snapshot.Manifest, request R
 	for _, loser := range outcome.Losers {
 		if loser.LURL != "" {
 			outcome.Notices = append(outcome.Notices, Notice{URL: loser.LURL, ReplaySafe: loser.NoticeReplaySafe, Reason: LossHigherBid,
-				PriceMicros: loser.CPMMicros, NoticeID: noticeID(request.AuctionID, loser.EndpointID, loser.BidID, LossHigherBid),
+				PriceMicros: loser.CPMMicros, EndpointID: loser.EndpointID, BidID: loser.BidID, NoticeID: noticeID(request.AuctionID, loser.EndpointID, loser.BidID, LossHigherBid),
 				signingSecret: loser.signingSecret})
 		}
 	}
 	if outcome.Winner.NURL != "" {
 		outcome.Notices = append(outcome.Notices, Notice{URL: outcome.Winner.NURL, ReplaySafe: outcome.Winner.NoticeReplaySafe, Reason: 0,
-			PriceMicros: outcome.Winner.CPMMicros, NoticeID: noticeID(request.AuctionID, outcome.Winner.EndpointID, outcome.Winner.BidID, 0),
+			PriceMicros: outcome.Winner.CPMMicros, EndpointID: outcome.Winner.EndpointID, BidID: outcome.Winner.BidID, NoticeID: noticeID(request.AuctionID, outcome.Winner.EndpointID, outcome.Winner.BidID, 0),
 			signingSecret: outcome.Winner.signingSecret})
 	}
 	outcome.Filled = true
@@ -576,6 +578,7 @@ func (e *Engine) validateResponse(endpoint snapshot.DSPEndpoint, request Request
 				rejected = append(rejected, reason)
 				if wire.LURL != "" && endpoint.CallbackAllowed(wire.LURL) {
 					notices = append(notices, Notice{URL: wire.LURL, ReplaySafe: bid.NoticeReplaySafe, Reason: lossCode, PriceMicros: bid.CPMMicros,
+						EndpointID: endpoint.ID, BidID: wire.ID,
 						NoticeID: noticeID(request.AuctionID, endpoint.ID, wire.ID, lossCode), signingSecret: bid.signingSecret})
 				}
 			}

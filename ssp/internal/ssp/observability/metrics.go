@@ -41,6 +41,9 @@ type Metrics struct {
 	noticesSent          atomic.Uint64
 	noticeRetries        atomic.Uint64
 	noticesFailed        atomic.Uint64
+	noticeOutboxPending  atomic.Int64
+	noticeOutboxOldestMS atomic.Int64
+	noticeOutboxFailed   atomic.Int64
 	rendersServed        atomic.Uint64
 	rendersFailed        atomic.Uint64
 	assetsTampered       atomic.Uint64
@@ -139,6 +142,27 @@ func (m *Metrics) ObserveNotice(ok bool) {
 		return
 	}
 	m.noticesFailed.Add(1)
+}
+
+// SetNoticeOutboxBacklog reports the current durable notice queue state.
+// Values are gauges owned by the outbox worker, not cumulative counters.
+func (m *Metrics) SetNoticeOutboxBacklog(pending int64, oldest time.Duration) {
+	if pending < 0 {
+		pending = 0
+	}
+	if oldest < 0 {
+		oldest = 0
+	}
+	m.noticeOutboxPending.Store(pending)
+	m.noticeOutboxOldestMS.Store(oldest.Milliseconds())
+}
+
+// SetNoticeOutboxFailed reports terminal notice delivery failures.
+func (m *Metrics) SetNoticeOutboxFailed(failed int64) {
+	if failed < 0 {
+		failed = 0
+	}
+	m.noticeOutboxFailed.Store(failed)
 }
 
 // ObserveImpression only exports fixed labels. Storage failures are not invalid traffic.
@@ -263,6 +287,9 @@ func (m *Metrics) Handler(w http.ResponseWriter, _ *http.Request) {
 	fmt.Fprintf(w, "open_ads_ssp_notice_retries_total %d\n", m.noticeRetries.Load())
 	fmt.Fprintf(w, "open_ads_ssp_notices_sent_total %d\n", m.noticesSent.Load())
 	fmt.Fprintf(w, "open_ads_ssp_notices_failed_total %d\n", m.noticesFailed.Load())
+	fmt.Fprintf(w, "open_ads_ssp_notice_outbox_pending %d\n", m.noticeOutboxPending.Load())
+	fmt.Fprintf(w, "open_ads_ssp_notice_outbox_oldest_pending_seconds %.3f\n", float64(m.noticeOutboxOldestMS.Load())/1000)
+	fmt.Fprintf(w, "open_ads_ssp_notice_outbox_failed %d\n", m.noticeOutboxFailed.Load())
 	for i, source := range []string{"sdk", "supply"} {
 		for j, outcome := range []string{"accepted", "duplicate", "rejected", "unavailable"} {
 			fmt.Fprintf(w, "open_ads_ssp_impression_reports_total{source=%q,outcome=%q} %d\n", source, outcome, m.impressions[i][j].Load())

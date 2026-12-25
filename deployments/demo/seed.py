@@ -36,6 +36,16 @@ def api(service, path, data, internal=False, sdk=False):
         raise
 
 
+def approve_pending_creatives(endpoint):
+    """Approve fixtures for the local demo stack (never used for production DSPs)."""
+    listing = api('ssp', f'dsp-endpoints/{endpoint}/creative-whitelist', {})
+    for entry in listing.get('whitelist', []):
+        if entry.get('review_state') == 'pending':
+            api('ssp', f'dsp-endpoints/{endpoint}/creative-reviews/{entry["creative_id"]}',
+                {'decision': 'approve', 'reviewer': 'demo-seed',
+                 'note': 'local demo fixture approval'})
+
+
 def upload(width):
     asset = HERE / f'demo-{width}.png'
     digest = hashlib.sha256(asset.read_bytes()).hexdigest()
@@ -79,6 +89,7 @@ def publish(seed):
     result = api('dsp', 'ssp/creative-registry/sync', {'dsp_endpoint_id': endpoint})
     if result['accepted_count'] != 3:
         raise RuntimeError('Expected two banner creatives and one video creative')
+    approve_pending_creatives(endpoint)
 
 
 def audience():
