@@ -175,13 +175,34 @@ func main() {
 			adminMux.Handle("/admin/v1/publisher-payable", ledgerAdmin)
 			adminMux.Handle("/admin/v1/publisher-payable/", ledgerAdmin)
 			var adminOptions []control.AdminOption
-			if assetStore, assetErr := render.NewReadStore(cfg.AssetStoreRoot); assetErr == nil {
+			assetStore, assetErr := render.NewReadStore(cfg.AssetStoreRoot)
+			if assetErr == nil {
 				adminOptions = append(adminOptions, control.WithCreativeAssetUploader(assetStore, store.TenantID()))
 			} else {
 				logger.Warn("creative asset upload endpoint is disabled", slog.Any("error", assetErr))
 			}
 			adminMux.Handle("/", control.NewAdminHandler(store, cfg.AdminToken, runtimeReader, logger, adminOptions...))
 			server.SetAdminHandler(adminMux)
+			var partnerUploader control.CreativeAssetUploader
+			if assetStore != nil {
+				partnerUploader = assetStore
+			}
+			server.SetPartnerHandler(control.NewPartnerHandler(control.PartnerHandlerConfig{
+				Store: store, Uploader: partnerUploader, TenantHex: store.TenantID(),
+				SignatureTTL: cfg.RequestSignatureTTL, Logger: logger,
+				LookupSecret: func(endpointID string) (string, bool) {
+					manifest, _, err := snapshot.Current()
+					if err != nil || manifest == nil {
+						return "", false
+					}
+					endpoint, ok := manifest.DSPEndpoints[endpointID]
+					if !ok {
+						return "", false
+					}
+					return endpoint.SigningSecret, true
+				},
+				ConsumeNonce: server.ConsumePartnerNonce,
+			}))
 		} else {
 			logger.Warn("SSP management API is disabled; SSP_ADMIN_TOKEN is not configured")
 		}

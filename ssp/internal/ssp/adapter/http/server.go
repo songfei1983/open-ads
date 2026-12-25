@@ -49,6 +49,7 @@ type Server struct {
 	dmp             *dmp.Adapter
 	adminHandler    http.Handler
 	internalHandler http.Handler
+	partnerHandler  http.Handler
 	limiter         *limiter.Limiter
 	auctionSlots    chan struct{}
 	nonceMu         sync.Mutex
@@ -159,6 +160,9 @@ func (s *Server) SetAdminHandler(handler http.Handler) { s.adminHandler = handle
 // SetInternalHandler installs the DSP-facing internal API.
 func (s *Server) SetInternalHandler(handler http.Handler) { s.internalHandler = handler }
 
+// SetPartnerHandler installs the DSP partner creative self-service API.
+func (s *Server) SetPartnerHandler(handler http.Handler) { s.partnerHandler = handler }
+
 // Handler returns the wrapped handler for tests.
 func (s *Server) Handler() http.Handler { return s.server.Handler }
 
@@ -200,6 +204,13 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 			return
 		}
 		s.internalHandler.ServeHTTP(w, r)
+	}))
+	mux.Handle("/partner/v1/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.partnerHandler == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "partner_unavailable", "message": "partner creative API is not configured"})
+			return
+		}
+		s.partnerHandler.ServeHTTP(w, r)
 	}))
 }
 
@@ -936,11 +947,21 @@ func (s *Server) verifySupplySignature(w http.ResponseWriter, r *http.Request, e
 }
 
 func (s *Server) consumeSupplyNonce(ctx context.Context, endpointID, nonce string, now time.Time) bool {
+	return s.consumeNonce(ctx, "supply", endpointID, nonce, now)
+}
+
+// ConsumePartnerNonce records a DSP partner signed-request nonce in the same
+// shared replay ledger as Supply requests, under a separate scope.
+func (s *Server) ConsumePartnerNonce(ctx context.Context, endpointID, nonce string, now time.Time) bool {
+	return s.consumeNonce(ctx, "partner", endpointID, nonce, now)
+}
+
+func (s *Server) consumeNonce(ctx context.Context, scope, endpointID, nonce string, now time.Time) bool {
 	if s.sharedValkey != nil {
 		ttl := s.cfg.RequestSignatureTTL
 		if ttl > 0 {
 			callCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
-			value, err := s.sharedValkey.Do(callCtx, "SET", "ssp:nonce:"+endpointID+":"+nonce, "1", "NX", "PX", strconv.FormatInt(ttl.Milliseconds(), 10))
+			value, err := s.sharedValkey.Do(callCtx, "SET", "ssp:nonce:"+scope+":"+endpointID+":"+nonce, "1", "NX", "PX", strconv.FormatInt(ttl.Milliseconds(), 10))
 			cancel()
 			if err == nil && value == "OK" {
 				return true
@@ -956,7 +977,7 @@ func (s *Server) consumeSupplyNonce(ctx context.Context, endpointID, nonce strin
 	if s.nonces == nil {
 		s.nonces = make(map[string]time.Time)
 	}
-	key := endpointID + "\x00" + nonce
+	key := scope + "\x00" + endpointID + "\x00" + nonce
 	if expires, ok := s.nonces[key]; ok && now.Before(expires) {
 		return false
 	}

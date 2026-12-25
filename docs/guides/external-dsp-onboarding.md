@@ -2,7 +2,8 @@
 
 > 适用对象：接入 Open Ads SSP/ADX 竞价的外部 DSP 服务端工程师。
 > 接口：DSP 提供 `POST <bid_url>`；ADX 向你发 OpenRTB 2.6 子集询价，并调用你的
-> `nurl` / `lurl` / `burl`。创意白名单由本方接入工程师登记。
+> `nurl` / `lurl` / `burl`。你可用 endpoint 的 `signing_secret` 自助上传、登记创意并查看
+> `review_state`；人工审核和审核记录仍由本方完成。
 > 状态：**本地沙箱已联调；当前不能据此直接对外生产开放**。上线前必须读完文末“已知边界”和
 > [外部接入就绪度复核](../reviews/external-onboarding-readiness-2026-12-25.md)。
 > 本文以当前实现为准；[HTTP 接口设计文档](../design/API.md)中的旧字段名与示例只作历史参考。
@@ -39,7 +40,7 @@ opaque `reservation_ref`，并在 `burl` 中带回。
 | 优先级 / 超时 | `priority`≥0（CPM 相同时数字小者优先）；`timeout_ms` 1–5000，缺省 50ms |
 | 询价 QPS 配额 | `qps_limit`≥0（整数，缺省 0=不限）；每个 endpoint 独立，配置 Valkey 后跨 SSP 副本共享 |
 | 端点 id | 32 位小写十六进制 `dsp_endpoint_id`，用于白名单同步与排障 |
-| 身份 / 席位 | 当前没有独立 seat API。`seatbid[].seat` 即使返回也不会被解析；不要靠它做身份验证。可在 endpoint 上设置只写的 `signing_secret`，用于验证 ADX 发出的询价/回调签名（不是入站 Seat 身份） |
+| 身份 / 席位 | 当前没有独立 seat API。`seatbid[].seat` 即使返回也不会被解析；不要靠它做身份验证。可在 endpoint 上设置只写的 `signing_secret`，用于验证 ADX 发出的询价/回调签名，也用于给 `/partner/v1/dsp-endpoints/{id}/...` 创意自助请求签名（不是入站 Seat 身份） |
 
 ### 2.1 创建、发布 DSP endpoint（本方操作）
 
@@ -76,11 +77,73 @@ curl -sS -X POST "$SSP_BASE/admin/v1/dsp-endpoints/$DSP_ENDPOINT_ID/publish" \
 更新时留空或省略表示沿用旧值；`"clear_signing_secret": true` 清除（不能与 `signing_secret`
 同时给出）。每个 endpoint 一个 secret 仍是 endpoint 级（不是 seat 级），请按伙伴分配独立 endpoint。
 
-### 2.2 创意素材上传与白名单登记（本方操作）
+### 2.2 创意素材上传、白名单登记与审核
 
-当前已有管理员**创意审核状态流与审计记录**，但没有自助审核后台/UI；下面仍是管理员/内部
-登记接口，不是给外部方直接持有的公共 API。外部 DSP 把素材与下列字段交本方审核后，由本方
-工程师先上传素材、再调用：
+#### 2.2.1 外部 DSP 自助上传与登记（合作伙伴接口）
+
+endpoint 已发布且设置了 `signing_secret` 后，DSP 可用**该 endpoint 的 signing_secret** 调
+`/partner/v1/dsp-endpoints/{dsp_endpoint_id}/...`。请求必须带与第 3 节相同的 v1 头：
+`X-OpenAds-Timestamp`、`X-OpenAds-Nonce`、`X-OpenAds-Signature: v1=<hex>`；签名覆盖实际
+HTTP 方法、`Host`、`path?query` 和**原始请求体字节**（GET 的空 body 也参与摘要）。时间窗由
+`SSP_REQUEST_SIGNATURE_TTL_SECONDS` 控制（默认 300 秒），nonce 一次有效；配置 Valkey 时在
+`ssp:nonce:partner:<endpoint_id>:<nonce>` 共享去重，重放返回 401 `signature_replayed`。
+未配置 secret 返回 403 `signing_secret_not_configured`。传给伙伴的 secret 由本方线下交付；
+**不要把这个 secret 与 Supply 的 HMAC credential 混用**。
+
+1. **上传资产（raw body，不是 multipart）**：
+
+```http
+POST /partner/v1/dsp-endpoints/{dsp_endpoint_id}/creative-assets
+Content-Type: image/png
+X-OpenAds-Timestamp: <Unix 秒>
+X-OpenAds-Nonce: <每次唯一的 16–128 字符 nonce>
+X-OpenAds-Signature: v1=<hex>
+
+<请求体就是 PNG/JPEG 文件的原始字节>
+```
+
+成功 201，响应与管理员上传相同：`{"asset_ref":"as:<tenant>:<sha256>","asset_sha256":"<sha256>",
+"width_px":728,"height_px":90,"mime_type":"image/png","size_bytes":12345}`。仅接受 PNG/JPEG，
+≤10 MiB、宽高各 1–4096；尺寸、SHA-256 与 `asset_ref` 均由 SSP 从实际字节推导。相同字节幂等。
+WebP/MP4 仍不能经这个上传接口提交。
+
+2. **登记/更新创意**：
+
+```http
+POST /partner/v1/dsp-endpoints/{dsp_endpoint_id}/creative-registry
+Content-Type: application/json
+X-OpenAds-Timestamp: ...
+X-OpenAds-Nonce: ...
+X-OpenAds-Signature: ...
+
+{"creatives":[{...与下方字段表相同...}]}
+```
+
+返回 `accepted_count` 与 `rejected:[{creative_id,reason}]`。**新创意和任何内容变更都会把
+`review_state` 置为 `pending`，不会立即参与竞价**；只有本方管理员审核为 `approved` 且你的
+`status=active` 时才会被询价校验接受。此接口不能自行批准或拒绝创意。
+
+3. **轮询审核状态**：
+
+```http
+GET /partner/v1/dsp-endpoints/{dsp_endpoint_id}/creative-registry
+X-OpenAds-Timestamp: ...
+X-OpenAds-Nonce: ...
+X-OpenAds-Signature: ...
+```
+
+返回 `{"dsp_endpoint_id":"…","whitelist":[{…,"status":"active","review_state":"pending","version":N}]}`。
+每条含 `creative_id`、`asset_ref`、`asset_sha256`、`width_px`、`height_px`、`mime_type`、
+`landing_url_host`、`status`、`review_state`、`version`。`review_state` 为
+`pending` / `approved` / `rejected`。路径里的 endpoint id 与签名 secret 绑定，只能读取/修改
+本 endpoint 的创意。未知 endpoint 为 404；错误签名、过期或缺少签名为 401；请求体过大为 413
+`request_too_large`；非法图片为 415 `unsupported_creative` 或 422 `invalid_request`。
+该接口目前没有单独的控制台/UI、审核 SLA 或 DCO 能力。
+
+#### 2.2.2 本方管理员/内部通道（人工运营）
+
+如果 DSP 不使用自助接口，也可把素材与下列字段交本方审核，由本方工程师先上传素材、再调用
+内部登记接口：
 
 ```http
 POST /internal/v1/dsp-endpoints/{dsp_endpoint_id}/creative-registry:upsert
@@ -443,15 +506,19 @@ timestamp 和 nonce。未配置时没有签名头（仅本地沙箱）。请用 
 
 ## 7. 已知边界（上线前必须补齐）
 
-- **没有外部 DSP 的 Seat ID、API Key 或控制台**；现有 `seatbid[].seat` 不被解析。SSP 可对
-  询价与 nurl/lurl/burl 发 v1 签名：`dsp-endpoint.signing_secret` 为该 endpoint 覆盖（存入
+- **没有外部 DSP 的 Seat ID 或控制台**；现有 `seatbid[].seat` 不被解析。SSP 可对询价与
+  nurl/lurl/burl 发 v1 签名：`dsp-endpoint.signing_secret` 为该 endpoint 覆盖（存入
   `ssp_db`，只写不回显，迁移 000007），留空回退全局 `SSP_DSP_BID_SIGNING_SECRET` /
-  `SSP_DSP_CALLBACK_SIGNING_SECRET`。仍是 endpoint 级、不是 seat 级，也没有 `/openrtb2/bid`
-  的入站 Seat/API key 鉴权（只有可选全局 mTLS）。
-- **已有管理员的创意上传 API（`POST /admin/v1/creative-assets`，PNG/JPEG ≤10 MiB）、
-  创意审核 API（`/admin/v1/dsp-endpoints/{id}/creative-reviews/...`）与不可变审核记录**，但
-  仍**没有外部 DSP 自助凭据、自助审核后台/UI**。审核只能由本方管理员用 admin token 调用；
-  没有 DCO、MRAID、第三方监测白名单（只有 callback host 白名单）。
+  `SSP_DSP_CALLBACK_SIGNING_SECRET`。同一个 secret 也用于验证 DSP 对
+  `/partner/v1/dsp-endpoints/{id}/...` 创意自助请求的 v1 签名；仍是 endpoint 级、不是 seat
+  级，也没有 `/openrtb2/bid` 的入站 Seat/API key 鉴权（只有可选全局 mTLS）。secret 明文存在
+  `ssp_db`，没有轮换审计或 KMS。
+- **已提供外部 DSP 创意自助接口**：用 endpoint `signing_secret` 签名后可
+  `POST .../creative-assets`（raw PNG/JPEG ≤10 MiB）、`POST .../creative-registry`（登记/更新，
+  自动转 `pending`）与 `GET .../creative-registry`（查看 `review_state`）。管理员仍负责
+  `/admin/v1/dsp-endpoints/{id}/creative-reviews/...` 的人工审核与不可变审核记录；**仍无审核
+  后台/UI、审核 SLA、审核超时通知**。没有 DCO、MRAID、第三方监测白名单（只有 callback host
+  白名单）。partner API 目前没有独立 QPS 配额和逐 endpoint 审计日志。
 - 已加进程内 per-endpoint 熔断（阈值/冷却见上）与 per-endpoint `qps_limit`（0=不限，配置
   Valkey 后跨实例共享；超限按 `dsp_qps_limited` 跳过），**仍无** 出站源 IP 白名单、削峰/采样
   和容量压测；沙箱测试不代表容量承诺。Supply/客户端 QPS 与签名 nonce 在配置 Valkey
@@ -463,8 +530,9 @@ timestamp 和 nonce。未配置时没有签名头（仅本地沙箱）。请用 
   无多素材响应；display 只接受静态图片且 `adm` 被忽略，video 只接受 VAST 4.2 / mp4。
 - 回调已有可选的 endpoint/全局 v1 签名；`nurl`/`lurl` 已由 `ssp_notice_outbox` 持久化并按
   replay-safe 规则重试（见 5.1）；`burl` 是结构化 JSON 且无宏。
-- `dsp-endpoint` / 创意白名单只能由本方管理接口操作；无 delete。上线前需要把这些管理能力
-  用最小权限的运营流程封装并对伙伴可见。
+- `dsp-endpoint` 的新建/修改/发布仍只能由本方管理接口操作（无 delete）；创意白名单可由
+  上述伙伴接口登记，审核与删除权限仍属于本方。上线前需要把这些管理能力用最小权限的运营
+  流程封装并对伙伴可见。
 
 具体证据、本轮测试结果与建议的补齐顺序见
 [外部接入就绪度复核](../reviews/external-onboarding-readiness-2026-12-25.md)。
