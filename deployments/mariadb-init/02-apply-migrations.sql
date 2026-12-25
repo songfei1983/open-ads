@@ -10,6 +10,7 @@ SOURCE /migrations/ssp/000007_ssp_dsp_signing_secret.up.sql;
 SOURCE /migrations/ssp/000008_ssp_creative_review.up.sql;
 SOURCE /migrations/ssp/000009_ssp_notice_outbox.up.sql;
 SOURCE /migrations/ssp/000010_ssp_dsp_qps_limit.up.sql;
+SOURCE /migrations/ssp/000011_ssp_dsp_partner_guard.up.sql;
 USE dsp_db;
 SOURCE /migrations/dsp/000001_init_dsp_schema.up.sql;
 SOURCE /migrations/dsp/000002_add_dsp_creative_asset_registry.up.sql;

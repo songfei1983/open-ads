@@ -17,6 +17,7 @@ import (
 
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/render"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/requestauth"
+	"github.com/songfei1983/open-ads/ssp/internal/ssp/snapshot"
 )
 
 const partnerSecret = "partner-signing-secret-0123456789abcdef"
@@ -166,5 +167,92 @@ func TestPartnerCreativeRejectsUnknownEndpoint(t *testing.T) {
 	handler.ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusNotFound {
 		t.Fatalf("unknown partner endpoint: %d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestPartnerHandlerEnforcesEndpointSourceIPAllowlist(t *testing.T) {
+	endpointID := strings.Repeat("f", 32)
+	nonceUsed := map[string]bool{}
+	handler := NewPartnerHandler(PartnerHandlerConfig{
+		Store: &fakeStore{}, TenantHex: strings.Repeat("a", 32), SignatureTTL: 5 * time.Minute,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		LookupSecret: func(id string) (string, bool) {
+			return partnerSecret, id == endpointID
+		},
+		LookupEndpoint: func(id string) (snapshot.DSPEndpoint, bool) {
+			return snapshot.DSPEndpoint{ID: endpointID, PartnerAllowedCIDRs: []string{"10.0.0.0/8"}}, id == endpointID
+		},
+		ConsumeNonce: func(_ context.Context, _, nonce string, _ time.Time) bool {
+			if nonceUsed[nonce] {
+				return false
+			}
+			nonceUsed[nonce] = true
+			return true
+		},
+	})
+	target := "/partner/v1/dsp-endpoints/" + endpointID + "/creative-registry"
+	allowed := partnerSignedRequest(t, http.MethodGet, target, nil, partnerSecret, time.Now().Unix(), "partner-guard-ip-1")
+	allowed.RemoteAddr = "10.8.9.10:4567"
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, allowed)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("allowlisted partner source IP: %d %s", recorder.Code, recorder.Body.String())
+	}
+	denied := partnerSignedRequest(t, http.MethodGet, target, nil, partnerSecret, time.Now().Unix(), "partner-guard-ip-2")
+	denied.RemoteAddr = "192.0.2.99:4567"
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, denied)
+	if recorder.Code != http.StatusForbidden || !strings.Contains(recorder.Body.String(), "source_ip_not_allowed") {
+		t.Fatalf("non-allowlisted partner source IP: %d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+type partnerTestLimiter struct {
+	remaining int
+	keys      []string
+	rates     []int
+}
+
+func (l *partnerTestLimiter) AllowContext(_ context.Context, key string, rate int) bool {
+	l.keys = append(l.keys, key)
+	l.rates = append(l.rates, rate)
+	if l.remaining <= 0 {
+		return false
+	}
+	l.remaining--
+	return true
+}
+
+func TestPartnerHandlerEnforcesEndpointQPSLimit(t *testing.T) {
+	endpointID := strings.Repeat("f", 32)
+	limiter := &partnerTestLimiter{remaining: 1}
+	handler := NewPartnerHandler(PartnerHandlerConfig{
+		Store: &fakeStore{}, TenantHex: strings.Repeat("a", 32), SignatureTTL: 5 * time.Minute,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		LookupSecret: func(id string) (string, bool) {
+			return partnerSecret, id == endpointID
+		},
+		LookupEndpoint: func(id string) (snapshot.DSPEndpoint, bool) {
+			return snapshot.DSPEndpoint{ID: endpointID, PartnerQPSLimit: 3}, id == endpointID
+		},
+		Limiter:      limiter,
+		ConsumeNonce: func(context.Context, string, string, time.Time) bool { return true },
+	})
+	target := "/partner/v1/dsp-endpoints/" + endpointID + "/creative-registry"
+	first := partnerSignedRequest(t, http.MethodGet, target, nil, partnerSecret, time.Now().Unix(), "partner-guard-qps-1")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, first)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("partner request within QPS quota: %d %s", recorder.Code, recorder.Body.String())
+	}
+	second := partnerSignedRequest(t, http.MethodGet, target, nil, partnerSecret, time.Now().Unix(), "partner-guard-qps-2")
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, second)
+	if recorder.Code != http.StatusTooManyRequests || recorder.Header().Get("Retry-After") != "1" ||
+		!strings.Contains(recorder.Body.String(), "partner_rate_limited") {
+		t.Fatalf("partner request above QPS quota: %d %s", recorder.Code, recorder.Body.String())
+	}
+	if len(limiter.keys) != 2 || limiter.keys[0] != "partner-api:"+endpointID || limiter.rates[0] != 3 {
+		t.Fatalf("partner limiter calls = keys %v rates %v", limiter.keys, limiter.rates)
 	}
 }

@@ -91,6 +91,27 @@ func TestValidateDSPEndpointRejectsNegativeQPSLimit(t *testing.T) {
 	}
 }
 
+func TestValidateDSPEndpointPartnerGuard(t *testing.T) {
+	input := DSPEndpointInput{Name: "DSP", BidURL: "https://dsp.test/openrtb2/bid", TimeoutMS: 50,
+		CallbackHosts: []string{"dsp.test"}, PartnerQPSLimit: -1}
+	if err := ValidateDSPEndpointInput(&input, true); err == nil || !strings.Contains(err.Error(), "partner_qps_limit") {
+		t.Fatalf("expected negative partner_qps_limit rejection, got %v", err)
+	}
+	input.PartnerQPSLimit = 20
+	input.PartnerAllowedCIDRs = []string{"192.0.2.10", "10.9.8.7/8", "10.0.0.0/8", "bad"}
+	if err := ValidateDSPEndpointInput(&input, true); err == nil || !strings.Contains(err.Error(), "partner_allowed_cidrs") {
+		t.Fatalf("expected invalid partner_allowed_cidrs rejection, got %v", err)
+	}
+	input.PartnerAllowedCIDRs = []string{"192.0.2.10", "10.9.8.7/8", "10.0.0.0/8", "2001:DB8::1"}
+	if err := ValidateDSPEndpointInput(&input, true); err != nil {
+		t.Fatal(err)
+	}
+	want := "192.0.2.10/32,10.0.0.0/8,2001:db8::1/128"
+	if got := strings.Join(input.PartnerAllowedCIDRs, ","); got != want {
+		t.Fatalf("canonical partner CIDRs = %q, want %q", got, want)
+	}
+}
+
 func TestValidateDSPEndpointSigningSecret(t *testing.T) {
 	input := DSPEndpointInput{Name: "DSP", BidURL: "https://dsp.test/openrtb2/bid", TimeoutMS: 50,
 		CallbackHosts: []string{"dsp.test"}}

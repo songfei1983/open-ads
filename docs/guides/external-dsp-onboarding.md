@@ -39,6 +39,7 @@ opaque `reservation_ref`，并在 `burl` 中带回。
 | 回调主机白名单 | `callback_hosts`，裸 hostname、小写、可多个；**不要带协议、路径或端口**。`nurl` / `lurl` / `burl` 的 host 必须命中，否则整条 bid 被拒 |
 | 优先级 / 超时 | `priority`≥0（CPM 相同时数字小者优先）；`timeout_ms` 1–5000，缺省 50ms |
 | 询价 QPS 配额 | `qps_limit`≥0（整数，缺省 0=不限）；每个 endpoint 独立，配置 Valkey 后跨 SSP 副本共享 |
+| 伙伴接口 QPS / 来源 IP | `partner_qps_limit`≥0（缺省 0=不限）与 `partner_allowed_cidrs`（CIDR 或单 IP 数组，最多 64 条，空=不限）只约束 `/partner/v1/...` 创意自助接口；与询价 `qps_limit` 独立。超额 429 `partner_rate_limited` + `Retry-After: 1`；来源 IP 不在白名单 403 `source_ip_not_allowed` |
 | 端点 id | 32 位小写十六进制 `dsp_endpoint_id`，用于白名单同步与排障 |
 | 身份 / 席位 | 当前没有独立 seat API。`seatbid[].seat` 即使返回也不会被解析；不要靠它做身份验证。可在 endpoint 上设置只写的 `signing_secret`，用于验证 ADX 发出的询价/回调签名，也用于给 `/partner/v1/dsp-endpoints/{id}/...` 创意自助请求签名（不是入站 Seat 身份） |
 
@@ -58,6 +59,8 @@ curl -sS -X POST "$SSP_BASE/admin/v1/dsp-endpoints" \
     "callback_hosts": ["dsp.example", "notify.dsp.example"],
     "priority": 10,
     "timeout_ms": 50,
+    "partner_qps_limit": 20,
+    "partner_allowed_cidrs": ["203.0.113.10/32", "2001:db8:1234::/48"],
     "status": "active",
     "signing_secret": "replace-with-32-or-more-random-characters"
   }'
@@ -76,6 +79,16 @@ curl -sS -X POST "$SSP_BASE/admin/v1/dsp-endpoints/$DSP_ENDPOINT_ID/publish" \
 不配置才回退全局 secret。GET 列表只返回 `signing_secret_configured:true|false`，不回显明文。
 更新时留空或省略表示沿用旧值；`"clear_signing_secret": true` 清除（不能与 `signing_secret`
 同时给出）。每个 endpoint 一个 secret 仍是 endpoint 级（不是 seat 级），请按伙伴分配独立 endpoint。
+
+`partner_qps_limit` / `partner_allowed_cidrs` 同样在创建、更新与 DTO 校验中生效：QPS 为 ≥0 的
+整数；CIDR 可写裸 IPv4/IPv6（自动补 `/32` / `/128`）或标准 CIDR，服务端会规范化并去重，最多
+64 条，空数组表示不限制来源 IP。二者只保护 `/partner/v1/dsp-endpoints/{id}/...`，不影响
+`/openrtb2/auction` 与询价的 `qps_limit`。源 IP 只取 TCP 对端 `RemoteAddr`，**不读**
+`X-Forwarded-For`；如果 SSP 在反向代理后，代理必须保留/传递真实客户端地址，否则白名单会
+看到代理地址。校验顺序是：endpoint 存在且已设置 secret → 来源 IP 白名单 → 伙伴 QPS 桶 →
+v1 签名与 nonce；白名单拒绝可直接在未签名时发生（403），QPS 统计包括随后签名失败的请求。
+伙伴 QPS 桶的 key 为 `partner-api:<endpoint_id>`，与 `ssp:rate:` 前缀共用已配置的 Valkey
+共享 limiter；未配置 Valkey 时为进程内 token bucket。
 
 ### 2.2 创意素材上传、白名单登记与审核
 
@@ -330,7 +343,9 @@ X-OpenAds-Signature = "v1=" + hex(HMAC-SHA256(secret, canonical))
 
 **调用身份 / 网络**：本地 HTTP 沙箱的 `/openrtb2/bid` 没有按 DSP 的 API key/Seat 鉴权（仅支持
 全服务可选的 mTLS，不是每伙伴证书）；你的 bid URL 应放在受信网络中并只允许本方出口访问。
-上线前必须有每伙伴的鉴权、源 IP 约束和重放策略，这目前仍是缺口。
+该 `/openrtb2/bid` 是内置 DSP 参考入口，不属于外部 DSP 对接面；外部 DSP 主动调用的
+`/partner/v1` 已要求 v1 签名 + nonce，并支持 endpoint 级 `partner_allowed_cidrs` 与
+`partner_qps_limit`（迁移 000011）。没有 per-seat 入站 API key 仍是已知缺口。
 
 **QPS / 熔断**：可在 DSP endpoint 上设置 `qps_limit`（整数 ≥0，缺省 0 为不限）。它限制本 SSP 对
 该 endpoint 每秒发出的 bid 询价数；配额耗尽的 endpoint 在该请求中被跳过（rejections 记
@@ -518,10 +533,12 @@ timestamp 和 nonce。未配置时没有签名头（仅本地沙箱）。请用 
   自动转 `pending`）与 `GET .../creative-registry`（查看 `review_state`）。管理员仍负责
   `/admin/v1/dsp-endpoints/{id}/creative-reviews/...` 的人工审核与不可变审核记录；**仍无审核
   后台/UI、审核 SLA、审核超时通知**。没有 DCO、MRAID、第三方监测白名单（只有 callback host
-  白名单）。partner API 目前没有独立 QPS 配额和逐 endpoint 审计日志。
+  白名单）。partner API 已支持 endpoint 级 `partner_qps_limit` / `partner_allowed_cidrs`
+  （迁移 000011，只作用于 `/partner/v1`）；仍没有逐请求审计日志、每 endpoint 独立 RSA/
+  API key 或 seat 级身份。
 - 已加进程内 per-endpoint 熔断（阈值/冷却见上）与 per-endpoint `qps_limit`（0=不限，配置
-  Valkey 后跨实例共享；超限按 `dsp_qps_limited` 跳过），**仍无** 出站源 IP 白名单、削峰/采样
-  和容量压测；沙箱测试不代表容量承诺。Supply/客户端 QPS 与签名 nonce 在配置 Valkey
+  Valkey 后跨实例共享；超限按 `dsp_qps_limited` 跳过），**仍无** 我方询价出口的源 IP
+  白名单、削峰/采样和容量压测；沙箱测试不代表容量承诺。Supply/客户端 QPS 与签名 nonce 在配置 Valkey
   后可跨实例共享（详见 Supply 手册）。
 - 没有 SLA 保证金、P95/P99 承诺、正式告警对接。可用内部指标观察，但外部协议尚未签约。
 - `user`/`device`/`regs` 已原样透传（含 DMP 分段），但没有 consent 强制校验、GPP/TCF 解码、

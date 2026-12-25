@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"regexp"
 	"sort"
@@ -110,13 +111,15 @@ type DSPEndpoint struct {
 	CallbackHosts  []string `json:"callback_hosts"`
 	// SigningSecret, when set, overrides the global outbound signing secrets for
 	// this endpoint (bid requests and nurl/lurl/burl callbacks).
-	SigningSecret     string              `json:"signing_secret,omitempty"`
-	Priority          int                 `json:"priority"`
-	TimeoutMS         int                 `json:"timeout_ms"`
-	QPSLimit          int                 `json:"qps_limit"`
-	Status            string              `json:"status"`
-	Version           uint64              `json:"version"`
-	CreativeWhitelist map[string]Creative `json:"creative_whitelist"`
+	SigningSecret       string              `json:"signing_secret,omitempty"`
+	Priority            int                 `json:"priority"`
+	TimeoutMS           int                 `json:"timeout_ms"`
+	QPSLimit            int                 `json:"qps_limit"`
+	PartnerQPSLimit     int                 `json:"partner_qps_limit"`
+	PartnerAllowedCIDRs []string            `json:"partner_allowed_cidrs"`
+	Status              string              `json:"status"`
+	Version             uint64              `json:"version"`
+	CreativeWhitelist   map[string]Creative `json:"creative_whitelist"`
 }
 
 // Creative is an immutable, whitelisted static image registered by the DSP.
@@ -245,6 +248,12 @@ func Validate(manifest *Manifest) error {
 		if endpoint.QPSLimit < 0 {
 			return fmt.Errorf("dsp endpoint %q has a negative QPS limit", id)
 		}
+		if endpoint.PartnerQPSLimit < 0 {
+			return fmt.Errorf("dsp endpoint %q has a negative partner QPS limit", id)
+		}
+		if _, err := CanonicalCIDRs(endpoint.PartnerAllowedCIDRs); err != nil {
+			return fmt.Errorf("dsp endpoint %q has invalid partner allowed CIDRs: %w", id, err)
+		}
 		if _, ok := resourceStatus(endpoint.Status); !ok {
 			return fmt.Errorf("dsp endpoint %q has invalid status %q", id, endpoint.Status)
 		}
@@ -308,6 +317,38 @@ func ValidateVersion(version string) error {
 
 // FormatVersion renders a comparable twenty digit manifest version.
 func FormatVersion(value uint64) string { return fmt.Sprintf("%020d", value) }
+
+// CanonicalCIDRs normalizes an ordered source IP allowlist for storage and
+// comparison. Empty entries are ignored, a bare IP becomes a /32 or /128
+// network, and duplicate networks keep their first occurrence.
+func CanonicalCIDRs(values []string) ([]string, error) {
+	networks := make([]string, 0, len(values))
+	seen := make(map[string]struct{}, len(values))
+	for _, raw := range values {
+		part := strings.TrimSpace(raw)
+		if part == "" {
+			continue
+		}
+		if ip := net.ParseIP(part); ip != nil {
+			if ip.To4() != nil {
+				part += "/32"
+			} else {
+				part += "/128"
+			}
+		}
+		_, network, err := net.ParseCIDR(part)
+		if err != nil {
+			return nil, fmt.Errorf("invalid CIDR %q", raw)
+		}
+		canonical := network.String()
+		if _, exists := seen[canonical]; exists {
+			continue
+		}
+		seen[canonical] = struct{}{}
+		networks = append(networks, canonical)
+	}
+	return networks, nil
+}
 
 // Supports reports whether the manifest carries the active placement and all
 // of its referenced resources.

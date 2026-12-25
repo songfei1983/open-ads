@@ -72,6 +72,41 @@ func TestValidateRejectsNegativeDSPQPSLimit(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsNegativePartnerQPSLimitAndBadCIDRs(t *testing.T) {
+	manifest := validManifest()
+	endpoint := manifest.DSPEndpoints[dspID]
+	endpoint.PartnerQPSLimit = -1
+	manifest.DSPEndpoints[dspID] = endpoint
+	if err := snapshot.Validate(manifest); err == nil || !strings.Contains(err.Error(), "negative partner QPS limit") {
+		t.Fatalf("expected negative partner QPS limit rejection, got %v", err)
+	}
+	endpoint.PartnerQPSLimit = 0
+	endpoint.PartnerAllowedCIDRs = []string{"not-a-cidr"}
+	manifest.DSPEndpoints[dspID] = endpoint
+	if err := snapshot.Validate(manifest); err == nil || !strings.Contains(err.Error(), "invalid partner allowed CIDRs") {
+		t.Fatalf("expected invalid partner CIDR rejection, got %v", err)
+	}
+	endpoint.PartnerAllowedCIDRs = []string{"192.0.2.10", "10.1.2.3/8"}
+	manifest.DSPEndpoints[dspID] = endpoint
+	if err := snapshot.Validate(manifest); err != nil {
+		t.Fatalf("valid partner guard should pass validation: %v", err)
+	}
+}
+
+func TestCanonicalCIDRsNormalizesAndDeduplicates(t *testing.T) {
+	got, err := snapshot.CanonicalCIDRs([]string{" 192.0.2.10 ", "10.1.2.3/8", "10.0.0.0/8", "", "2001:DB8::1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"192.0.2.10/32", "10.0.0.0/8", "2001:db8::1/128"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("canonical CIDRs = %v, want %v", got, want)
+	}
+	if _, err := snapshot.CanonicalCIDRs([]string{"10.0.0.0/99"}); err == nil {
+		t.Fatal("expected malformed CIDR to be rejected")
+	}
+}
+
 func TestValidateRejectsUnsupportedPolicy(t *testing.T) {
 	manifest := validManifest()
 	policy := manifest.AuctionPolicies[policyID]

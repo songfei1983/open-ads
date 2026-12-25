@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -25,28 +26,42 @@ type PartnerSecretLookup func(endpointID string) (string, bool)
 // false when the nonce was already used and the request must be rejected.
 type PartnerNonceConsumer func(ctx context.Context, endpointID, nonce string, now time.Time) bool
 
+// PartnerEndpointLookup resolves the published policy of one DSP endpoint.
+// The partner API only knows DSP endpoints by their opaque UUID.
+type PartnerEndpointLookup func(endpointID string) (snapshot.DSPEndpoint, bool)
+
+// PartnerRateLimiter is the shared limiter surface used by the partner API.
+// *limiter.Limiter implements it; a nil limiter disables QPS gating.
+type PartnerRateLimiter interface {
+	AllowContext(ctx context.Context, key string, rate int) bool
+}
+
 // PartnerHandlerConfig configures the DSP partner self-service creative API.
 type PartnerHandlerConfig struct {
-	Store        ManagementStore
-	Uploader     CreativeAssetUploader
-	TenantHex    string
-	SignatureTTL time.Duration
-	Logger       *slog.Logger
-	LookupSecret PartnerSecretLookup
-	ConsumeNonce PartnerNonceConsumer
+	Store          ManagementStore
+	Uploader       CreativeAssetUploader
+	TenantHex      string
+	SignatureTTL   time.Duration
+	Logger         *slog.Logger
+	LookupSecret   PartnerSecretLookup
+	LookupEndpoint PartnerEndpointLookup
+	Limiter        PartnerRateLimiter
+	ConsumeNonce   PartnerNonceConsumer
 	// Now is injectable for tests. Production leaves it nil to use time.Now.
 	Now func() time.Time
 }
 
 type partnerHandler struct {
-	store        ManagementStore
-	uploader     CreativeAssetUploader
-	tenantHex    string
-	signatureTTL time.Duration
-	logger       *slog.Logger
-	lookupSecret PartnerSecretLookup
-	consumeNonce PartnerNonceConsumer
-	now          func() time.Time
+	store          ManagementStore
+	uploader       CreativeAssetUploader
+	tenantHex      string
+	signatureTTL   time.Duration
+	logger         *slog.Logger
+	lookupSecret   PartnerSecretLookup
+	lookupEndpoint PartnerEndpointLookup
+	limiter        PartnerRateLimiter
+	consumeNonce   PartnerNonceConsumer
+	now            func() time.Time
 }
 
 // NewPartnerHandler builds the authenticated DSP creative self-service API.
@@ -64,6 +79,7 @@ func NewPartnerHandler(config PartnerHandlerConfig) http.Handler {
 	return &partnerHandler{
 		store: config.Store, uploader: config.Uploader, tenantHex: config.TenantHex,
 		signatureTTL: config.SignatureTTL, logger: logger, lookupSecret: config.LookupSecret,
+		lookupEndpoint: config.LookupEndpoint, limiter: config.Limiter,
 		consumeNonce: config.ConsumeNonce, now: now,
 	}
 }
@@ -145,6 +161,23 @@ func (h *partnerHandler) authorize(w http.ResponseWriter, r *http.Request, endpo
 		writeAPIError(w, http.StatusForbidden, "signing_secret_not_configured", "this DSP endpoint has no signing secret")
 		return false
 	}
+	if h.lookupEndpoint != nil {
+		endpoint, ok := h.lookupEndpoint(endpointID)
+		if !ok {
+			writeAPIError(w, http.StatusNotFound, CodeNotFound, "resource not found")
+			return false
+		}
+		if !partnerIPAllowed(r, endpoint.PartnerAllowedCIDRs) {
+			writeAPIError(w, http.StatusForbidden, "source_ip_not_allowed", "source IP is not allowlisted for this DSP partner")
+			return false
+		}
+		if endpoint.PartnerQPSLimit > 0 && h.limiter != nil &&
+			!h.limiter.AllowContext(r.Context(), "partner-api:"+endpointID, endpoint.PartnerQPSLimit) {
+			w.Header().Set("Retry-After", "1")
+			writeAPIError(w, http.StatusTooManyRequests, "partner_rate_limited", "DSP partner API QPS limit exceeded")
+			return false
+		}
+	}
 	if !requestauth.HasAnySignature(r) {
 		writeAPIError(w, http.StatusUnauthorized, "signature_required", "partner request signature is required")
 		return false
@@ -164,6 +197,27 @@ func (h *partnerHandler) authorize(w http.ResponseWriter, r *http.Request, endpo
 		return false
 	}
 	return true
+}
+
+func partnerIPAllowed(r *http.Request, cidrs []string) bool {
+	if len(cidrs) == 0 {
+		return true
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(strings.TrimSpace(host))
+	if ip == nil {
+		return false
+	}
+	for _, raw := range cidrs {
+		_, network, err := net.ParseCIDR(strings.TrimSpace(raw))
+		if err == nil && network.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *partnerHandler) uploadAsset(w http.ResponseWriter, r *http.Request, body []byte) {

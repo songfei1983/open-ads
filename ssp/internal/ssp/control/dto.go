@@ -153,6 +153,8 @@ type DSPEndpoint struct {
 	Priority                int      `json:"priority"`
 	TimeoutMS               int      `json:"timeout_ms"`
 	QPSLimit                int      `json:"qps_limit"`
+	PartnerQPSLimit         int      `json:"partner_qps_limit"`
+	PartnerAllowedCIDRs     []string `json:"partner_allowed_cidrs"`
 	Status                  string   `json:"status"`
 	Version                 uint64   `json:"version"`
 	PublishedVersion        uint64   `json:"published_version"`
@@ -162,17 +164,19 @@ type DSPEndpoint struct {
 // DSPEndpointInput is the mutable bidder payload. SigningSecret is write-only
 // and overrides the global outbound signing secrets for this endpoint.
 type DSPEndpointInput struct {
-	Name               string   `json:"name"`
-	BidURL             string   `json:"bid_url"`
-	OpenRTBProfile     string   `json:"openrtb_profile"`
-	CallbackHosts      []string `json:"callback_hosts"`
-	Priority           int      `json:"priority"`
-	TimeoutMS          int      `json:"timeout_ms"`
-	QPSLimit           int      `json:"qps_limit"`
-	Status             string   `json:"status"`
-	Version            uint64   `json:"version"`
-	SigningSecret      string   `json:"signing_secret,omitempty"`
-	ClearSigningSecret bool     `json:"clear_signing_secret,omitempty"`
+	Name                string   `json:"name"`
+	BidURL              string   `json:"bid_url"`
+	OpenRTBProfile      string   `json:"openrtb_profile"`
+	CallbackHosts       []string `json:"callback_hosts"`
+	Priority            int      `json:"priority"`
+	TimeoutMS           int      `json:"timeout_ms"`
+	QPSLimit            int      `json:"qps_limit"`
+	PartnerQPSLimit     int      `json:"partner_qps_limit"`
+	PartnerAllowedCIDRs []string `json:"partner_allowed_cidrs"`
+	Status              string   `json:"status"`
+	Version             uint64   `json:"version"`
+	SigningSecret       string   `json:"signing_secret,omitempty"`
+	ClearSigningSecret  bool     `json:"clear_signing_secret,omitempty"`
 }
 
 // CreativeWhitelistEntry is the read-only SSP projection of the DSP registry.
@@ -508,6 +512,17 @@ func ValidateDSPEndpointInput(input *DSPEndpointInput, creating bool) error {
 	if input.QPSLimit < 0 {
 		return invalidField("qps_limit", "must not be negative")
 	}
+	if input.PartnerQPSLimit < 0 {
+		return invalidField("partner_qps_limit", "must not be negative")
+	}
+	partnerCIDRs, err := snapshot.CanonicalCIDRs(input.PartnerAllowedCIDRs)
+	if err != nil {
+		return invalidField("partner_allowed_cidrs", err.Error())
+	}
+	if len(partnerCIDRs) > 64 {
+		return invalidField("partner_allowed_cidrs", "must contain at most 64 entries")
+	}
+	input.PartnerAllowedCIDRs = partnerCIDRs
 	if input.Priority < 0 {
 		return invalidField("priority", "must not be negative")
 	}

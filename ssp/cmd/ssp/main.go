@@ -187,21 +187,24 @@ func main() {
 			if assetStore != nil {
 				partnerUploader = assetStore
 			}
+			partnerEndpoint := func(endpointID string) (snapshot.DSPEndpoint, bool) {
+				manifest, _, err := snapshot.Current()
+				if err != nil || manifest == nil {
+					return snapshot.DSPEndpoint{}, false
+				}
+				endpoint, ok := manifest.DSPEndpoints[endpointID]
+				return endpoint, ok
+			}
 			server.SetPartnerHandler(control.NewPartnerHandler(control.PartnerHandlerConfig{
 				Store: store, Uploader: partnerUploader, TenantHex: store.TenantID(),
 				SignatureTTL: cfg.RequestSignatureTTL, Logger: logger,
 				LookupSecret: func(endpointID string) (string, bool) {
-					manifest, _, err := snapshot.Current()
-					if err != nil || manifest == nil {
-						return "", false
-					}
-					endpoint, ok := manifest.DSPEndpoints[endpointID]
-					if !ok {
-						return "", false
-					}
-					return endpoint.SigningSecret, true
+					endpoint, ok := partnerEndpoint(endpointID)
+					return endpoint.SigningSecret, ok
 				},
-				ConsumeNonce: server.ConsumePartnerNonce,
+				LookupEndpoint: partnerEndpoint,
+				Limiter:        server.RateLimiter(),
+				ConsumeNonce:   server.ConsumePartnerNonce,
 			}))
 		} else {
 			logger.Warn("SSP management API is disabled; SSP_ADMIN_TOKEN is not configured")

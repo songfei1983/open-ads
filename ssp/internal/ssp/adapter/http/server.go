@@ -169,6 +169,11 @@ func (s *Server) Handler() http.Handler { return s.server.Handler }
 // Metrics returns the observability instance.
 func (s *Server) Metrics() *observability.Metrics { return s.metrics }
 
+// RateLimiter returns the process-shared token-bucket limiter. Configuration
+// projections such as the partner creative API use the same cross-replica
+// limiter instance as Supply and bidder QPS quotas.
+func (s *Server) RateLimiter() *limiter.Limiter { return s.limiter }
+
 // NoticeHTTPClient returns the hardened client used for nurl/lurl delivery.
 func (s *Server) NoticeHTTPClient() *http.Client { return s.engine.NoticeClient }
 
