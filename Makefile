@@ -1,6 +1,7 @@
-.PHONY: help demo build test vulnerability-check migration-check clean run-ssp run-dsp run-dmp infra-up infra-down retention-drills backup-expiry
+.PHONY: help demo build test lint vulnerability-check migration-check clean run-ssp run-dsp run-dmp infra-up infra-down retention-drills backup-expiry
 
 GOVULNCHECK ?= govulncheck
+GOLANGCI_LINT ?= golangci-lint
 
 help:
 	@printf '%s\n' \
@@ -10,6 +11,8 @@ help:
 		'  make demo        Start and seed a clean local sandbox' \
 		'  make build       Build all three Go applications (ssp, dsp, dmp) into bin/' \
 		'  make test        Run tests across all five Go modules' \
+		'  make lint        Lint all Go workspace modules, reporting all failures' \
+		'  make lint-ssp    Lint one workspace module (replace ssp with its directory)' \
 		'  make vulnerability-check Verify module checksums and scan all five modules (including tests)' \
 		'  make migration-check Validate migration files and compose wiring' \
 		'  make run-ssp     Run SSP application locally (port 8080)' \
@@ -41,6 +44,25 @@ test:
 	@echo "==> Testing Console..."
 	cd console && go test -v -race ./...
 	@echo "==> All tests passed!"
+
+# Discover targets only for lint requests so unrelated tasks do not require Go.
+ifneq ($(filter lint lint-%,$(MAKECMDGOALS)),)
+LINT_MODULES := $(patsubst $(CURDIR)/%,%,$(shell GOWORK="$(CURDIR)/go.work" go list -m -f '{{.Dir}}' || echo discovery-failed))
+ifeq ($(strip $(LINT_MODULES)),)
+$(error No Go workspace modules found)
+endif
+ifneq ($(filter discovery-failed,$(LINT_MODULES)),)
+$(error Cannot list Go workspace modules)
+endif
+LINT_TARGETS := $(addprefix lint-,$(LINT_MODULES))
+.PHONY: $(LINT_TARGETS)
+
+lint $(LINT_TARGETS):
+	@status=0; for dir in $(if $(filter lint,$@),$(LINT_MODULES),$(patsubst lint-%,%,$@)); do \
+		echo "==> Linting $$dir..."; \
+		(cd "$$dir" && "$(GOLANGCI_LINT)" run --config "$(CURDIR)/.golangci.yml" ./...) || status=$$?; \
+	done; exit "$$status"
+endif
 
 vulnerability-check:
 	@set -e; for service in identity ssp dsp dmp console; do \
