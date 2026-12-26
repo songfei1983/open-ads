@@ -18,12 +18,17 @@ func TestOutboundBidRequestIsSigned(t *testing.T) {
 	var calls, valid atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		body, _ := io.ReadAll(r.Body)
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
 		if _, err := requestauth.Verify(r, body, secret, time.Now(), time.Minute); err == nil {
 			valid.Add(1)
 		}
 		t.Logf("headers: ts=%q nonce=%q sig=%q", r.Header.Get("X-OpenAds-Timestamp"), r.Header.Get("X-OpenAds-Nonce"), r.Header.Get("X-OpenAds-Signature"))
-		_, _ = io.WriteString(w, `{"id":"auction-1","nbr":2}`)
+		if _, err := io.WriteString(w, `{"id":"auction-1","nbr":2}`); err != nil {
+			t.Error(err)
+		}
 	}))
 	t.Cleanup(server.Close)
 
@@ -82,11 +87,16 @@ func TestPerEndpointSigningSecretOverridesGlobalForBid(t *testing.T) {
 	var calls, valid atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		body, _ := io.ReadAll(r.Body)
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
 		if _, err := requestauth.Verify(r, body, endpointSecret, time.Now(), time.Minute); err == nil {
 			valid.Add(1)
 		}
-		_, _ = io.WriteString(w, `{"id":"auction-1","nbr":2}`)
+		if _, err := io.WriteString(w, `{"id":"auction-1","nbr":2}`); err != nil {
+			t.Error(err)
+		}
 	}))
 	t.Cleanup(server.Close)
 

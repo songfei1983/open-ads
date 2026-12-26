@@ -59,7 +59,7 @@ func TestMetricsHandlerPublishesBusinessSeries(t *testing.T) {
 	metrics.Observe(http.StatusOK, 2*time.Millisecond)
 
 	recorder := httptest.NewRecorder()
-	metrics.Handler(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	metrics.Handler(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
 	body := recorder.Body.String()
 	if !strings.Contains(body, "open_ads_http_requests_total 1") {
 		t.Fatalf("HTTP metrics missing:\n%s", body)

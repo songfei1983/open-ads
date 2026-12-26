@@ -85,9 +85,7 @@ func TestDecisionReservationSequence(t *testing.T) {
 				t.Fatalf("reserved %v, want %v", r.scopes, want)
 			}
 			hasToken := !tc.noBid && !tc.emptyID
-			if (got.ReservationToken != "") != hasToken || strings.Contains(got.WinNoticeURL, "&ref=") != hasToken || strings.Contains(got.LossNoticeURL, "&ref=") != hasToken {
-				t.Fatal("inconsistent reservation reference")
-			}
+			verifyReference(t, got, hasToken)
 		})
 	}
 }
@@ -112,12 +110,12 @@ func TestDecisionInputOrder(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
-			switch tc.wantErr {
-			case context.Canceled:
+			switch {
+			case errors.Is(tc.wantErr, context.Canceled):
 				c, cancel := context.WithCancel(ctx)
 				cancel()
 				ctx = c
-			case context.DeadlineExceeded:
+			case errors.Is(tc.wantErr, context.DeadlineExceeded):
 				c, cancel := context.WithDeadline(ctx, time.Time{})
 				defer cancel()
 				ctx = c
@@ -154,5 +152,12 @@ func TestTargetingPrecedence(t *testing.T) {
 				t.Fatalf("got %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func verifyReference(t *testing.T, got Response, hasToken bool) {
+	t.Helper()
+	if (got.ReservationToken != "") != hasToken || strings.Contains(got.WinNoticeURL, "&ref=") != hasToken || strings.Contains(got.LossNoticeURL, "&ref=") != hasToken {
+		t.Fatal("inconsistent reservation reference")
 	}
 }

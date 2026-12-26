@@ -23,7 +23,7 @@ func send(t *testing.T, h *Handler, p Purchase, when time.Time) int {
 		t.Fatal(err)
 	}
 	stamp := strconv.FormatInt(when.Unix(), 10)
-	r := httptest.NewRequest("POST", Path, bytes.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), "POST", Path, bytes.NewReader(body))
 	r.Header.Set("X-OpenAds-Time", stamp)
 	mac := hmac.New(sha256.New, make([]byte, 32))
 	mac.Write([]byte("POST\n" + Path + "\n" + h.tenant + "\n" + h.advertiser + "\n" + stamp + "\n"))
@@ -60,14 +60,22 @@ func TestConversionVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	var tenant [16]byte
 	rand.Read(tenant[:])
 	h, err := New(db, hex.EncodeToString(tenant[:]), strings.Repeat("a", 32), strings.Repeat("0", 64))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Exec("DELETE FROM dsp_conversion WHERE tenant_id=?", tenant[:])
+	defer func() {
+		if _, err := db.ExecContext(t.Context(), "DELETE FROM dsp_conversion WHERE tenant_id=?", tenant[:]); err != nil {
+			t.Error(err)
+		}
+	}()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	p := Purchase{strings.Repeat("a", 64), 2, strings.Repeat("b", 32), now, "USD", 230000000, 20000000}
 	for _, tc := range []struct {

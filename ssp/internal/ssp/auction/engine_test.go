@@ -89,7 +89,9 @@ func bidder(t *testing.T, price float64, mutate func(map[string]any)) (*httptest
 			mutate(response)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(response)
+		if err := json.NewEncoder(w).Encode(response); err != nil {
+			t.Error(err)
+		}
 	}))
 	t.Cleanup(server.Close)
 	return server, &calls
@@ -193,7 +195,9 @@ func TestPriorityAndHashBreakPriceTies(t *testing.T) {
 func TestSlowBidderDoesNotDelayWinner(t *testing.T) {
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(120 * time.Millisecond)
-		_, _ = w.Write([]byte(`{"id":"auction-1","nbr":2}`))
+		if _, err := w.Write([]byte(`{"id":"auction-1","nbr":2}`)); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer slow.Close()
 	fast, _ := bidder(t, 2.0, nil)
@@ -382,10 +386,15 @@ func TestRejectWinnerPreservesOtherLosses(t *testing.T) {
 			if len(o.Notices) != 2 {
 				t.Fatalf("unexpected notices: %+v", o.Notices)
 			}
-			n := o.Notices[1]
-			if n.Reason != auction.LossExchangeFilter || n.URL != lossURL || n.NoticeID == "" || n.NoticeID == "win" || !n.ReplaySafe || n.PriceMicros != 2500000 {
-				t.Fatalf("invalid loss: %+v", n)
-			}
+			checkWinnerLoss(t, o.Notices[1], lossURL)
+
 		}
+	}
+}
+
+func checkWinnerLoss(t *testing.T, n auction.Notice, lossURL string) {
+	t.Helper()
+	if n.Reason != auction.LossExchangeFilter || n.URL != lossURL || n.NoticeID == "" || n.NoticeID == "win" || !n.ReplaySafe || n.PriceMicros != 2500000 {
+		t.Fatalf("invalid loss: %+v", n)
 	}
 }

@@ -60,7 +60,7 @@ func (f fakeRuntime) Instances(context.Context) ([]RuntimeInstance, error) { ret
 
 func adminRequest(t *testing.T, handler http.Handler, method, target, body, token string) *httptest.ResponseRecorder {
 	t.Helper()
-	request := httptest.NewRequest(method, target, strings.NewReader(body))
+	request := httptest.NewRequestWithContext(t.Context(), method, target, strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-Request-ID", strings.Repeat("f", 32))
 	if token != "" {
@@ -99,7 +99,9 @@ func TestAdminHandlerPublishAcceptsActionSuffix(t *testing.T) {
 		t.Fatalf("unexpected publish call: %s %d", store.publishType, store.publishVersion)
 	}
 	var body map[string]string
-	_ = json.NewDecoder(response.Body).Decode(&body)
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
 	if body["publish_status"] != "pending" || body["config_version"] != snapshot.FormatVersion(7) {
 		t.Fatalf("unexpected publish response: %v", body)
 	}
@@ -148,7 +150,10 @@ func TestInternalRegistryUpsertValidatesEntries(t *testing.T) {
 	invalid := valid
 	invalid.CreativeID = strings.Repeat("4", 32)
 	invalid.MIMEType = "text/html"
-	body, _ := json.Marshal(CreativeRegistryUpsert{Creatives: []CreativeRegistration{valid, invalid}})
+	body, err := json.Marshal(CreativeRegistryUpsert{Creatives: []CreativeRegistration{valid, invalid}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	response := adminRequest(t, handler, http.MethodPost,
 		"/internal/v1/dsp-endpoints/"+strings.Repeat("5", 32)+"/creative-registry:upsert", string(body), testToken)
 	if response.Code != http.StatusOK {

@@ -12,6 +12,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,12 +74,12 @@ func NewFileStore(rootPath string) (*FileStore, error) {
 		return nil, fmt.Errorf("open asset store root: %w", err)
 	}
 	if err := root.MkdirAll(".tmp", 0o700); err != nil {
-		_ = root.Close()
+		closeAsset(root)
 		return nil, fmt.Errorf("create asset temp directory: %w", err)
 	}
 	tempInfo, err := root.Lstat(".tmp")
 	if err != nil || !tempInfo.IsDir() || tempInfo.Mode()&os.ModeSymlink != 0 {
-		_ = root.Close()
+		closeAsset(root)
 		return nil, errors.New("asset temp path must be a real directory")
 	}
 	return &FileStore{root: root, decodeSlots: make(chan struct{}, 2)}, nil
@@ -94,16 +95,8 @@ func (s *FileStore) Close() error {
 
 // Put streams, validates, and atomically stores an immutable image.
 func (s *FileStore) Put(ctx context.Context, tenantID string, source io.Reader, expectedSHA256 string) (Metadata, error) {
-	if s == nil || s.root == nil || source == nil {
-		return Metadata{}, errors.New("asset store and source are required")
-	}
-	if err := domain.ValidateUUID32(tenantID); err != nil || strings.ToLower(tenantID) != tenantID {
-		return Metadata{}, ErrInvalidAssetRef
-	}
-	if expectedSHA256 != "" {
-		if err := validateSHA256(expectedSHA256); err != nil {
-			return Metadata{}, err
-		}
+	if err := s.validateUpload(tenantID, source, expectedSHA256); err != nil {
+		return Metadata{}, err
 	}
 	select {
 	case s.decodeSlots <- struct{}{}:
@@ -124,66 +117,22 @@ func (s *FileStore) Put(ctx context.Context, tenantID string, source io.Reader, 
 	keepTemp := true
 	defer func() {
 		if keepTemp {
-			_ = s.root.Remove(tempPath)
+			if err := s.root.Remove(tempPath); err != nil {
+				slog.DebugContext(ctx, "remove temporary asset", "error", err)
+			}
 		}
 	}()
 
-	contentHash := sha256.New()
-	limited := &io.LimitedReader{R: source, N: MaxContentBytes + 1}
-	sizeBytes, copyErr := io.Copy(io.MultiWriter(temp, contentHash), limited)
-	if copyErr != nil {
-		_ = temp.Close()
-		return Metadata{}, fmt.Errorf("write asset temp file: %w", copyErr)
+	actualSHA256, sizeBytes, err := writeUpload(temp, source, expectedSHA256)
+	if err != nil {
+		return Metadata{}, err
 	}
-	if sizeBytes > MaxContentBytes {
-		_ = temp.Close()
-		return Metadata{}, ErrTooLarge
-	}
-	if err := temp.Sync(); err != nil {
-		_ = temp.Close()
-		return Metadata{}, fmt.Errorf("sync asset temp file: %w", err)
-	}
-	if err := temp.Close(); err != nil {
-		return Metadata{}, fmt.Errorf("close asset temp file: %w", err)
-	}
-	actualSHA256 := hex.EncodeToString(contentHash.Sum(nil))
-	if expectedSHA256 != "" && actualSHA256 != expectedSHA256 {
-		return Metadata{}, ErrHashMismatch
-	}
-
 	metadata, err := s.inspect(ctx, tempPath, actualSHA256, sizeBytes, tenantID)
 	if err != nil {
 		return Metadata{}, err
 	}
-	if err := s.root.Chmod(tempPath, 0o440); err != nil {
-		return Metadata{}, fmt.Errorf("set asset file permissions: %w", err)
-	}
-
-	assetPath := objectPath(tenantID, actualSHA256)
-	if err := s.ensureDirectories(filepath.Dir(assetPath)); err != nil {
+	if err := s.publishUpload(ctx, tenantID, tempPath, actualSHA256, sizeBytes); err != nil {
 		return Metadata{}, err
-	}
-	if err := s.root.Link(tempPath, assetPath); err != nil {
-		if !errors.Is(err, os.ErrExist) {
-			return Metadata{}, fmt.Errorf("publish immutable asset file: %w", err)
-		}
-		if err := s.verifyExisting(ctx, assetPath, actualSHA256, sizeBytes); err != nil {
-			return Metadata{}, err
-		}
-	}
-	objectDirectory, err := s.root.Open(filepath.ToSlash(filepath.Dir(assetPath)))
-	if err != nil {
-		return Metadata{}, fmt.Errorf("open asset object directory: %w", err)
-	}
-	if err := objectDirectory.Sync(); err != nil {
-		_ = objectDirectory.Close()
-		return Metadata{}, fmt.Errorf("sync asset object directory: %w", err)
-	}
-	if err := objectDirectory.Close(); err != nil {
-		return Metadata{}, fmt.Errorf("close asset object directory: %w", err)
-	}
-	if err := s.root.Remove(tempPath); err != nil {
-		return Metadata{}, fmt.Errorf("remove asset temp link: %w", err)
 	}
 	keepTemp = false
 	return metadata, nil
@@ -236,7 +185,7 @@ func (s *FileStore) Open(ctx context.Context, tenantID, sha256Hex string) (io.Re
 	}
 	info, err := file.Stat()
 	if err != nil {
-		_ = file.Close()
+		closeAsset(file)
 		return nil, 0, fmt.Errorf("stat stored asset: %w", err)
 	}
 	return file, info.Size(), nil
@@ -260,7 +209,7 @@ func (s *FileStore) inspect(ctx context.Context, tempPath, sha256Hex string, siz
 	if err != nil {
 		return Metadata{}, fmt.Errorf("open uploaded asset: %w", err)
 	}
-	defer file.Close()
+	defer closeAsset(file)
 	claimedFormat, err := sniffFormat(file)
 	if err != nil {
 		return Metadata{}, err
@@ -339,7 +288,7 @@ func (s *FileStore) verifyExisting(ctx context.Context, path, expectedSHA256 str
 	if err != nil {
 		return fmt.Errorf("open stored asset: %w", err)
 	}
-	defer file.Close()
+	defer closeAsset(file)
 	hasher := sha256.New()
 	limited := &io.LimitedReader{R: file, N: MaxContentBytes + 1}
 	actualSize, err := io.Copy(hasher, limited)
@@ -510,6 +459,88 @@ func rejectAnimatedWebP(file *os.File, sizeBytes int64) error {
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return fmt.Errorf("rewind webp asset: %w", err)
+	}
+	return nil
+}
+
+func closeAsset(c io.Closer) {
+	if err := c.Close(); err != nil {
+		slog.Debug("close asset handle", "error", err)
+	}
+}
+
+func writeUpload(temp *os.File, source io.Reader, expectedSHA256 string) (string, int64, error) {
+	contentHash := sha256.New()
+	limited := &io.LimitedReader{R: source, N: MaxContentBytes + 1}
+	sizeBytes, copyErr := io.Copy(io.MultiWriter(temp, contentHash), limited)
+	if copyErr != nil {
+		closeAsset(temp)
+		return "", 0, fmt.Errorf("write asset temp file: %w", copyErr)
+	}
+	if sizeBytes > MaxContentBytes {
+		closeAsset(temp)
+		return "", 0, ErrTooLarge
+	}
+	if err := temp.Sync(); err != nil {
+		closeAsset(temp)
+		return "", 0, fmt.Errorf("sync asset temp file: %w", err)
+	}
+	if err := temp.Close(); err != nil {
+		return "", 0, fmt.Errorf("close asset temp file: %w", err)
+	}
+	actualSHA256 := hex.EncodeToString(contentHash.Sum(nil))
+	if expectedSHA256 != "" && actualSHA256 != expectedSHA256 {
+		return "", 0, ErrHashMismatch
+	}
+
+	return actualSHA256, sizeBytes, nil
+}
+
+func (s *FileStore) publishUpload(ctx context.Context, tenantID, tempPath, actualSHA256 string, sizeBytes int64) error {
+	if err := s.root.Chmod(tempPath, 0o440); err != nil {
+		return fmt.Errorf("set asset file permissions: %w", err)
+	}
+
+	assetPath := objectPath(tenantID, actualSHA256)
+	if err := s.ensureDirectories(filepath.Dir(assetPath)); err != nil {
+		return err
+	}
+	if err := s.root.Link(tempPath, assetPath); err != nil {
+		if !errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("publish immutable asset file: %w", err)
+		}
+		if err := s.verifyExisting(ctx, assetPath, actualSHA256, sizeBytes); err != nil {
+			return err
+		}
+	}
+	objectDirectory, err := s.root.Open(filepath.ToSlash(filepath.Dir(assetPath)))
+	if err != nil {
+		return fmt.Errorf("open asset object directory: %w", err)
+	}
+	if err := objectDirectory.Sync(); err != nil {
+		closeAsset(objectDirectory)
+		return fmt.Errorf("sync asset object directory: %w", err)
+	}
+	if err := objectDirectory.Close(); err != nil {
+		return fmt.Errorf("close asset object directory: %w", err)
+	}
+	if err := s.root.Remove(tempPath); err != nil {
+		return fmt.Errorf("remove asset temp link: %w", err)
+	}
+	return nil
+}
+
+func (s *FileStore) validateUpload(tenantID string, source io.Reader, expectedSHA256 string) error {
+	if s == nil || s.root == nil || source == nil {
+		return errors.New("asset store and source are required")
+	}
+	if err := domain.ValidateUUID32(tenantID); err != nil || strings.ToLower(tenantID) != tenantID {
+		return ErrInvalidAssetRef
+	}
+	if expectedSHA256 != "" {
+		if err := validateSHA256(expectedSHA256); err != nil {
+			return err
+		}
 	}
 	return nil
 }

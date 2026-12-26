@@ -262,7 +262,7 @@ func call(t *testing.T, ts *httptest.Server, token, method, path, body string) (
 	if body != "" {
 		reader = strings.NewReader(body)
 	}
-	request, err := http.NewRequest(method, ts.URL+path, reader)
+	request, err := http.NewRequestWithContext(t.Context(), method, ts.URL+path, reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +276,11 @@ func call(t *testing.T, ts *httptest.Server, token, method, path, body string) (
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	raw, err := io.ReadAll(response.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -541,7 +545,7 @@ func TestInternalAPIAuthorisesScopes(t *testing.T) {
 	})
 	ts := newServerFromHandler(t, readOnly)
 
-	request, err := http.NewRequest(http.MethodGet, ts.URL+"/internal/v1/snapshots", nil)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/internal/v1/snapshots", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -550,7 +554,9 @@ func TestInternalAPIAuthorisesScopes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response.Body.Close()
+	if closeErr := response.Body.Close(); closeErr != nil {
+		t.Error(closeErr)
+	}
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("read scope must list snapshots, got %d", response.StatusCode)
 	}

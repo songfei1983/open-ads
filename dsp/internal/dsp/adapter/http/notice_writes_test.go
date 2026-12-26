@@ -31,7 +31,7 @@ func TestNoticeWriteFailureDoesNotSatisfyRetry(t *testing.T) {
 		go func() { again <- w.commit(t.Context(), "win", "a", "ref", func() error { retried = true; return nil }) }()
 		synctest.Wait()
 		close(unblock)
-		if <-first != fail || <-again != nil || !retried || len(w.active) != 0 {
+		if !errors.Is(<-first, fail) || <-again != nil || !retried || len(w.active) != 0 {
 			t.Error("retry skipped, lost failure or leaked pending commit")
 		}
 	})

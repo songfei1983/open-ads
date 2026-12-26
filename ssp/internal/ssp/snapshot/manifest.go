@@ -156,6 +156,28 @@ func Validate(manifest *Manifest) error {
 	if err := ValidateVersion(manifest.Version); err != nil {
 		return err
 	}
+	if err := manifest.validatePublishers(); err != nil {
+		return err
+	}
+	if err := manifest.validateProperties(); err != nil {
+		return err
+	}
+	if err := manifest.validateAuctionPolicies(); err != nil {
+		return err
+	}
+	if err := manifest.validatePlacements(); err != nil {
+		return err
+	}
+	if err := manifest.validateSupplyEndpoints(); err != nil {
+		return err
+	}
+	if err := manifest.validateDSPEndpoints(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (manifest *Manifest) validatePublishers() error {
 	for id, publisher := range manifest.Publishers {
 		if id != publisher.ID || ValidateID(id) != nil {
 			return fmt.Errorf("publisher id mismatch %q", id)
@@ -164,6 +186,11 @@ func Validate(manifest *Manifest) error {
 			return fmt.Errorf("publisher %q has invalid status %q", id, publisher.Status)
 		}
 	}
+	return nil
+}
+
+func (manifest *Manifest) validateProperties() error {
+
 	for id, property := range manifest.Properties {
 		if id != property.ID {
 			return fmt.Errorf("property id mismatch %q", id)
@@ -175,6 +202,11 @@ func Validate(manifest *Manifest) error {
 			return fmt.Errorf("property %q has invalid status %q", id, property.Status)
 		}
 	}
+	return nil
+}
+
+func (manifest *Manifest) validateAuctionPolicies() error {
+
 	for id, policy := range manifest.AuctionPolicies {
 		if id != policy.ID {
 			return fmt.Errorf("auction policy id mismatch %q", id)
@@ -195,6 +227,11 @@ func Validate(manifest *Manifest) error {
 			return fmt.Errorf("auction policy %q has invalid status %q", id, policy.Status)
 		}
 	}
+	return nil
+}
+
+func (manifest *Manifest) validatePlacements() error {
+
 	for id, placement := range manifest.Placements {
 		if id != placement.ID {
 			return fmt.Errorf("placement id mismatch %q", id)
@@ -218,6 +255,11 @@ func Validate(manifest *Manifest) error {
 			return fmt.Errorf("placement %q has invalid status %q", id, placement.Status)
 		}
 	}
+	return nil
+}
+
+func (manifest *Manifest) validateSupplyEndpoints() error {
+
 	for id, endpoint := range manifest.SupplyEndpoints {
 		if id != endpoint.ID {
 			return fmt.Errorf("supply endpoint id mismatch %q", id)
@@ -234,12 +276,16 @@ func Validate(manifest *Manifest) error {
 			return fmt.Errorf("supply endpoint %q has a negative rate limit", id)
 		}
 	}
+	return nil
+}
+
+func (manifest *Manifest) validateDSPEndpoints() error {
+
 	for id, endpoint := range manifest.DSPEndpoints {
 		if id != endpoint.ID {
 			return fmt.Errorf("dsp endpoint id mismatch %q", id)
 		}
-		parsed, err := url.Parse(endpoint.BidURL)
-		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		if !validBidURL(endpoint.BidURL) {
 			return fmt.Errorf("dsp endpoint %q has an invalid bid URL", id)
 		}
 		if endpoint.TimeoutMS <= 0 || endpoint.TimeoutMS > 5000 {
@@ -260,33 +306,46 @@ func Validate(manifest *Manifest) error {
 		if endpoint.Status == StatusActive && len(endpoint.CallbackHosts) == 0 {
 			return fmt.Errorf("dsp endpoint %q has no callback host allowlist", id)
 		}
-		for creativeID, creative := range endpoint.CreativeWhitelist {
-			if creativeID != creative.ID {
-				return fmt.Errorf("creative id mismatch %q", creativeID)
-			}
-			if !assetRefPattern.MatchString(creative.AssetRef) {
-				return fmt.Errorf("creative %q has an invalid asset ref", creativeID)
-			}
-			if len(creative.AssetSHA256) != 64 || !isLowerHex(creative.AssetSHA256) {
-				return fmt.Errorf("creative %q has an invalid asset hash", creativeID)
-			}
-			if creative.Width <= 0 || creative.Height <= 0 {
-				return fmt.Errorf("creative %q has invalid dimensions", creativeID)
-			}
-			if _, ok := SupportedMIME(creative.MIMEType); !ok {
-				return fmt.Errorf("creative %q has unsupported mime %q", creativeID, creative.MIMEType)
-			}
-			if creative.LandingURLHost == "" {
-				return fmt.Errorf("creative %q has no landing host", creativeID)
-			}
-			if _, ok := resourceStatus(creative.Status); !ok {
-				return fmt.Errorf("creative %q has invalid status %q", creativeID, creative.Status)
-			}
-			switch creative.ReviewState {
-			case "", ReviewStatePending, ReviewStateApproved, ReviewStateRejected:
-			default:
-				return fmt.Errorf("creative %q has invalid review state %q", creativeID, creative.ReviewState)
-			}
+		if err := validateCreatives(endpoint.CreativeWhitelist); err != nil {
+			return err
+		}
+
+	}
+	return nil
+}
+
+func validBidURL(raw string) bool {
+	parsed, err := url.Parse(raw)
+	return err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != ""
+}
+
+func validateCreatives(creatives map[string]Creative) error {
+	for creativeID, creative := range creatives {
+		if creativeID != creative.ID {
+			return fmt.Errorf("creative id mismatch %q", creativeID)
+		}
+		if !assetRefPattern.MatchString(creative.AssetRef) {
+			return fmt.Errorf("creative %q has an invalid asset ref", creativeID)
+		}
+		if len(creative.AssetSHA256) != 64 || !isLowerHex(creative.AssetSHA256) {
+			return fmt.Errorf("creative %q has an invalid asset hash", creativeID)
+		}
+		if creative.Width <= 0 || creative.Height <= 0 {
+			return fmt.Errorf("creative %q has invalid dimensions", creativeID)
+		}
+		if _, ok := SupportedMIME(creative.MIMEType); !ok {
+			return fmt.Errorf("creative %q has unsupported mime %q", creativeID, creative.MIMEType)
+		}
+		if creative.LandingURLHost == "" {
+			return fmt.Errorf("creative %q has no landing host", creativeID)
+		}
+		if _, ok := resourceStatus(creative.Status); !ok {
+			return fmt.Errorf("creative %q has invalid status %q", creativeID, creative.Status)
+		}
+		switch creative.ReviewState {
+		case "", ReviewStatePending, ReviewStateApproved, ReviewStateRejected:
+		default:
+			return fmt.Errorf("creative %q has invalid review state %q", creativeID, creative.ReviewState)
 		}
 	}
 	return nil
@@ -527,7 +586,7 @@ func secureEqual(a, b string) bool {
 func isLowerHex(value string) bool {
 	for i := 0; i < len(value); i++ {
 		c := value[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return false
 		}
 	}

@@ -44,9 +44,10 @@ func serviceResource(ctx context.Context, service string) (*resource.Resource, e
 		return nil, err
 	}
 	arch := runtime.GOARCH
-	if arch == "amd64" {
+	switch arch {
+	case "amd64":
 		arch = "x86_64"
-	} else if arch == "386" {
+	case "386":
 		arch = "x86"
 	}
 	attrs := []attribute.KeyValue{
@@ -194,27 +195,10 @@ func (browserIDGenerator) NewSpanID(_ context.Context, _ trace.TraceID) trace.Sp
 
 // Init configures tracing once at process startup. Disabled by default.
 func Init(ctx context.Context, service string) (func(context.Context) error, error) {
-	flag := func(key string) (bool, error) {
-		value := os.Getenv(key)
-		if value == "" {
-			return false, nil
-		}
-		b, err := strconv.ParseBool(value)
-		if err != nil {
-			return false, fmt.Errorf("%s must be a boolean", key)
-		}
-		return b, nil
+	o, err := loadTraceOptions()
+	if err != nil {
+		return nil, err
 	}
-	keys := []string{"OTEL_ENABLED", "TRACE_HTTP_DETAIL", "TRACE_STORAGE_DETAIL", "TRACE_BUSINESS_DETAIL", "TRACE_PAYLOAD_SUMMARY", "TRACE_PAYLOAD_DETAIL"}
-	values := make([]bool, len(keys))
-	for i, key := range keys {
-		b, err := flag(key)
-		if err != nil {
-			return nil, err
-		}
-		values[i] = b
-	}
-	o := &options{values[0], values[1], values[2], values[3], values[4], values[5]}
 	if !o.enabled {
 		settings.Store(o)
 		return func(context.Context) error { return nil }, nil
@@ -233,7 +217,9 @@ func Init(ctx context.Context, service string) (func(context.Context) error, err
 	}
 	res, err := serviceResource(ctx, service)
 	if err != nil {
-		_ = exporter.Shutdown(ctx)
+		if shutdownErr := exporter.Shutdown(ctx); shutdownErr != nil {
+			slog.WarnContext(ctx, "shutdown tracing", "error", shutdownErr)
+		}
 		return nil, fmt.Errorf("initialize trace resource: %w", err)
 	}
 	provider := sdktrace.NewTracerProvider(
@@ -247,7 +233,9 @@ func Init(ctx context.Context, service string) (func(context.Context) error, err
 	if service == "open-ads-ssp" {
 		exp, err := otlptracegrpc.New(ctx)
 		if err != nil {
-			_ = provider.Shutdown(ctx)
+			if shutdownErr := provider.Shutdown(ctx); shutdownErr != nil {
+				slog.WarnContext(ctx, "shutdown tracing", "error", shutdownErr)
+			}
 			return nil, fmt.Errorf("initialize browser trace exporter: %w", err)
 		}
 		browser = sdktrace.NewTracerProvider(
@@ -260,7 +248,9 @@ func Init(ctx context.Context, service string) (func(context.Context) error, err
 	return func(ctx context.Context) error {
 		if browser != nil {
 			browserProvider.Store(nil)
-			_ = browser.Shutdown(ctx)
+			if shutdownErr := browser.Shutdown(ctx); shutdownErr != nil {
+				slog.WarnContext(ctx, "shutdown tracing", "error", shutdownErr)
+			}
 		}
 		return provider.Shutdown(ctx)
 	}, nil
@@ -269,20 +259,28 @@ func Init(ctx context.Context, service string) (func(context.Context) error, err
 // RecordBrowserSpan exports the SDK's completed request span with the IDs
 // propagated on the corresponding ad request.
 func RecordBrowserSpan(parent string, startMS, endMS float64, status int) bool {
+	return RecordBrowserSpanContext(context.Background(), parent, startMS, endMS, status)
+}
+
+// RecordBrowserSpanContext uses the supplied SDK parent independently of the HTTP span.
+func RecordBrowserSpanContext(ctx context.Context, parent string, startMS, endMS float64, status int) bool {
 	provider := browserProvider.Load()
 	if provider == nil || !enabled() || startMS <= 0 || endMS < startMS ||
 		endMS-startMS > 120000 || time.Since(time.UnixMilli(int64(endMS))).Abs() > 10*time.Minute {
 		return false
 	}
-	ctx := propagation.TraceContext{}.Extract(context.Background(), propagation.MapCarrier{"traceparent": parent})
-	sc := trace.SpanContextFromContext(ctx)
+	// A malformed SDK parent must not fall back to an active HTTP span.
+	ctx = context.WithoutCancel(ctx)
+	isolated := trace.ContextWithSpanContext(ctx, trace.SpanContext{})
+	extracted := propagation.TraceContext{}.Extract(isolated, propagation.MapCarrier{"traceparent": parent})
+	sc := trace.SpanContextFromContext(extracted)
 	if !sc.IsValid() || !sc.IsSampled() {
 		return false
 	}
 	if !consumeBrowserTrace(sc) {
 		return false
 	}
-	ctx = context.WithValue(context.Background(), browserIDsKey{}, browserIDs{sc.TraceID(), sc.SpanID()})
+	ctx = context.WithValue(isolated, browserIDsKey{}, browserIDs{sc.TraceID(), sc.SpanID()})
 	_, span := provider.Tracer("open-ads/web-sdk").Start(ctx, "sdk.requestAd", trace.WithNewRoot(),
 		trace.WithSpanKind(trace.SpanKindClient), trace.WithTimestamp(time.UnixMilli(int64(startMS))))
 	if status > 0 {
@@ -362,7 +360,7 @@ func Stage(ctx context.Context, kind, name string) (context.Context, func()) {
 // polling does not create traces unless it actually delivers an event.
 func Background(ctx context.Context, name string) (context.Context, func()) {
 	o := settings.Load()
-	if o == nil || !o.enabled || !(o.business || o.http || o.storage) {
+	if o == nil || !o.enabled || (!o.business && !o.http && !o.storage) {
 		return ctx, func() {}
 	}
 	ctx, span := otel.Tracer("open-ads").Start(ctx, name, trace.WithNewRoot())
@@ -439,7 +437,7 @@ func Do(client *http.Client, req *http.Request, operation string) (*http.Respons
 			ConnectDone:          func(_, _ string, _ error) { connect.CompareAndSwap(0, time.Since(start).Nanoseconds()) },
 			GotFirstResponseByte: func() { firstByte.CompareAndSwap(0, time.Since(start).Nanoseconds()) },
 		}
-		cloned = cloned.WithContext(httptrace.WithClientTrace(cloned.Context(), events))
+		cloned = cloned.WithContext(httptrace.WithClientTrace(ctx, events))
 		defer func() {
 			for key, value := range map[string]int64{
 				"http.dns_done_offset_ns":     dns.Load(),
@@ -519,3 +517,28 @@ func Valkey(ctx context.Context, command string) (context.Context, func()) {
 
 // ShutdownTimeout is the maximum time reserved for flushing telemetry at exit.
 const ShutdownTimeout = 3 * time.Second
+
+func loadTraceOptions() (*options, error) {
+	flag := func(key string) (bool, error) {
+		value := os.Getenv(key)
+		if value == "" {
+			return false, nil
+		}
+		b, err := strconv.ParseBool(value)
+		if err != nil {
+			return false, fmt.Errorf("%s must be a boolean", key)
+		}
+		return b, nil
+	}
+	keys := []string{"OTEL_ENABLED", "TRACE_HTTP_DETAIL", "TRACE_STORAGE_DETAIL", "TRACE_BUSINESS_DETAIL", "TRACE_PAYLOAD_SUMMARY", "TRACE_PAYLOAD_DETAIL"}
+	values := make([]bool, len(keys))
+	for i, key := range keys {
+		b, err := flag(key)
+		if err != nil {
+			return nil, err
+		}
+		values[i] = b
+	}
+	return &options{values[0], values[1], values[2], values[3], values[4], values[5]}, nil
+
+}

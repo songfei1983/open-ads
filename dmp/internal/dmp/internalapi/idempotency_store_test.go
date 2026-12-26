@@ -28,7 +28,11 @@ func TestIdempotencyStoreRoundTrips(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open clickhouse: %v", err)
 	}
-	t.Cleanup(func() { _ = conn.Close() })
+	t.Cleanup(func() {
+		if err := conn.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 
 	store := internalapi.NewIdempotencyStore(conn, uuid.New())
 	key := "test-key-" + uuid.NewString()

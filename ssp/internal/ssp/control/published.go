@@ -19,7 +19,7 @@ func (s *SQLStore) loadPublishedManifest(ctx context.Context, q queryer, version
 	if err != nil {
 		return nil, fmt.Errorf("read published SSP projection: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 
 	manifest := &snapshot.Manifest{
 		Version:         version,
@@ -40,55 +40,8 @@ func (s *SQLStore) loadPublishedManifest(ctx context.Context, q queryer, version
 			return nil, fmt.Errorf("scan published SSP projection: %w", err)
 		}
 		rowsSeen++
-		idText := hex.EncodeToString(id)
-		switch aggregateType {
-		case AggregatePublisher:
-			var value snapshot.Publisher
-			if err := json.Unmarshal(payload, &value); err != nil {
-				return nil, fmt.Errorf("decode published publisher: %w", err)
-			}
-			value.ID = idText
-			manifest.Publishers[idText] = value
-		case AggregateProperty:
-			var value snapshot.Property
-			if err := json.Unmarshal(payload, &value); err != nil {
-				return nil, fmt.Errorf("decode published property: %w", err)
-			}
-			value.ID = idText
-			manifest.Properties[idText] = value
-		case AggregateAuctionPolicy:
-			var value snapshot.AuctionPolicy
-			if err := json.Unmarshal(payload, &value); err != nil {
-				return nil, fmt.Errorf("decode published auction policy: %w", err)
-			}
-			value.ID = idText
-			manifest.AuctionPolicies[idText] = value
-		case AggregatePlacement:
-			var value snapshot.Placement
-			if err := json.Unmarshal(payload, &value); err != nil {
-				return nil, fmt.Errorf("decode published placement: %w", err)
-			}
-			value.ID = idText
-			manifest.Placements[idText] = value
-		case AggregateSupplyEndpoint:
-			var value snapshot.SupplyEndpoint
-			if err := json.Unmarshal(payload, &value); err != nil {
-				return nil, fmt.Errorf("decode published supply endpoint: %w", err)
-			}
-			value.ID = idText
-			manifest.SupplyEndpoints[idText] = value
-		case AggregateDSPEndpoint:
-			var value snapshot.DSPEndpoint
-			if err := json.Unmarshal(payload, &value); err != nil {
-				return nil, fmt.Errorf("decode published dsp endpoint: %w", err)
-			}
-			value.ID = idText
-			if value.CreativeWhitelist == nil {
-				value.CreativeWhitelist = map[string]snapshot.Creative{}
-			}
-			manifest.DSPEndpoints[idText] = value
-		default:
-			return nil, fmt.Errorf("unknown published SSP resource type %q", aggregateType)
+		if err := applyPublishedRow(manifest, aggregateType, hex.EncodeToString(id), payload); err != nil {
+			return nil, err
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -134,4 +87,57 @@ func (s *SQLStore) currentManifestVersion(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("read SSP manifest version: %w", err)
 	}
 	return snapshot.FormatVersion(version), nil
+}
+
+func applyPublishedRow(manifest *snapshot.Manifest, aggregateType, idText string, payload []byte) error {
+	switch aggregateType {
+	case AggregatePublisher:
+		var value snapshot.Publisher
+		if err := json.Unmarshal(payload, &value); err != nil {
+			return fmt.Errorf("decode published publisher: %w", err)
+		}
+		value.ID = idText
+		manifest.Publishers[idText] = value
+	case AggregateProperty:
+		var value snapshot.Property
+		if err := json.Unmarshal(payload, &value); err != nil {
+			return fmt.Errorf("decode published property: %w", err)
+		}
+		value.ID = idText
+		manifest.Properties[idText] = value
+	case AggregateAuctionPolicy:
+		var value snapshot.AuctionPolicy
+		if err := json.Unmarshal(payload, &value); err != nil {
+			return fmt.Errorf("decode published auction policy: %w", err)
+		}
+		value.ID = idText
+		manifest.AuctionPolicies[idText] = value
+	case AggregatePlacement:
+		var value snapshot.Placement
+		if err := json.Unmarshal(payload, &value); err != nil {
+			return fmt.Errorf("decode published placement: %w", err)
+		}
+		value.ID = idText
+		manifest.Placements[idText] = value
+	case AggregateSupplyEndpoint:
+		var value snapshot.SupplyEndpoint
+		if err := json.Unmarshal(payload, &value); err != nil {
+			return fmt.Errorf("decode published supply endpoint: %w", err)
+		}
+		value.ID = idText
+		manifest.SupplyEndpoints[idText] = value
+	case AggregateDSPEndpoint:
+		var value snapshot.DSPEndpoint
+		if err := json.Unmarshal(payload, &value); err != nil {
+			return fmt.Errorf("decode published dsp endpoint: %w", err)
+		}
+		value.ID = idText
+		if value.CreativeWhitelist == nil {
+			value.CreativeWhitelist = map[string]snapshot.Creative{}
+		}
+		manifest.DSPEndpoints[idText] = value
+	default:
+		return fmt.Errorf("unknown published SSP resource type %q", aggregateType)
+	}
+	return nil
 }

@@ -71,7 +71,7 @@ func TestSignedNoticeOverlappingRetry(t *testing.T) {
 				result := make(chan int, 2)
 				run := func() {
 					w := httptest.NewRecorder()
-					srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/rtb/v1/"+kind+"/bid?ref="+ref, nil))
+					srv.Handler().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "/rtb/v1/"+kind+"/bid?ref="+ref, nil))
 					result <- w.Code
 				}
 				go run()

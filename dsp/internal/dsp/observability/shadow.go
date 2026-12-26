@@ -1,7 +1,6 @@
 package observability
 
 import (
-	"fmt"
 	"io"
 	"sync/atomic"
 	"time"
@@ -38,11 +37,11 @@ func (m *ShadowMetrics) write(w io.Writer) {
 	} else if m.version != "" {
 		state = "active"
 	}
-	fmt.Fprintf(w, "open_ads_dsp_shadow_info{state=%q,sha256=%q} 1\n", state, m.version)
-	fmt.Fprintf(w, "open_ads_dsp_shadow_scored_total %d\n", m.scored.Load())
-	fmt.Fprintf(w, "open_ads_dsp_shadow_invalid_tag_total %d\n", m.invalid.Load())
-	fmt.Fprintf(w, "open_ads_dsp_shadow_cold_total %d\n", m.cold.Load())
-	fmt.Fprintf(w, "open_ads_dsp_shadow_duration_seconds_total %.9f\n", float64(m.nanos.Load())/1e9)
-	fmt.Fprintf(w, "open_ads_dsp_shadow_pctr_total %.9f\n", float64(m.ctr.Load())/1e9)
-	fmt.Fprintf(w, "open_ads_dsp_shadow_pcvr_total %.9f\n", float64(m.cvr.Load())/1e9)
+	writeMetric(w, "open_ads_dsp_shadow_info{state=%q,sha256=%q} 1\n", state, m.version)
+	writeMetric(w, "open_ads_dsp_shadow_scored_total %d\n", m.scored.Load())
+	writeMetric(w, "open_ads_dsp_shadow_invalid_tag_total %d\n", m.invalid.Load())
+	writeMetric(w, "open_ads_dsp_shadow_cold_total %d\n", m.cold.Load())
+	writeMetric(w, "open_ads_dsp_shadow_duration_seconds_total %.9f\n", float64(m.nanos.Load())/1e9)
+	writeMetric(w, "open_ads_dsp_shadow_pctr_total %.9f\n", float64(m.ctr.Load())/1e9)
+	writeMetric(w, "open_ads_dsp_shadow_pcvr_total %.9f\n", float64(m.cvr.Load())/1e9)
 }

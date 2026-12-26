@@ -121,93 +121,40 @@ func (h *handler) dispatchAdmin(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusNotFound, CodeNotFound, "resource not found")
 		return
 	}
-	resource, id, action := segments[0], "", ""
-	if len(segments) > 1 {
-		id = segments[1]
-	}
-	if len(segments) > 2 {
-		action = segments[2]
-	}
-	// Accept the API's action suffix form (id:publish, event:retry).
-	if id != "" {
-		if idx := strings.IndexByte(id, ':'); idx >= 0 {
-			action, id = id[idx+1:], id[:idx]
-		}
-	}
-
+	resource := segments[0]
+	id, action := adminAction(segments)
 	switch resource {
 	case "publishers":
 		h.handleCollection(w, r, id, action, AggregatePublisher,
-			func(ctx context.Context, w http.ResponseWriter, r *http.Request) { h.listPublishers(w, r) },
-			func(w http.ResponseWriter, r *http.Request) { h.createPublisher(w, r) },
-			func(w http.ResponseWriter, r *http.Request, id string) { h.updatePublisher(w, r, id) })
+			h.listPublishers,
+			h.createPublisher,
+			h.updatePublisher)
 	case "properties":
 		h.handleCollection(w, r, id, action, AggregateProperty,
-			func(ctx context.Context, w http.ResponseWriter, r *http.Request) { h.listProperties(w, r) },
-			func(w http.ResponseWriter, r *http.Request) { h.createProperty(w, r) },
-			func(w http.ResponseWriter, r *http.Request, id string) { h.updateProperty(w, r, id) })
+			h.listProperties,
+			h.createProperty,
+			h.updateProperty)
 	case "auction-policies":
 		h.handleCollection(w, r, id, action, AggregateAuctionPolicy,
-			func(ctx context.Context, w http.ResponseWriter, r *http.Request) { h.listAuctionPolicies(w, r) },
-			func(w http.ResponseWriter, r *http.Request) { h.createAuctionPolicy(w, r) },
-			func(w http.ResponseWriter, r *http.Request, id string) { h.updateAuctionPolicy(w, r, id) })
+			h.listAuctionPolicies,
+			h.createAuctionPolicy,
+			h.updateAuctionPolicy)
 	case "placements":
 		h.handleCollection(w, r, id, action, AggregatePlacement,
-			func(ctx context.Context, w http.ResponseWriter, r *http.Request) { h.listPlacements(w, r) },
-			func(w http.ResponseWriter, r *http.Request) { h.createPlacement(w, r) },
-			func(w http.ResponseWriter, r *http.Request, id string) { h.updatePlacement(w, r, id) })
+			h.listPlacements,
+			h.createPlacement,
+			h.updatePlacement)
 	case "supply-endpoints":
 		h.handleCollection(w, r, id, action, AggregateSupplyEndpoint,
-			func(ctx context.Context, w http.ResponseWriter, r *http.Request) { h.listSupplyEndpoints(w, r) },
-			func(w http.ResponseWriter, r *http.Request) { h.createSupplyEndpoint(w, r) },
-			func(w http.ResponseWriter, r *http.Request, id string) { h.updateSupplyEndpoint(w, r, id) })
+			h.listSupplyEndpoints,
+			h.createSupplyEndpoint,
+			h.updateSupplyEndpoint)
 	case "creative-assets":
-		if id == "" && action == "" && r.Method == http.MethodPost {
-			h.handleCreativeAssetUpload(w, r)
-			return
-		}
-		writeAPIError(w, http.StatusMethodNotAllowed, CodeInvalidRequest, "unsupported creative-assets method")
+		h.dispatchCreativeUpload(w, r, id, action)
 	case "dsp-endpoints":
-		if id != "" && action == "creative-whitelist" && r.Method == http.MethodGet {
-			h.listCreativeWhitelist(w, r, id)
-			return
-		}
-		if id != "" && action == "creative-reviews" {
-			creativeID := ""
-			if len(segments) > 3 {
-				creativeID = segments[3]
-			}
-			switch r.Method {
-			case http.MethodGet:
-				if creativeID == "" {
-					creativeID = r.URL.Query().Get("creative_id")
-				}
-				h.listCreativeReviews(w, r, id, creativeID)
-			case http.MethodPost:
-				if creativeID == "" {
-					writeAPIError(w, http.StatusBadRequest, CodeInvalidRequest, "creative_id path segment is required")
-					return
-				}
-				h.reviewCreative(w, r, id, creativeID)
-			default:
-				writeAPIError(w, http.StatusMethodNotAllowed, CodeInvalidRequest, "unsupported creative-reviews method")
-			}
-			return
-		}
-		h.handleCollection(w, r, id, action, AggregateDSPEndpoint,
-			func(ctx context.Context, w http.ResponseWriter, r *http.Request) { h.listDSPEndpoints(w, r) },
-			func(w http.ResponseWriter, r *http.Request) { h.createDSPEndpoint(w, r) },
-			func(w http.ResponseWriter, r *http.Request, id string) { h.updateDSPEndpoint(w, r, id) })
+		h.dispatchDSPEndpoint(w, r, id, action, segments)
 	case "config-outbox":
-		if id == "" && r.Method == http.MethodGet {
-			h.listOutbox(w, r)
-			return
-		}
-		if id != "" && (action == "retry" || action == "") && r.Method == http.MethodPost {
-			h.retryOutbox(w, r, id)
-			return
-		}
-		writeAPIError(w, http.StatusMethodNotAllowed, CodeInvalidRequest, "unsupported config-outbox method")
+		h.dispatchOutbox(w, r, id, action)
 	case "runtime":
 		if len(segments) > 1 && segments[1] == "instances" && r.Method == http.MethodGet {
 			h.listRuntimeInstances(w, r)
@@ -219,18 +166,62 @@ func (h *handler) dispatchAdmin(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (h *handler) dispatchDSPEndpoint(w http.ResponseWriter, r *http.Request, id, action string, segments []string) {
+	if id != "" && action == "creative-whitelist" && r.Method == http.MethodGet {
+		h.listCreativeWhitelist(w, r, id)
+		return
+	}
+	if id != "" && action == "creative-reviews" {
+		creativeID := ""
+		if len(segments) > 3 {
+			creativeID = segments[3]
+		}
+		switch r.Method {
+		case http.MethodGet:
+			if creativeID == "" {
+				creativeID = r.URL.Query().Get("creative_id")
+			}
+			h.listCreativeReviews(w, r, id, creativeID)
+		case http.MethodPost:
+			if creativeID == "" {
+				writeAPIError(w, http.StatusBadRequest, CodeInvalidRequest, "creative_id path segment is required")
+				return
+			}
+			h.reviewCreative(w, r, id, creativeID)
+		default:
+			writeAPIError(w, http.StatusMethodNotAllowed, CodeInvalidRequest, "unsupported creative-reviews method")
+		}
+		return
+	}
+	h.handleCollection(w, r, id, action, AggregateDSPEndpoint,
+		h.listDSPEndpoints,
+		h.createDSPEndpoint,
+		h.updateDSPEndpoint)
+}
+
+func (h *handler) dispatchOutbox(w http.ResponseWriter, r *http.Request, id, action string) {
+	if id == "" && r.Method == http.MethodGet {
+		h.listOutbox(w, r)
+		return
+	}
+	if id != "" && (action == "retry" || action == "") && r.Method == http.MethodPost {
+		h.retryOutbox(w, r, id)
+		return
+	}
+	writeAPIError(w, http.StatusMethodNotAllowed, CodeInvalidRequest, "unsupported config-outbox method")
+}
 func (h *handler) handleCollection(
 	w http.ResponseWriter,
 	r *http.Request,
 	id, action, aggregateType string,
-	list func(context.Context, http.ResponseWriter, *http.Request),
+	list func(http.ResponseWriter, *http.Request),
 	create func(http.ResponseWriter, *http.Request),
 	update func(http.ResponseWriter, *http.Request, string),
 ) {
 	if id == "" {
 		switch r.Method {
 		case http.MethodGet:
-			list(r.Context(), w, r)
+			list(w, r)
 		case http.MethodPost:
 			create(w, r)
 		default:
@@ -592,5 +583,33 @@ func writeAPIError(w http.ResponseWriter, status int, code, message string) {
 func writeJSON(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(data)
+	if err := json.NewEncoder(w).Encode(data); err != nil {
+		slog.Debug("SSP control response write failed", "error", err)
+	}
+}
+
+func adminAction(segments []string) (string, string) {
+	id, action := "", ""
+	if len(segments) > 1 {
+		id = segments[1]
+	}
+	if len(segments) > 2 {
+		action = segments[2]
+	}
+	// Accept the API's action suffix form (id:publish, event:retry).
+	if id != "" {
+		if idx := strings.IndexByte(id, ':'); idx >= 0 {
+			action, id = id[idx+1:], id[:idx]
+		}
+	}
+
+	return id, action
+}
+
+func (h *handler) dispatchCreativeUpload(w http.ResponseWriter, r *http.Request, id, action string) {
+	if id == "" && action == "" && r.Method == http.MethodPost {
+		h.handleCreativeAssetUpload(w, r)
+		return
+	}
+	writeAPIError(w, http.StatusMethodNotAllowed, CodeInvalidRequest, "unsupported creative-assets method")
 }

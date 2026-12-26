@@ -32,7 +32,11 @@ func newStore(t *testing.T) (*ledger.Store, *sql.DB, string) {
 	if err != nil {
 		t.Fatalf("open database: %v", err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	if err := db.PingContext(context.Background()); err != nil {
 		t.Fatalf("ping database: %v", err)
 	}
@@ -43,6 +47,8 @@ func newStore(t *testing.T) (*ledger.Store, *sql.DB, string) {
 		t.Fatalf("new ledger store: %v", err)
 	}
 	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
+		defer cancel()
 		for _, query := range []string{
 			`DELETE FROM ssp_billable_outbox WHERE tenant_id = UNHEX(?)`,
 			`DELETE FROM publisher_payable_audit WHERE tenant_id = UNHEX(?)`,
@@ -50,7 +56,7 @@ func newStore(t *testing.T) (*ledger.Store, *sql.DB, string) {
 			`DELETE FROM publisher_payable_ledger WHERE tenant_id = UNHEX(?)`,
 			`DELETE FROM ssp_delivery_event WHERE tenant_id = UNHEX(?)`,
 		} {
-			if _, err := db.Exec(query, tenantID); err != nil {
+			if _, err := db.ExecContext(cleanup, query, tenantID); err != nil {
 				t.Logf("cleanup %q: %v", query, err)
 			}
 		}
@@ -111,18 +117,7 @@ func TestRecordImpressionIsIdempotent(t *testing.T) {
 		t.Fatalf("replay result = %+v, want duplicate of %s", second, first.EventID)
 	}
 
-	counts := map[string]int{}
-	for _, table := range []string{"ssp_delivery_event", "publisher_payable_ledger", "ssp_billable_outbox"} {
-		var count int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM `+table+` WHERE tenant_id = UNHEX(?)`, tenantID).Scan(&count); err != nil {
-			t.Fatalf("count %s: %v", table, err)
-		}
-		counts[table] = count
-	}
-	if counts["ssp_delivery_event"] != 1 || counts["publisher_payable_ledger"] != 1 || counts["ssp_billable_outbox"] != 1 {
-		t.Fatalf("unexpected row counts after replay: %+v", counts)
-	}
-
+	checkImpressionCounts(t, db, tenantID)
 	entries, err := store.ListPayable(ctx, 10)
 	if err != nil {
 		t.Fatalf("list payable: %v", err)
@@ -173,56 +168,10 @@ func TestOutboxLifecycleAndResolution(t *testing.T) {
 		t.Fatalf("target host = %q, want dsp.example.com", got.TargetHost)
 	}
 
-	reclaimed, err := store.ClaimDue(ctx, time.Now().UTC().Add(2*time.Minute), 10, time.Minute)
-	if err != nil || len(reclaimed) != 1 {
-		t.Fatalf("reclaim expired item: %v, items = %d", err, len(reclaimed))
-	}
-	if err := store.MarkDelivered(ctx, item, 200); err != nil {
-		t.Fatalf("finish stale claim: %v", err)
-	}
-	if got := view(); got.Status != ledger.OutboxSending || got.AttemptCount != 2 {
-		t.Fatalf("stale result changed current claim: %+v", got)
-	}
-	item = reclaimed[0]
-
-	if err := store.MarkRetry(ctx, item, 503, "transport_error", time.Now().UTC()); err != nil {
-		t.Fatalf("mark retry: %v", err)
-	}
-	if got := view(); got.Status != ledger.OutboxPending || got.LastHTTPStatus != 503 {
-		t.Fatalf("after retry status = %s/%d, want pending/503", got.Status, got.LastHTTPStatus)
-	}
-
-	retried, err := store.ClaimDue(ctx, time.Now().UTC().Add(time.Second), 10, time.Minute)
-	if err != nil || len(retried) != 1 {
-		t.Fatalf("claim retry: %v, items = %d", err, len(retried))
-	}
-	item = retried[0]
-
-	if err := store.MarkQuarantined(ctx, item, 400, "http_400"); err != nil {
-		t.Fatalf("mark quarantined: %v", err)
-	}
-	if got := view(); got.Status != ledger.OutboxQuarantined {
-		t.Fatalf("after quarantine status = %s, want quarantined", got.Status)
-	}
-	if err := store.ResolveOutbox(ctx, item.EventID, false, "operator rejected the notice"); err != nil {
-		t.Fatalf("resolve outbox: %v", err)
-	}
-	resolved := view()
-	if resolved.Status != ledger.OutboxRejected || resolved.ResolutionText == "" || resolved.ResolvedAt == "" {
-		t.Fatalf("resolved row = %+v, want rejected with reason and timestamp", resolved)
-	}
-
-	// A resolved row is no longer claimable.
-	again, err := store.ClaimDue(ctx, time.Now().UTC().Add(time.Hour), 10, time.Minute)
-	if err != nil {
-		t.Fatalf("claim after resolution: %v", err)
-	}
-	if len(again) != 0 {
-		t.Fatalf("claimed %d resolved rows, want 0", len(again))
-	}
-
+	item = checkReclaimAndRetry(ctx, t, store, item, view)
+	checkResolution(ctx, t, store, item, view)
 	var count int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM ssp_billable_outbox WHERE tenant_id = UNHEX(?) AND status = 'rejected'`, tenantID).Scan(&count); err != nil {
+	if err := db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM ssp_billable_outbox WHERE tenant_id = UNHEX(?) AND status = 'rejected'`, tenantID).Scan(&count); err != nil {
 		t.Fatalf("count rejected: %v", err)
 	}
 	if count != 1 {
@@ -272,18 +221,7 @@ func TestAppendPayableReversalEnforcesAppendOnlyRules(t *testing.T) {
 	if len(entries) != 3 {
 		t.Fatalf("payable rows = %d, want 3 (billable + 2 reversals)", len(entries))
 	}
-	reversed := int64(0)
-	for _, entry := range entries {
-		if entry.EntryType == "reversal" {
-			reversed += -entry.AmountMicros
-			if entry.Reverses != original.EntryID {
-				t.Fatalf("reversal %s references %q, want %q", entry.EntryID, entry.Reverses, original.EntryID)
-			}
-		}
-	}
-	if reversed != 2500 {
-		t.Fatalf("cumulative reversed = %d, want 2500", reversed)
-	}
+	checkReversals(t, entries, original)
 	if _, err := store.AppendPayableReversal(ctx, ledger.Reversal{EntryID: reversal, AmountMicros: 1, Reason: "chained"}); !errors.Is(err, ledger.ErrReversalRejected) {
 		t.Fatalf("chained reversal error = %v, want ErrReversalRejected", err)
 	}
@@ -306,7 +244,7 @@ func TestAdminHandlerRoutesLedgerEndpoints(t *testing.T) {
 	handler := ledger.NewAdminHandler(store, "admin-secret")
 	do := func(method, path, body string, authorize bool) *httptest.ResponseRecorder {
 		t.Helper()
-		request := httptest.NewRequest(method, path, strings.NewReader(body))
+		request := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 		if authorize {
 			request.Header.Set("Authorization", "Bearer admin-secret")
 		}
@@ -335,21 +273,7 @@ func TestAdminHandlerRoutesLedgerEndpoints(t *testing.T) {
 		`{"amount_micros":9000,"reason":"too much"}`, true); over.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("over reversal = %d, want 422", over.Code)
 	}
-	if code := do(http.MethodGet, "/admin/v1/billable-outbox?limit=5", "", true).Code; code != http.StatusOK {
-		t.Fatalf("list outbox = %d, want 200", code)
-	}
-	if code := do(http.MethodGet, "/admin/v1/publisher-payable/audit?limit=5", "", true).Code; code != http.StatusOK {
-		t.Fatalf("list audit = %d, want 200", code)
-	}
-	if code := do(http.MethodGet, "/admin/v1/publisher-payable/export", "", true).Code; code != http.StatusOK {
-		t.Fatalf("export = %d, want 200", code)
-	}
-	if code := do(http.MethodGet, "/admin/v1/publisher-payable/export?from=not-a-time", "", true).Code; code != http.StatusBadRequest {
-		t.Fatalf("invalid export range = %d, want 400", code)
-	}
-	if code := do(http.MethodGet, "/admin/v1/publisher-payable/unknown", "", true).Code; code != http.StatusNotFound {
-		t.Fatalf("unknown route = %d, want 404", code)
-	}
+	checkLedgerRoutes(t, do)
 }
 
 func TestPayableAuditAndExport(t *testing.T) {
@@ -385,29 +309,16 @@ func TestPayableAuditAndExport(t *testing.T) {
 		t.Fatalf("audit row = %+v", audit[0])
 	}
 
-	summary, err := store.ExportPayable(ctx, time.Time{}, time.Time{})
-	if err != nil {
-		t.Fatalf("export payable: %v", err)
-	}
-	if len(summary.Totals) != 1 {
-		t.Fatalf("export totals = %d, want 1", len(summary.Totals))
-	}
-	total := summary.Totals[0]
-	if total.BillableMicros != 2500 || total.ReversalMicros != 1000 || total.NetPayableMicros != 1500 {
-		t.Fatalf("export total = %+v, want billable 2500 / reversal 1000 / net 1500", total)
-	}
-	if total.PublisherID != imp.PublisherID {
-		t.Fatalf("export publisher = %q, want %q", total.PublisherID, imp.PublisherID)
-	}
-
-	if _, err := store.ExportPayable(ctx, time.Now().Add(time.Hour), time.Now()); !errors.Is(err, ledger.ErrExportRange) {
-		t.Fatalf("inverted range error = %v, want ErrExportRange", err)
-	}
+	checkExport(ctx, t, store, imp)
 }
 
 func TestClicksBeforeImpression(t *testing.T) {
 	store, db, tenant := newStore(t)
-	defer db.Exec("DELETE FROM ssp_click WHERE tenant_id=UNHEX(?)", tenant)
+	defer func() {
+		if _, err := db.ExecContext(t.Context(), "DELETE FROM ssp_click WHERE tenant_id=UNHEX(?)", tenant); err != nil {
+			t.Error(err)
+		}
+	}()
 	ctx := context.Background()
 	imp := sampleImpression(t)
 	first := randomID(t)
@@ -418,13 +329,13 @@ func TestClicksBeforeImpression(t *testing.T) {
 		}
 	}
 	var n int
-	if err := db.QueryRow("SELECT COUNT(*) FROM publisher_payable_ledger WHERE tenant_id=UNHEX(?)", tenant).Scan(&n); err != nil || n != 0 {
+	if err := db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM publisher_payable_ledger WHERE tenant_id=UNHEX(?)", tenant).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("click billed: %d %v", n, err)
 	}
 	if _, err := store.RecordImpression(ctx, imp); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow(`SELECT COUNT(*) FROM ssp_click c JOIN ssp_delivery_event e ON c.tenant_id=e.tenant_id AND c.impression_key=e.source_event_key WHERE c.tenant_id=UNHEX(?)`, tenant).Scan(&n); err != nil || n != 1 {
+	if err := db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM ssp_click c JOIN ssp_delivery_event e ON c.tenant_id=e.tenant_id AND c.impression_key=e.source_event_key WHERE c.tenant_id=UNHEX(?)`, tenant).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("matched: %d %v", n, err)
 	}
 }
@@ -447,7 +358,11 @@ func TestClaimBatchSkipsLockedAndReclaimsOnlyAfterExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer blocker.Rollback()
+	defer func() {
+		if err := blocker.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+			t.Error(err)
+		}
+	}()
 	var attempts int
 	if err := blocker.QueryRowContext(ctx, "SELECT attempt_count FROM ssp_billable_outbox WHERE tenant_id=UNHEX(?) AND event_id=UNHEX(?) FOR UPDATE", tenant, locked).Scan(&attempts); err != nil {
 		t.Fatal(err)
@@ -469,6 +384,137 @@ func TestClaimBatchSkipsLockedAndReclaimsOnlyAfterExpiry(t *testing.T) {
 	if err := blocker.Rollback(); err != nil {
 		t.Fatal(err)
 	}
+	checkRemainingClaims(ctx, t, store, now, locked)
+}
+
+func checkImpressionCounts(t *testing.T, db *sql.DB, tenantID string) {
+	t.Helper()
+	counts := map[string]int{}
+	for _, table := range []string{"ssp_delivery_event", "publisher_payable_ledger", "ssp_billable_outbox"} {
+		var count int
+		if err := db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM `+table+` WHERE tenant_id = UNHEX(?)`, tenantID).Scan(&count); err != nil {
+			t.Fatalf("count %s: %v", table, err)
+		}
+		counts[table] = count
+	}
+	if counts["ssp_delivery_event"] != 1 || counts["publisher_payable_ledger"] != 1 || counts["ssp_billable_outbox"] != 1 {
+		t.Fatalf("unexpected row counts after replay: %+v", counts)
+	}
+}
+
+func checkReclaimAndRetry(ctx context.Context, t *testing.T, store *ledger.Store, item ledger.OutboxItem, view func() ledger.OutboxView) ledger.OutboxItem {
+	t.Helper()
+	reclaimed, err := store.ClaimDue(ctx, time.Now().UTC().Add(2*time.Minute), 10, time.Minute)
+	if err != nil || len(reclaimed) != 1 {
+		t.Fatalf("reclaim expired item: %v, items = %d", err, len(reclaimed))
+	}
+	if err := store.MarkDelivered(ctx, item, 200); err != nil {
+		t.Fatalf("finish stale claim: %v", err)
+	}
+	if got := view(); got.Status != ledger.OutboxSending || got.AttemptCount != 2 {
+		t.Fatalf("stale result changed current claim: %+v", got)
+	}
+	item = reclaimed[0]
+
+	if err := store.MarkRetry(ctx, item, 503, "transport_error", time.Now().UTC()); err != nil {
+		t.Fatalf("mark retry: %v", err)
+	}
+	if got := view(); got.Status != ledger.OutboxPending || got.LastHTTPStatus != 503 {
+		t.Fatalf("after retry status = %s/%d, want pending/503", got.Status, got.LastHTTPStatus)
+	}
+
+	retried, err := store.ClaimDue(ctx, time.Now().UTC().Add(time.Second), 10, time.Minute)
+	if err != nil || len(retried) != 1 {
+		t.Fatalf("claim retry: %v, items = %d", err, len(retried))
+	}
+	return retried[0]
+}
+
+func checkResolution(ctx context.Context, t *testing.T, store *ledger.Store, item ledger.OutboxItem, view func() ledger.OutboxView) {
+	t.Helper()
+	if err := store.MarkQuarantined(ctx, item, 400, "http_400"); err != nil {
+		t.Fatalf("mark quarantined: %v", err)
+	}
+	if got := view(); got.Status != ledger.OutboxQuarantined {
+		t.Fatalf("after quarantine status = %s, want quarantined", got.Status)
+	}
+	if err := store.ResolveOutbox(ctx, item.EventID, false, "operator rejected the notice"); err != nil {
+		t.Fatalf("resolve outbox: %v", err)
+	}
+	resolved := view()
+	if resolved.Status != ledger.OutboxRejected || resolved.ResolutionText == "" || resolved.ResolvedAt == "" {
+		t.Fatalf("resolved row = %+v, want rejected with reason and timestamp", resolved)
+	}
+
+	// A resolved row is no longer claimable.
+	again, err := store.ClaimDue(ctx, time.Now().UTC().Add(time.Hour), 10, time.Minute)
+	if err != nil {
+		t.Fatalf("claim after resolution: %v", err)
+	}
+	if len(again) != 0 {
+		t.Fatalf("claimed %d resolved rows, want 0", len(again))
+	}
+}
+
+func checkReversals(t *testing.T, entries []ledger.PayableEntry, original ledger.PayableEntry) {
+	t.Helper()
+	reversed := int64(0)
+	for _, entry := range entries {
+		if entry.EntryType == "reversal" {
+			reversed += -entry.AmountMicros
+			if entry.Reverses != original.EntryID {
+				t.Fatalf("reversal %s references %q, want %q", entry.EntryID, entry.Reverses, original.EntryID)
+			}
+		}
+	}
+	if reversed != 2500 {
+		t.Fatalf("cumulative reversed = %d, want 2500", reversed)
+	}
+}
+
+func checkLedgerRoutes(t *testing.T, do func(string, string, string, bool) *httptest.ResponseRecorder) {
+	t.Helper()
+	if code := do(http.MethodGet, "/admin/v1/billable-outbox?limit=5", "", true).Code; code != http.StatusOK {
+		t.Fatalf("list outbox = %d, want 200", code)
+	}
+	if code := do(http.MethodGet, "/admin/v1/publisher-payable/audit?limit=5", "", true).Code; code != http.StatusOK {
+		t.Fatalf("list audit = %d, want 200", code)
+	}
+	if code := do(http.MethodGet, "/admin/v1/publisher-payable/export", "", true).Code; code != http.StatusOK {
+		t.Fatalf("export = %d, want 200", code)
+	}
+	if code := do(http.MethodGet, "/admin/v1/publisher-payable/export?from=not-a-time", "", true).Code; code != http.StatusBadRequest {
+		t.Fatalf("invalid export range = %d, want 400", code)
+	}
+	if code := do(http.MethodGet, "/admin/v1/publisher-payable/unknown", "", true).Code; code != http.StatusNotFound {
+		t.Fatalf("unknown route = %d, want 404", code)
+	}
+}
+
+func checkExport(ctx context.Context, t *testing.T, store *ledger.Store, imp ledger.Impression) {
+	t.Helper()
+	summary, err := store.ExportPayable(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatalf("export payable: %v", err)
+	}
+	if len(summary.Totals) != 1 {
+		t.Fatalf("export totals = %d, want 1", len(summary.Totals))
+	}
+	total := summary.Totals[0]
+	if total.BillableMicros != 2500 || total.ReversalMicros != 1000 || total.NetPayableMicros != 1500 {
+		t.Fatalf("export total = %+v, want billable 2500 / reversal 1000 / net 1500", total)
+	}
+	if total.PublisherID != imp.PublisherID {
+		t.Fatalf("export publisher = %q, want %q", total.PublisherID, imp.PublisherID)
+	}
+
+	if _, err := store.ExportPayable(ctx, time.Now().Add(time.Hour), time.Now()); !errors.Is(err, ledger.ErrExportRange) {
+		t.Fatalf("inverted range error = %v, want ErrExportRange", err)
+	}
+}
+
+func checkRemainingClaims(ctx context.Context, t *testing.T, store *ledger.Store, now time.Time, locked string) {
+	t.Helper()
 	remaining, err := store.ClaimDue(ctx, now, 32, time.Minute)
 	if err != nil || len(remaining) != 1 || remaining[0].EventID != locked || remaining[0].AttemptCount != 0 {
 		t.Fatalf("unexpected remainder %d %v", len(remaining), err)

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -32,33 +33,12 @@ func (s *SQLStore) PublishPending(ctx context.Context, client *valkey.Client) (b
 	if err != nil {
 		return false, fmt.Errorf("begin SSP outbox publish: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollback(tx)
 
-	rows, err := tx.QueryContext(ctx, `SELECT event_id FROM ssp_config_outbox
-		WHERE tenant_id = ? AND published_at IS NULL
-		AND (next_attempt_at IS NULL OR next_attempt_at <= UTC_TIMESTAMP(6))
-		ORDER BY created_at LIMIT 64 FOR UPDATE SKIP LOCKED`, s.tenantID)
+	eventIDs, err := s.claimEvents(ctx, tx)
 	if err != nil {
-		return false, fmt.Errorf("claim SSP config outbox: %w", err)
+		return false, err
 	}
-	var eventIDs [][]byte
-	for rows.Next() {
-		var eventID []byte
-		if err := rows.Scan(&eventID); err != nil {
-			rows.Close()
-			return false, fmt.Errorf("scan SSP config outbox: %w", err)
-		}
-		eventIDs = append(eventIDs, append([]byte(nil), eventID...))
-	}
-	rowErr := rows.Err()
-	closeErr := rows.Close()
-	if rowErr != nil {
-		return false, fmt.Errorf("iterate SSP config outbox: %w", rowErr)
-	}
-	if closeErr != nil {
-		return false, fmt.Errorf("close SSP config outbox rows: %w", closeErr)
-	}
-
 	manifestVersion, err := s.claimManifestVersion(ctx, tx, len(eventIDs) > 0)
 	if err != nil {
 		return false, err
@@ -72,37 +52,30 @@ func (s *SQLStore) PublishPending(ctx context.Context, client *valkey.Client) (b
 		return false, nil
 	}
 	if err != nil {
-		_ = tx.Rollback()
+		rollback(tx)
 		s.recordPublishFailure(ctx, eventIDs)
 		return false, err
 	}
-	manifestPayload, err := json.Marshal(manifest)
+	payload, err := manifestEnvelope(manifest)
 	if err != nil {
-		return false, fmt.Errorf("encode SSP manifest: %w", err)
-	}
-	manifestHash := sha256.Sum256(manifestPayload)
-	payload, err := json.Marshal(struct {
-		SchemaVersion int             `json:"schema_version"`
-		Version       string          `json:"version"`
-		GeneratedAt   time.Time       `json:"generated_at"`
-		PayloadHash   string          `json:"payload_hash"`
-		Manifest      json.RawMessage `json:"manifest"`
-	}{1, manifest.Version, time.Now().UTC(), hex.EncodeToString(manifestHash[:]), manifestPayload})
-	if err != nil {
-		return false, fmt.Errorf("encode SSP manifest envelope: %w", err)
+		return false, err
 	}
 	key := "ssp:manifest:{" + s.tenantHex + "}"
 	result, err := client.Do(ctx, "EVAL", publishManifestScript, "1", key, manifest.Version, string(payload))
 	if err != nil {
-		_ = tx.Rollback()
+		rollback(tx)
 		s.recordPublishFailure(ctx, eventIDs)
 		return false, fmt.Errorf("publish SSP manifest to Valkey: %w", err)
 	}
 	if _, ok := result.(int64); !ok {
-		_ = tx.Rollback()
+		rollback(tx)
 		s.recordPublishFailure(ctx, eventIDs)
 		return false, fmt.Errorf("unexpected Valkey manifest publish response %T", result)
 	}
+	return s.acknowledgeEvents(ctx, tx, eventIDs)
+}
+
+func (s *SQLStore) acknowledgeEvents(ctx context.Context, tx *sql.Tx, eventIDs [][]byte) (bool, error) {
 	if len(eventIDs) == 0 {
 		if err := tx.Commit(); err != nil {
 			return false, fmt.Errorf("commit SSP manifest reconciliation: %w", err)
@@ -149,12 +122,14 @@ func (s *SQLStore) claimManifestVersion(ctx context.Context, tx *sql.Tx, increme
 
 func (s *SQLStore) recordPublishFailure(ctx context.Context, eventIDs [][]byte) {
 	for _, eventID := range eventIDs {
-		_, _ = s.db.ExecContext(ctx, `UPDATE ssp_config_outbox
+		if _, err := s.db.ExecContext(ctx, `UPDATE ssp_config_outbox
 			SET last_failed_at = UTC_TIMESTAMP(6),
 			last_error_sanitized = 'valkey_publish_failed',
 			next_attempt_at = DATE_ADD(UTC_TIMESTAMP(6), INTERVAL LEAST(300, POW(2, LEAST(failed_attempts + 1, 8))) SECOND),
 			failed_attempts = LEAST(65535, failed_attempts + 1)
-			WHERE tenant_id = ? AND event_id = ? AND published_at IS NULL`, s.tenantID, eventID)
+			WHERE tenant_id = ? AND event_id = ? AND published_at IS NULL`, s.tenantID, eventID); err != nil {
+			slog.WarnContext(ctx, "record SSP publish failure failed", "error", err)
+		}
 	}
 }
 
@@ -179,7 +154,7 @@ func (s *SQLStore) ListOutbox(ctx context.Context, status string, limit int) ([]
 	if err != nil {
 		return nil, fmt.Errorf("list SSP config outbox: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	events := make([]OutboxEvent, 0)
 	for rows.Next() {
 		var id, aggregateID []byte
@@ -217,8 +192,58 @@ func (s *SQLStore) RetryOutbox(ctx context.Context, eventID string) error {
 	if err != nil {
 		return err
 	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
+	if affectedRows(result) == 0 {
 		return ErrNotFound
 	}
 	return nil
+}
+
+func (s *SQLStore) claimEvents(ctx context.Context, tx *sql.Tx) (eventIDs [][]byte, err error) {
+	rows, err := tx.QueryContext(ctx, `SELECT event_id FROM ssp_config_outbox
+		WHERE tenant_id = ? AND published_at IS NULL
+		AND (next_attempt_at IS NULL OR next_attempt_at <= UTC_TIMESTAMP(6))
+		ORDER BY created_at LIMIT 64 FOR UPDATE SKIP LOCKED`, s.tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("claim SSP config outbox: %w", err)
+	}
+	defer func() {
+		if closeErr := rows.Close(); closeErr != nil {
+			if err == nil {
+				err = fmt.Errorf("close SSP config outbox rows: %w", closeErr)
+				eventIDs = nil
+			} else {
+				slog.Warn("close SSP outbox rows failed", "error", closeErr)
+			}
+		}
+	}()
+	for rows.Next() {
+		var eventID []byte
+		if err := rows.Scan(&eventID); err != nil {
+			return nil, fmt.Errorf("scan SSP config outbox: %w", err)
+		}
+		eventIDs = append(eventIDs, append([]byte(nil), eventID...))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate SSP config outbox: %w", err)
+	}
+	return eventIDs, nil
+}
+
+func manifestEnvelope(manifest *snapshot.Manifest) ([]byte, error) {
+	manifestPayload, err := json.Marshal(manifest)
+	if err != nil {
+		return nil, fmt.Errorf("encode SSP manifest: %w", err)
+	}
+	manifestHash := sha256.Sum256(manifestPayload)
+	payload, err := json.Marshal(struct {
+		SchemaVersion int             `json:"schema_version"`
+		Version       string          `json:"version"`
+		GeneratedAt   time.Time       `json:"generated_at"`
+		PayloadHash   string          `json:"payload_hash"`
+		Manifest      json.RawMessage `json:"manifest"`
+	}{1, manifest.Version, time.Now().UTC(), hex.EncodeToString(manifestHash[:]), manifestPayload})
+	if err != nil {
+		return nil, fmt.Errorf("encode SSP manifest envelope: %w", err)
+	}
+	return payload, nil
 }

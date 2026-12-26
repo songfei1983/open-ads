@@ -172,7 +172,7 @@ func (m MTLS) Authenticate(r *http.Request) (Principal, error) {
 		if !ok {
 			return Principal{}, ErrUnauthenticated
 		}
-		return Principal{Caller: identity.Caller, Tenant: identity.Tenant, Scopes: identity.Scopes}, nil
+		return Principal(identity), nil
 	}
 	commonName, err := commonNameOf(cert)
 	if err != nil {
@@ -182,7 +182,7 @@ func (m MTLS) Authenticate(r *http.Request) (Principal, error) {
 	if !ok {
 		return Principal{}, fmt.Errorf("%w: certificate subject %q is not provisioned", ErrUnauthenticated, commonName)
 	}
-	return Principal{Caller: identity.Caller, Tenant: identity.Tenant, Scopes: identity.Scopes}, nil
+	return Principal(identity), nil
 }
 
 func commonNameOf(cert *x509.Certificate) (string, error) {

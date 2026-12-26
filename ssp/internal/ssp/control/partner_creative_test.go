@@ -24,7 +24,7 @@ const partnerSecret = "partner-signing-secret-0123456789abcdef"
 
 func partnerSignedRequest(t *testing.T, method, target string, body []byte, secret string, timestamp int64, nonce string) *http.Request {
 	t.Helper()
-	request := httptest.NewRequest(method, target, bytes.NewReader(body))
+	request := httptest.NewRequestWithContext(t.Context(), method, target, bytes.NewReader(body))
 	if len(body) > 0 {
 		request.Header.Set("Content-Type", "application/json")
 	}
@@ -72,7 +72,7 @@ func TestPartnerCreativeUploadRequiresSignatureAndPreventsReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload := imageBuffer.Bytes()
-	unsigned := httptest.NewRequest(http.MethodPost, target, bytes.NewReader(payload))
+	unsigned := httptest.NewRequestWithContext(t.Context(), http.MethodPost, target, bytes.NewReader(payload))
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, unsigned)
 	if recorder.Code != http.StatusUnauthorized || !strings.Contains(recorder.Body.String(), "signature_required") {

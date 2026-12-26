@@ -23,7 +23,7 @@ func TestProductionJSONLogsKeepUntrustedValuesInOneRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = output.Close() })
+	t.Cleanup(func() { closeTestResource(t, output) })
 	original := os.Stdout
 	os.Stdout = output
 	logger := observability.NewLogger("dmp", "INFO")
@@ -33,7 +33,7 @@ func TestProductionJSONLogsKeepUntrustedValuesInOneRecord(t *testing.T) {
 	payload := "\r\n{\"level\":\"ERROR\",\"forged\":true}\n\x1b[2J\t\\"
 	path := "/untrusted/" + payload
 	target := &url.URL{Scheme: "http", Host: "service.test", Path: path}
-	request := httptest.NewRequest(http.MethodGet, target.String(), nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target.String(), nil)
 	server := adapterHTTP.NewServer(&config.Config{}, logger)
 	server.Handler().ServeHTTP(httptest.NewRecorder(), request)
 

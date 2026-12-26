@@ -29,26 +29,18 @@ func ParseCPMMicros(raw string) (int64, error) {
 		return 0, ErrInvalidPrice
 	}
 	// Normalise to exactly six fraction digits, remembering the rounding digit.
+	round := len(fractionPart) > 6 && fractionPart[6] >= '5'
 	if len(fractionPart) > 6 {
-		roundDigit := fractionPart[6]
 		fractionPart = fractionPart[:6]
-		if roundDigit >= '5' {
-			// Banker's rounding: increment only when the current micro value is odd.
-			micros, err := joinMicros(integerPart, fractionPart)
-			if err != nil {
-				return 0, err
-			}
-			if micros%2 != 0 {
-				micros++
-			}
-			return checkOverflow(micros)
-		}
 	} else {
 		fractionPart += strings.Repeat("0", 6-len(fractionPart))
 	}
 	micros, err := joinMicros(integerPart, fractionPart)
 	if err != nil {
 		return 0, err
+	}
+	if round && micros%2 != 0 {
+		micros++
 	}
 	return checkOverflow(micros)
 }

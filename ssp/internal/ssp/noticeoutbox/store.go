@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 )
 
@@ -62,7 +64,7 @@ func (s *Store) Enqueue(ctx context.Context, items []Item, now time.Time) (int, 
 	if err != nil {
 		return 0, fmt.Errorf("begin notice enqueue: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollback(tx)
 	for _, item := range items {
 		if item.NoticeID == "" {
 			return 0, fmt.Errorf("enqueue notice with empty notice_id")
@@ -101,37 +103,11 @@ func (s *Store) ClaimDue(ctx context.Context, now time.Time, limit int, lease ti
 	if err != nil {
 		return nil, fmt.Errorf("begin notice claim: %w", err)
 	}
-	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT notice_id, endpoint_id, auction_id, bid_id, url_template,
-		reason, price_micros, replay_safe, signing_secret, attempt_count
-		FROM ssp_notice_outbox
-		WHERE tenant_id = ? AND status IN ('pending', 'sending') AND next_attempt_at <= ?
-		ORDER BY next_attempt_at, notice_id LIMIT ? FOR UPDATE SKIP LOCKED`, s.tenant, now.UTC(), limit)
+	defer rollback(tx)
+	items, err := s.selectDue(ctx, tx, now, limit)
 	if err != nil {
-		return nil, fmt.Errorf("select due notices: %w", err)
-	}
-	items := make([]Item, 0, limit)
-	for rows.Next() {
-		var item Item
-		var replay int
-		var secret []byte
-		if err := rows.Scan(&item.NoticeID, &item.EndpointID, &item.AuctionID, &item.BidID,
-			&item.URLTemplate, &item.Reason, &item.PriceMicros, &replay, &secret,
-			&item.AttemptCount); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("scan due notice: %w", err)
-		}
-		item.ReplaySafe = replay != 0
-		if len(secret) > 0 {
-			item.SigningSecret = append([]byte(nil), secret...)
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
 		return nil, err
 	}
-	rows.Close()
 
 	attemptAt := now.UTC().Add(lease)
 	for i := range items {
@@ -197,8 +173,8 @@ func (s *Store) Stats(ctx context.Context) (Stats, error) {
 }
 
 func (s *Store) mutate(ctx context.Context, query string, item Item, args ...any) error {
-	all := append(args, s.tenant, item.NoticeID, item.AttemptCount+1)
-	if _, err := s.db.ExecContext(ctx, query, all...); err != nil {
+	args = append(args, s.tenant, item.NoticeID, item.AttemptCount+1)
+	if _, err := s.db.ExecContext(ctx, query, args...); err != nil {
 		return fmt.Errorf("mutate notice outbox: %w", err)
 	}
 	return nil
@@ -216,4 +192,46 @@ func nullableText(text string) any {
 		return nil
 	}
 	return text
+}
+
+func rollback(tx *sql.Tx) {
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		slog.Error("roll back transaction", "error", err)
+	}
+}
+
+func (s *Store) selectDue(ctx context.Context, tx *sql.Tx, now time.Time, limit int) ([]Item, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT notice_id, endpoint_id, auction_id, bid_id, url_template,
+		reason, price_micros, replay_safe, signing_secret, attempt_count
+		FROM ssp_notice_outbox
+		WHERE tenant_id = ? AND status IN ('pending', 'sending') AND next_attempt_at <= ?
+		ORDER BY next_attempt_at, notice_id LIMIT ? FOR UPDATE SKIP LOCKED`, s.tenant, now.UTC(), limit)
+	if err != nil {
+		return nil, fmt.Errorf("select due notices: %w", err)
+	}
+	defer func() {
+		if err := rows.Close(); err != nil {
+			slog.Warn("close due rows", "error", err)
+		}
+	}()
+	items := make([]Item, 0, limit)
+	for rows.Next() {
+		var item Item
+		var replay int
+		var secret []byte
+		if err := rows.Scan(&item.NoticeID, &item.EndpointID, &item.AuctionID, &item.BidID,
+			&item.URLTemplate, &item.Reason, &item.PriceMicros, &replay, &secret,
+			&item.AttemptCount); err != nil {
+			return nil, fmt.Errorf("scan due notice: %w", err)
+		}
+		item.ReplaySafe = replay != 0
+		if len(secret) > 0 {
+			item.SigningSecret = append([]byte(nil), secret...)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

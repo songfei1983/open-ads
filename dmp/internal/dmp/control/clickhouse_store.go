@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
-
+	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
@@ -62,7 +62,9 @@ func OpenClickHouse(ctx context.Context, addr, user, password, database string) 
 		return nil, fmt.Errorf("open clickhouse: %w", err)
 	}
 	if err := conn.Ping(ctx); err != nil {
-		_ = conn.Close()
+		if closeErr := conn.Close(); closeErr != nil {
+			slog.Warn("close unavailable ClickHouse connection", "error", closeErr)
+		}
 		return nil, fmt.Errorf("ping clickhouse: %w", err)
 	}
 	return conn, nil
@@ -98,40 +100,52 @@ func (s *ClickHouseStore) listNamespaces(ctx context.Context, id string) ([]Name
 		subject_key_version, retention_months, status, written_at
 		FROM dmp_namespace_version
 		WHERE tenant_id = ?`
+	return readCurrentDefinitions(ctx, s, query, "namespace", "namespace", id, func(rows driver.Rows) (Namespace, string, error) {
+		var item Namespace
+		err := rows.Scan(&item.ID, &item.Version, &item.revisionID, &item.DisplayName,
+			&item.HashingAlgorithm, &item.SubjectKeyVersion, &item.RetentionMonths,
+			&item.Status, &item.WrittenAt)
+		return item, item.ID, err
+	})
+}
+
+// readCurrentDefinitions keeps the first revision of each id. The queries sort by
+// id, descending version and ascending revision id to resolve concurrent writes.
+func readCurrentDefinitions[T any](ctx context.Context, s *ClickHouseStore, query, kind, idColumn, id string, scan func(driver.Rows) (T, string, error)) ([]T, error) {
+	// idColumn comes from the fixed definition schema. Bind the caller's id separately.
 	args := []any{s.tenantID}
 	if id != "" {
-		query += ` AND namespace = ?`
+		query += " AND " + idColumn + " = ?"
 		args = append(args, id)
 	}
-	query += ` ORDER BY namespace ASC, version DESC, revision_id ASC`
-
+	query += " ORDER BY " + idColumn + " ASC, version DESC, revision_id ASC"
 	rows, err := s.conn.Query(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("%w: list namespaces: %v", ErrStoreUnavailable, err)
+		return nil, storeFailure("list "+kind+"s", err)
 	}
-	defer rows.Close()
-
-	var items []Namespace
+	defer closeDefinitionRows(rows)
+	current := make([]T, 0)
+	var previous string
 	for rows.Next() {
-		var item Namespace
-		if err := rows.Scan(&item.ID, &item.Version, &item.revisionID, &item.DisplayName,
-			&item.HashingAlgorithm, &item.SubjectKeyVersion, &item.RetentionMonths,
-			&item.Status, &item.WrittenAt); err != nil {
-			return nil, fmt.Errorf("%w: scan namespace: %v", ErrStoreUnavailable, err)
+		item, id, err := scan(rows)
+		if err != nil {
+			return nil, storeFailure("scan "+kind, err)
 		}
-		items = append(items, item)
+		if len(current) == 0 || id != previous {
+			current = append(current, item)
+			previous = id
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("%w: list namespaces: %v", ErrStoreUnavailable, err)
-	}
-	current := make([]Namespace, 0, len(items))
-	for _, item := range items {
-		if len(current) > 0 && current[len(current)-1].ID == item.ID {
-			continue
-		}
-		current = append(current, item)
+		return nil, storeFailure("list "+kind+"s", err)
 	}
 	return current, nil
+}
+
+func closeDefinitionRows(rows driver.Rows) {
+	if err := rows.Close(); err != nil {
+		slog.Warn("close DMP definition query", "error", err)
+	}
 }
 
 // CreateNamespace writes version 1 of a namespace definition.
@@ -237,39 +251,12 @@ func (s *ClickHouseStore) listProviders(ctx context.Context, id string) ([]Provi
 	query := `SELECT provider_id, version, revision_id, display_name, namespace, license_version, status, written_at
 		FROM dmp_provider_version
 		WHERE tenant_id = ?`
-	args := []any{s.tenantID}
-	if id != "" {
-		query += ` AND provider_id = ?`
-		args = append(args, id)
-	}
-	query += ` ORDER BY provider_id ASC, version DESC, revision_id ASC`
-
-	rows, err := s.conn.Query(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("%w: list providers: %v", ErrStoreUnavailable, err)
-	}
-	defer rows.Close()
-
-	var items []Provider
-	for rows.Next() {
+	return readCurrentDefinitions(ctx, s, query, "provider", "provider_id", id, func(rows driver.Rows) (Provider, string, error) {
 		var item Provider
-		if err := rows.Scan(&item.ID, &item.Version, &item.revisionID, &item.DisplayName,
-			&item.Namespace, &item.LicenseVersion, &item.Status, &item.WrittenAt); err != nil {
-			return nil, fmt.Errorf("%w: scan provider: %v", ErrStoreUnavailable, err)
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("%w: list providers: %v", ErrStoreUnavailable, err)
-	}
-	current := make([]Provider, 0, len(items))
-	for _, item := range items {
-		if len(current) > 0 && current[len(current)-1].ID == item.ID {
-			continue
-		}
-		current = append(current, item)
-	}
-	return current, nil
+		err := rows.Scan(&item.ID, &item.Version, &item.revisionID, &item.DisplayName,
+			&item.Namespace, &item.LicenseVersion, &item.Status, &item.WrittenAt)
+		return item, item.ID, err
+	})
 }
 
 // CreateProvider writes version 1 of a provider definition.
@@ -384,39 +371,12 @@ func (s *ClickHouseStore) listSegments(ctx context.Context, id string) ([]Segmen
 	query := `SELECT segment_id, version, revision_id, provider_id, name, description, status, valid_from, written_at
 		FROM dmp_segment_definition_version
 		WHERE tenant_id = ?`
-	args := []any{s.tenantID}
-	if id != "" {
-		query += ` AND segment_id = ?`
-		args = append(args, id)
-	}
-	query += ` ORDER BY segment_id ASC, version DESC, revision_id ASC`
-
-	rows, err := s.conn.Query(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("%w: list segments: %v", ErrStoreUnavailable, err)
-	}
-	defer rows.Close()
-
-	var items []Segment
-	for rows.Next() {
+	return readCurrentDefinitions(ctx, s, query, "segment", "segment_id", id, func(rows driver.Rows) (Segment, string, error) {
 		var item Segment
-		if err := rows.Scan(&item.ID, &item.Version, &item.revisionID, &item.ProviderID, &item.Name,
-			&item.Description, &item.Status, &item.ValidFrom, &item.WrittenAt); err != nil {
-			return nil, fmt.Errorf("%w: scan segment: %v", ErrStoreUnavailable, err)
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("%w: list segments: %v", ErrStoreUnavailable, err)
-	}
-	current := make([]Segment, 0, len(items))
-	for _, item := range items {
-		if len(current) > 0 && current[len(current)-1].ID == item.ID {
-			continue
-		}
-		current = append(current, item)
-	}
-	return current, nil
+		err := rows.Scan(&item.ID, &item.Version, &item.revisionID, &item.ProviderID, &item.Name,
+			&item.Description, &item.Status, &item.ValidFrom, &item.WrittenAt)
+		return item, item.ID, err
+	})
 }
 
 // CreateSegment writes version 1 of a segment definition.
@@ -533,9 +493,9 @@ func (s *ClickHouseStore) ListAudit(ctx context.Context, query AuditQuery) ([]Au
 
 	rows, err := s.conn.Query(ctx, sql, args...)
 	if err != nil {
-		return nil, fmt.Errorf("%w: list audit: %v", ErrStoreUnavailable, err)
+		return nil, storeFailure("list audit", err)
 	}
-	defer rows.Close()
+	defer closeDefinitionRows(rows)
 
 	var entries []AuditEntry
 	for rows.Next() {
@@ -546,7 +506,7 @@ func (s *ClickHouseStore) ListAudit(ctx context.Context, query AuditQuery) ([]Au
 		entries = append(entries, entry)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("%w: list audit: %v", ErrStoreUnavailable, err)
+		return nil, storeFailure("list audit", err)
 	}
 	return entries, nil
 }
@@ -557,7 +517,7 @@ func scanAudit(rows driver.Rows) (AuditEntry, error) {
 	if err := rows.Scan(&entry.AuditID, &entry.Actor, &entry.Action, &entry.ResourceType,
 		&entry.ResourceID, &entry.ResourceVersion, &entry.RequestID, &entry.Outcome,
 		&entry.Detail, &entry.OccurredAt, &entry.IntentID, &entry.Phase); err != nil {
-		return AuditEntry{}, fmt.Errorf("%w: scan audit: %v", ErrStoreUnavailable, err)
+		return AuditEntry{}, storeFailure("scan audit", err)
 	}
 	return entry, nil
 }
@@ -587,9 +547,9 @@ func (s *ClickHouseStore) UnfinishedIntents(ctx context.Context, grace time.Dura
 		ORDER BY occurred_at DESC LIMIT ?`
 	rows, err := s.conn.Query(ctx, sql, s.tenantID, PhaseIntent, s.tenantID, PhaseOutcome, uint64(limit))
 	if err != nil {
-		return nil, fmt.Errorf("%w: unfinished intents: %v", ErrStoreUnavailable, err)
+		return nil, storeFailure("unfinished intents", err)
 	}
-	defer rows.Close()
+	defer closeDefinitionRows(rows)
 
 	var entries []AuditEntry
 	for rows.Next() {
@@ -600,7 +560,7 @@ func (s *ClickHouseStore) UnfinishedIntents(ctx context.Context, grace time.Dura
 		entries = append(entries, entry)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("%w: unfinished intents: %v", ErrStoreUnavailable, err)
+		return nil, storeFailure("unfinished intents", err)
 	}
 	return entries, nil
 }
@@ -608,14 +568,16 @@ func (s *ClickHouseStore) UnfinishedIntents(ctx context.Context, grace time.Dura
 func (s *ClickHouseStore) insert(ctx context.Context, table string, columns []string, values []any) error {
 	batch, err := s.conn.PrepareBatch(ctx, "INSERT INTO "+table+" ("+strings.Join(columns, ", ")+")")
 	if err != nil {
-		return fmt.Errorf("%w: prepare %s insert: %v", ErrStoreUnavailable, table, err)
+		return storeFailure(fmt.Sprintf("prepare %s insert", table), err)
 	}
 	if err := batch.Append(values...); err != nil {
-		_ = batch.Abort()
-		return fmt.Errorf("%w: append %s row: %v", ErrStoreUnavailable, table, err)
+		if abortErr := batch.Abort(); abortErr != nil {
+			slog.WarnContext(ctx, "abort definition insert", "error", abortErr)
+		}
+		return storeFailure(fmt.Sprintf("append %s row", table), err)
 	}
 	if err := batch.Send(); err != nil {
-		return fmt.Errorf("%w: insert %s row: %v", ErrStoreUnavailable, table, err)
+		return storeFailure(fmt.Sprintf("insert %s row", table), err)
 	}
 	return nil
 }
@@ -650,7 +612,7 @@ func (s *ClickHouseStore) recordIntent(ctx context.Context, meta Mutation, actio
 	}
 	intent, err := uuid.Parse(raw)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("parse intent id: %v", err)
+		return uuid.Nil, fmt.Errorf("parse intent id: %w", err)
 	}
 	if err := s.recordAudit(ctx, meta, intent, PhaseIntent, action, resourceType, resourceID, 0, "", ""); err != nil {
 		return uuid.Nil, fmt.Errorf("record intent for %s %q: %w", resourceType, resourceID, err)
@@ -669,7 +631,7 @@ func (s *ClickHouseStore) recordAudit(ctx context.Context, meta Mutation, intent
 	}
 	auditID, err := uuid.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("parse audit id: %v", err)
+		return fmt.Errorf("parse audit id: %w", err)
 	}
 	actor := meta.Actor
 	if actor == "" {
@@ -684,4 +646,10 @@ func (s *ClickHouseStore) recordAudit(ctx context.Context, meta Mutation, intent
 	}
 	return s.insert(ctx, "dmp_control_audit", auditColumns,
 		[]any{s.tenantID, auditID, s.now(), actor, action, resourceType, resourceID, version, meta.RequestID, outcome, detail, phase, intent})
+}
+
+// Only ErrStoreUnavailable is part of the control API. Keep driver details
+// diagnostic so they cannot be mistaken for a domain error by the handler.
+func storeFailure(operation string, cause error) error {
+	return fmt.Errorf("%w: %s: %s", ErrStoreUnavailable, operation, cause.Error())
 }

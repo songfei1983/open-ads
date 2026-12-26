@@ -104,225 +104,281 @@ type Config struct {
 
 // Load loads configuration from environment variables with sensible defaults.
 func Load() (*Config, error) {
+	cfg := &Config{}
+	if err := cfg.loadService(); err != nil {
+		return nil, err
+	}
+	if err := cfg.loadTokensAndLimits(); err != nil {
+		return nil, err
+	}
+	if err := cfg.loadSupply(); err != nil {
+		return nil, err
+	}
+	cfg.loadStrings()
+	if err := cfg.validateService(); err != nil {
+		return nil, err
+	}
+	if err := cfg.validateLimits(); err != nil {
+		return nil, err
+	}
+	if err := cfg.normalizeOrigin(); err != nil {
+		return nil, err
+	}
+	if err := cfg.validateKeys(); err != nil {
+		return nil, err
+	}
+	if err := cfg.validateControl(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+func (cfg *Config) loadService() error {
 	workloadTLS, err := securehttp.Load(true)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	port, err := getEnvInt("SSP_PORT", 8080)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	dbPort, err := getEnvInt("SSP_DB_PORT", 3306)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	auctionTimeout, err := getEnvInt("AUCTION_TIMEOUT_MS", 80)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	dmpTimeout, err := getEnvInt("DMP_TIMEOUT_MS", 15)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	dspTimeout, err := getEnvInt("DSP_TIMEOUT_MS", 50)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	valkeyTLS, err := getEnvBool("SSP_VALKEY_TLS")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	configPublisher, err := getEnvBool("SSP_CONFIG_PUBLISHER")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	allowPrivateCallbacks, err := getEnvBool("SSP_ALLOW_PRIVATE_CALLBACKS")
 	if err != nil {
-		return nil, err
+		return err
 	}
+	cfg.TLS = workloadTLS
+	cfg.Port = port
+	cfg.DBPort = dbPort
+	cfg.AuctionTimeout = time.Duration(auctionTimeout) * time.Millisecond
+	cfg.DMPTimeout = time.Duration(dmpTimeout) * time.Millisecond
+	cfg.DSPTimeout = time.Duration(dspTimeout) * time.Millisecond
+	cfg.ValkeyTLS = valkeyTLS
+	cfg.ConfigPublisher = configPublisher
+	cfg.AllowPrivateCallbacks = allowPrivateCallbacks
+	return nil
+}
+
+func (cfg *Config) loadTokensAndLimits() error {
 	// The encrypted token wire format stores a nonzero, one-byte key version.
 	tokenKeyVersion, err := strconv.ParseUint(getEnv("SSP_TOKEN_KEY_VERSION", "1"), 10, 8)
 	if err != nil || tokenKeyVersion == 0 {
-		return nil, fmt.Errorf("SSP_TOKEN_KEY_VERSION must be between 1 and 255")
+		return fmt.Errorf("SSP_TOKEN_KEY_VERSION must be between 1 and 255")
 	}
 	renderTokenTTL, err := getEnvInt("SSP_RENDER_TOKEN_TTL_SECONDS", 300)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	eventTokenTTL, err := getEnvInt("SSP_EVENT_TOKEN_TTL_SECONDS", 3600)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	maxSegments, err := getEnvInt("SSP_DMP_MAX_SEGMENTS", 10)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	clientRateLimit, err := getEnvInt("SSP_CLIENT_RATE_LIMIT_PER_SECOND", 0)
 	if err != nil {
-		return nil, err
+		return err
 	}
+	cfg.TokenKeyVersion = uint32(tokenKeyVersion)
+	cfg.RenderTokenTTL = time.Duration(renderTokenTTL) * time.Second
+	cfg.EventTokenTTL = time.Duration(eventTokenTTL) * time.Second
+	cfg.MaxSegments = maxSegments
+	cfg.ClientRateLimit = clientRateLimit
+	return nil
+}
+
+func (cfg *Config) loadSupply() error {
 	supplyAllowedCIDRs, err := parseCIDRList(getEnv("SSP_SUPPLY_ALLOWED_CIDRS", ""))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	requestSignatureTTL, err := getEnvInt("SSP_REQUEST_SIGNATURE_TTL_SECONDS", 300)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	requireSupplySignature := true
 	if raw := strings.TrimSpace(os.Getenv("SSP_REQUIRE_SUPPLY_SIGNATURE")); raw != "" {
 		parsed, parseErr := strconv.ParseBool(raw)
 		if parseErr != nil {
-			return nil, fmt.Errorf("invalid boolean environment variable SSP_REQUIRE_SUPPLY_SIGNATURE: %w", parseErr)
+			return fmt.Errorf("invalid boolean environment variable SSP_REQUIRE_SUPPLY_SIGNATURE: %w", parseErr)
 		}
 		requireSupplySignature = parsed
 	}
 	maxInflight, err := getEnvInt("SSP_MAX_INFLIGHT_AUCTIONS", 512)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	breakerFailures, err := getEnvInt("SSP_DSP_CIRCUIT_BREAKER_FAILURES", 5)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	breakerCooldown, err := getEnvInt("SSP_DSP_CIRCUIT_BREAKER_COOLDOWN_MS", 1000)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	cfg := &Config{
-		TLS:             workloadTLS,
-		ServiceName:     getEnv("SERVICE_NAME", "open-ads-ssp"),
-		Environment:     getEnv("ENVIRONMENT", "development"),
-		ConfigVersion:   getEnv("CONFIG_VERSION", "dev"),
-		Port:            port,
-		DBHost:          getEnv("SSP_DB_HOST", "127.0.0.1"),
-		DBPort:          dbPort,
-		DBUser:          getEnv("SSP_DB_USER", "ssp_user"),
-		DBPassword:      getEnv("SSP_DB_PASSWORD", "ssp_pass"),
-		DBName:          getEnv("SSP_DB_NAME", "ssp_db"),
-		ValkeyAddr:      getEnv("VALKEY_ADDR", "127.0.0.1:6379"),
-		ValkeyUser:      getEnv("SSP_VALKEY_USER", "ssp"),
-		ValkeyPassword:  getEnv("SSP_VALKEY_PASSWORD", "ssp_valkey_password"),
-		ValkeyTLS:       valkeyTLS,
-		DMPURL:          strings.TrimRight(getEnv("DMP_URL", ""), "/"),
-		DSPURL:          strings.TrimRight(getEnv("DSP_URL", ""), "/"),
-		AudienceKey:     getEnv("OPENADS_AUDIENCE_KEY", ""),
-		AdminTenantID:   getEnv("SSP_ADMIN_TENANT_ID", ""),
-		AdminToken:      getEnv("SSP_ADMIN_TOKEN", ""),
-		FinanceToken:    getEnv("SSP_FINANCE_TOKEN", ""),
-		InternalToken:   getEnv("SSP_INTERNAL_TOKEN", ""),
-		ConfigPublisher: configPublisher,
+	cfg.SupplyAllowedCIDRs = supplyAllowedCIDRs
+	cfg.RequestSignatureTTL = time.Duration(requestSignatureTTL) * time.Second
+	cfg.RequireSupplySignature = requireSupplySignature
+	cfg.MaxInflightAuctions = maxInflight
+	cfg.DSPCircuitBreakerFailures = breakerFailures
+	cfg.DSPCircuitBreakerCooldown = time.Duration(breakerCooldown) * time.Millisecond
+	return nil
+}
 
-		// Sandbox-only: every peer sits on a private container network, so the
-		// outbound private-address guard must be waived explicitly.
-		AllowPrivateCallbacks:     allowPrivateCallbacks,
-		PublicBaseURL:             strings.TrimRight(getEnv("SSP_PUBLIC_BASE_URL", ""), "/"),
-		RequestSignatureTTL:       time.Duration(requestSignatureTTL) * time.Second,
-		RequireSupplySignature:    requireSupplySignature,
-		SupplyAllowedCIDRs:        supplyAllowedCIDRs,
-		MaxInflightAuctions:       maxInflight,
-		DSPCircuitBreakerFailures: breakerFailures,
-		DSPCircuitBreakerCooldown: time.Duration(breakerCooldown) * time.Millisecond,
-		DSPBidSigningSecret:       getEnv("SSP_DSP_BID_SIGNING_SECRET", ""),
-		DSPCallbackSigningSecret:  getEnv("SSP_DSP_CALLBACK_SIGNING_SECRET", ""),
-		AssetStoreRoot:            getEnv("OPENADS_ASSET_STORE_ROOT", "/var/openads/assets/ssp-read"),
-		TokenKey:                  strings.TrimSpace(getEnv("SSP_TOKEN_KEY", "")),
-		TokenKeyVersion:           uint32(tokenKeyVersion),
-		RenderTokenTTL:            time.Duration(renderTokenTTL) * time.Second,
-		EventTokenTTL:             time.Duration(eventTokenTTL) * time.Second,
-		DMPNamespace:              getEnv("SSP_DMP_NAMESPACE", "publisher-account-v1"),
-		DMPProviderID:             getEnv("SSP_DMP_PROVIDER_ID", ""),
-		DMPTenantID:               getEnv("SSP_DMP_TENANT_ID", "tenant-default"),
-		SubjectHMACKey:            strings.TrimSpace(getEnv("SSP_SUBJECT_HMAC_KEY", "")),
-		MaxSegments:               maxSegments,
-		ClientRateLimit:           clientRateLimit,
-		AuctionTimeout:            time.Duration(auctionTimeout) * time.Millisecond,
-		DMPTimeout:                time.Duration(dmpTimeout) * time.Millisecond,
-		DSPTimeout:                time.Duration(dspTimeout) * time.Millisecond,
-		LogLevel:                  getEnv("LOG_LEVEL", "INFO"),
-	}
+func (cfg *Config) loadStrings() {
+	cfg.ServiceName = getEnv("SERVICE_NAME", "open-ads-ssp")
+	cfg.Environment = getEnv("ENVIRONMENT", "development")
+	cfg.ConfigVersion = getEnv("CONFIG_VERSION", "dev")
+	cfg.DBHost = getEnv("SSP_DB_HOST", "127.0.0.1")
+	cfg.DBUser = getEnv("SSP_DB_USER", "ssp_user")
+	cfg.DBPassword = getEnv("SSP_DB_PASSWORD", "ssp_pass")
+	cfg.DBName = getEnv("SSP_DB_NAME", "ssp_db")
+	cfg.ValkeyAddr = getEnv("VALKEY_ADDR", "127.0.0.1:6379")
+	cfg.ValkeyUser = getEnv("SSP_VALKEY_USER", "ssp")
+	cfg.ValkeyPassword = getEnv("SSP_VALKEY_PASSWORD", "ssp_valkey_password")
+	cfg.DMPURL = strings.TrimRight(getEnv("DMP_URL", ""), "/")
+	cfg.DSPURL = strings.TrimRight(getEnv("DSP_URL", ""), "/")
+	cfg.AudienceKey = getEnv("OPENADS_AUDIENCE_KEY", "")
+	cfg.AdminTenantID = getEnv("SSP_ADMIN_TENANT_ID", "")
+	cfg.AdminToken = getEnv("SSP_ADMIN_TOKEN", "")
+	cfg.FinanceToken = getEnv("SSP_FINANCE_TOKEN", "")
+	cfg.InternalToken = getEnv("SSP_INTERNAL_TOKEN", "")
+	cfg.PublicBaseURL = strings.TrimRight(getEnv("SSP_PUBLIC_BASE_URL", ""), "/")
+	cfg.DSPBidSigningSecret = getEnv("SSP_DSP_BID_SIGNING_SECRET", "")
+	cfg.DSPCallbackSigningSecret = getEnv("SSP_DSP_CALLBACK_SIGNING_SECRET", "")
+	cfg.AssetStoreRoot = getEnv("OPENADS_ASSET_STORE_ROOT", "/var/openads/assets/ssp-read")
+	cfg.TokenKey = strings.TrimSpace(getEnv("SSP_TOKEN_KEY", ""))
+	cfg.DMPNamespace = getEnv("SSP_DMP_NAMESPACE", "publisher-account-v1")
+	cfg.DMPProviderID = getEnv("SSP_DMP_PROVIDER_ID", "")
+	cfg.DMPTenantID = getEnv("SSP_DMP_TENANT_ID", "tenant-default")
+	cfg.SubjectHMACKey = strings.TrimSpace(getEnv("SSP_SUBJECT_HMAC_KEY", ""))
+	cfg.LogLevel = getEnv("LOG_LEVEL", "INFO")
+}
+
+func (cfg *Config) validateService() error {
 	if !validLogLevel(cfg.LogLevel) {
-		return nil, fmt.Errorf("invalid log level: %q", cfg.LogLevel)
+		return fmt.Errorf("invalid log level: %q", cfg.LogLevel)
 	}
 
 	if cfg.Port <= 0 || cfg.Port > 65535 {
-		return nil, fmt.Errorf("invalid port: %d", cfg.Port)
+		return fmt.Errorf("invalid port: %d", cfg.Port)
 	}
 	if cfg.DBPort <= 0 || cfg.DBPort > 65535 {
-		return nil, fmt.Errorf("invalid database port: %d", cfg.DBPort)
+		return fmt.Errorf("invalid database port: %d", cfg.DBPort)
 	}
 	if cfg.AuctionTimeout <= 0 || cfg.DMPTimeout <= 0 || cfg.DSPTimeout <= 0 {
-		return nil, fmt.Errorf("timeouts must be positive")
+		return fmt.Errorf("timeouts must be positive")
 	}
 	if cfg.RenderTokenTTL <= 0 || cfg.EventTokenTTL <= 0 {
-		return nil, fmt.Errorf("token TTLs must be positive")
+		return fmt.Errorf("token TTLs must be positive")
 	}
+	return nil
+}
+
+func (cfg *Config) validateLimits() error {
 	if cfg.MaxSegments <= 0 || cfg.MaxSegments > 100 {
-		return nil, fmt.Errorf("SSP_DMP_MAX_SEGMENTS must be between 1 and 100")
+		return fmt.Errorf("SSP_DMP_MAX_SEGMENTS must be between 1 and 100")
 	}
 	if cfg.ClientRateLimit < 0 {
-		return nil, fmt.Errorf("SSP_CLIENT_RATE_LIMIT_PER_SECOND must not be negative")
+		return fmt.Errorf("SSP_CLIENT_RATE_LIMIT_PER_SECOND must not be negative")
 	}
 	if cfg.RequestSignatureTTL <= 0 {
-		return nil, fmt.Errorf("SSP_REQUEST_SIGNATURE_TTL_SECONDS must be positive")
+		return fmt.Errorf("SSP_REQUEST_SIGNATURE_TTL_SECONDS must be positive")
 	}
 	if cfg.MaxInflightAuctions < 0 {
-		return nil, fmt.Errorf("SSP_MAX_INFLIGHT_AUCTIONS must not be negative")
+		return fmt.Errorf("SSP_MAX_INFLIGHT_AUCTIONS must not be negative")
 	}
 	if cfg.DSPCircuitBreakerFailures < 0 || cfg.DSPCircuitBreakerCooldown < 0 {
-		return nil, fmt.Errorf("DSP circuit breaker settings must not be negative")
+		return fmt.Errorf("DSP circuit breaker settings must not be negative")
 	}
 	if cfg.DSPCircuitBreakerFailures > 0 && cfg.DSPCircuitBreakerCooldown == 0 {
-		return nil, fmt.Errorf("SSP_DSP_CIRCUIT_BREAKER_COOLDOWN_MS must be positive when the breaker is enabled")
+		return fmt.Errorf("SSP_DSP_CIRCUIT_BREAKER_COOLDOWN_MS must be positive when the breaker is enabled")
 	}
 	if cfg.DSPBidSigningSecret != "" && len(cfg.DSPBidSigningSecret) < 32 {
-		return nil, fmt.Errorf("SSP_DSP_BID_SIGNING_SECRET must be at least 32 characters")
+		return fmt.Errorf("SSP_DSP_BID_SIGNING_SECRET must be at least 32 characters")
 	}
 	if cfg.DSPCallbackSigningSecret != "" && len(cfg.DSPCallbackSigningSecret) < 32 {
-		return nil, fmt.Errorf("SSP_DSP_CALLBACK_SIGNING_SECRET must be at least 32 characters")
+		return fmt.Errorf("SSP_DSP_CALLBACK_SIGNING_SECRET must be at least 32 characters")
 	}
+	return nil
+}
+
+func (cfg *Config) normalizeOrigin() error {
 	if cfg.PublicBaseURL != "" {
 		origin, err := url.Parse(cfg.PublicBaseURL)
 		if err != nil || origin.Host == "" || (origin.Scheme != "http" && origin.Scheme != "https") || origin.RawQuery != "" || origin.Fragment != "" || (origin.Path != "" && origin.Path != "/") || origin.User != nil {
-			return nil, fmt.Errorf("SSP_PUBLIC_BASE_URL must be a bare http(s) origin without path, query or userinfo")
+			return fmt.Errorf("SSP_PUBLIC_BASE_URL must be a bare http(s) origin without path, query or userinfo")
 		}
 		cfg.PublicBaseURL = origin.Scheme + "://" + origin.Host
 	}
+	return nil
+}
+
+func (cfg *Config) validateKeys() error {
 	if cfg.TokenKey != "" {
 		key, err := hex.DecodeString(cfg.TokenKey)
 		if err != nil || len(key) != 32 {
-			return nil, fmt.Errorf("SSP_TOKEN_KEY must be 32 bytes of hex")
+			return fmt.Errorf("SSP_TOKEN_KEY must be 32 bytes of hex")
 		}
 	}
 	if cfg.SubjectHMACKey != "" {
 		key, err := hex.DecodeString(cfg.SubjectHMACKey)
 		if err != nil || len(key) < 32 {
-			return nil, fmt.Errorf("SSP_SUBJECT_HMAC_KEY must be at least 32 bytes of hex")
+			return fmt.Errorf("SSP_SUBJECT_HMAC_KEY must be at least 32 bytes of hex")
 		}
 	}
 	if cfg.AudienceKey != "" && (len(cfg.AudienceKey) < 32 || cfg.AdminTenantID == "") {
-		return nil, fmt.Errorf("OPENADS_AUDIENCE_KEY requires tenant and at least 32 bytes")
+		return fmt.Errorf("OPENADS_AUDIENCE_KEY requires tenant and at least 32 bytes")
 	}
+	return nil
+}
+
+func (cfg *Config) validateControl() error {
 	if cfg.AdminTenantID != "" {
 		tenant := strings.ToLower(strings.ReplaceAll(cfg.AdminTenantID, "-", ""))
 		if len(tenant) != 32 {
-			return nil, fmt.Errorf("SSP_ADMIN_TENANT_ID must be a UUID")
+			return fmt.Errorf("SSP_ADMIN_TENANT_ID must be a UUID")
 		}
 		cfg.AdminTenantID = tenant
 	}
 	if cfg.AdminToken != "" {
 		if cfg.AdminTenantID == "" || len(cfg.AdminToken) < 32 {
-			return nil, fmt.Errorf("SSP_ADMIN_TOKEN requires SSP_ADMIN_TENANT_ID and at least 32 characters")
+			return fmt.Errorf("SSP_ADMIN_TOKEN requires SSP_ADMIN_TENANT_ID and at least 32 characters")
 		}
 	}
 	if cfg.ConfigPublisher && cfg.AdminTenantID == "" {
-		return nil, fmt.Errorf("SSP_CONFIG_PUBLISHER requires SSP_ADMIN_TENANT_ID")
+		return fmt.Errorf("SSP_CONFIG_PUBLISHER requires SSP_ADMIN_TENANT_ID")
 	}
 
 	if cfg.TLS != nil && ((cfg.DSPURL != "" && !strings.HasPrefix(cfg.DSPURL, "https://")) || (cfg.DMPURL != "" && !strings.HasPrefix(cfg.DMPURL, "https://"))) {
-		return nil, fmt.Errorf("workload TLS requires HTTPS peer URLs")
+		return fmt.Errorf("workload TLS requires HTTPS peer URLs")
 	}
-	return cfg, nil
+	return nil
 }
 
 func validLogLevel(level string) bool {

@@ -346,7 +346,7 @@ func call(t *testing.T, ts *httptest.Server, method, path, body string) (int, ma
 	if body != "" {
 		reader = strings.NewReader(body)
 	}
-	request, err := http.NewRequest(method, ts.URL+path, reader)
+	request, err := http.NewRequestWithContext(t.Context(), method, ts.URL+path, reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +358,11 @@ func call(t *testing.T, ts *httptest.Server, method, path, body string) (int, ma
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	raw, err := io.ReadAll(response.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -374,7 +378,7 @@ func call(t *testing.T, ts *httptest.Server, method, path, body string) (int, ma
 
 func rawCall(t *testing.T, ts *httptest.Server, method, path string) (int, []byte) {
 	t.Helper()
-	request, err := http.NewRequest(method, ts.URL+path, nil)
+	request, err := http.NewRequestWithContext(t.Context(), method, ts.URL+path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -383,7 +387,11 @@ func rawCall(t *testing.T, ts *httptest.Server, method, path string) (int, []byt
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	raw, err := io.ReadAll(response.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -403,16 +411,22 @@ func createNamespace(t *testing.T, ts *httptest.Server) {
 func TestAdminAPIRequiresBearerToken(t *testing.T) {
 	ts, _ := newTestServer(t, newMemoryStore())
 
-	response, err := ts.Client().Get(ts.URL + "/admin/v1/namespaces")
+	unauthenticated, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/admin/v1/namespaces", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	response.Body.Close()
+	response, err := ts.Client().Do(unauthenticated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closeErr := response.Body.Close(); closeErr != nil {
+		t.Error(closeErr)
+	}
 	if response.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("missing token should be 401, got %d", response.StatusCode)
 	}
 
-	request, err := http.NewRequest(http.MethodGet, ts.URL+"/admin/v1/namespaces", nil)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/admin/v1/namespaces", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +435,9 @@ func TestAdminAPIRequiresBearerToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	badResponse.Body.Close()
+	if closeErr := badResponse.Body.Close(); closeErr != nil {
+		t.Error(closeErr)
+	}
 	if badResponse.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("wrong token should be 401, got %d", badResponse.StatusCode)
 	}
@@ -432,7 +448,7 @@ func TestAdminAPIDisabledWithoutConfiguration(t *testing.T) {
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 
-	request, err := http.NewRequest(http.MethodGet, ts.URL+"/admin/v1/namespaces", nil)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/admin/v1/namespaces", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,7 +457,11 @@ func TestAdminAPIDisabledWithoutConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	if response.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("unconfigured control plane should be 503, got %d", response.StatusCode)
 	}
@@ -469,6 +489,10 @@ func TestNamespaceVersioningAndConflict(t *testing.T) {
 		t.Fatalf("error envelope is missing the request id: %v", payload)
 	}
 
+	checkNamespaceAudit(t, ts, store)
+}
+func checkNamespaceAudit(t *testing.T, ts *httptest.Server, store *memoryStore) {
+	t.Helper()
 	entries := store.auditEntries()
 	if len(entries) != 3 {
 		t.Fatalf("expected 3 audit entries, got %d: %+v", len(entries), entries)
@@ -561,21 +585,7 @@ func TestProviderAndSegmentLifecycle(t *testing.T) {
 		t.Fatalf("namespace change should be rejected, got %d %v", status, payload)
 	}
 
-	status, segment := call(t, ts, http.MethodPost, "/admin/v1/segments",
-		`{"id":"seg-tech-enthusiasts","provider_id":"dmp-provider-01","name":"Tech enthusiasts","description":"Interest segment"}`)
-	if status != http.StatusCreated {
-		t.Fatalf("create segment: %d %v", status, segment)
-	}
-	if segment["valid_from"] == nil || segment["version"] != float64(1) {
-		t.Fatalf("segment is missing defaulted fields: %v", segment)
-	}
-
-	status, payload = call(t, ts, http.MethodPut, "/admin/v1/segments/seg-tech-enthusiasts",
-		`{"version":1,"provider_id":"dmp-provider-01","name":"Tech enthusiasts","status":"retired"}`)
-	if status != http.StatusOK || payload["status"] != "retired" || payload["version"] != float64(2) {
-		t.Fatalf("retire segment: %d %v", status, payload)
-	}
-
+	checkSegmentLifecycle(t, ts)
 	status, payload = call(t, ts, http.MethodPut, "/admin/v1/providers/dmp-provider-01",
 		`{"version":1,"display_name":"Data provider","namespace":"publisher-account-v1","license_version":"lic-2026.11"}`)
 	if status != http.StatusOK || payload["version"] != float64(2) {
@@ -614,7 +624,7 @@ func TestRetiredNamespaceBlocksNewProviders(t *testing.T) {
 func TestListReturnsEmptyArrays(t *testing.T) {
 	ts, _ := newTestServer(t, newMemoryStore())
 	for _, path := range []string{"/admin/v1/namespaces", "/admin/v1/providers", "/admin/v1/segments", "/admin/v1/audit"} {
-		request, err := http.NewRequest(http.MethodGet, ts.URL+path, nil)
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+path, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -624,7 +634,9 @@ func TestListReturnsEmptyArrays(t *testing.T) {
 			t.Fatal(err)
 		}
 		raw, err := io.ReadAll(response.Body)
-		response.Body.Close()
+		if closeErr := response.Body.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -822,8 +834,11 @@ func (p *prunableStore) FindDuplicateVersions(context.Context) ([]control.Duplic
 	}}, nil
 }
 
-func (p *prunableStore) PruneDuplicateVersions(_ context.Context, dryRun bool) (control.PruneReport, error) {
-	groups, _ := p.FindDuplicateVersions(context.Background())
+func (p *prunableStore) PruneDuplicateVersions(ctx context.Context, dryRun bool) (control.PruneReport, error) {
+	groups, err := p.FindDuplicateVersions(ctx)
+	if err != nil {
+		return control.PruneReport{}, err
+	}
 	report := control.PruneReport{DryRun: dryRun, Groups: groups, RowsToDelete: 1}
 	if !dryRun {
 		p.pruned = true
@@ -831,4 +846,23 @@ func (p *prunableStore) PruneDuplicateVersions(_ context.Context, dryRun bool) (
 		report.MutationsFired = 1
 	}
 	return report, nil
+}
+
+func checkSegmentLifecycle(t *testing.T, ts *httptest.Server) {
+	t.Helper()
+	status, segment := call(t, ts, http.MethodPost, "/admin/v1/segments",
+		`{"id":"seg-tech-enthusiasts","provider_id":"dmp-provider-01","name":"Tech enthusiasts","description":"Interest segment"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("create segment: %d %v", status, segment)
+	}
+	if segment["valid_from"] == nil || segment["version"] != float64(1) {
+		t.Fatalf("segment is missing defaulted fields: %v", segment)
+	}
+
+	status, payload := call(t, ts, http.MethodPut, "/admin/v1/segments/seg-tech-enthusiasts",
+		`{"version":1,"provider_id":"dmp-provider-01","name":"Tech enthusiasts","status":"retired"}`)
+	if status != http.StatusOK || payload["status"] != "retired" || payload["version"] != float64(2) {
+		t.Fatalf("retire segment: %d %v", status, payload)
+	}
+
 }

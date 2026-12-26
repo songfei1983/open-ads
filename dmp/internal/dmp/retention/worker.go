@@ -106,7 +106,7 @@ func (w *Worker) RunOnce(ctx context.Context) (Report, error) {
 			return report, ErrLeaderHeld
 		}
 		defer func() {
-			releaseCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 			defer cancel()
 			if err := w.locker.Release(releaseCtx, w.lockKey, token); err != nil {
 				w.logger.Warn("retention lease release failed", slog.Any("error", err))

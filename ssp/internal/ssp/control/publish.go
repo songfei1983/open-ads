@@ -73,7 +73,7 @@ func (s *SQLStore) Publish(ctx context.Context, aggregateType, id string, reques
 	if err != nil {
 		return "", fmt.Errorf("begin publish: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollback(tx)
 
 	var currentVersion uint64
 	var currentStatus string
@@ -99,7 +99,7 @@ func (s *SQLStore) Publish(ctx context.Context, aggregateType, id string, reques
 	if err != nil {
 		return "", mapWriteError(err)
 	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
+	if affectedRows(result) == 0 {
 		return "", ErrNotFound
 	}
 	payload, err := s.buildPublishedPayload(ctx, tx, aggregateType, idBytes, newVersion)
@@ -119,18 +119,6 @@ func (s *SQLStore) Publish(ctx context.Context, aggregateType, id string, reques
 }
 
 func (s *SQLStore) validatePublish(ctx context.Context, tx *sql.Tx, aggregateType string, id []byte) error {
-	requirePublished := func(query string, args ...any) error {
-		var published uint64
-		if err := tx.QueryRowContext(ctx, query, args...).Scan(&published); errors.Is(err, sql.ErrNoRows) {
-			return ErrInvalidReference
-		} else if err != nil {
-			return err
-		}
-		if published == 0 {
-			return ErrInvalidReference
-		}
-		return nil
-	}
 	switch aggregateType {
 	case AggregatePublisher:
 		return nil
@@ -140,7 +128,7 @@ func (s *SQLStore) validatePublish(ctx context.Context, tx *sql.Tx, aggregateTyp
 			s.tenantID, id).Scan(&publisherID); err != nil {
 			return err
 		}
-		return requirePublished(`SELECT published_version FROM publisher WHERE tenant_id = ? AND publisher_id = ?`, s.tenantID, publisherID)
+		return requirePublished(ctx, tx, `SELECT published_version FROM publisher WHERE tenant_id = ? AND publisher_id = ?`, s.tenantID, publisherID)
 	case AggregateAuctionPolicy:
 		return nil
 	case AggregatePlacement:
@@ -149,33 +137,19 @@ func (s *SQLStore) validatePublish(ctx context.Context, tx *sql.Tx, aggregateTyp
 			s.tenantID, id).Scan(&propertyID, &policyID); err != nil {
 			return err
 		}
-		if err := requirePublished(`SELECT published_version FROM property WHERE tenant_id = ? AND property_id = ?`, s.tenantID, propertyID); err != nil {
+		if err := requirePublished(ctx, tx, `SELECT published_version FROM property WHERE tenant_id = ? AND property_id = ?`, s.tenantID, propertyID); err != nil {
 			return err
 		}
-		return requirePublished(`SELECT published_version FROM auction_policy WHERE tenant_id = ? AND auction_policy_id = ?`, s.tenantID, policyID)
+		return requirePublished(ctx, tx, `SELECT published_version FROM auction_policy WHERE tenant_id = ? AND auction_policy_id = ?`, s.tenantID, policyID)
 	case AggregateSupplyEndpoint:
-		var propertyID []byte
-		var credential []byte
-		var protocol string
-		if err := tx.QueryRowContext(ctx, `SELECT property_id, credential_sha256, protocol_version FROM supply_endpoint
-			WHERE tenant_id = ? AND endpoint_id = ?`, s.tenantID, id).Scan(&propertyID, &credential, &protocol); err != nil {
-			return err
-		}
-		if protocol != "openrtb2.6" {
-			return &apiError{status: 422, code: CodeUnsupportedProfile, message: "only openrtb2.6 is supported"}
-		}
-		if len(credential) != 32 {
-			return &apiError{status: 422, code: CodeBusinessRule, message: "a Supply credential is required before publishing"}
-		}
-		return requirePublished(`SELECT published_version FROM property WHERE tenant_id = ? AND property_id = ?`, s.tenantID, propertyID)
+		return s.validateSupplyPublish(ctx, tx, id)
 	case AggregateDSPEndpoint:
 		var callbacks []byte
 		if err := tx.QueryRowContext(ctx, `SELECT callback_host_allowlist FROM dsp_endpoint
 			WHERE tenant_id = ? AND dsp_endpoint_id = ?`, s.tenantID, id).Scan(&callbacks); err != nil {
 			return err
 		}
-		var hosts []string
-		_ = json.Unmarshal(callbacks, &hosts)
+		hosts := decodeCallbackHosts(callbacks)
 		if len(hosts) == 0 {
 			return &apiError{status: 422, code: CodeBusinessRule, message: "a callback host allowlist is required before publishing"}
 		}
@@ -216,53 +190,11 @@ func (s *SQLStore) buildPublishedPayload(ctx context.Context, tx *sql.Tx, aggreg
 		return snapshot.AuctionPolicy{ID: idText, Name: name, At: at, TieBreaker: tieBreaker,
 			FloorEnforcement: floorEnforcement, CurrencyPolicy: currencyPolicy, Status: status, Version: version}, nil
 	case AggregatePlacement:
-		var propertyID, policyID []byte
-		var name, mediaType, currency, privacy, status string
-		var width, height int
-		var floor int64
-		var origins sql.NullString
-		if err := tx.QueryRowContext(ctx, `SELECT property_id, auction_policy_id, name, media_type, width_px, height_px,
-			floor_cpm_micros, currency, privacy_policy, allowed_origins, status
-			FROM placement WHERE tenant_id = ? AND placement_id = ?`, s.tenantID, id).
-			Scan(&propertyID, &policyID, &name, &mediaType, &width, &height, &floor, &currency, &privacy, &origins, &status); err != nil {
-			return nil, err
-		}
-		return snapshot.Placement{ID: idText, PropertyID: hex.EncodeToString(propertyID), AuctionPolicyID: hex.EncodeToString(policyID),
-			Name: name, MediaType: mediaType, Width: width, Height: height, FloorCPMMicros: floor,
-			Currency: currency, PrivacyPolicy: privacy, AllowedOrigins: decodeOrigins(origins), Status: status, Version: version}, nil
+		return s.publishedPlacement(ctx, tx, id, version)
 	case AggregateSupplyEndpoint:
-		var propertyID, credential []byte
-		var name, protocol, status string
-		var origins sql.NullString
-		var rate int
-		if err := tx.QueryRowContext(ctx, `SELECT property_id, name, protocol_version, credential_sha256, allowed_origins,
-			rate_limit_per_second, status FROM supply_endpoint WHERE tenant_id = ? AND endpoint_id = ?`, s.tenantID, id).
-			Scan(&propertyID, &name, &protocol, &credential, &origins, &rate, &status); err != nil {
-			return nil, err
-		}
-		return snapshot.SupplyEndpoint{ID: idText, PropertyID: hex.EncodeToString(propertyID), Name: name,
-			ProtocolVersion: protocol, CredentialSHA256: hex.EncodeToString(credential), AllowedOrigins: decodeOrigins(origins),
-			RateLimitPerSecond: rate, Status: status, Version: version}, nil
+		return s.publishedSupplyEndpoint(ctx, tx, id, version)
 	case AggregateDSPEndpoint:
-		var name, bidURL, profile, status, signingSecret string
-		var callbacks []byte
-		var partnerCIDRs sql.NullString
-		var priority, timeout, qpsLimit, partnerQPSLimit int
-		if err := tx.QueryRowContext(ctx, `SELECT name, bid_url, openrtb_profile, callback_host_allowlist, COALESCE(signing_secret, ''), priority, timeout_ms, qps_limit, partner_qps_limit, partner_allowed_cidrs, status
-			FROM dsp_endpoint WHERE tenant_id = ? AND dsp_endpoint_id = ?`, s.tenantID, id).
-			Scan(&name, &bidURL, &profile, &callbacks, &signingSecret, &priority, &timeout, &qpsLimit, &partnerQPSLimit, &partnerCIDRs, &status); err != nil {
-			return nil, err
-		}
-		var hosts []string
-		_ = json.Unmarshal(callbacks, &hosts)
-		creatives, err := s.loadWhitelist(ctx, tx, id)
-		if err != nil {
-			return nil, err
-		}
-		return snapshot.DSPEndpoint{ID: idText, Name: name, BidURL: bidURL, OpenRTBProfile: profile,
-			CallbackHosts: hosts, SigningSecret: signingSecret, Priority: priority, TimeoutMS: timeout, QPSLimit: qpsLimit,
-			PartnerQPSLimit: partnerQPSLimit, PartnerAllowedCIDRs: decodeOrigins(partnerCIDRs), Status: status,
-			Version: version, CreativeWhitelist: creatives}, nil
+		return s.publishedDSPEndpoint(ctx, tx, id, version)
 	default:
 		return nil, &apiError{status: 404, code: CodeNotFound, message: "unknown resource type"}
 	}
@@ -289,7 +221,10 @@ func (s *SQLStore) writeOutbox(ctx context.Context, tx *sql.Tx, aggregateType st
 	if err != nil {
 		return err
 	}
-	eventBytes, _ := hex.DecodeString(eventID)
+	eventBytes, err := hex.DecodeString(eventID)
+	if err != nil {
+		return fmt.Errorf("decode generated outbox ID: %w", err)
+	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO ssp_config_outbox
 		(event_id, tenant_id, aggregate_type, aggregate_id, aggregate_version, created_at)
 		VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP(6))`, eventBytes, s.tenantID, aggregateType, id, version)
@@ -321,4 +256,90 @@ func NormalizeAggregateType(resource string) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+func requirePublished(ctx context.Context, tx *sql.Tx, query string, args ...any) error {
+	var published uint64
+	if err := tx.QueryRowContext(ctx, query, args...).Scan(&published); errors.Is(err, sql.ErrNoRows) {
+		return ErrInvalidReference
+	} else if err != nil {
+		return err
+	}
+	if published == 0 {
+		return ErrInvalidReference
+	}
+	return nil
+}
+
+func (s *SQLStore) validateSupplyPublish(ctx context.Context, tx *sql.Tx, id []byte) error {
+	var propertyID []byte
+	var credential []byte
+	var protocol string
+	if err := tx.QueryRowContext(ctx, `SELECT property_id, credential_sha256, protocol_version FROM supply_endpoint
+			WHERE tenant_id = ? AND endpoint_id = ?`, s.tenantID, id).Scan(&propertyID, &credential, &protocol); err != nil {
+		return err
+	}
+	if protocol != "openrtb2.6" {
+		return &apiError{status: 422, code: CodeUnsupportedProfile, message: "only openrtb2.6 is supported"}
+	}
+	if len(credential) != 32 {
+		return &apiError{status: 422, code: CodeBusinessRule, message: "a Supply credential is required before publishing"}
+	}
+	return requirePublished(ctx, tx, `SELECT published_version FROM property WHERE tenant_id = ? AND property_id = ?`, s.tenantID, propertyID)
+}
+
+func (s *SQLStore) publishedPlacement(ctx context.Context, tx *sql.Tx, id []byte, version uint64) (snapshot.Placement, error) {
+	idText := hex.EncodeToString(id)
+	var propertyID, policyID []byte
+	var name, mediaType, currency, privacy, status string
+	var width, height int
+	var floor int64
+	var origins sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT property_id, auction_policy_id, name, media_type, width_px, height_px,
+			floor_cpm_micros, currency, privacy_policy, allowed_origins, status
+			FROM placement WHERE tenant_id = ? AND placement_id = ?`, s.tenantID, id).
+		Scan(&propertyID, &policyID, &name, &mediaType, &width, &height, &floor, &currency, &privacy, &origins, &status); err != nil {
+		return snapshot.Placement{}, err
+	}
+	return snapshot.Placement{ID: idText, PropertyID: hex.EncodeToString(propertyID), AuctionPolicyID: hex.EncodeToString(policyID),
+		Name: name, MediaType: mediaType, Width: width, Height: height, FloorCPMMicros: floor,
+		Currency: currency, PrivacyPolicy: privacy, AllowedOrigins: decodeOrigins(origins), Status: status, Version: version}, nil
+}
+
+func (s *SQLStore) publishedSupplyEndpoint(ctx context.Context, tx *sql.Tx, id []byte, version uint64) (snapshot.SupplyEndpoint, error) {
+	idText := hex.EncodeToString(id)
+	var propertyID, credential []byte
+	var name, protocol, status string
+	var origins sql.NullString
+	var rate int
+	if err := tx.QueryRowContext(ctx, `SELECT property_id, name, protocol_version, credential_sha256, allowed_origins,
+			rate_limit_per_second, status FROM supply_endpoint WHERE tenant_id = ? AND endpoint_id = ?`, s.tenantID, id).
+		Scan(&propertyID, &name, &protocol, &credential, &origins, &rate, &status); err != nil {
+		return snapshot.SupplyEndpoint{}, err
+	}
+	return snapshot.SupplyEndpoint{ID: idText, PropertyID: hex.EncodeToString(propertyID), Name: name,
+		ProtocolVersion: protocol, CredentialSHA256: hex.EncodeToString(credential), AllowedOrigins: decodeOrigins(origins),
+		RateLimitPerSecond: rate, Status: status, Version: version}, nil
+}
+
+func (s *SQLStore) publishedDSPEndpoint(ctx context.Context, tx *sql.Tx, id []byte, version uint64) (snapshot.DSPEndpoint, error) {
+	idText := hex.EncodeToString(id)
+	var name, bidURL, profile, status, signingSecret string
+	var callbacks []byte
+	var partnerCIDRs sql.NullString
+	var priority, timeout, qpsLimit, partnerQPSLimit int
+	if err := tx.QueryRowContext(ctx, `SELECT name, bid_url, openrtb_profile, callback_host_allowlist, COALESCE(signing_secret, ''), priority, timeout_ms, qps_limit, partner_qps_limit, partner_allowed_cidrs, status
+			FROM dsp_endpoint WHERE tenant_id = ? AND dsp_endpoint_id = ?`, s.tenantID, id).
+		Scan(&name, &bidURL, &profile, &callbacks, &signingSecret, &priority, &timeout, &qpsLimit, &partnerQPSLimit, &partnerCIDRs, &status); err != nil {
+		return snapshot.DSPEndpoint{}, err
+	}
+	hosts := decodeCallbackHosts(callbacks)
+	creatives, err := s.loadWhitelist(ctx, tx, id)
+	if err != nil {
+		return snapshot.DSPEndpoint{}, err
+	}
+	return snapshot.DSPEndpoint{ID: idText, Name: name, BidURL: bidURL, OpenRTBProfile: profile,
+		CallbackHosts: hosts, SigningSecret: signingSecret, Priority: priority, TimeoutMS: timeout, QPSLimit: qpsLimit,
+		PartnerQPSLimit: partnerQPSLimit, PartnerAllowedCIDRs: decodeOrigins(partnerCIDRs), Status: status,
+		Version: version, CreativeWhitelist: creatives}, nil
 }

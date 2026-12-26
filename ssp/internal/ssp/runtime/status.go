@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strconv"
 	"time"
@@ -49,7 +50,9 @@ func (w *Writer) Report(ctx context.Context, heartbeat Heartbeat) error {
 		return fmt.Errorf("index SSP heartbeat: %w", err)
 	}
 	cutoff := strconv.FormatInt(time.Now().UTC().Add(-2*heartbeatTTL).Unix(), 10)
-	_, _ = w.Client.Do(ctx, "ZREMRANGEBYSCORE", index, "-inf", cutoff)
+	if _, err := w.Client.Do(ctx, "ZREMRANGEBYSCORE", index, "-inf", cutoff); err != nil {
+		slog.DebugContext(ctx, "prune SSP runtime index", "error", err)
+	}
 	return nil
 }
 
@@ -97,7 +100,11 @@ func (r *Reader) Instances(ctx context.Context) ([]control.RuntimeInstance, erro
 		return nil, fmt.Errorf("read SSP instance heartbeats: %w", err)
 	}
 	rows, _ := values.([]any)
-	now := time.Now().UTC()
+	instances := decodeInstances(instanceIDs, rows, time.Now().UTC())
+	return instances, nil
+}
+
+func decodeInstances(instanceIDs []string, rows []any, now time.Time) []control.RuntimeInstance {
 	instances := make([]control.RuntimeInstance, 0, len(instanceIDs))
 	for i, id := range instanceIDs {
 		instance := control.RuntimeInstance{InstanceID: id, Stale: true}
@@ -116,7 +123,7 @@ func (r *Reader) Instances(ctx context.Context) ([]control.RuntimeInstance, erro
 		instances = append(instances, instance)
 	}
 	sort.Slice(instances, func(i, j int) bool { return instances[i].InstanceID < instances[j].InstanceID })
-	return instances, nil
+	return instances
 }
 
 func (r *Reader) key(instanceID string) string {

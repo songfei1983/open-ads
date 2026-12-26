@@ -154,6 +154,10 @@ func (s *Sender) deliver(ctx context.Context, item Item) bool {
 	if s.Metrics != nil {
 		s.Metrics.ObserveNotice(false)
 	}
+	return s.handleFailure(ctx, item, status, sendErr)
+}
+
+func (s *Sender) handleFailure(ctx context.Context, item Item, status int, sendErr error) bool {
 	class := errorClass(sendErr, status)
 	retryable := sendErr != nil || status == http.StatusTooManyRequests || status >= 500
 	if !retryable {
@@ -189,7 +193,8 @@ func (s *Sender) logWarn(message, noticeID string, attrs ...any) {
 	if s.Logger == nil {
 		return
 	}
-	args := []any{"notice_id", noticeID}
+	args := make([]any, 0, 2+len(attrs))
+	args = append(args, "notice_id", noticeID)
 	args = append(args, attrs...)
 	s.Logger.Warn(message, args...)
 }
@@ -253,8 +258,15 @@ func (s *Sender) send(ctx context.Context, item Item) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer response.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4<<10))
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			slog.DebugContext(ctx, "close callback response", "status", response.StatusCode)
+		}
+	}()
+	// Delivery is determined by HTTP status. A failed drain only affects reuse.
+	if _, err := io.Copy(io.Discard, io.LimitReader(response.Body, 4<<10)); err != nil {
+		slog.DebugContext(ctx, "drain callback response", "status", response.StatusCode)
+	}
 	return response.StatusCode, nil
 }
 

@@ -19,8 +19,12 @@ func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) 
 
 func TestProbeRecordsSuccessfulNetworkWrite(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
-		_, _ = io.WriteString(w, `{"status":"filled"}`)
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			t.Error(err)
+		}
+		if _, err := io.WriteString(w, `{"status":"filled"}`); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer server.Close()
 	client := &http.Client{Transport: &http.Transport{

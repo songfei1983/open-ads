@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/songfei1983/open-ads/identity/securehttp"
 	"io"
@@ -89,7 +90,7 @@ func main() {
 		Handler:           newServer(webDir, workloadTLS.Client()),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-	if err := securehttp.Serve(server); err != nil && err != http.ErrServerClosed {
+	if err := securehttp.Serve(server); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("console server fatal error", slog.Any("error", err))
 		os.Exit(1)
 	}
@@ -161,17 +162,8 @@ func newDSPAdminProxy(tlsOptions ...*tls.Config) http.Handler {
 		resp.Header.Set("Cache-Control", "no-store")
 		return nil
 	}
-	token := ""
-	if value := os.Getenv("DSP_ADMIN_TOKEN"); strings.TrimSpace(value) != "" {
-		token = strings.TrimSpace(value)
-	}
-	transport := &http.Transport{TLSClientConfig: workloadTLS,
-		// Bounded proxying: a sandbox console must not queue unbounded work.
-		MaxIdleConns:        4,
-		MaxIdleConnsPerHost: 4,
-		IdleConnTimeout:     30 * time.Second,
-	}
-	proxy.Transport = transport
+	token := strings.TrimSpace(os.Getenv("DSP_ADMIN_TOKEN"))
+	proxy.Transport = adminTransport(workloadTLS)
 
 	financeToken := strings.TrimSpace(os.Getenv("DSP_FINANCE_TOKEN"))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -242,15 +234,8 @@ func newDMPAdminProxy(tlsOptions ...*tls.Config) http.Handler {
 		resp.Header.Set("Cache-Control", "no-store")
 		return nil
 	}
-	token := ""
-	if value := os.Getenv("DMP_ADMIN_TOKEN"); strings.TrimSpace(value) != "" {
-		token = strings.TrimSpace(value)
-	}
-	proxy.Transport = &http.Transport{TLSClientConfig: workloadTLS,
-		MaxIdleConns:        4,
-		MaxIdleConnsPerHost: 4,
-		IdleConnTimeout:     30 * time.Second,
-	}
+	token := strings.TrimSpace(os.Getenv("DMP_ADMIN_TOKEN"))
+	proxy.Transport = adminTransport(workloadTLS)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if token == "" {
@@ -337,11 +322,7 @@ func newSSPAdminProxy(tlsOptions ...*tls.Config) http.Handler {
 		return nil
 	}
 	token := strings.TrimSpace(os.Getenv("SSP_ADMIN_TOKEN"))
-	proxy.Transport = &http.Transport{TLSClientConfig: workloadTLS,
-		MaxIdleConns:        4,
-		MaxIdleConnsPerHost: 4,
-		IdleConnTimeout:     30 * time.Second,
-	}
+	proxy.Transport = adminTransport(workloadTLS)
 	financeToken := strings.TrimSpace(os.Getenv("SSP_FINANCE_TOKEN"))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamPath := strings.TrimPrefix(r.URL.Path, "/api/ssp")
@@ -373,10 +354,22 @@ func newSSPAdminProxy(tlsOptions ...*tls.Config) http.Handler {
 	})
 }
 
+func adminTransport(workloadTLS *tls.Config) *http.Transport {
+	return &http.Transport{TLSClientConfig: workloadTLS, MaxIdleConns: 4, MaxIdleConnsPerHost: 4, IdleConnTimeout: 30 * time.Second}
+}
+
+func closeStaticFile(file io.Closer) {
+	if err := file.Close(); err != nil {
+		slog.Warn("close console asset", "error", err)
+	}
+}
+
 func writeAPIError(w http.ResponseWriter, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"code": code, "message": message})
+	if err := json.NewEncoder(w).Encode(map[string]string{"code": code, "message": message}); err != nil {
+		slog.Warn("write console JSON", "error", err)
+	}
 }
 
 // staticHandler serves the web/ tree and injects the revision watcher into
@@ -396,13 +389,13 @@ func (h *staticHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	defer root.Close()
+	defer closeStaticFile(root)
 	file, err := root.Open(filepath.FromSlash(rel))
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	defer file.Close()
+	defer closeStaticFile(file)
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		http.NotFound(w, r)
@@ -435,7 +428,9 @@ func (h *staticHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// The served HTML differs from the file on disk; never cache it.
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = io.WriteString(w, html)
+	if _, err := io.WriteString(w, html); err != nil {
+		slog.Warn("write console HTML", "error", err)
+	}
 }
 
 // directoryRevision fingerprints the web files by relative path, size and
@@ -459,7 +454,9 @@ func directoryRevision(basePath string) (string, int, error) {
 			return relErr
 		}
 		files++
-		fmt.Fprintf(digest, "%s|%d|%d\n", filepath.ToSlash(rel), info.Size(), info.ModTime().UnixNano())
+		if _, err := fmt.Fprintf(digest, "%s|%d|%d\n", filepath.ToSlash(rel), info.Size(), info.ModTime().UnixNano()); err != nil {
+			return err
+		}
 		return nil
 	})
 	if err != nil {
@@ -470,5 +467,7 @@ func directoryRevision(basePath string) (string, int, error) {
 
 func writeJSON(w http.ResponseWriter, payload any) {
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(payload)
+	if err := json.NewEncoder(w).Encode(payload); err != nil {
+		slog.Warn("write console JSON", "error", err)
+	}
 }

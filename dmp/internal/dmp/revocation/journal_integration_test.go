@@ -30,28 +30,14 @@ func TestJournalImportsHistoryPreservesDeadlineAndRefusesLostWrites(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer checkJournalClose(t, conn.Close)
 	store := NewStore(conn, uuid.New())
-	defer store.CloseJournal()
+	defer checkJournalClose(t, store.CloseJournal)
 	received := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Millisecond)
 	now := received
 	store.now = func() time.Time { return now }
 	request := Request{RevocationID: uuid.NewString(), Namespace: "history", Tokens: []TokenVersion{{Token: strings.Repeat("c", 64), KeyVersion: 1}}}
-	if err := store.Record(ctx, request); err != nil {
-		t.Fatal(err)
-	}
-	status := Status{RevocationID: request.RevocationID, OnlineStatus: OnlineDenied, PhysicalDeleteStatus: DeletePending}
-	if _, err := store.AppendStatus(ctx, status); err != nil {
-		t.Fatal(err)
-	}
-	now = received.Add(2 * time.Hour)
-	if _, err := store.AppendStatus(ctx, status); err != nil {
-		t.Fatal(err)
-	}
-	pending, err := store.ListPendingPurges(ctx, received.Add(time.Minute), 10)
-	if err != nil || len(pending) != 1 || !pending[0].UpdatedAt.Equal(received) {
-		t.Fatalf("retry extended deadline: %+v, %v", pending, err)
-	}
+	status := recordPendingHistory(ctx, t, store, request, received, &now)
 	dir := filepath.Join(t.TempDir(), "journal")
 	if err := store.InitializeJournal(ctx, dir); err != nil {
 		t.Fatal(err)
@@ -78,6 +64,38 @@ func TestJournalImportsHistoryPreservesDeadlineAndRefusesLostWrites(t *testing.T
 	if !store.journal.entries[request.RevocationID].CompletedAt.Equal(firstCompleted) {
 		t.Fatal("completion renewed")
 	}
+	checkBootstrapCompletion(ctx, t, store, request, firstCompleted)
+	if err := store.EnableJournal(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	now = firstCompleted.Add(90 * 24 * time.Hour)
+	checkExpiredHistory(ctx, t, store, request)
+	checkOfflineJournal(ctx, t, store, request, dir)
+
+}
+
+func recordPendingHistory(ctx context.Context, t *testing.T, store *Store, request Request, received time.Time, now *time.Time) Status {
+	t.Helper()
+	if err := store.Record(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	status := Status{RevocationID: request.RevocationID, OnlineStatus: OnlineDenied, PhysicalDeleteStatus: DeletePending}
+	if _, err := store.AppendStatus(ctx, status); err != nil {
+		t.Fatal(err)
+	}
+	*now = received.Add(2 * time.Hour)
+	if _, err := store.AppendStatus(ctx, status); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := store.ListPendingPurges(ctx, received.Add(time.Minute), 10)
+	if err != nil || len(pending) != 1 || !pending[0].UpdatedAt.Equal(received) {
+		t.Fatalf("retry extended deadline: %+v, %v", pending, err)
+	}
+	return status
+}
+
+func checkBootstrapCompletion(ctx context.Context, t *testing.T, store *Store, request Request, firstCompleted time.Time) {
+	t.Helper()
 	if err := store.CloseJournal(); err != nil {
 		t.Fatal(err)
 	}
@@ -96,10 +114,11 @@ func TestJournalImportsHistoryPreservesDeadlineAndRefusesLostWrites(t *testing.T
 	if err := imported.close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.EnableJournal(ctx, dir); err != nil {
-		t.Fatal(err)
-	}
-	now = firstCompleted.Add(90 * 24 * time.Hour)
+
+}
+
+func checkExpiredHistory(ctx context.Context, t *testing.T, store *Store, request Request) {
+	t.Helper()
 	if err := store.ExpireJournal(); err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +137,9 @@ func TestJournalImportsHistoryPreservesDeadlineAndRefusesLostWrites(t *testing.T
 	if err != nil || len(historicalTokens) != 1 {
 		t.Fatal("historical ID mutated")
 	}
+}
+func checkOfflineJournal(ctx context.Context, t *testing.T, store *Store, request Request, dir string) {
+	t.Helper()
 	if err := os.Rename(dir, dir+"-offline"); err != nil {
 		t.Fatal(err)
 	}

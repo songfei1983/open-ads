@@ -46,9 +46,14 @@ func newIdempotentServer(t *testing.T, store internalapi.IdempotencyStoreAPI) (*
 	return ts, snapshots
 }
 
-func postWithKey(t *testing.T, ts *httptest.Server, path, body, key string) (*http.Response, string) {
+type replayResponse struct {
+	StatusCode int
+	Header     http.Header
+}
+
+func postWithKey(t *testing.T, ts *httptest.Server, path, body, key string) (replayResponse, string) {
 	t.Helper()
-	request, err := http.NewRequest(http.MethodPost, ts.URL+path, strings.NewReader(body))
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+path, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,12 +66,16 @@ func postWithKey(t *testing.T, ts *httptest.Server, path, body, key string) (*ht
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	payload, err := io.ReadAll(response.Body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return response, string(payload)
+	return replayResponse{response.StatusCode, response.Header}, string(payload)
 }
 
 func TestIdempotencyKeyReplaysTheOriginalSnapshot(t *testing.T) {

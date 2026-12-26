@@ -14,7 +14,7 @@ func TestBundledUI(t *testing.T) {
 	get := func(path string, code int) *httptest.ResponseRecorder {
 		t.Helper()
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", path, nil))
 		if w.Code != code {
 			t.Fatalf("%s: got %d, want %d", path, w.Code, code)
 		}
@@ -34,6 +34,11 @@ func TestBundledUI(t *testing.T) {
 	if portal.Body.String() != index || !strings.Contains(portal.Header().Get("Content-Security-Policy"), "frame-src https:") || strings.Contains(get("/ui/", 200).Header().Get("Content-Security-Policy"), "frame-src") {
 		t.Fatal("sandbox policy must be specific to the portal")
 	}
+	checkBundledRoutes(t, get, index)
+}
+
+func checkBundledRoutes(t *testing.T, get func(string, int) *httptest.ResponseRecorder, index string) {
+	t.Helper()
 	assets := regexp.MustCompile(`/ui/assets/[^"]+\.(js|css)`).FindAllString(index, -1)
 	if len(assets) < 2 {
 		t.Fatal("missing assets")

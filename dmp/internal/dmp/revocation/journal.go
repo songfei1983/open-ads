@@ -1,11 +1,13 @@
 package revocation
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -44,94 +46,100 @@ type journalFile struct {
 
 func openJournal(dir, tenant string, initialize bool) (*journal, error) {
 	j := &journal{dir: dir, tenant: tenant, entries: map[string]journalEntry{}}
-	if initialize {
-		if err := os.Mkdir(dir, 0700); err != nil {
-			return nil, err
-		}
-		if err := os.WriteFile(filepath.Join(dir, "initializing"), []byte("initializing\n"), 0600); err != nil {
-			return nil, err
-		}
-	}
-	info, err := os.Lstat(dir)
-	if err != nil {
+	if err := prepareJournalDirectory(dir, initialize); err != nil {
 		return nil, err
-	}
-	if !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-		return nil, fmt.Errorf("journal directory must be private and not a symlink")
-	}
-	if !initialize {
-		if _, err := os.Lstat(filepath.Join(dir, "initializing")); !os.IsNotExist(err) {
-			return nil, fmt.Errorf("journal initialization is incomplete")
-		}
 	}
 	lock, err := os.OpenFile(filepath.Join(dir, "writer.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return nil, err
 	}
 	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		lock.Close()
+		finishResource("close journal lock", lock.Close)
 		return nil, fmt.Errorf("revocation journal already has a writer: %w", err)
 	}
 	j.lock = lock
-	success := false
-	defer func() {
-		if !success {
-			_ = j.close()
-		}
-	}()
 	if initialize {
-		if err = j.save(); err != nil {
-			return nil, err
+		if err = j.save(); err == nil {
+			err = syncDirectory(filepath.Dir(dir))
 		}
-		parent, err := os.Open(filepath.Dir(dir))
-		if err != nil {
-			return nil, err
-		}
-		defer parent.Close()
-		if err = parent.Sync(); err != nil {
-			return nil, err
-		}
-		success = true
-		return j, nil
+	} else {
+		err = j.load()
 	}
-
-	path := filepath.Join(dir, "journal.json")
-	info, err = os.Lstat(path)
 	if err != nil {
+		finishResource("close journal", j.close)
 		return nil, err
 	}
+	return j, nil
+}
+
+func prepareJournalDirectory(dir string, initialize bool) error {
+	if initialize {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, "initializing"), []byte("initializing\n"), 0600); err != nil {
+			return err
+		}
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+		return fmt.Errorf("journal directory must be private and not a symlink")
+	}
+	if !initialize {
+		if _, err := os.Lstat(filepath.Join(dir, "initializing")); !os.IsNotExist(err) {
+			return fmt.Errorf("journal initialization is incomplete")
+		}
+	}
+	return nil
+}
+
+func (j *journal) load() error {
+	path := filepath.Join(j.dir, "journal.json")
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > 64<<20 {
-		return nil, fmt.Errorf("invalid journal file")
+		return fmt.Errorf("invalid journal file")
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var file journalFile
 	if err = json.Unmarshal(raw, &file); err != nil {
-		return nil, err
+		return err
 	}
 	digest := sha256.Sum256(file.Payload)
 	if hex.EncodeToString(digest[:]) != file.SHA256 {
-		return nil, fmt.Errorf("journal checksum mismatch")
+		return fmt.Errorf("journal checksum mismatch")
 	}
 	var data journalPayload
 	if err = json.Unmarshal(file.Payload, &data); err != nil {
-		return nil, err
+		return err
 	}
-	if data.Version != 1 || data.Tenant != tenant || data.Entries == nil {
-		return nil, fmt.Errorf("journal identity mismatch")
+	if data.Version != 1 || data.Tenant != j.tenant || data.Entries == nil {
+		return fmt.Errorf("journal identity mismatch")
 	}
-	for id, entry := range data.Entries {
+	if err := validateEntries(data.Entries); err != nil {
+		return err
+	}
+	j.entries = data.Entries
+	return nil
+}
+
+func validateEntries(entries map[string]journalEntry) error {
+	for id, entry := range entries {
 		request := entry.Request
 		parsed, parseErr := uuid.Parse(id)
 		if parseErr != nil || id != parsed.String() || id != request.RevocationID || request.Validate() != nil || entry.ReceivedAt.IsZero() || (entry.CompletedAt != nil && entry.CompletedAt.Before(entry.ReceivedAt)) {
-			return nil, fmt.Errorf("invalid journal entry")
+			return fmt.Errorf("invalid journal entry")
 		}
 	}
-	j.entries = data.Entries
-	success = true
-	return j, nil
+	return nil
 }
 
 func (j *journal) save() error {
@@ -151,7 +159,11 @@ func (j *journal) save() error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(file.Name())
+	defer func() {
+		if err := os.Remove(file.Name()); err != nil && !os.IsNotExist(err) {
+			slog.Warn("remove journal temporary file", "error", err)
+		}
+	}()
 	if _, err = file.Write(raw); err == nil {
 		err = file.Sync()
 	}
@@ -165,12 +177,7 @@ func (j *journal) save() error {
 	if err = os.Rename(file.Name(), filepath.Join(j.dir, "journal.json")); err != nil {
 		return err
 	}
-	directory, err := os.Open(j.dir)
-	if err != nil {
-		return err
-	}
-	defer directory.Close()
-	return directory.Sync()
+	return syncDirectory(j.dir)
 }
 
 func canonicalRequest(request Request) Request {
@@ -198,9 +205,15 @@ func (j *journal) record(request Request, now time.Time, historyCheck ...func() 
 	}
 	request = canonicalRequest(request)
 	if old, ok := j.entries[request.RevocationID]; ok {
-		a, _ := json.Marshal(old.Request)
-		b, _ := json.Marshal(request)
-		if string(a) != string(b) {
+		a, err := json.Marshal(old.Request)
+		if err != nil {
+			return journalEntry{}, fmt.Errorf("encode recorded revocation: %w", err)
+		}
+		b, err := json.Marshal(request)
+		if err != nil {
+			return journalEntry{}, fmt.Errorf("encode retried revocation: %w", err)
+		}
+		if !bytes.Equal(a, b) {
 			return journalEntry{}, fmt.Errorf("%w: revocation ID content conflict", ErrInvalidRequest)
 		}
 		// Retry the directory sync even if a preceding rename succeeded but sync failed.
@@ -274,7 +287,7 @@ func (s *Store) EnableJournal(ctx context.Context, dir string) error {
 	success := false
 	defer func() {
 		if !success {
-			_ = j.close()
+			finishResource("close journal", j.close)
 		}
 	}()
 	if err = j.expire(s.now()); err != nil {
@@ -321,12 +334,7 @@ func (j *journal) finishInitialization() error {
 	if err := os.Remove(filepath.Join(j.dir, "initializing")); err != nil {
 		return err
 	}
-	directory, err := os.Open(j.dir)
-	if err != nil {
-		return err
-	}
-	defer directory.Close()
-	return directory.Sync()
+	return syncDirectory(j.dir)
 }
 
 // CloseJournal releases the OS writer lock during a graceful process shutdown.
@@ -344,7 +352,46 @@ func (s *Store) InitializeJournal(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	defer j.close()
+	defer finishResource("close journal", j.close)
+	entries := map[string]journalEntry{}
+	lastTokenReceipt := map[string]time.Time{}
+	if err := s.importJournalTokens(ctx, entries, lastTokenReceipt); err != nil {
+		return err
+	}
+	if err := s.importJournalCompletions(ctx, entries, lastTokenReceipt); err != nil {
+		return err
+	}
+	for id, entry := range entries {
+		if entry.CompletedAt != nil && !s.now().Before(entry.CompletedAt.Add(90*24*time.Hour)) {
+			delete(entries, id)
+			continue
+		}
+		if entry.Request.EffectiveAt != nil && entry.Request.EffectiveAt.Equal(entry.ReceivedAt) {
+			entry.Request.EffectiveAt = nil
+		}
+		if err := entry.Request.Validate(); err != nil {
+			return err
+		}
+		entry.Request = canonicalRequest(entry.Request)
+		entries[id] = entry
+	}
+	j.entries = entries
+	if err := j.save(); err != nil {
+		return err
+	}
+	return j.finishInitialization()
+}
+
+func syncDirectory(path string) error {
+	directory, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer finishResource("close journal directory", directory.Close)
+	return directory.Sync()
+}
+
+func (s *Store) importJournalTokens(ctx context.Context, entries map[string]journalEntry, lastTokenReceipt map[string]time.Time) error {
 	rows, err := s.conn.Query(ctx, `SELECT revocation_id,namespace,subject_token,subject_token_key_version,
   argMin(effective_at,received_at),min(received_at),argMin(reason_code,received_at)
   FROM dmp_identity_revocation WHERE tenant_id=?
@@ -352,9 +399,8 @@ func (s *Store) InitializeJournal(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	entries := map[string]journalEntry{}
-	lastTokenReceipt := map[string]time.Time{}
+	defer finishResource("close journal tokens", rows.Close)
+
 	for rows.Next() {
 		var id uuid.UUID
 		var namespace, token, reason string
@@ -385,13 +431,15 @@ func (s *Store) InitializeJournal(ctx context.Context, dir string) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	rows.Close()
+	return nil
+}
+func (s *Store) importJournalCompletions(ctx context.Context, entries map[string]journalEntry, lastTokenReceipt map[string]time.Time) error {
 	completed, err := s.conn.Query(ctx, `SELECT revocation_id,min(updated_at) FROM dmp_identity_revocation_status
   WHERE tenant_id=? AND physical_delete_status='completed' GROUP BY revocation_id`, s.tenant)
 	if err != nil {
 		return err
 	}
-	defer completed.Close()
+	defer finishResource("close journal completions", completed.Close)
 	for completed.Next() {
 		var id uuid.UUID
 		var at time.Time
@@ -409,23 +457,5 @@ func (s *Store) InitializeJournal(ctx context.Context, dir string) error {
 	if err := completed.Err(); err != nil {
 		return err
 	}
-	for id, entry := range entries {
-		if entry.CompletedAt != nil && !s.now().Before(entry.CompletedAt.Add(90*24*time.Hour)) {
-			delete(entries, id)
-			continue
-		}
-		if entry.Request.EffectiveAt != nil && entry.Request.EffectiveAt.Equal(entry.ReceivedAt) {
-			entry.Request.EffectiveAt = nil
-		}
-		if err := entry.Request.Validate(); err != nil {
-			return err
-		}
-		entry.Request = canonicalRequest(entry.Request)
-		entries[id] = entry
-	}
-	j.entries = entries
-	if err := j.save(); err != nil {
-		return err
-	}
-	return j.finishInitialization()
+	return nil
 }

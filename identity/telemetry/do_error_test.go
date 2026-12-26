@@ -26,7 +26,7 @@ func TestDoRecordsClientError(t *testing.T) {
 	t.Cleanup(func() {
 		settings.Store(oldSettings)
 		otel.SetTracerProvider(oldProvider)
-		_ = provider.Shutdown(context.Background())
+		stopTestProvider(t, provider)
 	})
 	otel.SetTracerProvider(provider)
 	settings.Store(&options{enabled: true, http: true, business: true, summary: true})
@@ -39,7 +39,10 @@ func TestDoRecordsClientError(t *testing.T) {
 	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
 	})}
-	if _, err := Do(client, req, "ssp.dsp.bid"); err == nil {
+	if resp, err := Do(client, req, "ssp.dsp.bid"); err == nil {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
 		t.Fatal("Do returned nil error")
 	}
 	parent.End()
@@ -54,6 +57,10 @@ func TestDoRecordsClientError(t *testing.T) {
 	if clientSpan == nil {
 		t.Fatal("missing ssp.dsp.bid span")
 	}
+	checkClientError(t, clientSpan)
+}
+func checkClientError(t *testing.T, clientSpan sdktrace.ReadOnlySpan) {
+	t.Helper()
 	status := clientSpan.Status()
 	if status.Code != codes.Error {
 		t.Fatalf("status code = %v, want Error", status.Code)
@@ -66,7 +73,7 @@ func TestDoRecordsClientError(t *testing.T) {
 	}
 	attrs := map[string]string{}
 	for _, attr := range clientSpan.Attributes() {
-		attrs[string(attr.Key)] = attr.Value.Emit()
+		attrs[string(attr.Key)] = attr.Value.String()
 	}
 	if attrs["error.type"] != "*net.OpError" {
 		t.Fatalf("error.type = %q", attrs["error.type"])

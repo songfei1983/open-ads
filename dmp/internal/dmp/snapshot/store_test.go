@@ -31,7 +31,7 @@ func newIntegrationStore(t testing.TB) (*snapshot.Store, *control.ClickHouseStor
 	}
 	tenant := uuid.New()
 	defs := control.NewClickHouseStore(conn, tenant)
-	t.Cleanup(func() { _ = defs.Close() })
+	t.Cleanup(func() { closeTestStore(t, defs.Close) })
 	return snapshot.NewStore(conn, defs, tenant), defs, tenant
 }
 
@@ -208,25 +208,8 @@ func TestSnapshotVerificationFailures(t *testing.T) {
 	})
 
 	t.Run("duplicate rate", func(t *testing.T) {
-		job, err := store.CreateJob(ctx, snapshot.CreateJobInput{
-			ProviderID: "dmp-provider-01", Namespace: "publisher-account-v1", SchemaVersion: 1,
-			SourceVersion: "feed-dupes", ExpectedRows: 1,
-		})
-		if err != nil {
-			t.Fatalf("create job: %v", err)
-		}
-		// The same key repeated inside one batch is counted as a duplicate and
-		// pushes the rate over the data-quality ceiling.
-		rows := make([]snapshot.MemberRow, 0, 21)
-		for i := 0; i < 21; i++ {
-			rows = append(rows, snapshot.MemberRow{SubjectToken: token, SubjectKeyVersion: 1, SegmentIDs: []string{"seg-tech-enthusiasts"}})
-		}
-		if _, err := store.AppendRows(ctx, job.SnapshotID, rows); err != nil {
-			t.Fatalf("append: %v", err)
-		}
-		if _, err := store.Verify(ctx, job.SnapshotID); !errors.Is(err, snapshot.ErrVerification) {
-			t.Fatalf("duplicate rate must fail verification, got %v", err)
-		}
+		checkDuplicateRate(ctx, t, store, token)
+
 	})
 }
 
@@ -252,29 +235,7 @@ func TestSnapshotPublishAndResolve(t *testing.T) {
 		t.Fatalf("verify: %v", err)
 	}
 
-	// A verified but unpublished snapshot must not resolve.
-	if _, err := store.Resolve(ctx, snapshot.ResolveInput{
-		Namespace: "publisher-account-v1", ProviderID: "dmp-provider-01", SubjectToken: token,
-	}); !errors.Is(err, snapshot.ErrNoPublication) {
-		t.Fatalf("unpublished snapshot must not resolve, got %v", err)
-	}
-	if _, err := store.Resolve(ctx, snapshot.ResolveInput{
-		Namespace: "publisher-account-v1", SnapshotID: job.SnapshotID, SubjectToken: token,
-	}); !errors.Is(err, snapshot.ErrNoPublication) {
-		t.Fatalf("pinned unpublished snapshot must not resolve, got %v", err)
-	}
-
-	published, err := store.Publish(ctx, job.SnapshotID)
-	if err != nil {
-		t.Fatalf("publish: %v", err)
-	}
-	if published.Status != snapshot.StatusPublished {
-		t.Fatalf("unexpected publish state: %+v", published)
-	}
-	if again, err := store.Publish(ctx, job.SnapshotID); err != nil || again.Status != snapshot.StatusPublished {
-		t.Fatalf("publish must be idempotent: %v %+v", err, again)
-	}
-
+	publishVerified(ctx, t, store, job, token)
 	result, err := store.Resolve(ctx, snapshot.ResolveInput{
 		RequestID: "req-resolve-1", Namespace: "publisher-account-v1", ProviderID: "dmp-provider-01",
 		SubjectToken: token, MaxSegments: 1,
@@ -295,79 +256,10 @@ func TestSnapshotPublishAndResolve(t *testing.T) {
 		t.Fatalf("unknown subject must resolve empty: %v %+v", err, empty)
 	}
 
-	// A newer publication becomes the serving snapshot.
-	second, err := store.CreateJob(ctx, snapshot.CreateJobInput{
-		ProviderID: "dmp-provider-01", Namespace: "publisher-account-v1",
-		SchemaVersion: 1, SourceVersion: "feed-publish-2", ExpectedRows: 1,
-	})
-	if err != nil {
-		t.Fatalf("create second job: %v", err)
-	}
-	if _, err := store.AppendRows(ctx, second.SnapshotID, []snapshot.MemberRow{
-		{SubjectToken: other, SubjectKeyVersion: 1, SegmentIDs: []string{"seg-tech-enthusiasts"}},
-	}); err != nil {
-		t.Fatalf("append second: %v", err)
-	}
-	if _, err := store.Verify(ctx, second.SnapshotID); err != nil {
-		t.Fatalf("verify second: %v", err)
-	}
-	if _, err := store.Publish(ctx, second.SnapshotID); err != nil {
-		t.Fatalf("publish second: %v", err)
-	}
-	current, err := store.CurrentPublication(ctx, "dmp-provider-01", "publisher-account-v1")
-	if err != nil || current.SnapshotID != second.SnapshotID {
-		t.Fatalf("current publication did not move: %v %+v", err, current)
-	}
-	moved, err := store.Resolve(ctx, snapshot.ResolveInput{
-		Namespace: "publisher-account-v1", ProviderID: "dmp-provider-01", SubjectToken: other,
-	})
-	if err != nil || len(moved.Segments) != 1 || moved.SnapshotID != second.SnapshotID {
-		t.Fatalf("new publication must serve its rows: %v %+v", err, moved)
-	}
+	second := publishReplacement(ctx, t, store, other)
+	checkPinnedPublication(ctx, t, store, job, second, token)
+	checkPublicationIsolation(ctx, t, store, defs, job, token)
 
-	// The first snapshot is still pinned-resolvable because it stays published.
-	pinned, err := store.Resolve(ctx, snapshot.ResolveInput{
-		Namespace: "publisher-account-v1", ProviderID: "dmp-provider-01", SubjectToken: token,
-		SnapshotID: job.SnapshotID,
-	})
-	if err != nil || len(pinned.Segments) != 2 {
-		t.Fatalf("published snapshot must stay resolvable by id: %v %+v", err, pinned)
-	}
-	withoutProvider, err := store.Resolve(ctx, snapshot.ResolveInput{
-		Namespace: "publisher-account-v1", SubjectToken: token, SnapshotID: job.SnapshotID,
-	})
-	if err != nil || len(withoutProvider.Segments) != 2 || withoutProvider.ProviderID != "dmp-provider-01" {
-		t.Fatalf("pinned lookup may omit provider: %v %+v", err, withoutProvider)
-	}
-	stale, err := store.Resolve(ctx, snapshot.ResolveInput{
-		Namespace: "publisher-account-v1", ProviderID: "dmp-provider-01", SubjectToken: token,
-	})
-	if err != nil || len(stale.Segments) != 0 || stale.SnapshotID != second.SnapshotID {
-		t.Fatalf("latest publication must hide previous memberships: %v %+v", err, stale)
-	}
-	for _, input := range []snapshot.ResolveInput{
-		{Namespace: "wrong-namespace", SnapshotID: job.SnapshotID, SubjectToken: token},
-		{Namespace: "publisher-account-v1", ProviderID: "wrong-provider", SnapshotID: job.SnapshotID, SubjectToken: token},
-		{Namespace: "publisher-account-v1", SnapshotID: uuid.NewString(), SubjectToken: token},
-		{Namespace: "publisher-account-v1", SubjectToken: token},
-	} {
-		if _, err := store.Resolve(ctx, input); !errors.Is(err, snapshot.ErrNoPublication) {
-			t.Fatalf("lookup outside serving scope must fail: %v", err)
-		}
-	}
-	conn, err := clickhouseConn(t)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	otherTenant := snapshot.NewStore(conn, defs, uuid.New())
-	for _, id := range []string{"", job.SnapshotID} {
-		if _, err := otherTenant.Resolve(ctx, snapshot.ResolveInput{
-			Namespace: "publisher-account-v1", ProviderID: "dmp-provider-01", SubjectToken: token, SnapshotID: id,
-		}); !errors.Is(err, snapshot.ErrNoPublication) {
-			t.Fatalf("other tenant must not see publication or memberships: %v", err)
-		}
-	}
 }
 
 func TestSnapshotPublishRequiresVerification(t *testing.T) {
@@ -430,25 +322,7 @@ func TestDeleteSnapshotLeavesOtherSnapshotsIntact(t *testing.T) {
 		t.Fatalf("the serving snapshot must not be deletable, got %v", err)
 	}
 
-	// Deleting one snapshot only removes its own rows, even though both live in
-	// the same monthly partition.
-	deleted, err := store.DeleteSnapshot(ctx, first.SnapshotID)
-	if err != nil {
-		t.Fatalf("delete: %v", err)
-	}
-	if deleted != 1 {
-		t.Fatalf("expected one deleted row, got %d", deleted)
-	}
-	if count, _, err := store.ChecksumOf(ctx, first.SnapshotID); err != nil || count != 0 {
-		t.Fatalf("deleted snapshot still has rows: %v %d", err, count)
-	}
-	if count, _, err := store.ChecksumOf(ctx, second.SnapshotID); err != nil || count != 1 {
-		t.Fatalf("the other snapshot lost rows: %v %d", err, count)
-	}
-	job, err := store.GetJob(ctx, first.SnapshotID)
-	if err != nil || job.Status != snapshot.StatusRetired {
-		t.Fatalf("deleted snapshot is not retired: %v %+v", err, job)
-	}
+	checkSnapshotDeletion(ctx, t, store, first, second)
 	// Resolution still serves the surviving snapshot.
 	result, err := store.Resolve(ctx, snapshot.ResolveInput{
 		Namespace: "publisher-account-v1", ProviderID: "dmp-provider-01", SubjectToken: tokenB,
@@ -463,10 +337,11 @@ func TestSealedSnapshotAfterRevocationPurge(t *testing.T) {
 	seedDefinitions(t, defs)
 	ctx := context.Background()
 
-	conn, err := clickhouseConn(t)
+	conn, err := clickhouseConn(ctx, t)
 	if err != nil {
 		t.Fatalf("clickhouse: %v", err)
 	}
+	defer closeTestStore(t, conn.Close)
 	revocationStore := revocation.NewStore(conn, tenant)
 
 	token := strings.Repeat("5", 64)
@@ -501,6 +376,190 @@ func TestSealedSnapshotAfterRevocationPurge(t *testing.T) {
 		t.Fatalf("membership row survived the purge: %v %d", err, count)
 	}
 
+	checkSealedSnapshot(ctx, t, store, job, token)
+
+}
+
+// clickhouseConn opens a standalone connection for tests that need two stores
+// on the same tenant.
+func clickhouseConn(ctx context.Context, t *testing.T) (clickhouse.Conn, error) {
+	t.Helper()
+	return control.OpenClickHouse(ctx, os.Getenv("DMP_CLICKHOUSE_TEST_ADDR"),
+		envOr("DMP_CLICKHOUSE_TEST_USER", "dmp_user"),
+		envOr("DMP_CLICKHOUSE_TEST_PASSWORD", "dmp_clickhouse_password"),
+		envOr("DMP_CLICKHOUSE_TEST_DATABASE", "dmp"))
+}
+
+func closeTestStore(t testing.TB, closeStore func() error) {
+	t.Helper()
+	if err := closeStore(); err != nil {
+		t.Errorf("close test store: %v", err)
+	}
+}
+
+func checkDuplicateRate(ctx context.Context, t *testing.T, store *snapshot.Store, token string) {
+	t.Helper()
+	job, err := store.CreateJob(ctx, snapshot.CreateJobInput{
+		ProviderID: "dmp-provider-01", Namespace: "publisher-account-v1", SchemaVersion: 1,
+		SourceVersion: "feed-dupes", ExpectedRows: 1,
+	})
+	if err != nil {
+		t.Fatalf("create job: %v", err)
+	}
+	// The same key repeated inside one batch is counted as a duplicate and
+	// pushes the rate over the data-quality ceiling.
+	rows := make([]snapshot.MemberRow, 0, 21)
+	for i := 0; i < 21; i++ {
+		rows = append(rows, snapshot.MemberRow{SubjectToken: token, SubjectKeyVersion: 1, SegmentIDs: []string{"seg-tech-enthusiasts"}})
+	}
+	if _, err := store.AppendRows(ctx, job.SnapshotID, rows); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	if _, err := store.Verify(ctx, job.SnapshotID); !errors.Is(err, snapshot.ErrVerification) {
+		t.Fatalf("duplicate rate must fail verification, got %v", err)
+	}
+}
+
+func publishVerified(ctx context.Context, t *testing.T, store *snapshot.Store, job snapshot.Job, token string) {
+	t.Helper()
+	// A verified but unpublished snapshot must not resolve.
+	if _, err := store.Resolve(ctx, snapshot.ResolveInput{
+		Namespace: "publisher-account-v1", ProviderID: "dmp-provider-01", SubjectToken: token,
+	}); !errors.Is(err, snapshot.ErrNoPublication) {
+		t.Fatalf("unpublished snapshot must not resolve, got %v", err)
+	}
+	if _, err := store.Resolve(ctx, snapshot.ResolveInput{
+		Namespace: "publisher-account-v1", SnapshotID: job.SnapshotID, SubjectToken: token,
+	}); !errors.Is(err, snapshot.ErrNoPublication) {
+		t.Fatalf("pinned unpublished snapshot must not resolve, got %v", err)
+	}
+
+	published, err := store.Publish(ctx, job.SnapshotID)
+	if err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	if published.Status != snapshot.StatusPublished {
+		t.Fatalf("unexpected publish state: %+v", published)
+	}
+	if again, err := store.Publish(ctx, job.SnapshotID); err != nil || again.Status != snapshot.StatusPublished {
+		t.Fatalf("publish must be idempotent: %v %+v", err, again)
+	}
+
+}
+
+func publishReplacement(ctx context.Context, t *testing.T, store *snapshot.Store, other string) snapshot.Job {
+	t.Helper()
+	// A newer publication becomes the serving snapshot.
+	second, err := store.CreateJob(ctx, snapshot.CreateJobInput{
+		ProviderID: "dmp-provider-01", Namespace: "publisher-account-v1",
+		SchemaVersion: 1, SourceVersion: "feed-publish-2", ExpectedRows: 1,
+	})
+	if err != nil {
+		t.Fatalf("create second job: %v", err)
+	}
+	if _, err := store.AppendRows(ctx, second.SnapshotID, []snapshot.MemberRow{
+		{SubjectToken: other, SubjectKeyVersion: 1, SegmentIDs: []string{"seg-tech-enthusiasts"}},
+	}); err != nil {
+		t.Fatalf("append second: %v", err)
+	}
+	if _, err := store.Verify(ctx, second.SnapshotID); err != nil {
+		t.Fatalf("verify second: %v", err)
+	}
+	if _, err := store.Publish(ctx, second.SnapshotID); err != nil {
+		t.Fatalf("publish second: %v", err)
+	}
+	current, err := store.CurrentPublication(ctx, "dmp-provider-01", "publisher-account-v1")
+	if err != nil || current.SnapshotID != second.SnapshotID {
+		t.Fatalf("current publication did not move: %v %+v", err, current)
+	}
+	moved, err := store.Resolve(ctx, snapshot.ResolveInput{
+		Namespace: "publisher-account-v1", ProviderID: "dmp-provider-01", SubjectToken: other,
+	})
+	if err != nil || len(moved.Segments) != 1 || moved.SnapshotID != second.SnapshotID {
+		t.Fatalf("new publication must serve its rows: %v %+v", err, moved)
+	}
+
+	return second
+}
+
+func checkPinnedPublication(ctx context.Context, t *testing.T, store *snapshot.Store, job, second snapshot.Job, token string) {
+	t.Helper()
+	// The first snapshot is still pinned-resolvable because it stays published.
+	pinned, err := store.Resolve(ctx, snapshot.ResolveInput{
+		Namespace: "publisher-account-v1", ProviderID: "dmp-provider-01", SubjectToken: token,
+		SnapshotID: job.SnapshotID,
+	})
+	if err != nil || len(pinned.Segments) != 2 {
+		t.Fatalf("published snapshot must stay resolvable by id: %v %+v", err, pinned)
+	}
+	withoutProvider, err := store.Resolve(ctx, snapshot.ResolveInput{
+		Namespace: "publisher-account-v1", SubjectToken: token, SnapshotID: job.SnapshotID,
+	})
+	if err != nil || len(withoutProvider.Segments) != 2 || withoutProvider.ProviderID != "dmp-provider-01" {
+		t.Fatalf("pinned lookup may omit provider: %v %+v", err, withoutProvider)
+	}
+	stale, err := store.Resolve(ctx, snapshot.ResolveInput{
+		Namespace: "publisher-account-v1", ProviderID: "dmp-provider-01", SubjectToken: token,
+	})
+	if err != nil || len(stale.Segments) != 0 || stale.SnapshotID != second.SnapshotID {
+		t.Fatalf("latest publication must hide previous memberships: %v %+v", err, stale)
+	}
+
+}
+
+func checkPublicationIsolation(ctx context.Context, t *testing.T, store *snapshot.Store, defs *control.ClickHouseStore, job snapshot.Job, token string) {
+	t.Helper()
+	for _, input := range []snapshot.ResolveInput{
+		{Namespace: "wrong-namespace", SnapshotID: job.SnapshotID, SubjectToken: token},
+		{Namespace: "publisher-account-v1", ProviderID: "wrong-provider", SnapshotID: job.SnapshotID, SubjectToken: token},
+		{Namespace: "publisher-account-v1", SnapshotID: uuid.NewString(), SubjectToken: token},
+		{Namespace: "publisher-account-v1", SubjectToken: token},
+	} {
+		if _, err := store.Resolve(ctx, input); !errors.Is(err, snapshot.ErrNoPublication) {
+			t.Fatalf("lookup outside serving scope must fail: %v", err)
+		}
+	}
+	conn, err := clickhouseConn(ctx, t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeTestStore(t, conn.Close)
+	otherTenant := snapshot.NewStore(conn, defs, uuid.New())
+	for _, id := range []string{"", job.SnapshotID} {
+		if _, err := otherTenant.Resolve(ctx, snapshot.ResolveInput{
+			Namespace: "publisher-account-v1", ProviderID: "dmp-provider-01", SubjectToken: token, SnapshotID: id,
+		}); !errors.Is(err, snapshot.ErrNoPublication) {
+			t.Fatalf("other tenant must not see publication or memberships: %v", err)
+		}
+	}
+}
+
+func checkSnapshotDeletion(ctx context.Context, t *testing.T, store *snapshot.Store, first, second snapshot.Job) {
+	t.Helper()
+	// Deleting one snapshot only removes its own rows, even though both live in
+	// the same monthly partition.
+	deleted, err := store.DeleteSnapshot(ctx, first.SnapshotID)
+	if err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if deleted != 1 {
+		t.Fatalf("expected one deleted row, got %d", deleted)
+	}
+	if count, _, err := store.ChecksumOf(ctx, first.SnapshotID); err != nil || count != 0 {
+		t.Fatalf("deleted snapshot still has rows: %v %d", err, count)
+	}
+	if count, _, err := store.ChecksumOf(ctx, second.SnapshotID); err != nil || count != 1 {
+		t.Fatalf("the other snapshot lost rows: %v %d", err, count)
+	}
+	job, err := store.GetJob(ctx, first.SnapshotID)
+	if err != nil || job.Status != snapshot.StatusRetired {
+		t.Fatalf("deleted snapshot is not retired: %v %+v", err, job)
+	}
+
+}
+
+func checkSealedSnapshot(ctx context.Context, t *testing.T, store *snapshot.Store, job snapshot.Job, token string) {
+	t.Helper()
 	// A published snapshot is sealed, so verification never compares against a
 	// checksum that the purge invalidated.
 	if _, err := store.Verify(ctx, job.SnapshotID); !errors.Is(err, snapshot.ErrSealed) {
@@ -517,14 +576,4 @@ func TestSealedSnapshotAfterRevocationPurge(t *testing.T) {
 	if err != nil || len(result.Segments) != 0 {
 		t.Fatalf("purged subject must not resolve: %v %+v", err, result)
 	}
-}
-
-// clickhouseConn opens a standalone connection for tests that need two stores
-// on the same tenant.
-func clickhouseConn(t *testing.T) (clickhouse.Conn, error) {
-	t.Helper()
-	return control.OpenClickHouse(context.Background(), os.Getenv("DMP_CLICKHOUSE_TEST_ADDR"),
-		envOr("DMP_CLICKHOUSE_TEST_USER", "dmp_user"),
-		envOr("DMP_CLICKHOUSE_TEST_PASSWORD", "dmp_clickhouse_password"),
-		envOr("DMP_CLICKHOUSE_TEST_DATABASE", "dmp"))
 }

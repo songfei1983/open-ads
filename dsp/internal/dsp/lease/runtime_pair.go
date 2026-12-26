@@ -30,15 +30,18 @@ func pairFor(p SettlementParams) *runtimePair {
 		return nil
 	}
 	ids := []string{line, p.LeaseIDs[d.ScopeID], p.LeaseIDs[l.ScopeID]}
-	for _, id := range ids {
+	var decoded [3][]byte
+	for i, id := range ids {
 		if len(id) != 32 || domain.ValidateUUID32(id) != nil {
 			return nil
 		}
+		b, err := hex.DecodeString(id)
+		if err != nil {
+			return nil
+		}
+		decoded[i] = b
 	}
-	item, _ := hex.DecodeString(ids[0])
-	daily, _ := hex.DecodeString(ids[1])
-	lifetime, _ := hex.DecodeString(ids[2])
-	return &runtimePair{item, daily, lifetime}
+	return &runtimePair{decoded[0], decoded[1], decoded[2]}
 }
 
 // Apply both scopes under the caller's transaction. Only known guard failures,

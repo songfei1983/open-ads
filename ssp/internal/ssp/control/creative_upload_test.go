@@ -30,7 +30,7 @@ func uploadRequest(t *testing.T, handler http.Handler, token string, payload []b
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
-	request := httptest.NewRequest(http.MethodPost, "/admin/v1/creative-assets", &body)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/creative-assets", &body)
 	request.Header.Set("Content-Type", writer.FormDataContentType())
 	if token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)

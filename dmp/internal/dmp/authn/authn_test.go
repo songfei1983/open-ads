@@ -17,7 +17,7 @@ func TestBearerAuthBindsCallerAndTenant(t *testing.T) {
 		authn.Credential{Token: "", Caller: "unset", Tenant: "tenant-a", Scopes: []authn.Scope{authn.ScopeSnapshotsWrite}},
 	)
 
-	request := httptest.NewRequest("GET", "/internal/v1/snapshots", nil)
+	request := httptest.NewRequestWithContext(t.Context(), "GET", "/internal/v1/snapshots", nil)
 	request.Header.Set("Authorization", "Bearer token-adapter")
 	principal, err := auth.Authenticate(request)
 	if err != nil {
@@ -34,19 +34,19 @@ func TestBearerAuthBindsCallerAndTenant(t *testing.T) {
 	}
 
 	// An empty environment variable must never become a working credential.
-	empty := httptest.NewRequest("GET", "/internal/v1/snapshots", nil)
+	empty := httptest.NewRequestWithContext(t.Context(), "GET", "/internal/v1/snapshots", nil)
 	empty.Header.Set("Authorization", "Bearer ")
 	if _, err := auth.Authenticate(empty); !errors.Is(err, authn.ErrUnauthenticated) {
 		t.Fatalf("empty token must not authenticate, got %v", err)
 	}
 
-	unknown := httptest.NewRequest("GET", "/internal/v1/snapshots", nil)
+	unknown := httptest.NewRequestWithContext(t.Context(), "GET", "/internal/v1/snapshots", nil)
 	unknown.Header.Set("Authorization", "Bearer token-other")
 	if _, err := auth.Authenticate(unknown); !errors.Is(err, authn.ErrUnauthenticated) {
 		t.Fatalf("unknown token must not authenticate, got %v", err)
 	}
 
-	if _, err := auth.Authenticate(httptest.NewRequest("GET", "/internal/v1/snapshots", nil)); !errors.Is(err, authn.ErrUnauthenticated) {
+	if _, err := auth.Authenticate(httptest.NewRequestWithContext(t.Context(), "GET", "/internal/v1/snapshots", nil)); !errors.Is(err, authn.ErrUnauthenticated) {
 		t.Fatalf("missing header must not authenticate, got %v", err)
 	}
 }
@@ -56,12 +56,12 @@ func TestMTLSMapsCertificateSubjectToIdentity(t *testing.T) {
 		"dmp-resolver": {Caller: "ssp", Tenant: "tenant-a", Scopes: []authn.Scope{authn.ScopeSnapshotsRead}},
 	}}
 
-	plain := httptest.NewRequest("GET", "/internal/v1/snapshots", nil)
+	plain := httptest.NewRequestWithContext(t.Context(), "GET", "/internal/v1/snapshots", nil)
 	if _, err := auth.Authenticate(plain); !errors.Is(err, authn.ErrUnauthenticated) {
 		t.Fatalf("a request without a client certificate must not authenticate, got %v", err)
 	}
 
-	request := httptest.NewRequest("GET", "/internal/v1/snapshots", nil)
+	request := httptest.NewRequestWithContext(t.Context(), "GET", "/internal/v1/snapshots", nil)
 	request.TLS = &tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{
 		{Subject: pkix.Name{CommonName: "dmp-resolver"}},
 	}}}
@@ -73,7 +73,7 @@ func TestMTLSMapsCertificateSubjectToIdentity(t *testing.T) {
 		t.Fatalf("unexpected principal: %+v", principal)
 	}
 
-	unprovisioned := httptest.NewRequest("GET", "/internal/v1/snapshots", nil)
+	unprovisioned := httptest.NewRequestWithContext(t.Context(), "GET", "/internal/v1/snapshots", nil)
 	unprovisioned.TLS = &tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{
 		{Subject: pkix.Name{CommonName: "unknown-workload"}},
 	}}}

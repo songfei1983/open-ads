@@ -285,26 +285,8 @@ func (s *Server) handleOpenRTBAuction(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusServiceUnavailable, "config_unavailable", "no published SSP configuration", reqID)
 		return
 	}
-	credential := strings.TrimSpace(r.Header.Get("X-Supply-Key"))
-	if credential == "" {
-		credential = bearerToken(r)
-	}
-	if credential == "" {
-		writeAPIError(w, http.StatusUnauthorized, "unauthenticated", "supply credential required", reqID)
-		return
-	}
-	endpoint, ok := manifest.SupplyByCredentialHash(snapshot.HashSHA256Hex(credential))
+	endpoint, credential, ok := s.authenticateSupply(w, r, manifest, reqID)
 	if !ok {
-		writeAPIError(w, http.StatusUnauthorized, "unauthenticated", "supply credential is not valid", reqID)
-		return
-	}
-	if !s.supplyIPAllowed(r) {
-		writeAPIError(w, http.StatusForbidden, "source_ip_not_allowed", "source IP is not allowlisted for Supply", reqID)
-		return
-	}
-	if !s.limiter.AllowContext(r.Context(), "supply:"+endpoint.ID, endpoint.RateLimitPerSecond) {
-		w.Header().Set("Retry-After", "1")
-		writeAPIError(w, http.StatusTooManyRequests, "rate_limited", "supply request rate exceeded", reqID)
 		return
 	}
 	property, ok := manifest.Properties[endpoint.PropertyID]
@@ -312,39 +294,93 @@ func (s *Server) handleOpenRTBAuction(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusServiceUnavailable, "config_unavailable", "supply endpoint has no property", reqID)
 		return
 	}
+	request, ok := s.decodeSupply(w, r, endpoint, credential, reqID)
+	if !ok {
+		return
+	}
+	placement, ok := supplyPlacement(w, manifest, endpoint, request, reqID)
+	if !ok {
+		return
+	}
+	siteDomain, sitePage, ok := supplySite(w, r, property, endpoint, request, placement, reqID)
+	if !ok {
+		return
+	}
+	s.runSupplyAuction(w, r, manifest, placement, request, auction.Request{
+		MediaType: placement.MediaType, VideoMinSeconds: 1, VideoMaxSeconds: 120,
+		PlacementID: placement.ID, SupplyEndpointID: endpoint.ID,
+		SiteDomain: normalizeDomain(siteDomain), SitePage: sitePage,
+		Width: placement.Width, Height: placement.Height, Currency: placement.Currency,
+		FloorCPMMicros: placement.FloorCPMMicros, TMax: s.cfg.AuctionTimeout,
+		User: request.User, Device: request.Device, Regs: request.Regs,
+	}, reqID)
+}
+
+func (s *Server) authenticateSupply(w http.ResponseWriter, r *http.Request, manifest *snapshot.Manifest, reqID string) (snapshot.SupplyEndpoint, string, bool) {
+	credential := strings.TrimSpace(r.Header.Get("X-Supply-Key"))
+	if credential == "" {
+		credential = bearerToken(r)
+	}
+	if credential == "" {
+		writeAPIError(w, http.StatusUnauthorized, "unauthenticated", "supply credential required", reqID)
+		return snapshot.SupplyEndpoint{}, "", false
+	}
+	endpoint, ok := manifest.SupplyByCredentialHash(snapshot.HashSHA256Hex(credential))
+	if !ok {
+		writeAPIError(w, http.StatusUnauthorized, "unauthenticated", "supply credential is not valid", reqID)
+		return snapshot.SupplyEndpoint{}, "", false
+	}
+	if !s.supplyIPAllowed(r) {
+		writeAPIError(w, http.StatusForbidden, "source_ip_not_allowed", "source IP is not allowlisted for Supply", reqID)
+		return snapshot.SupplyEndpoint{}, "", false
+	}
+	if !s.limiter.AllowContext(r.Context(), "supply:"+endpoint.ID, endpoint.RateLimitPerSecond) {
+		w.Header().Set("Retry-After", "1")
+		writeAPIError(w, http.StatusTooManyRequests, "rate_limited", "supply request rate exceeded", reqID)
+		return snapshot.SupplyEndpoint{}, "", false
+	}
+	return endpoint, credential, true
+}
+func (s *Server) decodeSupply(w http.ResponseWriter, r *http.Request, endpoint snapshot.SupplyEndpoint, credential, reqID string) (supplyRequest, bool) {
 	var request supplyRequest
 	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "a single valid OpenRTB impression is required", reqID)
-		return
+		return supplyRequest{}, false
 	}
 	if !s.verifySupplySignature(w, r, endpoint, credential, body, reqID) {
-		return
+		return supplyRequest{}, false
 	}
 	if err := json.Unmarshal(body, &request); err != nil || request.ID == "" || len(request.ID) > 128 || len(request.Imp) != 1 {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "a single valid OpenRTB impression is required", reqID)
-		return
+		return supplyRequest{}, false
 	}
+	return request, true
+}
+func supplyPlacement(w http.ResponseWriter, manifest *snapshot.Manifest, endpoint snapshot.SupplyEndpoint, request supplyRequest, reqID string) (snapshot.Placement, bool) {
 	imp := request.Imp[0]
 	placement, ok := manifest.Supports(imp.TagID)
 	if !ok {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "tagid does not identify an active placement", reqID)
-		return
+		return snapshot.Placement{}, false
 	}
 	if placement.PropertyID != endpoint.PropertyID {
 		writeAPIError(w, http.StatusForbidden, "supply_mismatch", "placement is not authorized for this supply endpoint", reqID)
-		return
+		return snapshot.Placement{}, false
 	}
 	if placement.MediaType == "video" {
 		if imp.Video == nil || imp.Banner.W != 0 || imp.Banner.H != 0 || imp.Video.W != placement.Width || imp.Video.H != placement.Height {
 			writeAPIError(w, http.StatusBadRequest, "invalid_request", "video size does not match the placement", reqID)
-			return
+			return snapshot.Placement{}, false
 		}
 	} else if imp.Video != nil || imp.Banner.W != placement.Width || imp.Banner.H != placement.Height {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "impression size does not match the placement", reqID)
-		return
+		return snapshot.Placement{}, false
 	}
+	return placement, true
+}
+func supplySite(w http.ResponseWriter, r *http.Request, property snapshot.Property, endpoint snapshot.SupplyEndpoint, request supplyRequest, placement snapshot.Placement, reqID string) (string, string, bool) {
 	var siteDomain, sitePage string
 	if request.Site != nil {
 		siteDomain, sitePage = request.Site.Domain, request.Site.Page
@@ -358,40 +394,33 @@ func (s *Server) handleOpenRTBAuction(w http.ResponseWriter, r *http.Request) {
 		}
 		if normalizeDomain(siteDomain) != expected {
 			writeAPIError(w, http.StatusForbidden, "supply_mismatch", "site does not match the supply profile", reqID)
-			return
+			return "", "", false
 		}
 	}
 	// Server-to-server Supply calls carry no Origin; browsers must match the
 	// endpoint allowlist exactly when one is configured.
 	if origin := r.Header.Get("Origin"); origin != "" && !snapshot.OriginAllowed(endpoint.AllowedOrigins, origin) {
 		writeAPIError(w, http.StatusForbidden, "origin_not_allowed", "origin is not allowlisted", reqID)
-		return
+		return "", "", false
 	}
 	if len(request.Cur) > 0 && !currencyAllowed(request.Cur, placement.Currency) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "requested currency is not supported", reqID)
-		return
+		return "", "", false
 	}
+	return siteDomain, sitePage, true
+}
+func (s *Server) runSupplyAuction(w http.ResponseWriter, r *http.Request, manifest *snapshot.Manifest, placement snapshot.Placement, request supplyRequest, bid auction.Request, reqID string) {
 	auctionID, err := domain.NewUUIDv7()
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "unable to create auction", reqID)
 		return
 	}
-	budget := s.cfg.AuctionTimeout
+	bid.AuctionID = auctionID
 	if request.TMax > 0 {
-		candidate := time.Duration(request.TMax) * time.Millisecond
-		if candidate < budget {
-			budget = candidate
-		}
+		bid.TMax = min(bid.TMax, time.Duration(request.TMax)*time.Millisecond)
 	}
 	started := time.Now()
-	outcome := s.engine.Run(r.Context(), manifest, auction.Request{
-		MediaType: placement.MediaType, VideoMinSeconds: 1, VideoMaxSeconds: 120,
-		AuctionID: auctionID, PlacementID: placement.ID, SupplyEndpointID: endpoint.ID,
-		SiteDomain: normalizeDomain(siteDomain), SitePage: sitePage,
-		Width: placement.Width, Height: placement.Height, Currency: placement.Currency,
-		FloorCPMMicros: placement.FloorCPMMicros, TMax: budget,
-		User: request.User, Device: request.Device, Regs: request.Regs,
-	})
+	outcome := s.engine.Run(r.Context(), manifest, bid)
 	ad, err := s.finalizeAuction(r, manifest, placement, outcome)
 	if outcome.Filled {
 		telemetry.Payload(r.Context(), "render.prepare", map[string]any{
@@ -401,7 +430,7 @@ func (s *Server) handleOpenRTBAuction(w http.ResponseWriter, r *http.Request) {
 	}
 	if !outcome.Filled {
 		writeJSON(w, http.StatusOK, map[string]any{"id": request.ID, "nbr": 2})
-		s.logAuction(reqID, auctionID, placement.ID, "no_fill", started)
+		s.logAuction(r.Context(), reqID, auctionID, placement.ID, "no_fill", started)
 		return
 	}
 	if err != nil {
@@ -409,13 +438,17 @@ func (s *Server) handleOpenRTBAuction(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"id": request.ID, "nbr": 2})
 		return
 	}
+	writeSupplyBid(w, request.ID, placement, outcome, ad)
+	s.logAuction(r.Context(), reqID, auctionID, placement.ID, "filled", started)
+}
+func writeSupplyBid(w http.ResponseWriter, id string, placement snapshot.Placement, outcome auction.Outcome, ad adTokens) {
 	adm := fmt.Sprintf("<iframe src=\"%s\" width=\"%d\" height=\"%d\" frameborder=\"0\" scrolling=\"no\" sandbox=\"allow-scripts allow-popups allow-popups-to-escape-sandbox\"></iframe>",
 		htmlEscape(ad.RenderURL), placement.Width, placement.Height)
 	if placement.MediaType == "video" {
 		adm = outcome.Winner.VAST
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"id":    request.ID,
+		"id":    id,
 		"cur":   placement.Currency,
 		"bidid": outcome.Winner.BidID,
 		"seatbid": []map[string]any{{
@@ -432,7 +465,6 @@ func (s *Server) handleOpenRTBAuction(w http.ResponseWriter, r *http.Request) {
 			}},
 		}},
 	})
-	s.logAuction(reqID, auctionID, placement.ID, "filled", started)
 }
 
 type adRequest struct {
@@ -490,14 +522,22 @@ func (s *Server) handleAdRequests(w http.ResponseWriter, r *http.Request) {
 		reqID = request.RequestID
 		w.Header().Set("X-Request-ID", reqID)
 	}
+	placement, ok := s.sdkPlacement(w, r, manifest, request, reqID)
+	if !ok {
+		return
+	}
+	s.runSDKAuction(w, r, manifest, placement, request, reqID)
+}
+
+func (s *Server) sdkPlacement(w http.ResponseWriter, r *http.Request, manifest *snapshot.Manifest, request adRequest, reqID string) (snapshot.Placement, bool) {
 	if request.PlacementID == "" || request.Slot.Width <= 0 || request.Slot.Height <= 0 {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "placement and slot are required", reqID)
-		return
+		return snapshot.Placement{}, false
 	}
 	placement, ok := manifest.Supports(request.PlacementID)
 	if !ok {
 		writeAPIError(w, http.StatusNotFound, "placement_not_found", "placement is not active", reqID)
-		return
+		return snapshot.Placement{}, false
 	}
 	origin := r.Header.Get("Origin")
 	if origin == "" {
@@ -505,22 +545,26 @@ func (s *Server) handleAdRequests(w http.ResponseWriter, r *http.Request) {
 	}
 	if !snapshot.OriginAllowed(placement.AllowedOrigins, origin) {
 		writeAPIError(w, http.StatusForbidden, "origin_not_allowed", "origin is not allowlisted", reqID)
-		return
+		return snapshot.Placement{}, false
 	}
 	if request.Slot.Width != placement.Width || request.Slot.Height != placement.Height {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "slot size does not match the placement", reqID)
-		return
+		return snapshot.Placement{}, false
 	}
 	if s.cfg.ClientRateLimit > 0 && !s.limiter.AllowContext(r.Context(), "client:"+placement.ID, s.cfg.ClientRateLimit) {
 		w.Header().Set("Retry-After", "1")
 		writeAPIError(w, http.StatusTooManyRequests, "rate_limited", "client request rate exceeded", reqID)
-		return
+		return snapshot.Placement{}, false
 	}
 	responseOrigin := origin
 	if responseOrigin != "" {
 		w.Header().Set("Access-Control-Allow-Origin", responseOrigin)
 		w.Header().Set("Vary", "Origin")
 	}
+	return placement, true
+}
+
+func (s *Server) runSDKAuction(w http.ResponseWriter, r *http.Request, manifest *snapshot.Manifest, placement snapshot.Placement, request adRequest, reqID string) {
 	telemetry.RegisterBrowserTrace(r.Context())
 	started := time.Now()
 	audienceCtx, finishAudience := telemetry.Stage(r.Context(), "business", "ssp.audience.resolve")
@@ -532,7 +576,7 @@ func (s *Server) handleAdRequests(w http.ResponseWriter, r *http.Request) {
 	if resolveErr != nil {
 		s.logger.Warn("audience resolve failed; failing closed", slog.String("request_id", reqID), slog.Any("error", resolveErr))
 		writeNoFill(w, reqID, "audience_unavailable")
-		s.logAuction(reqID, "", placement.ID, "no_fill_audience", started)
+		s.logAuction(r.Context(), reqID, "", placement.ID, "no_fill_audience", started)
 		return
 	}
 	auctionID, err := domain.NewUUIDv7()
@@ -555,7 +599,7 @@ func (s *Server) handleAdRequests(w http.ResponseWriter, r *http.Request) {
 	})
 	if !outcome.Filled {
 		writeNoFill(w, reqID, "no_fill")
-		s.logAuction(reqID, auctionID, placement.ID, "no_fill", started)
+		s.logAuction(r.Context(), reqID, auctionID, placement.ID, "no_fill", started)
 		return
 	}
 	if err != nil {
@@ -563,6 +607,11 @@ func (s *Server) handleAdRequests(w http.ResponseWriter, r *http.Request) {
 		writeNoFill(w, reqID, "token_error")
 		return
 	}
+	writeSDKAd(w, reqID, auctionID, placement, outcome, ad, started)
+	s.logAuction(r.Context(), reqID, auctionID, placement.ID, "filled", started)
+}
+
+func writeSDKAd(w http.ResponseWriter, reqID, auctionID string, placement snapshot.Placement, outcome auction.Outcome, ad adTokens, started time.Time) {
 	if placement.MediaType == "video" {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"request_id": reqID, "status": "filled",
@@ -570,7 +619,7 @@ func (s *Server) handleAdRequests(w http.ResponseWriter, r *http.Request) {
 				"event_token": ad.EventToken, "expires_at": ad.ExpiresAt},
 			"diagnostics": map[string]any{"auction_id": auctionID, "outcome": "bid", "duration_ms": time.Since(started).Milliseconds()},
 		})
-		s.logAuction(reqID, auctionID, placement.ID, "filled", started)
+
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -590,7 +639,7 @@ func (s *Server) handleAdRequests(w http.ResponseWriter, r *http.Request) {
 			"duration_ms": time.Since(started).Milliseconds(),
 		},
 	})
-	s.logAuction(reqID, auctionID, placement.ID, "filled", started)
+
 }
 
 type adTokens struct {
@@ -621,7 +670,7 @@ func (s *Server) dispatchNotices(ctx context.Context, outcome auction.Outcome) {
 		return
 	}
 	if s.noticeQueue == nil {
-		go s.engine.Notify(context.Background(), outcome)
+		go s.engine.Notify(context.WithoutCancel(ctx), outcome)
 		return
 	}
 	items := make([]noticeoutbox.Item, 0, len(outcome.Notices))
@@ -642,7 +691,7 @@ func (s *Server) dispatchNotices(ctx context.Context, outcome auction.Outcome) {
 	if _, err := s.noticeQueue.Enqueue(enqueueCtx, items, time.Now().UTC()); err != nil {
 		s.logger.Error("failed to persist DSP notices; using in-process fallback",
 			"auction_id", outcome.AuctionID, "notice_count", len(items), "error_class", "enqueue")
-		go s.engine.Notify(context.Background(), outcome)
+		go s.engine.Notify(context.WithoutCancel(ctx), outcome)
 	}
 }
 
@@ -679,14 +728,7 @@ func (s *Server) mintAd(r *http.Request, manifest *snapshot.Manifest, placement 
 	if err != nil {
 		return adTokens{}, err
 	}
-	var clickRef [16]byte
-	if _, err := rand.Read(clickRef[:]); err != nil {
-		return adTokens{}, err
-	}
-	clickToken, err := s.codec.Seal(token.AudienceClick, token.ClickClaims{
-		TenantID: s.cfg.AdminTenantID, AuctionID: outcome.AuctionID, BidID: winner.BidID,
-		ImpID: winner.ImpID, Ref: fmt.Sprintf("%x", clickRef), LandingURL: winner.Creative.LandingURL, ExpiresAt: expires,
-	})
+	clickToken, err := s.sealClick(outcome, expires)
 	if err != nil {
 		return adTokens{}, err
 	}
@@ -711,6 +753,18 @@ func (s *Server) mintAd(r *http.Request, manifest *snapshot.Manifest, placement 
 		EventToken:          eventToken,
 		ExpiresAt:           expires.Format(time.RFC3339),
 	}, nil
+}
+
+func (s *Server) sealClick(outcome auction.Outcome, expires time.Time) (string, error) {
+	winner := outcome.Winner
+	var clickRef [16]byte
+	if _, err := rand.Read(clickRef[:]); err != nil {
+		return "", err
+	}
+	return s.codec.Seal(token.AudienceClick, token.ClickClaims{
+		TenantID: s.cfg.AdminTenantID, AuctionID: outcome.AuctionID, BidID: winner.BidID,
+		ImpID: winner.ImpID, Ref: fmt.Sprintf("%x", clickRef), LandingURL: winner.Creative.LandingURL, ExpiresAt: expires,
+	})
 }
 
 func (s *Server) resolveAudience(ctx context.Context, reqID string, placement snapshot.Placement, request adRequest) ([]dmp.Segment, error) {
@@ -803,12 +857,12 @@ func (s *Server) handleClick(w http.ResponseWriter, r *http.Request) {
 	s.renderer.Click(w, r, r.PathValue("token"))
 }
 
-func (s *Server) logAuction(reqID, auctionID, placementID, outcome string, started time.Time) {
+func (s *Server) logAuction(ctx context.Context, reqID, auctionID, placementID, outcome string, started time.Time) {
 	level := slog.LevelInfo
 	if outcome == "filled" && time.Since(started) < 50*time.Millisecond {
 		level = slog.LevelDebug
 	}
-	s.logger.Log(context.Background(), level, "auction completed",
+	s.logger.Log(ctx, level, "auction completed",
 		slog.String("request_id", reqID),
 		slog.String("auction_id", auctionID),
 		slog.String("placement_id", placementID),
@@ -820,7 +874,7 @@ func (s *Server) logAuction(reqID, auctionID, placementID, outcome string, start
 // Start runs the HTTP server.
 func (s *Server) Start() error {
 	s.logger.Info("starting HTTP server", slog.String("addr", s.server.Addr))
-	if err := securehttp.Serve(s.server); err != nil && err != http.ErrServerClosed {
+	if err := securehttp.Serve(s.server); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("listen and serve: %w", err)
 	}
 	return nil
@@ -880,15 +934,15 @@ func (s *Server) loggingMiddleware(next http.Handler) http.Handler {
 
 func (s *Server) recoveryMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer func() {
+		defer func(ctx context.Context) {
 			if rec := recover(); rec != nil {
-				reqID := observability.RequestIDFromContext(r.Context())
-				s.logger.Error("panic recovered", slog.Any("recover", rec), slog.String("request_id", reqID))
+				reqID := observability.RequestIDFromContext(ctx)
+				s.logger.ErrorContext(ctx, "panic recovered", slog.Any("recover", rec), slog.String("request_id", reqID))
 				writeJSON(w, http.StatusInternalServerError, map[string]string{
 					"code": "internal_error", "message": "An unexpected error occurred.", "request_id": reqID,
 				})
 			}
-		}()
+		}(r.Context())
 		next.ServeHTTP(w, r)
 	})
 }
@@ -962,20 +1016,14 @@ func (s *Server) ConsumePartnerNonce(ctx context.Context, endpointID, nonce stri
 }
 
 func (s *Server) consumeNonce(ctx context.Context, scope, endpointID, nonce string, now time.Time) bool {
-	if s.sharedValkey != nil {
-		ttl := s.cfg.RequestSignatureTTL
-		if ttl > 0 {
-			callCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
-			value, err := s.sharedValkey.Do(callCtx, "SET", "ssp:nonce:"+scope+":"+endpointID+":"+nonce, "1", "NX", "PX", strconv.FormatInt(ttl.Milliseconds(), 10))
-			cancel()
-			if err == nil && value == "OK" {
-				return true
-			}
-			if err == nil {
-				return false
-			}
-			s.logger.Warn("shared nonce store unavailable; falling back to in-process replay check", slog.Any("error", err))
+	if ttl := s.cfg.RequestSignatureTTL; s.sharedValkey != nil && ttl > 0 {
+		callCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+		value, err := s.sharedValkey.Do(callCtx, "SET", "ssp:nonce:"+scope+":"+endpointID+":"+nonce, "1", "NX", "PX", strconv.FormatInt(ttl.Milliseconds(), 10))
+		cancel()
+		if err == nil {
+			return value == "OK"
 		}
+		s.logger.Warn("shared nonce store unavailable; falling back to in-process replay check", slog.Any("error", err))
 	}
 	s.nonceMu.Lock()
 	defer s.nonceMu.Unlock()
@@ -1058,7 +1106,7 @@ func writeNoFill(w http.ResponseWriter, reqID, outcome string) {
 func decodeJSON(w http.ResponseWriter, r *http.Request, target any, limit int64) bool {
 	reqID := observability.RequestIDFromContext(r.Context())
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
-	defer r.Body.Close()
+	defer closeRequestBody(r.Body)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
@@ -1106,5 +1154,13 @@ func (rw *responseWriter) Write(body []byte) (int, error) {
 func writeJSON(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(data)
+	if err := json.NewEncoder(w).Encode(data); err != nil {
+		slog.Debug("SSP response write failed", "error", err)
+	}
+}
+
+func closeRequestBody(body io.Closer) {
+	if err := body.Close(); err != nil {
+		slog.Debug("SSP request body close failed", "error", err)
+	}
 }

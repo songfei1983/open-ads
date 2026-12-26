@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -74,11 +75,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
 		return
 	}
-	var p Purchase
-	d := json.NewDecoder(bytes.NewReader(body))
-	d.DisallowUnknownFields()
-	if d.Decode(&p) != nil || d.Decode(new(any)) != io.EOF || !order.MatchString(p.OrderKey) || !id.MatchString(p.Click) || p.Version == 0 ||
-		!currency.MatchString(p.Currency) || p.Gross <= 0 || p.Refunded < 0 || p.Refunded > p.Gross || p.PurchasedAt.UTC().Year() < 2000 || p.PurchasedAt.After(now.Add(5*time.Minute)) || p.PurchasedAt.Nanosecond()%1000 != 0 {
+	p, ok := decodePurchase(body, now)
+	if !ok {
 		w.WriteHeader(400)
 		return
 	}
@@ -98,8 +96,12 @@ func (h *Handler) record(ctx context.Context, p Purchase) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback()
-	args := []any{h.tenant, h.advertiser, p.OrderKey}
+	defer func() {
+		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+			slog.ErrorContext(ctx, "rollback conversion", "error", err)
+		}
+	}()
+
 	const scope = "tenant_id=UNHEX(?) AND advertiser_id=UNHEX(?) AND order_key=UNHEX(?)"
 	when := p.PurchasedAt.UTC().Format("2006-01-02 15:04:05.000000")
 	_, err = tx.ExecContext(ctx, `INSERT INTO dsp_conversion
@@ -114,7 +116,7 @@ func (h *Handler) record(ctx context.Context, p Purchase) (int, error) {
 	err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM dsp_conversion WHERE `+scope+` AND
  (click_ref<>UNHEX(?) OR purchased_at<>? OR currency<>? OR gross_micros<>?
  OR (event_version<=? AND refunded_micros>?) OR (event_version>=? AND refunded_micros<?)) FOR UPDATE`,
-		append(args, p.Click, when, p.Currency, p.Gross, p.Version, p.Refunded, p.Version, p.Refunded)...).Scan(&conflicts)
+		h.tenant, h.advertiser, p.OrderKey, p.Click, when, p.Currency, p.Gross, p.Version, p.Refunded, p.Version, p.Refunded).Scan(&conflicts)
 	if err != nil {
 		return 0, err
 	}
@@ -125,4 +127,15 @@ func (h *Handler) record(ctx context.Context, p Purchase) (int, error) {
 		return http.StatusOK, nil
 	}
 	return http.StatusAccepted, tx.Commit()
+}
+
+func decodePurchase(body []byte, now time.Time) (Purchase, bool) {
+	var p Purchase
+	d := json.NewDecoder(bytes.NewReader(body))
+	d.DisallowUnknownFields()
+	if d.Decode(&p) != nil || d.Decode(new(any)) != io.EOF || !order.MatchString(p.OrderKey) || !id.MatchString(p.Click) || p.Version == 0 ||
+		!currency.MatchString(p.Currency) || p.Gross <= 0 || p.Refunded < 0 || p.Refunded > p.Gross || p.PurchasedAt.UTC().Year() < 2000 || p.PurchasedAt.After(now.Add(5*time.Minute)) || p.PurchasedAt.Nanosecond()%1000 != 0 {
+		return Purchase{}, false
+	}
+	return p, true
 }

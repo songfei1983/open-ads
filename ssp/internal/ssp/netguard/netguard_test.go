@@ -58,7 +58,7 @@ func TestDialContextAllowsPrivateTargetsWhenOptedIn(t *testing.T) {
 	if err == nil {
 		t.Fatal("dial to a closed port reported success")
 	}
-	var blocked bool = err != nil && strings.Contains(err.Error(), ErrBlockedAddress.Error())
+	blocked := err != nil && strings.Contains(err.Error(), ErrBlockedAddress.Error())
 	if blocked {
 		t.Fatalf("opted-in dial was still refused by netguard: %v", err)
 	}

@@ -30,7 +30,7 @@ func TestServiceResourceIncludesRuntime(t *testing.T) {
 	}
 	attrs := make(map[string]string)
 	for _, a := range res.Attributes() {
-		attrs[string(a.Key)] = a.Value.Emit()
+		attrs[string(a.Key)] = a.Value.String()
 	}
 	for key, want := range map[string]string{
 		"service.name": "open-ads-ssp", "os.type": runtime.GOOS,
@@ -52,7 +52,7 @@ func TestRequestPropagation(t *testing.T) {
 		settings.Store(oldSettings)
 		otel.SetTracerProvider(oldProvider)
 		otel.SetTextMapPropagator(oldProp)
-		_ = provider.Shutdown(context.Background())
+		stopTestProvider(t, provider)
 	})
 	otel.SetTracerProvider(provider)
 	otel.SetTextMapPropagator(propagation.TraceContext{})
@@ -75,34 +75,24 @@ func TestRequestPropagation(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		_, _ = io.Copy(io.Discard, res.Body)
-		_ = res.Body.Close()
+		if _, err := io.Copy(io.Discard, res.Body); err != nil {
+			t.Error(err)
+		}
+		if closeErr := res.Body.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
 		w.WriteHeader(200)
 	})
 	upstream := httptest.NewServer(Server(Route(upstreamMux)))
 	defer upstream.Close()
-	res, err := upstream.Client().Get(upstream.URL + "/auction")
+	res, err := upstream.Client().Do(getRequest(t, upstream.URL+"/auction"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = res.Body.Close()
-	spans := recorder.Ended()
-	if len(spans) != 4 {
-		t.Fatalf("got %d spans, want 4", len(spans))
+	if closeErr := res.Body.Close(); closeErr != nil {
+		t.Error(closeErr)
 	}
-	traceID := spans[0].SpanContext().TraceID()
-	names := map[string]bool{}
-	for _, span := range spans {
-		names[span.Name()] = true
-		if span.SpanContext().TraceID() != traceID {
-			t.Fatal("trace split across requests")
-		}
-	}
-	for _, name := range []string{"GET /auction", "auction", "bid", "POST /bid"} {
-		if !names[name] {
-			t.Errorf("missing span %s", name)
-		}
-	}
+	checkRequestSpans(t, recorder)
 }
 
 func TestConfigAndDisabled(t *testing.T) {
@@ -130,7 +120,7 @@ func TestConfigAndDisabled(t *testing.T) {
 
 func TestLogCorrelation(t *testing.T) {
 	provider := sdktrace.NewTracerProvider()
-	defer provider.Shutdown(context.Background())
+	defer stopTestProvider(t, provider)
 	ctx, span := provider.Tracer("test").Start(context.Background(), "request")
 	defer span.End()
 	var output bytes.Buffer
@@ -153,7 +143,7 @@ func TestBrowserSpanKeepsPropagatedIDs(t *testing.T) {
 	t.Cleanup(func() {
 		settings.Store(oldSettings)
 		browserProvider.Store(oldBrowser)
-		_ = provider.Shutdown(context.Background())
+		stopTestProvider(t, provider)
 	})
 	parent := "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
 	now := float64(time.Now().UnixMilli())
@@ -161,6 +151,11 @@ func TestBrowserSpanKeepsPropagatedIDs(t *testing.T) {
 		t.Fatal("unregistered browser span accepted")
 	}
 	registerBrowserParent(t, parent)
+	// An invalid traceparent must not consume a registered ID inherited from HTTP.
+	incoming := propagation.TraceContext{}.Extract(t.Context(), propagation.MapCarrier{"traceparent": parent})
+	if RecordBrowserSpanContext(incoming, "invalid", now-10, now, 200) {
+		t.Fatal("invalid browser parent reused the HTTP span")
+	}
 	wrongSpan := "00-0123456789abcdef0123456789abcdef-ffffffffffffffff-01"
 	if RecordBrowserSpan(wrongSpan, now-10, now, 200) {
 		t.Fatal("browser span with wrong parent span ID accepted")
@@ -215,30 +210,16 @@ func TestBrowserRootSamplingIsServerControlled(t *testing.T) {
 			recorder := tracetest.NewSpanRecorder()
 			provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder), sdktrace.WithSampler(newSampler(tc.ratio)))
 			otel.SetTracerProvider(provider)
-			t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+			t.Cleanup(func() { stopTestProvider(t, provider) })
 
 			browserRecorder := tracetest.NewSpanRecorder()
 			browser := sdktrace.NewTracerProvider(sdktrace.WithIDGenerator(browserIDGenerator{}),
 				sdktrace.WithSpanProcessor(browserRecorder), sdktrace.WithSampler(sdktrace.AlwaysSample()))
 			browserProvider.Store(browser)
-			t.Cleanup(func() { _ = browser.Shutdown(context.Background()) })
+			t.Cleanup(func() { stopTestProvider(t, browser) })
 
-			var sampled bool
-			mux := http.NewServeMux()
-			mux.HandleFunc("POST /sdk/v1/ad-requests", func(w http.ResponseWriter, r *http.Request) {
-				sampled = trace.SpanContextFromContext(r.Context()).IsSampled()
-				RegisterBrowserTrace(r.Context())
-				w.WriteHeader(http.StatusNoContent)
-			})
 			parent := "00-" + tc.traceID + "-0123456789abcdef-01"
-			req := httptest.NewRequest(http.MethodPost, "http://example.test/sdk/v1/ad-requests", nil)
-			if tc.browser {
-				req.URL.RawQuery = "traceparent=" + parent
-			} else {
-				req.Header.Set("traceparent", parent)
-			}
-			Server(Route(mux)).ServeHTTP(httptest.NewRecorder(), req)
-
+			sampled := sampleBrowserRequest(t, parent, tc.browser)
 			if sampled != tc.wantSampled {
 				t.Fatalf("server sampled = %v, want %v", sampled, tc.wantSampled)
 			}
@@ -271,7 +252,7 @@ func TestBackgroundFollowsAnyDetailSwitch(t *testing.T) {
 	t.Cleanup(func() {
 		settings.Store(oldSettings)
 		otel.SetTracerProvider(oldProvider)
-		_ = provider.Shutdown(context.Background())
+		stopTestProvider(t, provider)
 	})
 	otel.SetTracerProvider(provider)
 	for _, tc := range []struct {
@@ -307,7 +288,7 @@ func TestPayloadOptInAndLimit(t *testing.T) {
 	recorder := tracetest.NewSpanRecorder()
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
 	old := settings.Load()
-	t.Cleanup(func() { settings.Store(old); _ = provider.Shutdown(context.Background()) })
+	t.Cleanup(func() { settings.Store(old); stopTestProvider(t, provider) })
 	ctx, span := provider.Tracer("test").Start(context.Background(), "payload")
 	settings.Store(&options{enabled: true})
 	Payload(ctx, "disabled", map[string]any{"value": 1})
@@ -317,7 +298,7 @@ func TestPayloadOptInAndLimit(t *testing.T) {
 	span.End()
 	attrs := make(map[string]string)
 	for _, attr := range recorder.Ended()[0].Attributes() {
-		attrs[string(attr.Key)] = attr.Value.Emit()
+		attrs[string(attr.Key)] = attr.Value.String()
 	}
 	if _, ok := attrs["payload.disabled"]; ok {
 		t.Fatal("disabled payload recorded")
@@ -350,10 +331,12 @@ func TestJaegerExport(t *testing.T) {
 	client := &http.Client{Timeout: 2 * time.Second}
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
-		res, err := client.Get(url + "/api/v3/traces/" + traceID)
+		res, err := client.Do(getRequest(t, url+"/api/v3/traces/"+traceID))
 		if err == nil {
 			body, readErr := io.ReadAll(res.Body)
-			res.Body.Close()
+			if closeErr := res.Body.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
 			if readErr == nil && res.StatusCode == 200 && bytes.Contains(body, []byte("pipeline-verification")) {
 				return
 			}
@@ -361,4 +344,60 @@ func TestJaegerExport(t *testing.T) {
 		time.Sleep(250 * time.Millisecond)
 	}
 	t.Fatal("trace did not appear in Jaeger")
+}
+
+func sampleBrowserRequest(t *testing.T, parent string, browser bool) bool {
+	t.Helper()
+	var sampled bool
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /sdk/v1/ad-requests", func(w http.ResponseWriter, r *http.Request) {
+		sampled = trace.SpanContextFromContext(r.Context()).IsSampled()
+		RegisterBrowserTrace(r.Context())
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://example.test/sdk/v1/ad-requests", nil)
+	if browser {
+		req.URL.RawQuery = "traceparent=" + parent
+	} else {
+		req.Header.Set("traceparent", parent)
+	}
+	Server(Route(mux)).ServeHTTP(httptest.NewRecorder(), req)
+
+	return sampled
+}
+func stopTestProvider(t *testing.T, provider *sdktrace.TracerProvider) {
+	t.Helper()
+	if err := provider.Shutdown(context.Background()); err != nil {
+		t.Error(err)
+	}
+}
+func getRequest(t *testing.T, url string) *http.Request {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return req
+}
+
+func checkRequestSpans(t *testing.T, recorder *tracetest.SpanRecorder) {
+	t.Helper()
+	spans := recorder.Ended()
+	if len(spans) != 4 {
+		t.Fatalf("got %d spans, want 4", len(spans))
+	}
+	traceID := spans[0].SpanContext().TraceID()
+	names := map[string]bool{}
+	for _, span := range spans {
+		names[span.Name()] = true
+		if span.SpanContext().TraceID() != traceID {
+			t.Fatal("trace split across requests")
+		}
+	}
+	for _, name := range []string{"GET /auction", "auction", "bid", "POST /bid"} {
+		if !names[name] {
+			t.Errorf("missing span %s", name)
+		}
+	}
 }

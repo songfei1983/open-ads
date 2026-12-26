@@ -68,7 +68,7 @@ func TestRenderShellAndAsset(t *testing.T) {
 		t.Fatal(err)
 	}
 	shell := httptest.NewRecorder()
-	renderer.Render(shell, httptest.NewRequest(http.MethodGet, "/render/v1/x", nil), raw)
+	renderer.Render(shell, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/render/v1/x", nil), raw)
 	if shell.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", shell.Code)
 	}
@@ -87,7 +87,7 @@ func TestRenderShellAndAsset(t *testing.T) {
 		t.Fatal("shell must reference the signed asset endpoint")
 	}
 	asset := httptest.NewRecorder()
-	renderer.Asset(asset, httptest.NewRequest(http.MethodGet, "/render/v1/assets/x", nil), raw)
+	renderer.Asset(asset, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/render/v1/assets/x", nil), raw)
 	if asset.Code != http.StatusOK || asset.Body.String() != "fake-png-bytes" {
 		t.Fatalf("unexpected asset response: %d %q", asset.Code, asset.Body.String())
 	}
@@ -98,13 +98,16 @@ func TestRenderShellAndAsset(t *testing.T) {
 
 func TestRenderRejectsTamperedAsset(t *testing.T) {
 	renderer, codec, digest := setup(t)
-	raw, _ := codec.Seal(token.AudienceRender, renderClaims(digest))
+	raw, err := codec.Seal(token.AudienceRender, renderClaims(digest))
+	if err != nil {
+		t.Error(err)
+	}
 	path := filepath.Join(renderer.Store.RootForTest(), testTenant, "assets", digest[0:2], digest[2:4], digest)
 	if err := os.WriteFile(path, []byte("tampered"), 0o640); err != nil {
 		t.Fatal(err)
 	}
 	response := httptest.NewRecorder()
-	renderer.Asset(response, httptest.NewRequest(http.MethodGet, "/render/v1/assets/x", nil), raw)
+	renderer.Asset(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/render/v1/assets/x", nil), raw)
 	if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "asset_tampered_detected") {
 		t.Fatalf("expected tamper failure, got %d %s", response.Code, response.Body.String())
 	}
@@ -112,17 +115,23 @@ func TestRenderRejectsTamperedAsset(t *testing.T) {
 
 func TestRenderRejectsWrongAudienceAndExpiry(t *testing.T) {
 	renderer, codec, digest := setup(t)
-	click, _ := codec.Seal(token.AudienceClick, token.ClickClaims{TenantID: testTenant, ExpiresAt: time.Now().Add(time.Minute)})
+	click, err := codec.Seal(token.AudienceClick, token.ClickClaims{TenantID: testTenant, ExpiresAt: time.Now().Add(time.Minute)})
+	if err != nil {
+		t.Error(err)
+	}
 	response := httptest.NewRecorder()
-	renderer.Render(response, httptest.NewRequest(http.MethodGet, "/render/v1/x", nil), click)
+	renderer.Render(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/render/v1/x", nil), click)
 	if response.Code != http.StatusNotFound {
 		t.Fatalf("expected audience mismatch rejection, got %d", response.Code)
 	}
 	claims := renderClaims(digest)
 	claims.ExpiresAt = time.Now().Add(-time.Second)
-	expired, _ := codec.Seal(token.AudienceRender, claims)
+	expired, err := codec.Seal(token.AudienceRender, claims)
+	if err != nil {
+		t.Error(err)
+	}
 	response = httptest.NewRecorder()
-	renderer.Render(response, httptest.NewRequest(http.MethodGet, "/render/v1/x", nil), expired)
+	renderer.Render(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/render/v1/x", nil), expired)
 	if response.Code != http.StatusNotFound {
 		t.Fatalf("expected expired token rejection, got %d", response.Code)
 	}
@@ -130,12 +139,19 @@ func TestRenderRejectsWrongAudienceAndExpiry(t *testing.T) {
 
 func TestClickRedirectsWithoutClientControlledURL(t *testing.T) {
 	renderer, codec, _ := setup(t)
-	raw, _ := codec.Seal(token.AudienceClick, token.ClickClaims{TenantID: testTenant,
+	raw, err := codec.Seal(token.AudienceClick, token.ClickClaims{TenantID: testTenant,
 		LandingURL: "https://publisher.test/landing", ExpiresAt: time.Now().Add(time.Minute)})
+	if err != nil {
+		t.Error(err)
+	}
 	recorder := httptest.NewRecorder()
-	renderer.Click(recorder, httptest.NewRequest(http.MethodGet, "/click/v1/x?redirect=https://evil.test", nil), raw)
+	renderer.Click(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/click/v1/x?redirect=https://evil.test", nil), raw)
 	response := recorder.Result()
-	defer response.Body.Close()
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	if response.StatusCode != http.StatusFound {
 		t.Fatalf("expected redirect, got %d", response.StatusCode)
 	}
@@ -143,7 +159,9 @@ func TestClickRedirectsWithoutClientControlledURL(t *testing.T) {
 	if location != "https://publisher.test/landing" {
 		t.Fatalf("click must ignore client redirect parameters: %s", location)
 	}
-	_, _ = io.Copy(io.Discard, response.Body)
+	if _, err := io.Copy(io.Discard, response.Body); err != nil {
+		t.Error(err)
+	}
 }
 
 type clickStub struct{ calls int }
@@ -169,7 +187,7 @@ func TestClickMeasurement(t *testing.T) {
 		{"HEAD", landing}, {"GET", "https://publisher.test/landing?a=1&oa_click=" + testAuction + "#offer"}, {"GET", landing},
 	} {
 		w := httptest.NewRecorder()
-		r.Click(w, httptest.NewRequest(tc.method, "/click/v1/test?oa_click=fake", nil), raw)
+		r.Click(w, httptest.NewRequestWithContext(t.Context(), tc.method, "/click/v1/test?oa_click=fake", nil), raw)
 		if w.Code != 302 || w.Header().Get("Location") != tc.target {
 			t.Fatalf("%d %v", w.Code, w.Header())
 		}

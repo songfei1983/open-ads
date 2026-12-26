@@ -35,7 +35,7 @@ func TestReclaimDoesNotLockLiveLeases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer lock.Rollback()
+	defer rollbackTestTx(t, lock)
 	var held int64
 	if err := lock.QueryRowContext(ctx, "SELECT held_micros FROM budget_lease WHERE tenant_id=? AND lease_id=UNHEX(?) FOR UPDATE", tenant, grants[0].LeaseID).Scan(&held); err != nil {
 		t.Fatal(err)

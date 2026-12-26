@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"github.com/songfei1983/open-ads/identity/telemetry"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -120,9 +121,17 @@ func (a *Adapter) Resolve(ctx context.Context, requestID, pseudonym string, maxS
 	}
 	response, err := telemetry.Do(client, request, "ssp.dmp.resolve")
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return nil, fmt.Errorf("%w: %s", ErrUnavailable, err.Error())
 	}
-	defer response.Body.Close()
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			slog.Debug("close DMP response", "error", err)
+		}
+	}()
+	return decodeSegments(ctx, response, maxSegments)
+}
+
+func decodeSegments(ctx context.Context, response *http.Response, maxSegments int) ([]Segment, error) {
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%w: dmp status %d", ErrUnavailable, response.StatusCode)
 	}

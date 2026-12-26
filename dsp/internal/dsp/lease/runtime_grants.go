@@ -44,85 +44,25 @@ func (s *SQLBudgetStore) allocateRuntimeGrants(ctx context.Context, lineItemID, 
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
-	type account struct {
-		scope   string
-		period  time.Time
-		leaseID []byte
-	}
-	accounts := make([]account, 0, 2)
+	defer rollbackTx(tx)
+	accounts := make([]runtimeAccount, 0, 2)
 	for _, scope := range []string{"daily", "lifetime"} {
 		digest := sha256.Sum256([]byte("runtime-grant-v1|" + owner + "|" + requestID + "|" + lineItemID + "|" + scope))
-		accounts = append(accounts, account{scope: scope, period: normalizePeriodStart(scope, now), leaseID: digest[:16]})
+		accounts = append(accounts, runtimeAccount{scope: scope, period: normalizePeriodStart(scope, now), leaseID: digest[:16]})
 	}
-	loadExisting := func() ([]LeaseGrant, error) {
-		rows, err := tx.QueryContext(ctx, `SELECT lease_id, budget_scope, amount_micros,
-            expires_at, settlement_grace_until, period_start
-            FROM budget_lease WHERE tenant_id = ? AND lease_id IN (?, ?) AND runtime_managed = TRUE
-            ORDER BY budget_scope`, s.tenantID, accounts[0].leaseID, accounts[1].leaseID)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		var existing []LeaseGrant
-		for rows.Next() {
-			var grant LeaseGrant
-			var id []byte
-			var scope string
-			if err := rows.Scan(&id, &scope, &grant.Available, &grant.ExpiresAt, &grant.RetainUntil, &grant.PeriodStart); err != nil {
-				return nil, err
-			}
-			grant.LeaseID = hex.EncodeToString(id)
-			grant.ScopeID = lineItemID + ":" + scope
-			existing = append(existing, grant)
-		}
-		if err := rows.Err(); err != nil {
-			return nil, err
-		}
-		if len(existing) != 0 && len(existing) != 2 {
-			return nil, fmt.Errorf("%w: incomplete runtime grant", ErrInvalidLease)
-		}
-		return existing, nil
-	}
-	existing, err := loadExisting()
+
+	existing, err := s.existingRuntimeGrants(ctx, tx, accounts, lineItemID)
 	if err != nil {
 		return nil, err
 	}
 	if len(existing) != 0 {
 		return existing, tx.Commit()
 	}
-	// Account locks serialize concurrent repeats and competing grant requests.
-	amount := int64(requested)
-	for _, account := range accounts {
-		var limit, spent, leased int64
-		err := tx.QueryRowContext(ctx, `SELECT budget_limit_micros, spent_micros, leased_micros
-			FROM budget_account WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = ? AND period_start = ? FOR UPDATE`,
-			s.tenantID, lineItem, account.scope, account.period).Scan(&limit, &spent, &leased)
-		if errors.Is(err, sql.ErrNoRows) && account.scope == "daily" {
-			if err := s.createRuntimeDailyAccount(ctx, tx, lineItem, account.period); err != nil {
-				return nil, err
-			}
-			err = tx.QueryRowContext(ctx, `SELECT budget_limit_micros, spent_micros, leased_micros
-                FROM budget_account WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = ? AND period_start = ? FOR UPDATE`,
-				s.tenantID, lineItem, account.scope, account.period).Scan(&limit, &spent, &leased)
-		}
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrInsufficientBudget
-		}
-		if err != nil {
-			return nil, err
-		}
-		if paced && account.scope == "daily" {
-			limit = hourlyLimit(limit, now)
-		}
-		remaining := limit - spent
-		if remaining < 0 || leased > remaining {
-			amount = 0
-		} else {
-			amount = min(amount, remaining-leased)
-		}
+	amount, err := s.lockRuntimeBudget(ctx, tx, accounts, lineItem, requested, now, paced)
+	if err != nil {
+		return nil, err
 	}
-	existing, err = loadExisting()
+	existing, err = s.existingRuntimeGrants(ctx, tx, accounts, lineItemID)
 	if err != nil {
 		return nil, err
 	}
@@ -132,29 +72,7 @@ func (s *SQLBudgetStore) allocateRuntimeGrants(ctx context.Context, lineItemID, 
 	if amount <= 0 {
 		return nil, ErrInsufficientBudget
 	}
-	// Both scopes stop issuing bids at UTC midnight or 30s, whichever is first.
-	expires := minTime(now.Add(30*time.Second), normalizePeriodStart("daily", now).Add(24*time.Hour))
-	retain := expires.Add(15 * time.Minute)
-	grants := make([]LeaseGrant, 0, 2)
-	for _, account := range accounts {
-		if _, err := tx.ExecContext(ctx, `UPDATE budget_account SET leased_micros = leased_micros + ?,
-			version = version + 1, updated_at = NOW(6)
-			WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = ? AND period_start = ?`,
-			amount, s.tenantID, lineItem, account.scope, account.period); err != nil {
-			return nil, err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO budget_lease
-			(tenant_id, lease_id, line_item_id, budget_scope, period_start, owner_instance, amount_micros,
-			 held_micros, settlement_grace_until, status, expires_at, runtime_managed)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, TRUE)`,
-			s.tenantID, account.leaseID, lineItem, account.scope, account.period, owner, amount, amount, retain, expires); err != nil {
-			return nil, err
-		}
-		grants = append(grants, LeaseGrant{ScopeID: lineItemID + ":" + account.scope,
-			LeaseID: hex.EncodeToString(account.leaseID), Available: domain.Micros(amount),
-			ExpiresAt: expires, RetainUntil: retain, PeriodStart: account.period})
-	}
-	return grants, tx.Commit()
+	return s.insertRuntimeGrants(ctx, tx, accounts, lineItem, lineItemID, owner, now, amount)
 }
 
 func minTime(a, b time.Time) time.Time {
@@ -174,7 +92,7 @@ func (s *SQLBudgetStore) RenewRuntimeGrants(ctx context.Context, grants []LeaseG
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx)
 	expires := minTime(now.Add(30*time.Second), normalizePeriodStart("daily", now).Add(24*time.Hour))
 	result := append([]LeaseGrant(nil), grants...)
 	for i, grant := range result {
@@ -245,4 +163,101 @@ func (s *SQLBudgetStore) createRuntimeDailyAccount(ctx context.Context, tx *sql.
         ON DUPLICATE KEY UPDATE line_item_id = VALUES(line_item_id)`,
 		s.tenantID, lineItem, period, policy.Currency, policy.DailyBudgetMicros)
 	return err
+}
+
+type runtimeAccount struct {
+	scope   string
+	period  time.Time
+	leaseID []byte
+}
+
+func (s *SQLBudgetStore) existingRuntimeGrants(ctx context.Context, tx *sql.Tx, accounts []runtimeAccount, lineItemID string) ([]LeaseGrant, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT lease_id, budget_scope, amount_micros,
+            expires_at, settlement_grace_until, period_start
+            FROM budget_lease WHERE tenant_id = ? AND lease_id IN (?, ?) AND runtime_managed = TRUE
+            ORDER BY budget_scope`, s.tenantID, accounts[0].leaseID, accounts[1].leaseID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { reportRowsError(rows.Close()) }()
+	var existing []LeaseGrant
+	for rows.Next() {
+		var grant LeaseGrant
+		var id []byte
+		var scope string
+		if err := rows.Scan(&id, &scope, &grant.Available, &grant.ExpiresAt, &grant.RetainUntil, &grant.PeriodStart); err != nil {
+			return nil, err
+		}
+		grant.LeaseID = hex.EncodeToString(id)
+		grant.ScopeID = lineItemID + ":" + scope
+		existing = append(existing, grant)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(existing) != 0 && len(existing) != 2 {
+		return nil, fmt.Errorf("%w: incomplete runtime grant", ErrInvalidLease)
+	}
+	return existing, nil
+}
+
+func (s *SQLBudgetStore) lockRuntimeBudget(ctx context.Context, tx *sql.Tx, accounts []runtimeAccount, lineItem []byte, requested domain.Micros, now time.Time, paced bool) (int64, error) {
+	// Account locks serialize concurrent repeats and competing grant requests.
+	amount := int64(requested)
+	for _, account := range accounts {
+		var limit, spent, leased int64
+		err := tx.QueryRowContext(ctx, `SELECT budget_limit_micros, spent_micros, leased_micros
+			FROM budget_account WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = ? AND period_start = ? FOR UPDATE`,
+			s.tenantID, lineItem, account.scope, account.period).Scan(&limit, &spent, &leased)
+		if errors.Is(err, sql.ErrNoRows) && account.scope == "daily" {
+			if err := s.createRuntimeDailyAccount(ctx, tx, lineItem, account.period); err != nil {
+				return 0, err
+			}
+			err = tx.QueryRowContext(ctx, `SELECT budget_limit_micros, spent_micros, leased_micros
+                FROM budget_account WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = ? AND period_start = ? FOR UPDATE`,
+				s.tenantID, lineItem, account.scope, account.period).Scan(&limit, &spent, &leased)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, ErrInsufficientBudget
+		}
+		if err != nil {
+			return 0, err
+		}
+		if paced && account.scope == "daily" {
+			limit = hourlyLimit(limit, now)
+		}
+		remaining := limit - spent
+		if remaining < 0 || leased > remaining {
+			amount = 0
+		} else {
+			amount = min(amount, remaining-leased)
+		}
+	}
+	return amount, nil
+}
+
+func (s *SQLBudgetStore) insertRuntimeGrants(ctx context.Context, tx *sql.Tx, accounts []runtimeAccount, lineItem []byte, lineItemID, owner string, now time.Time, amount int64) ([]LeaseGrant, error) {
+	// Both scopes stop issuing bids at UTC midnight or 30s, whichever is first.
+	expires := minTime(now.Add(30*time.Second), normalizePeriodStart("daily", now).Add(24*time.Hour))
+	retain := expires.Add(15 * time.Minute)
+	grants := make([]LeaseGrant, 0, 2)
+	for _, account := range accounts {
+		if _, err := tx.ExecContext(ctx, `UPDATE budget_account SET leased_micros = leased_micros + ?,
+			version = version + 1, updated_at = NOW(6)
+			WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = ? AND period_start = ?`,
+			amount, s.tenantID, lineItem, account.scope, account.period); err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO budget_lease
+			(tenant_id, lease_id, line_item_id, budget_scope, period_start, owner_instance, amount_micros,
+			 held_micros, settlement_grace_until, status, expires_at, runtime_managed)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, TRUE)`,
+			s.tenantID, account.leaseID, lineItem, account.scope, account.period, owner, amount, amount, retain, expires); err != nil {
+			return nil, err
+		}
+		grants = append(grants, LeaseGrant{ScopeID: lineItemID + ":" + account.scope,
+			LeaseID: hex.EncodeToString(account.leaseID), Available: domain.Micros(amount),
+			ExpiresAt: expires, RetainUntil: retain, PeriodStart: account.period})
+	}
+	return grants, tx.Commit()
 }

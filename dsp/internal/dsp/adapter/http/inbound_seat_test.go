@@ -3,7 +3,7 @@ package http_test
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+
 	"io"
 	"log/slog"
 	"net"
@@ -52,7 +52,7 @@ func newSeatTestServer(t *testing.T, seats []config.InboundSeat) *httptest.Serve
 
 func signedSeatBidRequest(t *testing.T, endpoint, seatID, secret, body string, signedAt time.Time) *http.Request {
 	t.Helper()
-	request, err := http.NewRequest(http.MethodPost, endpoint+"/openrtb2/bid", strings.NewReader(body))
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, endpoint+"/openrtb2/bid", strings.NewReader(body))
 	if err != nil {
 		t.Fatalf("create request: %v", err)
 	}
@@ -66,7 +66,7 @@ func signedSeatBidRequest(t *testing.T, endpoint, seatID, secret, body string, s
 
 func responseCode(t *testing.T, resp *http.Response) string {
 	t.Helper()
-	defer resp.Body.Close()
+	defer closeTestResource(t, resp.Body)
 	var payload struct {
 		Code string `json:"code"`
 	}
@@ -80,7 +80,9 @@ func TestBidSeatHeaderIsRequiredWhenSeatsConfigured(t *testing.T) {
 	ts := newSeatTestServer(t, []config.InboundSeat{{SeatID: "seat-a", APIKey: seatSecretA}})
 	body := `{"id":"seat-req-1","imp":[{"id":"1"}]}`
 
-	resp, err := http.Post(ts.URL+"/openrtb2/bid", "application/json", strings.NewReader(body))
+	unsigned := newTestRequest(t, http.MethodPost, ts.URL+"/openrtb2/bid", strings.NewReader(body))
+	unsigned.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(unsigned)
 	if err != nil {
 		t.Fatalf("missing seat request: %v", err)
 	}
@@ -88,7 +90,7 @@ func TestBidSeatHeaderIsRequiredWhenSeatsConfigured(t *testing.T) {
 		t.Fatalf("missing seat should return 401 seat_required, got %d", resp.StatusCode)
 	}
 
-	request, err := http.NewRequest(http.MethodPost, ts.URL+"/openrtb2/bid", strings.NewReader(body))
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/openrtb2/bid", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,24 +119,12 @@ func TestBidSeatSignatureReplayAndSeatIsolation(t *testing.T) {
 		t.Fatalf("signed seat request: %v", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("valid seat signature should return 200, got %d: %s", resp.StatusCode, readBody(resp))
+		t.Fatalf("valid seat signature should return 200, got %d: %s", resp.StatusCode, readBody(t, resp))
 	}
-	var payload struct {
-		SeatBid []struct {
-			Seat string `json:"seat"`
-		} `json:"seatbid"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		t.Fatalf("decode bid response: %v", err)
-	}
-	resp.Body.Close()
-	if len(payload.SeatBid) != 1 || payload.SeatBid[0].Seat != "seat-a" {
-		t.Fatalf("authenticated seat must be echoed in seatbid, got %+v", payload.SeatBid)
-	}
-
+	checkSeatBid(t, resp)
 	// Replaying the same signed request must be refused.
 	replayHeaders := request.Header.Clone()
-	replay, err := http.NewRequest(http.MethodPost, ts.URL+"/openrtb2/bid", strings.NewReader(body))
+	replay, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/openrtb2/bid", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,9 +154,9 @@ func TestBidSeatSignatureReplayAndSeatIsolation(t *testing.T) {
 		t.Fatalf("seat-b request: %v", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("seat-b valid signature should return 200, got %d: %s", resp.StatusCode, readBody(resp))
+		t.Fatalf("seat-b valid signature should return 200, got %d: %s", resp.StatusCode, readBody(t, resp))
 	}
-	resp.Body.Close()
+	closeTestResource(t, resp.Body)
 }
 
 func TestBidSeatRejectsTamperedBodyAndStaleTimestamp(t *testing.T) {
@@ -174,7 +164,7 @@ func TestBidSeatRejectsTamperedBodyAndStaleTimestamp(t *testing.T) {
 	body := `{"id":"seat-req-3","imp":[{"id":"1"}]}`
 	signed := signedSeatBidRequest(t, ts.URL, "seat-a", seatSecretA, body, time.Now())
 
-	tampered, err := http.NewRequest(http.MethodPost, ts.URL+"/openrtb2/bid", strings.NewReader(`{"id":"tampered","imp":[{"id":"1"}]}`))
+	tampered, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/openrtb2/bid", strings.NewReader(`{"id":"tampered","imp":[{"id":"1"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +186,7 @@ func TestBidSeatRejectsTamperedBodyAndStaleTimestamp(t *testing.T) {
 		t.Fatalf("stale timestamp should return 401 signature_expired, got %d", resp.StatusCode)
 	}
 
-	unsigned, err := http.NewRequest(http.MethodPost, ts.URL+"/openrtb2/bid", strings.NewReader(body))
+	unsigned, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/openrtb2/bid", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,9 +215,9 @@ func TestBidSeatSourceCIDR(t *testing.T) {
 		t.Fatalf("allowed source request: %v", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("allowed source should return 200, got %d: %s", resp.StatusCode, readBody(resp))
+		t.Fatalf("allowed source should return 200, got %d: %s", resp.StatusCode, readBody(t, resp))
 	}
-	resp.Body.Close()
+	closeTestResource(t, resp.Body)
 
 	_, denied, err := net.ParseCIDR("203.0.113.0/24")
 	if err != nil {
@@ -245,8 +235,28 @@ func TestBidSeatSourceCIDR(t *testing.T) {
 	}
 }
 
-func readBody(resp *http.Response) string {
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-	return fmt.Sprintf("%s", body)
+func readBody(t *testing.T, resp *http.Response) string {
+	defer closeTestResource(t, resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2048))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+func checkSeatBid(t *testing.T, resp *http.Response) {
+	t.Helper()
+	defer closeTestResource(t, resp.Body)
+	var payload struct {
+		SeatBid []struct {
+			Seat string `json:"seat"`
+		} `json:"seatbid"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode bid response: %v", err)
+	}
+
+	if len(payload.SeatBid) != 1 || payload.SeatBid[0].Seat != "seat-a" {
+		t.Fatalf("authenticated seat must be echoed in seatbid, got %+v", payload.SeatBid)
+	}
 }

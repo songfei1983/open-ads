@@ -8,6 +8,7 @@ import (
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -45,27 +46,9 @@ func (s *ReadStore) Upload(tenantHex string, payload []byte) (UploadResult, erro
 	if s == nil || !uploadTenantPattern.MatchString(tenantHex) {
 		return UploadResult{}, ErrUploadInvalid
 	}
-	if len(payload) == 0 {
-		return UploadResult{}, ErrUploadUnsupported
-	}
-	if len(payload) > MaxUploadBytes {
-		return UploadResult{}, ErrUploadTooLarge
-	}
-	config, format, err := image.DecodeConfig(bytes.NewReader(payload))
+	config, mime, err := decodeUpload(payload)
 	if err != nil {
-		return UploadResult{}, ErrUploadUnsupported
-	}
-	var mime string
-	switch format {
-	case "png":
-		mime = "image/png"
-	case "jpeg":
-		mime = "image/jpeg"
-	default:
-		return UploadResult{}, ErrUploadUnsupported
-	}
-	if config.Width <= 0 || config.Height <= 0 || config.Width > 4096 || config.Height > 4096 {
-		return UploadResult{}, ErrUploadInvalid
+		return UploadResult{}, err
 	}
 	digest := sha256.Sum256(payload)
 	sha := hex.EncodeToString(digest[:])
@@ -88,15 +71,24 @@ func (s *ReadStore) Upload(tenantHex string, payload []byte) (UploadResult, erro
 	} else if !errors.Is(statErr, os.ErrNotExist) {
 		return UploadResult{}, statErr
 	}
+	if err := publishUpload(directory, path, payload); err != nil {
+		return UploadResult{}, err
+	}
+	return result, nil
+}
+
+func publishUpload(directory, path string, payload []byte) error {
 	temp, err := os.CreateTemp(directory, ".upload-*")
 	if err != nil {
-		return UploadResult{}, err
+		return err
 	}
 	tempPath := temp.Name()
 	keep := true
 	defer func() {
 		if keep {
-			_ = os.Remove(tempPath)
+			if err := os.Remove(tempPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				slog.Warn("remove upload temporary file", "error", err)
+			}
 		}
 	}()
 	if _, err = temp.Write(payload); err == nil {
@@ -112,8 +104,34 @@ func (s *ReadStore) Upload(tenantHex string, payload []byte) (UploadResult, erro
 		err = os.Rename(tempPath, path)
 	}
 	if err != nil {
-		return UploadResult{}, err
+		return err
 	}
 	keep = false
-	return result, nil
+	return nil
+}
+
+func decodeUpload(payload []byte) (image.Config, string, error) {
+	if len(payload) == 0 {
+		return image.Config{}, "", ErrUploadUnsupported
+	}
+	if len(payload) > MaxUploadBytes {
+		return image.Config{}, "", ErrUploadTooLarge
+	}
+	config, format, err := image.DecodeConfig(bytes.NewReader(payload))
+	if err != nil {
+		return image.Config{}, "", ErrUploadUnsupported
+	}
+	var mime string
+	switch format {
+	case "png":
+		mime = "image/png"
+	case "jpeg":
+		mime = "image/jpeg"
+	default:
+		return image.Config{}, "", ErrUploadUnsupported
+	}
+	if config.Width <= 0 || config.Height <= 0 || config.Width > 4096 || config.Height > 4096 {
+		return image.Config{}, "", ErrUploadInvalid
+	}
+	return config, mime, nil
 }

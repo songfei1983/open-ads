@@ -109,3 +109,31 @@ func TestEnsureAccountAndAllocateValidation(t *testing.T) {
 		t.Fatalf("expected ErrInvalidLease on zero requested, got %v", err)
 	}
 }
+
+func TestSettlementLeaseGuards(t *testing.T) {
+	grace := time.Unix(100, 0).UTC()
+	for _, tc := range []struct {
+		name                  string
+		runtime               bool
+		status                string
+		held                  int64
+		offset                time.Duration
+		expired, insufficient bool
+	}{
+		{"ordinary lease ignores runtime flags", false, "expired", 0, -1, false, false},
+		{"grace cutoff is exclusive", false, "active", 10, 0, true, false},
+		{"runtime exhausted", true, "active", 9, -1, false, true},
+		{"runtime exact amount", true, "active", 10, -1, false, false},
+		{"runtime marked expired", true, "expired", 10, -1, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := settlementLease{runtime: tc.runtime, status: tc.status, held: tc.held, graceUntil: grace}
+			if got := l.expiredAt(grace.Add(tc.offset)); got != tc.expired {
+				t.Fatalf("expired=%v, want %v", got, tc.expired)
+			}
+			if got := l.insufficient(Demand{AmountMicros: 10}); got != tc.insufficient {
+				t.Fatalf("insufficient=%v, want %v", got, tc.insufficient)
+			}
+		})
+	}
+}

@@ -50,51 +50,12 @@ func parseInboundSeats(raw string) ([]InboundSeat, error) {
 		}
 		seen[seatID] = true
 		secret := candidate.APIKey
-		if len(secret) < 32 || len(secret) > 256 {
-			return nil, fmt.Errorf("%s api_key for seat %q must be 32-256 characters", label, seatID)
+		if err := validateSeatSecret(label, seatID, secret, seenKeys); err != nil {
+			return nil, err
 		}
-		if strings.TrimSpace(secret) != secret {
-			return nil, fmt.Errorf("%s api_key for seat %q must not have leading or trailing whitespace", label, seatID)
-		}
-		for _, character := range secret {
-			if character <= 0x20 || character == 0x7f {
-				return nil, fmt.Errorf("%s api_key for seat %q must not contain whitespace or control characters", label, seatID)
-			}
-		}
-		if previous, exists := seenKeys[secret]; exists {
-			return nil, fmt.Errorf("%s api_key is also used by seat %q; seats must use distinct credentials", label, previous)
-		}
-		seenKeys[secret] = seatID
-		cidrs := make([]string, 0, len(candidate.AllowedCIDRs))
-		nets := make([]*net.IPNet, 0, len(candidate.AllowedCIDRs))
-		seenCIDR := make(map[string]bool, len(candidate.AllowedCIDRs))
-		for _, rawCIDR := range candidate.AllowedCIDRs {
-			cidr := strings.TrimSpace(rawCIDR)
-			if cidr == "" {
-				return nil, fmt.Errorf("%s allowed_cidrs for seat %q contains an empty entry", label, seatID)
-			}
-			if !strings.Contains(cidr, "/") {
-				ip := net.ParseIP(cidr)
-				if ip == nil {
-					return nil, fmt.Errorf("%s allowed_cidrs for seat %q has invalid address %q", label, seatID, rawCIDR)
-				}
-				if ip.To4() != nil {
-					cidr += "/32"
-				} else {
-					cidr += "/128"
-				}
-			}
-			_, network, err := net.ParseCIDR(cidr)
-			if err != nil {
-				return nil, fmt.Errorf("%s allowed_cidrs for seat %q has invalid CIDR %q", label, seatID, rawCIDR)
-			}
-			canonical := network.String()
-			if seenCIDR[canonical] {
-				continue
-			}
-			seenCIDR[canonical] = true
-			cidrs = append(cidrs, canonical)
-			nets = append(nets, network)
+		cidrs, nets, err := parseSeatNetworks(label, seatID, candidate.AllowedCIDRs)
+		if err != nil {
+			return nil, err
 		}
 		seats = append(seats, InboundSeat{
 			SeatID:       seatID,
@@ -118,4 +79,58 @@ func validSeatID(value string) bool {
 		return false
 	}
 	return true
+}
+
+func validateSeatSecret(label, seatID, secret string, seenKeys map[string]string) error {
+	if len(secret) < 32 || len(secret) > 256 {
+		return fmt.Errorf("%s api_key for seat %q must be 32-256 characters", label, seatID)
+	}
+	if strings.TrimSpace(secret) != secret {
+		return fmt.Errorf("%s api_key for seat %q must not have leading or trailing whitespace", label, seatID)
+	}
+	for _, character := range secret {
+		if character <= 0x20 || character == 0x7f {
+			return fmt.Errorf("%s api_key for seat %q must not contain whitespace or control characters", label, seatID)
+		}
+	}
+	if previous, exists := seenKeys[secret]; exists {
+		return fmt.Errorf("%s api_key is also used by seat %q; seats must use distinct credentials", label, previous)
+	}
+	seenKeys[secret] = seatID
+	return nil
+}
+
+func parseSeatNetworks(label, seatID string, allowed []string) ([]string, []*net.IPNet, error) {
+	cidrs := make([]string, 0, len(allowed))
+	nets := make([]*net.IPNet, 0, len(allowed))
+	seenCIDR := make(map[string]bool, len(allowed))
+	for _, rawCIDR := range allowed {
+		cidr := strings.TrimSpace(rawCIDR)
+		if cidr == "" {
+			return nil, nil, fmt.Errorf("%s allowed_cidrs for seat %q contains an empty entry", label, seatID)
+		}
+		if !strings.Contains(cidr, "/") {
+			ip := net.ParseIP(cidr)
+			if ip == nil {
+				return nil, nil, fmt.Errorf("%s allowed_cidrs for seat %q has invalid address %q", label, seatID, rawCIDR)
+			}
+			if ip.To4() != nil {
+				cidr += "/32"
+			} else {
+				cidr += "/128"
+			}
+		}
+		_, network, err := net.ParseCIDR(cidr)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s allowed_cidrs for seat %q has invalid CIDR %q", label, seatID, rawCIDR)
+		}
+		canonical := network.String()
+		if seenCIDR[canonical] {
+			continue
+		}
+		seenCIDR[canonical] = true
+		cidrs = append(cidrs, canonical)
+		nets = append(nets, network)
+	}
+	return cidrs, nets, nil
 }

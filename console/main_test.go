@@ -48,11 +48,11 @@ func TestRevisionStableWhileUnchanged(t *testing.T) {
 	client := ts.Client()
 
 	read := func() string {
-		resp, err := client.Get(ts.URL + "/revision")
+		resp, err := testGet(t, client, ts.URL+"/revision")
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer closeBody(t, resp.Body)
 		if resp.StatusCode != 200 {
 			t.Fatalf("revision endpoint: %d", resp.StatusCode)
 		}
@@ -74,11 +74,11 @@ func TestRevisionStableWhileUnchanged(t *testing.T) {
 
 func TestIndexEmbedsWatcher(t *testing.T) {
 	ts := newConsoleServer(t)
-	resp, err := ts.Client().Get(ts.URL + "/")
+	resp, err := testGet(t, ts.Client(), ts.URL+"/")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer closeBody(t, resp.Body)
 	html, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -103,11 +103,11 @@ func TestRevisionMovesOnEdit(t *testing.T) {
 	client := ts.Client()
 
 	revision := func() string {
-		resp, err := client.Get(ts.URL + "/revision")
+		resp, err := testGet(t, client, ts.URL+"/revision")
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer closeBody(t, resp.Body)
 		raw, err := io.ReadAll(resp.Body)
 		if err != nil {
 			t.Fatal(err)
@@ -120,7 +120,11 @@ func TestRevisionMovesOnEdit(t *testing.T) {
 	if err := os.WriteFile(scratch, []byte("x"), 0o644); err != nil {
 		t.Skipf("cannot write scratch file: %v", err)
 	}
-	t.Cleanup(func() { _ = os.Remove(scratch) })
+	t.Cleanup(func() {
+		if err := os.Remove(scratch); err != nil {
+			t.Error(err)
+		}
+	})
 	// mtime granularity can be low on macOS; nudge until it moves.
 	for attempts := 0; attempts < 20; attempts++ {
 		if revision() != before {
@@ -140,11 +144,15 @@ func newDSPAdminStub(t *testing.T, recorded *[]string) *httptest.Server {
 		if r.URL.Path == "/admin/v1/error" {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			w.WriteHeader(http.StatusUnprocessableEntity)
-			_, _ = w.Write([]byte(`{"code":"business_rule_violation","message":"invalid"}`))
+			if _, err := w.Write([]byte(`{"code":"business_rule_violation","message":"invalid"}`)); err != nil {
+				t.Error(err)
+			}
 			return
 		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		_, _ = w.Write([]byte(`{"ok":true}`))
+		if _, err := w.Write([]byte(`{"ok":true}`)); err != nil {
+			t.Error(err)
+		}
 	}))
 }
 
@@ -169,11 +177,11 @@ func TestDSPAdminProxyInjectsTokenAndRewritesPath(t *testing.T) {
 		"DSP_ADMIN_TOKEN": "secret-token",
 	})
 
-	resp, err := client.Get(baseURL + "/api/dsp/admin/v1/campaigns")
+	resp, err := testGet(t, client, baseURL+"/api/dsp/admin/v1/campaigns")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer closeBody(t, resp.Body)
 	if resp.StatusCode != 200 {
 		t.Fatalf("proxied admin call: %d", resp.StatusCode)
 	}
@@ -190,16 +198,18 @@ func TestDSPAdminProxyRejectsNonAdminPathsAndMethods(t *testing.T) {
 		"DSP_ADMIN_TOKEN": "secret-token",
 	})
 
-	resp, err := client.Get(baseURL + "/api/dsp/openrtb2/bid")
+	resp, err := testGet(t, client, baseURL+"/api/dsp/openrtb2/bid")
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	if err := resp.Body.Close(); err != nil {
+		t.Error(err)
+	}
 	if resp.StatusCode != 404 {
 		t.Fatalf("non-admin path should be 404, got %d", resp.StatusCode)
 	}
 
-	request, err := http.NewRequest(http.MethodDelete, baseURL+"/api/dsp/admin/v1/campaigns/x", nil)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodDelete, baseURL+"/api/dsp/admin/v1/campaigns/x", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +217,9 @@ func TestDSPAdminProxyRejectsNonAdminPathsAndMethods(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deleteResp.Body.Close()
+	if err := deleteResp.Body.Close(); err != nil {
+		t.Error(err)
+	}
 	if deleteResp.StatusCode != 405 {
 		t.Fatalf("DELETE should be 405, got %d", deleteResp.StatusCode)
 	}
@@ -218,11 +230,11 @@ func TestDSPAdminProxyRejectsNonAdminPathsAndMethods(t *testing.T) {
 
 func TestDSPAdminProxyRequiresToken(t *testing.T) {
 	client, baseURL := proxyClient(t, map[string]string{"DSP_ADMIN_TOKEN": ""})
-	resp, err := client.Get(baseURL + "/api/dsp/admin/v1/campaigns")
+	resp, err := testGet(t, client, baseURL+"/api/dsp/admin/v1/campaigns")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer closeBody(t, resp.Body)
 	if resp.StatusCode != 503 {
 		t.Fatalf("missing token should be 503, got %d", resp.StatusCode)
 	}
@@ -234,7 +246,9 @@ func newDMPStub(t *testing.T, recorded *[]string) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		*recorded = append(*recorded, r.Method+" "+r.URL.Path)
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		_, _ = w.Write([]byte(`[]`))
+		if _, err := w.Write([]byte(`[]`)); err != nil {
+			t.Error(err)
+		}
 	}))
 }
 
@@ -259,14 +273,7 @@ func TestDMPProxyAllowsOnlyOperatorPaths(t *testing.T) {
 		"/api/dmp/internal/v1/retention:policy",
 	}
 	for _, path := range allowed {
-		resp, err := client.Get(ts.URL + path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("%s should be proxied, got %d", path, resp.StatusCode)
-		}
+		checkGetStatus(t, client, ts.URL+path, http.StatusOK)
 	}
 	if len(recorded) != len(allowed) {
 		t.Fatalf("unexpected upstream calls: %v", recorded)
@@ -274,20 +281,13 @@ func TestDMPProxyAllowsOnlyOperatorPaths(t *testing.T) {
 
 	// The console must never reach resolve, health probes or unknown paths.
 	for _, path := range []string{"/api/dmp/internal/v1/audiences:resolve", "/api/dmp/readyz", "/api/dmp/admin/v2/unknown"} {
-		resp, err := client.Get(ts.URL + path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusNotFound {
-			t.Fatalf("%s should be blocked, got %d", path, resp.StatusCode)
-		}
+		checkGetStatus(t, client, ts.URL+path, http.StatusNotFound)
 	}
 	if len(recorded) != len(allowed) {
 		t.Fatalf("blocked paths leaked upstream: %v", recorded)
 	}
 
-	request, err := http.NewRequest(http.MethodDelete, ts.URL+"/api/dmp/admin/v1/providers/x", nil)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodDelete, ts.URL+"/api/dmp/admin/v1/providers/x", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +295,9 @@ func TestDMPProxyAllowsOnlyOperatorPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response.Body.Close()
+	if err := response.Body.Close(); err != nil {
+		t.Error(err)
+	}
 	if response.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("DELETE should be 405, got %d", response.StatusCode)
 	}
@@ -306,11 +308,11 @@ func TestDMPProxyRequiresToken(t *testing.T) {
 	dir := webDir(t)
 	ts := httptest.NewServer(console.NewServer(dir))
 	t.Cleanup(ts.Close)
-	resp, err := ts.Client().Get(ts.URL + "/api/dmp/admin/v1/providers")
+	resp, err := testGet(t, ts.Client(), ts.URL+"/api/dmp/admin/v1/providers")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer closeBody(t, resp.Body)
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("missing DMP token should be 503, got %d", resp.StatusCode)
 	}
@@ -321,7 +323,9 @@ func TestSSPProxyInjectsTokenAndOnlyAllowsAdminPaths(t *testing.T) {
 	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		recorded = append(recorded, r.Method+" "+r.URL.Path+" auth="+maskAuth(r.Header.Get("Authorization")))
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		_, _ = w.Write([]byte(`{"ok":true}`))
+		if _, err := w.Write([]byte(`{"ok":true}`)); err != nil {
+			t.Error(err)
+		}
 	}))
 	t.Cleanup(stub.Close)
 	client, baseURL := proxyClient(t, map[string]string{
@@ -329,11 +333,11 @@ func TestSSPProxyInjectsTokenAndOnlyAllowsAdminPaths(t *testing.T) {
 		"SSP_ADMIN_TOKEN": "ssp-secret-token",
 	})
 
-	resp, err := client.Get(baseURL + "/api/ssp/admin/v1/publishers")
+	resp, err := testGet(t, client, baseURL+"/api/ssp/admin/v1/publishers")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer closeBody(t, resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("proxied admin call: %d", resp.StatusCode)
 	}
@@ -341,16 +345,18 @@ func TestSSPProxyInjectsTokenAndOnlyAllowsAdminPaths(t *testing.T) {
 		t.Fatalf("unexpected upstream call: %v", recorded)
 	}
 
-	nonAdmin, err := client.Get(baseURL + "/api/ssp/openrtb2/auction")
+	nonAdmin, err := testGet(t, client, baseURL+"/api/ssp/openrtb2/auction")
 	if err != nil {
 		t.Fatal(err)
 	}
-	nonAdmin.Body.Close()
+	if err := nonAdmin.Body.Close(); err != nil {
+		t.Error(err)
+	}
 	if nonAdmin.StatusCode != http.StatusNotFound {
 		t.Fatalf("non-admin path should be 404, got %d", nonAdmin.StatusCode)
 	}
 
-	request, err := http.NewRequest(http.MethodDelete, baseURL+"/api/ssp/admin/v1/publishers/x", nil)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodDelete, baseURL+"/api/ssp/admin/v1/publishers/x", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +364,9 @@ func TestSSPProxyInjectsTokenAndOnlyAllowsAdminPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deleteResp.Body.Close()
+	if err := deleteResp.Body.Close(); err != nil {
+		t.Error(err)
+	}
 	if deleteResp.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("DELETE should be 405, got %d", deleteResp.StatusCode)
 	}
@@ -369,11 +377,11 @@ func TestSSPProxyInjectsTokenAndOnlyAllowsAdminPaths(t *testing.T) {
 
 func TestSSPProxyRequiresToken(t *testing.T) {
 	client, baseURL := proxyClient(t, map[string]string{"SSP_ADMIN_TOKEN": ""})
-	resp, err := client.Get(baseURL + "/api/ssp/admin/v1/publishers")
+	resp, err := testGet(t, client, baseURL+"/api/ssp/admin/v1/publishers")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer closeBody(t, resp.Body)
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("missing token should be 503, got %d", resp.StatusCode)
 	}
@@ -384,4 +392,31 @@ func maskAuth(value string) string {
 		return ""
 	}
 	return "******"
+}
+
+func testGet(t *testing.T, client *http.Client, url string) (*http.Response, error) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client.Do(req)
+}
+func closeBody(t *testing.T, body io.Closer) {
+	t.Helper()
+	if err := body.Close(); err != nil {
+		t.Error(err)
+	}
+}
+
+func checkGetStatus(t *testing.T, client *http.Client, url string, want int) {
+	t.Helper()
+	resp, err := testGet(t, client, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeBody(t, resp.Body)
+	if resp.StatusCode != want {
+		t.Fatalf("%s returned %d, want %d", url, resp.StatusCode, want)
+	}
 }

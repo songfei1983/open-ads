@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/songfei1983/open-ads/identity/telemetry"
 	"io"
+	"log/slog"
 	"net"
 	"strconv"
 	"strings"
@@ -65,37 +66,25 @@ func (c *Client) Do(ctx context.Context, args ...string) (any, error) {
 	if conn == nil {
 		waitCtx, cancel := context.WithDeadline(ctx, deadline)
 		defer cancel()
-		select {
-		case c.dialing <- struct{}{}:
-		case <-waitCtx.Done():
-			return nil, waitCtx.Err()
-		}
-		// Another caller may have returned a socket while we waited.
-		conn, err = c.takeIdle()
-		if err == nil && conn == nil {
-			err = waitCtx.Err()
-		}
+		var cold bool
+		conn, cold, err = c.acquire(waitCtx, timeout)
 		if err != nil {
-			<-c.dialing
 			return nil, err
 		}
-		if conn != nil {
-			<-c.dialing
-		} else {
-			conn, err = c.connectFor(waitCtx, timeout)
-			if err != nil {
-				return nil, err
-			}
-			// Let queued requests reuse the first successful connection.
+		if cold {
 			defer func() { <-c.dialing }()
 		}
 	}
+	return c.exchange(ctx, conn, deadline, args)
+}
+
+func (c *Client) exchange(ctx context.Context, conn *pooledConnection, deadline time.Time, args []string) (any, error) {
 	reusable := true
 	defer func() {
 		if reusable {
 			c.release(conn)
 		} else {
-			_ = conn.Close()
+			conn.discard()
 		}
 	}()
 	if err := ctx.Err(); err != nil {
@@ -109,7 +98,9 @@ func (c *Client) Do(ctx context.Context, args ...string) (any, error) {
 		return nil, fmt.Errorf("set valkey deadline: %w", err)
 	}
 	stopCancellation := context.AfterFunc(ctx, func() {
-		_ = conn.SetDeadline(time.Now())
+		if err := conn.SetDeadline(time.Now()); err != nil {
+			slog.Debug("interrupt valkey command", "error", err)
+		}
 	})
 	defer func() {
 		// A cancellation callback that already started still owns the connection.
@@ -139,7 +130,7 @@ func (c *Client) connectFor(wait context.Context, timeout time.Duration) (*poole
 	}
 	ready := make(chan result)
 	go func() {
-		conn, err := c.connect(timeout)
+		conn, err := c.connect(context.WithoutCancel(wait), timeout)
 		select {
 		case ready <- result{conn, err}:
 			if err == nil {
@@ -160,8 +151,8 @@ func (c *Client) connectFor(wait context.Context, timeout time.Duration) (*poole
 	}
 }
 
-func (c *Client) connect(timeout time.Duration) (*pooledConnection, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+func (c *Client) connect(parent context.Context, timeout time.Duration) (*pooledConnection, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	conn, err := c.dial(ctx, timeout)
 	if err != nil {
@@ -172,7 +163,7 @@ func (c *Client) connect(timeout time.Duration) (*pooledConnection, error) {
 	}
 	deadline, _ := ctx.Deadline()
 	if err := conn.SetDeadline(deadline); err != nil {
-		_ = conn.Close()
+		conn.discard()
 		return nil, err
 	}
 	auth := []string{"AUTH", c.Username, c.Password}
@@ -180,14 +171,14 @@ func (c *Client) connect(timeout time.Duration) (*pooledConnection, error) {
 		auth = []string{"AUTH", c.Password}
 	}
 	if err := writeCommand(conn, auth); err != nil {
-		_ = conn.Close()
+		conn.discard()
 		return nil, err
 	}
 	if reply, err := readValue(conn.reader); err != nil || reply != "OK" {
 		if err == nil {
 			err = errors.New("unexpected AUTH reply")
 		}
-		_ = conn.Close()
+		conn.discard()
 		return nil, fmt.Errorf("authenticate to valkey: %w", err)
 	}
 	return conn, nil
@@ -235,7 +226,7 @@ func (c *Client) release(conn *pooledConnection) {
 	c.mu.Lock()
 	if c.closed || len(c.idle) >= maxIdleConnections {
 		c.mu.Unlock()
-		_ = conn.Close()
+		conn.discard()
 		return
 	}
 	c.idle = append(c.idle, conn)
@@ -245,12 +236,13 @@ func (c *Client) release(conn *pooledConnection) {
 // Close drops every idle connection.
 func (c *Client) Close() error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.closed = true
-	for _, conn := range c.idle {
-		_ = conn.Close()
-	}
+	idle := c.idle
 	c.idle = nil
+	c.mu.Unlock()
+	for _, conn := range idle {
+		conn.discard()
+	}
 	return nil
 }
 
@@ -290,21 +282,7 @@ func readValue(r *bufio.Reader) (any, error) {
 	case ':':
 		return strconv.ParseInt(line, 10, 64)
 	case '$':
-		size, err := strconv.Atoi(line)
-		if err != nil {
-			return nil, fmt.Errorf("invalid valkey bulk length: %w", err)
-		}
-		if size < 0 {
-			return nil, nil
-		}
-		if size > 64<<20 {
-			return nil, errors.New("valkey response exceeds size limit")
-		}
-		data := make([]byte, size+2)
-		if _, err := io.ReadFull(r, data); err != nil {
-			return nil, fmt.Errorf("read valkey bulk response: %w", err)
-		}
-		return string(data[:size]), nil
+		return readBulk(r, line)
 	case '*':
 		size, err := strconv.Atoi(line)
 		if err != nil || size < 0 || size > 1<<16 {
@@ -321,4 +299,54 @@ func readValue(r *bufio.Reader) (any, error) {
 	default:
 		return nil, fmt.Errorf("unsupported valkey response prefix %q", prefix)
 	}
+}
+
+// acquire returns whether the caller owns a cold-connection permit. Keep that
+// permit through the first command so queued requests can reuse the socket.
+func (c *Client) acquire(waitCtx context.Context, timeout time.Duration) (*pooledConnection, bool, error) {
+	select {
+	case c.dialing <- struct{}{}:
+	case <-waitCtx.Done():
+		return nil, false, waitCtx.Err()
+	}
+	// Another caller may have returned a socket while we waited.
+	conn, err := c.takeIdle()
+	if err == nil && conn == nil {
+		err = waitCtx.Err()
+	}
+	if err != nil {
+		<-c.dialing
+		return nil, false, err
+	}
+
+	if conn != nil {
+		<-c.dialing
+		return conn, false, nil
+	}
+	conn, err = c.connectFor(waitCtx, timeout)
+	return conn, err == nil, err
+}
+
+func (conn *pooledConnection) discard() {
+	if err := conn.Close(); err != nil {
+		slog.Debug("close valkey connection", "error", err)
+	}
+}
+
+func readBulk(r *bufio.Reader, line string) (any, error) {
+	size, err := strconv.Atoi(line)
+	if err != nil {
+		return nil, fmt.Errorf("invalid valkey bulk length: %w", err)
+	}
+	if size < 0 {
+		return nil, nil
+	}
+	if size > 64<<20 {
+		return nil, errors.New("valkey response exceeds size limit")
+	}
+	data := make([]byte, size+2)
+	if _, err := io.ReadFull(r, data); err != nil {
+		return nil, fmt.Errorf("read valkey bulk response: %w", err)
+	}
+	return string(data[:size]), nil
 }

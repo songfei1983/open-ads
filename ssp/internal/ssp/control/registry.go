@@ -21,7 +21,7 @@ func (s *SQLStore) loadWhitelist(ctx context.Context, q queryer, endpointID []by
 	if err != nil {
 		return nil, fmt.Errorf("load creative whitelist: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	creatives := make(map[string]snapshot.Creative)
 	for rows.Next() {
 		var id, hash []byte
@@ -57,7 +57,7 @@ func (s *SQLStore) ListCreativeWhitelist(ctx context.Context, endpointID string)
 	if err != nil {
 		return CreativeWhitelistResponse{}, fmt.Errorf("list creative whitelist: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	response := CreativeWhitelistResponse{DSPEndpointID: endpointID, Whitelist: []CreativeWhitelistEntry{}}
 	for rows.Next() {
 		var id, hash []byte
@@ -88,30 +88,71 @@ func (s *SQLStore) UpsertCreativeRegistry(ctx context.Context, endpointID string
 	if err != nil {
 		return 0, fmt.Errorf("begin creative registry upsert: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollback(tx)
 
+	currentVersion, err := s.lockRegistryEndpoint(ctx, tx, idBytes, "lock dsp endpoint")
+	if err != nil {
+		return 0, err
+	}
+
+	accepted := 0
+	for _, entry := range entries {
+		if err := s.upsertCreative(ctx, tx, idBytes, entry); err != nil {
+			return 0, err
+		}
+		accepted++
+	}
+	newVersion := currentVersion + 1
+	if err := s.republishEndpoint(ctx, tx, idBytes, newVersion); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit creative registry upsert: %w", err)
+	}
+	return accepted, nil
+}
+
+// lockRegistryEndpoint serializes registry changes and creative review before any whitelist lock.
+func (s *SQLStore) lockRegistryEndpoint(ctx context.Context, tx *sql.Tx, idBytes []byte, operation string) (uint64, error) {
 	var currentVersion, publishedVersion uint64
 	if err := tx.QueryRowContext(ctx, `SELECT version, published_version FROM dsp_endpoint
 		WHERE tenant_id = ? AND dsp_endpoint_id = ? FOR UPDATE`, s.tenantID, idBytes).
 		Scan(&currentVersion, &publishedVersion); errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrNotFound
 	} else if err != nil {
-		return 0, fmt.Errorf("lock dsp endpoint: %w", err)
+		return 0, fmt.Errorf("%s: %w", operation, err)
 	}
 	if publishedVersion == 0 {
 		return 0, ErrRegistryNotReady
 	}
-	accepted := 0
-	for _, entry := range entries {
-		creativeID, err := decodeID(entry.CreativeID)
-		if err != nil {
-			return 0, err
-		}
-		hash, err := hex.DecodeString(entry.AssetSHA256)
-		if err != nil {
-			return 0, err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO dsp_endpoint_creative_whitelist
+	return currentVersion, nil
+}
+func (s *SQLStore) republishEndpoint(ctx context.Context, tx *sql.Tx, idBytes []byte, newVersion uint64) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE dsp_endpoint SET version = ?, published_version = ?,
+		updated_at = UTC_TIMESTAMP(6) WHERE tenant_id = ? AND dsp_endpoint_id = ?`,
+		newVersion, newVersion, s.tenantID, idBytes); err != nil {
+		return mapWriteError(err)
+	}
+	payload, err := s.buildPublishedPayload(ctx, tx, AggregateDSPEndpoint, idBytes, newVersion)
+	if err != nil {
+		return err
+	}
+	if err := s.writePublishedConfig(ctx, tx, AggregateDSPEndpoint, idBytes, newVersion, payload); err != nil {
+		return err
+	}
+	return s.writeOutbox(ctx, tx, AggregateDSPEndpoint, idBytes, newVersion)
+}
+
+func (s *SQLStore) upsertCreative(ctx context.Context, tx *sql.Tx, idBytes []byte, entry CreativeRegistration) error {
+	creativeID, err := decodeID(entry.CreativeID)
+	if err != nil {
+		return err
+	}
+	hash, err := hex.DecodeString(entry.AssetSHA256)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO dsp_endpoint_creative_whitelist
 			(tenant_id, dsp_endpoint_id, creative_id, asset_ref, asset_sha256, width_px, height_px,
 			 mime_type, landing_url_host, landing_url, status, review_state, version, synced_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))
@@ -124,31 +165,10 @@ func (s *SQLStore) UpsertCreativeRegistry(ctx context.Context, endpointID string
 			width_px = VALUES(width_px), height_px = VALUES(height_px), mime_type = VALUES(mime_type),
 			landing_url_host = VALUES(landing_url_host), landing_url = VALUES(landing_url),
 			status = VALUES(status), version = GREATEST(version, VALUES(version)), synced_at = UTC_TIMESTAMP(6)`,
-			s.tenantID, idBytes, creativeID, entry.AssetRef, hash, entry.Width, entry.Height,
-			entry.MIMEType, entry.LandingURLHost, entry.LandingURL, entry.Status,
-			snapshot.ReviewStatePending, entry.Version); err != nil {
-			return 0, mapWriteError(err)
-		}
-		accepted++
+		s.tenantID, idBytes, creativeID, entry.AssetRef, hash, entry.Width, entry.Height,
+		entry.MIMEType, entry.LandingURLHost, entry.LandingURL, entry.Status,
+		snapshot.ReviewStatePending, entry.Version); err != nil {
+		return mapWriteError(err)
 	}
-	newVersion := currentVersion + 1
-	if _, err := tx.ExecContext(ctx, `UPDATE dsp_endpoint SET version = ?, published_version = ?,
-		updated_at = UTC_TIMESTAMP(6) WHERE tenant_id = ? AND dsp_endpoint_id = ?`,
-		newVersion, newVersion, s.tenantID, idBytes); err != nil {
-		return 0, mapWriteError(err)
-	}
-	payload, err := s.buildPublishedPayload(ctx, tx, AggregateDSPEndpoint, idBytes, newVersion)
-	if err != nil {
-		return 0, err
-	}
-	if err := s.writePublishedConfig(ctx, tx, AggregateDSPEndpoint, idBytes, newVersion, payload); err != nil {
-		return 0, err
-	}
-	if err := s.writeOutbox(ctx, tx, AggregateDSPEndpoint, idBytes, newVersion); err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit creative registry upsert: %w", err)
-	}
-	return accepted, nil
+	return nil
 }

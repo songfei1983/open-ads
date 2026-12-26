@@ -1,7 +1,6 @@
 package observability
 
 import (
-	"fmt"
 	"io"
 	"sync/atomic"
 	"time"
@@ -22,7 +21,7 @@ func (s *OutboxStage) Observe(start time.Time, ok bool) {
 }
 
 func (s *OutboxStage) write(w io.Writer, name string) {
-	fmt.Fprintf(w, "open_ads_ssp_outbox_calls_total{stage=%q} %d\n", name, s.calls.Load())
-	fmt.Fprintf(w, "open_ads_ssp_outbox_failures_total{stage=%q} %d\n", name, s.failures.Load())
-	fmt.Fprintf(w, "open_ads_ssp_outbox_duration_seconds_sum{stage=%q} %.9f\n", name, float64(s.nanos.Load())/float64(time.Second))
+	writeMetric(w, "open_ads_ssp_outbox_calls_total{stage=%q} %d\n", name, s.calls.Load())
+	writeMetric(w, "open_ads_ssp_outbox_failures_total{stage=%q} %d\n", name, s.failures.Load())
+	writeMetric(w, "open_ads_ssp_outbox_duration_seconds_sum{stage=%q} %.9f\n", name, float64(s.nanos.Load())/float64(time.Second))
 }

@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/songfei1983/open-ads/identity/audience"
 	"net/url"
 	"strings"
 	"time"
 
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/assets"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/domain"
+	"github.com/songfei1983/open-ads/identity/audience"
 )
 
 // ErrInvalidConfiguration indicates a request that cannot be saved or published.
@@ -80,34 +80,29 @@ func (t *Targeting) UnmarshalJSON(data []byte) error {
 	}
 	var decoded Targeting
 	for name, value := range fields {
+		var destination any
 		switch name {
 		case "pace_daily":
 			if string(value) != "true" && string(value) != "false" {
 				return fmt.Errorf("%w: pace_daily must be boolean", ErrInvalidConfiguration)
 			}
 			decoded.PaceDaily = string(value) == "true"
+			continue
 		case "include_segments":
-			if err := json.Unmarshal(value, &decoded.IncludeSegments); err != nil {
-				return err
-			}
+			destination = &decoded.IncludeSegments
 		case "exclude_segments":
-			if err := json.Unmarshal(value, &decoded.ExcludeSegments); err != nil {
-				return err
-			}
+			destination = &decoded.ExcludeSegments
 		case "site_domains":
-			if err := json.Unmarshal(value, &decoded.SiteDomains); err != nil {
-				return err
-			}
+			destination = &decoded.SiteDomains
 		case "page_path_prefixes":
-			if err := json.Unmarshal(value, &decoded.PagePathPrefixes); err != nil {
-				return err
-			}
+			destination = &decoded.PagePathPrefixes
 		case "banner_sizes":
-			if err := json.Unmarshal(value, &decoded.BannerSizes); err != nil {
-				return err
-			}
+			destination = &decoded.BannerSizes
 		default:
 			return fmt.Errorf("%w: %s", ErrUnsupportedTargeting, name)
+		}
+		if err := json.Unmarshal(value, destination); err != nil {
+			return err
 		}
 	}
 	*t = decoded
@@ -232,6 +227,9 @@ func (t Targeting) Validate() error {
 			seen[id] = true
 		}
 	}
+	return t.validatePlacement()
+}
+func (t Targeting) validatePlacement() error {
 	for _, value := range t.SiteDomains {
 		host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(value)), ".")
 		if host == "" || strings.ContainsAny(host, "/?# \t\r\n") {
@@ -272,11 +270,7 @@ func (c Creative) Validate() error {
 	if c.Width < 1 || c.Height < 1 || c.Width > 10000 || c.Height > 10000 {
 		return invalid("dimensions", "width and height must be between 1 and 10000")
 	}
-	landingURL, err := url.ParseRequestURI(c.LandingURL)
-	if err != nil || landingURL.Scheme != "https" || landingURL.Host == "" || landingURL.User != nil {
-		return invalid("landing_url", "must be an absolute HTTPS URL without user information")
-	}
-	return nil
+	return validateLandingURL(c.LandingURL)
 }
 
 // Validate checks user-editable creative fields without accepting file metadata.
@@ -287,11 +281,7 @@ func (c CreativeInput) Validate() error {
 	if _, _, err := assets.ParseAssetRef(c.AssetRef); err != nil {
 		return invalid("asset_ref", "must be a canonical uploaded asset reference")
 	}
-	landingURL, err := url.ParseRequestURI(c.LandingURL)
-	if err != nil || landingURL.Scheme != "https" || landingURL.Host == "" || landingURL.User != nil {
-		return invalid("landing_url", "must be an absolute HTTPS URL without user information")
-	}
-	return nil
+	return validateLandingURL(c.LandingURL)
 }
 
 func validateStatus(status string) error {
@@ -346,4 +336,12 @@ type ConfigStatus struct {
 	ManifestVersion    uint64 `json:"manifest_version"`
 	OutboxPendingCount int    `json:"outbox_pending_count"`
 	LoadedSnapshot     string `json:"loaded_snapshot_version"`
+}
+
+func validateLandingURL(raw string) error {
+	landingURL, err := url.ParseRequestURI(raw)
+	if err != nil || landingURL.Scheme != "https" || landingURL.Host == "" || landingURL.User != nil {
+		return invalid("landing_url", "must be an absolute HTTPS URL without user information")
+	}
+	return nil
 }

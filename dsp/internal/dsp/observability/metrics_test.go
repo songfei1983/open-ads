@@ -26,7 +26,7 @@ func TestDecisionClassifiesSocketDeadlinesWithoutHidingErrors(t *testing.T) {
 			metrics := &Metrics{}
 			metrics.ObserveDecision(true, true, tc.err, time.Millisecond)
 			response := httptest.NewRecorder()
-			metrics.Handler(response, httptest.NewRequest("GET", "/metrics", nil))
+			metrics.Handler(response, httptest.NewRequestWithContext(t.Context(), "GET", "/metrics", nil))
 			body := response.Body.String()
 			if !strings.Contains(body, "open_ads_dsp_decision_errors_total 1\n") || !strings.Contains(body, "open_ads_dsp_decision_timeouts_total "+tc.timeouts+"\n") {
 				t.Fatal("decision error classification lost")
@@ -42,7 +42,7 @@ func TestDatabaseMetricsExposeOnlyPoolCounts(t *testing.T) {
 			WaitCount: 7, WaitDuration: 250 * time.Millisecond, MaxLifetimeClosed: 3}
 	})
 	response := httptest.NewRecorder()
-	metrics.Handler(response, httptest.NewRequest("GET", "/metrics", nil))
+	metrics.Handler(response, httptest.NewRequestWithContext(t.Context(), "GET", "/metrics", nil))
 	for _, want := range []string{
 		"open_ads_dsp_db_in_use_connections 15", "open_ads_dsp_db_waits_total 7",
 		"open_ads_dsp_db_wait_seconds_total 0.250000000", "open_ads_dsp_db_lifetime_closed_total 3",
@@ -53,7 +53,7 @@ func TestDatabaseMetricsExposeOnlyPoolCounts(t *testing.T) {
 	}
 	metrics.SetDatabaseStats(nil)
 	response = httptest.NewRecorder()
-	metrics.Handler(response, httptest.NewRequest("GET", "/metrics", nil))
+	metrics.Handler(response, httptest.NewRequestWithContext(t.Context(), "GET", "/metrics", nil))
 	if strings.Contains(response.Body.String(), "open_ads_dsp_db_") {
 		t.Fatal("disabled reader still emitted database pool metrics")
 	}
@@ -68,7 +68,7 @@ func TestDecisionMetricsUseFixedOutcomeNames(t *testing.T) {
 	metrics.ObserveBudgetReservation(26*time.Millisecond, os.ErrDeadlineExceeded)
 
 	response := httptest.NewRecorder()
-	metrics.Handler(response, httptest.NewRequest("GET", "/metrics", nil))
+	metrics.Handler(response, httptest.NewRequestWithContext(t.Context(), "GET", "/metrics", nil))
 	body := response.Body.String()
 	for _, want := range []string{
 		"open_ads_dsp_decision_candidates_total 1",

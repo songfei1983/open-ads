@@ -88,16 +88,49 @@ func Replay(s Scenario, score Score) ([]Result, error) {
 			return nil, invalid
 		}
 	}
-	lines := map[string]Line{}
-	for _, l := range s.Lines {
+	lines, err := indexLines(s.Lines, invalid)
+	if err != nil {
+		return nil, err
+	}
+	scores, err := scoreOpportunities(s.Opportunities, lines, score, invalid)
+	if err != nil {
+		return nil, err
+	}
+	var assignments []string
+	if s.Experiment != nil {
+		var err error
+		assignments, err = s.Experiment.assign(s.Opportunities)
+		if err != nil {
+			return nil, err
+		}
+	}
+	results := make([]Result, 0, 3)
+	for _, strategy := range []string{"fixed", "cpa", "roas"} {
+		r, err := replayStrategy(s.Opportunities, lines, strategy, scores, assignments)
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, r)
+	}
+	return results, nil
+}
+
+func indexLines(input []Line, invalid error) (map[string]Line, error) {
+	lines := make(map[string]Line, len(input))
+	for _, l := range input {
 		if l.ID == "" || lines[l.ID].ID != "" || l.Budget < 0 || l.FixedCPM <= 0 || l.MaxCPM <= 0 || l.TargetCPA <= 0 || l.ExpectedNet < 0 || l.ROASMilli <= 0 {
 			return nil, invalid
 		}
 		lines[l.ID] = l
 	}
-	type prediction struct{ ctr, cvr float64 }
-	scores := make([]prediction, len(s.Opportunities))
-	for i, o := range s.Opportunities {
+	return lines, nil
+}
+
+type prediction struct{ ctr, cvr float64 }
+
+func scoreOpportunities(opportunities []Opportunity, lines map[string]Line, score Score, invalid error) ([]prediction, error) {
+	scores := make([]prediction, len(opportunities))
+	for i, o := range opportunities {
 		if o.Floor < 0 || o.Market < 0 {
 			return nil, invalid
 		}
@@ -112,79 +145,79 @@ func Replay(s Scenario, score Score) ([]Result, error) {
 		}
 		scores[i] = prediction{ctr, cvr}
 	}
-	var assignments []string
-	if s.Experiment != nil {
-		var err error
-		assignments, err = s.Experiment.assign(s.Opportunities)
-		if err != nil {
-			return nil, err
-		}
-	}
-	var results []Result
-	for _, strategy := range []string{"fixed", "cpa", "roas"} {
-		remaining := map[string]Micros{}
-		for id, l := range lines {
-			remaining[id] = l.Budget
-		}
-		r := Result{Strategy: strategy, Winners: make([]string, len(s.Opportunities))}
-		if assignments != nil {
-			r.Assigned = new(int)
-		}
-		for i, o := range s.Opportunities {
-			if assignments != nil {
-				if assignments[i] != strategy {
-					continue
-				}
-				(*r.Assigned)++
-			}
-			var best, cost Micros
-			var winner string
-			for id := range o.Outcomes {
-				p := bid(lines[id], strategy, scores[i].ctr, scores[i].cvr)
-				if p <= 0 || p < o.Floor || p < best || (p == best && id > winner) {
-					continue
-				}
-				risk, err := domain.CalculateSpendFromCPM(p, 1)
-				if err != nil {
-					return nil, err
-				}
-				risk = max(risk, 1)
-				if risk > remaining[id] {
-					continue
-				}
-				winner, best, cost = id, p, risk
-			}
-			if winner == "" {
-				continue
-			}
-			r.Bids++
-			if best < o.Market {
-				continue
-			}
-			remaining[winner] -= cost
-			r.Winners[i] = winner
-			r.Wins++
-			var net Micros
-			if value := o.Outcomes[winner]; value != nil {
-				net = *value
-				r.Purchases++
-			}
-			if r.Spend > math.MaxInt64-cost || r.Revenue > math.MaxInt64-net {
-				return nil, errors.New("simulation totals overflow")
-			}
-			r.Spend += cost
-			r.Revenue += net
+	return scores, nil
+}
 
+func chooseWinner(o Opportunity, lines map[string]Line, remaining map[string]Micros, strategy string, score prediction) (string, Micros, Micros, error) {
+	var best, cost Micros
+	var winner string
+	for id := range o.Outcomes {
+		p := bid(lines[id], strategy, score.ctr, score.cvr)
+		if p <= 0 || p < o.Floor || p < best || (p == best && id > winner) {
+			continue
 		}
-		if r.Purchases > 0 {
-			v := float64(r.Spend) / float64(r.Purchases) / 1e6
-			r.CPA = &v
+		risk, err := domain.CalculateSpendFromCPM(p, 1)
+		if err != nil {
+			return "", 0, 0, err
 		}
-		if r.Spend > 0 {
-			v := float64(r.Revenue) / float64(r.Spend)
-			r.ROAS = &v
+		risk = max(risk, 1)
+		if risk > remaining[id] {
+			continue
 		}
-		results = append(results, r)
+		winner, best, cost = id, p, risk
 	}
-	return results, nil
+	return winner, best, cost, nil
+}
+
+func replayStrategy(opportunities []Opportunity, lines map[string]Line, strategy string, scores []prediction, assignments []string) (Result, error) {
+	remaining := make(map[string]Micros, len(lines))
+	for id, l := range lines {
+		remaining[id] = l.Budget
+	}
+	r := Result{Strategy: strategy, Winners: make([]string, len(opportunities))}
+	if assignments != nil {
+		r.Assigned = new(int)
+	}
+	for i, o := range opportunities {
+		if assignments != nil {
+			if assignments[i] != strategy {
+				continue
+			}
+			(*r.Assigned)++
+		}
+		winner, best, cost, err := chooseWinner(o, lines, remaining, strategy, scores[i])
+		if err != nil {
+			return Result{}, err
+		}
+		if winner == "" {
+			continue
+		}
+		r.Bids++
+		if best < o.Market {
+			continue
+		}
+		remaining[winner] -= cost
+		r.Winners[i] = winner
+		r.Wins++
+		var net Micros
+		if value := o.Outcomes[winner]; value != nil {
+			net = *value
+			r.Purchases++
+		}
+		if r.Spend > math.MaxInt64-cost || r.Revenue > math.MaxInt64-net {
+			return Result{}, errors.New("simulation totals overflow")
+		}
+		r.Spend += cost
+		r.Revenue += net
+
+	}
+	if r.Purchases > 0 {
+		v := float64(r.Spend) / float64(r.Purchases) / 1e6
+		r.CPA = &v
+	}
+	if r.Spend > 0 {
+		v := float64(r.Revenue) / float64(r.Spend)
+		r.ROAS = &v
+	}
+	return r, nil
 }

@@ -18,6 +18,25 @@ import (
 	"github.com/songfei1983/open-ads/dmp/internal/dmp/snapshot"
 )
 
+func closeTestResource(t *testing.T, c io.Closer) {
+	t.Helper()
+	if err := c.Close(); err != nil {
+		t.Errorf("close: %v", err)
+	}
+}
+
+func testRequest(t *testing.T, method, url string, body io.Reader) (*http.Response, error) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, url, body)
+	if err != nil {
+		return nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return http.DefaultClient.Do(req)
+}
+
 func newTestServer() *adapterHTTP.Server {
 	cfg := &config.Config{
 		ServiceName: "test-dmp",
@@ -34,11 +53,11 @@ func TestHealthz(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	resp, err := http.Get(ts.URL + "/healthz")
+	resp, err := testRequest(t, http.MethodGet, ts.URL+"/healthz", nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	defer resp.Body.Close()
+	defer closeTestResource(t, resp.Body)
 
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("expected 200 OK, got %d", resp.StatusCode)
@@ -58,22 +77,22 @@ func TestReadyz(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	resp, err := http.Get(ts.URL + "/readyz")
+	resp, err := testRequest(t, http.MethodGet, ts.URL+"/readyz", nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	defer resp.Body.Close()
+	defer closeTestResource(t, resp.Body)
 
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("expected 200, got %d", resp.StatusCode)
 	}
 
 	srv.SetReady(false)
-	respNotReady, err := http.Get(ts.URL + "/readyz")
+	respNotReady, err := testRequest(t, http.MethodGet, ts.URL+"/readyz", nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	defer respNotReady.Body.Close()
+	defer closeTestResource(t, respNotReady.Body)
 
 	if respNotReady.StatusCode != http.StatusServiceUnavailable {
 		t.Errorf("expected 503, got %d", respNotReady.StatusCode)
@@ -87,12 +106,12 @@ func TestInternalAPIIsDelegatedToTheInternalHandler(t *testing.T) {
 
 	// Without a configured internal token or snapshot store the internal API
 	// answers 503 instead of pretending to resolve audiences.
-	resp, err := http.Post(ts.URL+"/internal/v1/audiences:resolve", "application/json",
+	resp, err := testRequest(t, http.MethodPost, ts.URL+"/internal/v1/audiences:resolve",
 		strings.NewReader(`{"namespace":"publisher-account-v1","subject_token":"`+strings.Repeat("ab", 32)+`"}`))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	defer resp.Body.Close()
+	defer closeTestResource(t, resp.Body)
 
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("unconfigured internal API should be 503, got %d", resp.StatusCode)
@@ -173,7 +192,7 @@ func TestInternalAPIHasItsOwnBudget(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	request, err := http.NewRequest(http.MethodGet, ts.URL+"/internal/v1/snapshots", nil)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/internal/v1/snapshots", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,14 +201,14 @@ func TestInternalAPIHasItsOwnBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer closeTestResource(t, response.Body)
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("internal API request should outlive the bid-path deadline, got %d", response.StatusCode)
 	}
 
 	// Audience resolution also reads ClickHouse, so it must not inherit the
 	// bid-path deadline either.
-	resolveRequest, err := http.NewRequest(http.MethodPost, ts.URL+"/internal/v1/audiences:resolve",
+	resolveRequest, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/internal/v1/audiences:resolve",
 		strings.NewReader(`{"tenant_id":"00000000-0000-0000-0000-000000000001","namespace":"publisher-account-v1","provider_id":"dmp-provider-01","subject_token":"`+strings.Repeat("ab", 32)+`"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -199,7 +218,7 @@ func TestInternalAPIHasItsOwnBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resolveResponse.Body.Close()
+	defer closeTestResource(t, resolveResponse.Body)
 	if resolveResponse.StatusCode == http.StatusInternalServerError {
 		t.Fatal("resolve was cancelled by the bid-path deadline")
 	}
@@ -223,11 +242,11 @@ func TestReadinessReflectsDependencyChecks(t *testing.T) {
 	defer ts.Close()
 
 	ready := func() (int, map[string]string) {
-		resp, err := http.Get(ts.URL + "/readyz")
+		resp, err := testRequest(t, http.MethodGet, ts.URL+"/readyz", nil)
 		if err != nil {
 			t.Fatalf("readyz: %v", err)
 		}
-		defer resp.Body.Close()
+		defer closeTestResource(t, resp.Body)
 		var body map[string]string
 		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 			t.Fatalf("decode: %v", err)
@@ -254,7 +273,9 @@ func TestReadinessReflectsDependencyChecks(t *testing.T) {
 
 	// Losing the gate again flips readiness back off without a restart.
 	healthy.Store(false)
-	_ = srv.RefreshReadiness(context.Background())
+	if err := srv.RefreshReadiness(t.Context()); err == nil {
+		t.Fatal("expected unhealthy readiness check to fail")
+	}
 	if status, _ = ready(); status != http.StatusServiceUnavailable {
 		t.Fatalf("readiness must degrade again, got %d", status)
 	}

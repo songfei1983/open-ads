@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/songfei1983/open-ads/identity/telemetry"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -77,17 +78,7 @@ type ImpressionResult struct {
 func (s *Store) RecordImpression(ctx context.Context, imp Impression) (result ImpressionResult, resultErr error) {
 	ctx, finish := telemetry.Stage(ctx, "storage", "mariadb.impression")
 	defer finish()
-	defer func() {
-		status := result.Status
-		if resultErr != nil {
-			status = "transaction_failed"
-		}
-		telemetry.Payload(ctx, "ledger.result", map[string]any{
-			"auction_id": imp.AuctionID, "creative_id": imp.CreativeID, "event_id": result.EventID,
-			"status": status, "payable_recorded": status == "accepted",
-			"outbox_pending": status == "accepted" && imp.BURLTarget != "",
-		})
-	}()
+	defer func() { traceImpression(ctx, imp, result, resultErr) }()
 	eventType := imp.EventType
 	if eventType == "" {
 		eventType = EventTypeImpression
@@ -96,17 +87,9 @@ func (s *Store) RecordImpression(ctx context.Context, imp Impression) (result Im
 	if occurredAt.IsZero() {
 		occurredAt = time.Now().UTC()
 	}
-	if imp.AmountMicros <= 0 {
-		return ImpressionResult{}, fmt.Errorf("impression amount must be positive")
-	}
-	if imp.Currency == "" || len(imp.Currency) != 3 {
-		return ImpressionResult{}, fmt.Errorf("impression currency must be a 3-letter code")
-	}
-	publisher, okPublisher := encodeID(imp.PublisherID)
-	property, okProperty := encodeID(imp.PropertyID)
-	placement, okPlacement := encodeID(imp.PlacementID)
-	if !okPublisher || !okProperty || !okPlacement {
-		return ImpressionResult{}, fmt.Errorf("impression identifiers are incomplete")
+	publisher, property, placement, err := validateImpression(imp)
+	if err != nil {
+		return ImpressionResult{}, err
 	}
 	dsp, _ := encodeID(imp.DSPID)
 	creative, _ := encodeID(imp.CreativeID)
@@ -116,13 +99,16 @@ func (s *Store) RecordImpression(ctx context.Context, imp Impression) (result Im
 	if err != nil {
 		return ImpressionResult{}, fmt.Errorf("create delivery event id: %w", err)
 	}
-	eventBytes, _ := hex.DecodeString(eventID)
+	eventBytes, err := hex.DecodeString(eventID)
+	if err != nil {
+		return ImpressionResult{}, fmt.Errorf("decode event id: %w", err)
+	}
 
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return ImpressionResult{}, fmt.Errorf("begin impression transaction: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollback(tx)
 
 	_, err = tx.ExecContext(ctx, `INSERT INTO ssp_delivery_event
 		(tenant_id, event_id, source_event_key, event_type, auction_id, bid_id, imp_id,
@@ -134,17 +120,50 @@ func (s *Store) RecordImpression(ctx context.Context, imp Impression) (result Im
 		int64(imp.AmountMicros), occurredAt, time.Now().UTC())
 	if err != nil {
 		if isDuplicate(err) {
-			_ = tx.Rollback()
-			var existing []byte
-			if queryErr := s.db.QueryRowContext(ctx, `SELECT event_id FROM ssp_delivery_event
-				WHERE tenant_id = ? AND source_event_key = ?`, s.tenant, sourceKey[:]).Scan(&existing); queryErr != nil {
-				return ImpressionResult{}, fmt.Errorf("read duplicate delivery event: %w", queryErr)
-			}
-			return ImpressionResult{EventID: hex.EncodeToString(existing), Status: "duplicate"}, nil
+			rollback(tx)
+			return s.duplicateImpression(ctx, sourceKey)
 		}
 		return ImpressionResult{}, fmt.Errorf("insert delivery event: %w", err)
 	}
 
+	if err := s.insertPayable(ctx, tx, imp, sourceKey, eventBytes, publisher, dsp, occurredAt); err != nil {
+		return ImpressionResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return ImpressionResult{}, fmt.Errorf("commit impression transaction: %w", err)
+	}
+	return ImpressionResult{EventID: eventID, Status: "accepted"}, nil
+}
+
+func traceImpression(ctx context.Context, imp Impression, result ImpressionResult, resultErr error) {
+	status := result.Status
+	if resultErr != nil {
+		status = "transaction_failed"
+	}
+	telemetry.Payload(ctx, "ledger.result", map[string]any{
+		"auction_id": imp.AuctionID, "creative_id": imp.CreativeID, "event_id": result.EventID,
+		"status": status, "payable_recorded": status == "accepted",
+		"outbox_pending": status == "accepted" && imp.BURLTarget != "",
+	})
+}
+
+func validateImpression(imp Impression) ([]byte, []byte, []byte, error) {
+	if imp.AmountMicros <= 0 {
+		return nil, nil, nil, fmt.Errorf("impression amount must be positive")
+	}
+	if imp.Currency == "" || len(imp.Currency) != 3 {
+		return nil, nil, nil, fmt.Errorf("impression currency must be a 3-letter code")
+	}
+	publisher, okPublisher := encodeID(imp.PublisherID)
+	property, okProperty := encodeID(imp.PropertyID)
+	placement, okPlacement := encodeID(imp.PlacementID)
+	if !okPublisher || !okProperty || !okPlacement {
+		return nil, nil, nil, fmt.Errorf("impression identifiers are incomplete")
+	}
+	return publisher, property, placement, nil
+}
+
+func (s *Store) insertPayable(ctx context.Context, tx *sql.Tx, imp Impression, sourceKey [32]byte, eventBytes, publisher, dsp []byte, occurredAt time.Time) error {
 	idempotency := PayableIdempotencyKey(sourceKey)
 	policyVersion := imp.PolicyVersion
 	if policyVersion == 0 {
@@ -152,9 +171,12 @@ func (s *Store) RecordImpression(ctx context.Context, imp Impression) (result Im
 	}
 	entryID, err := domain.NewUUIDv7()
 	if err != nil {
-		return ImpressionResult{}, fmt.Errorf("create payable entry id: %w", err)
+		return fmt.Errorf("create payable entry id: %w", err)
 	}
-	entryBytes, _ := hex.DecodeString(entryID)
+	entryBytes, err := hex.DecodeString(entryID)
+	if err != nil {
+		return fmt.Errorf("decode entry id: %w", err)
+	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO publisher_payable_ledger
 		(tenant_id, entry_id, idempotency_key, source_event_id, publisher_id, auction_id, imp_id,
 		 entry_type, amount_micros, reverses_entry_id, currency, publisher_policy_version,
@@ -164,7 +186,7 @@ func (s *Store) RecordImpression(ctx context.Context, imp Impression) (result Im
 		s.tenant, entryBytes, idempotency[:], eventBytes, publisher, imp.AuctionID, imp.ImpID,
 		int64(imp.AmountMicros), imp.Currency, policyVersion, occurredAt, time.Now().UTC())
 	if err != nil {
-		return ImpressionResult{}, fmt.Errorf("insert publisher payable: %w", err)
+		return fmt.Errorf("insert publisher payable: %w", err)
 	}
 
 	if imp.BURLTarget != "" {
@@ -177,14 +199,11 @@ func (s *Store) RecordImpression(ctx context.Context, imp Impression) (result Im
 			[]byte(imp.ReservationRef), imp.BURLTarget, int64(imp.AmountMicros), imp.Currency,
 			occurredAt, time.Now().UTC())
 		if err != nil {
-			return ImpressionResult{}, fmt.Errorf("insert billable outbox: %w", err)
+			return fmt.Errorf("insert billable outbox: %w", err)
 		}
 	}
 
-	if err := tx.Commit(); err != nil {
-		return ImpressionResult{}, fmt.Errorf("commit impression transaction: %w", err)
-	}
-	return ImpressionResult{EventID: eventID, Status: "accepted"}, nil
+	return nil
 }
 
 // PayableEntry is the read projection of one publisher ledger row.
@@ -213,7 +232,11 @@ func (s *Store) ListPayable(ctx context.Context, limit int) ([]PayableEntry, err
 	if err != nil {
 		return nil, fmt.Errorf("list publisher payable: %w", err)
 	}
-	defer rows.Close()
+	defer func() {
+		if err := rows.Close(); err != nil {
+			slog.Warn("close query rows", "error", err)
+		}
+	}()
 
 	entries := []PayableEntry{}
 	for rows.Next() {
@@ -259,7 +282,7 @@ func (s *Store) AppendPayableReversal(ctx context.Context, reversal Reversal) (s
 	if err != nil {
 		return "", fmt.Errorf("begin reversal transaction: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollback(tx)
 
 	var entryType, currency string
 	var amount int64
@@ -290,9 +313,13 @@ func (s *Store) AppendPayableReversal(ctx context.Context, reversal Reversal) (s
 		return "", fmt.Errorf("%w: cumulative reversal exceeds the original amount", ErrReversalRejected)
 	}
 
+	return s.applyReversal(ctx, tx, reversal, originalBytes, policyVersion, occurredAt)
+}
+
+func (s *Store) applyReversal(ctx context.Context, tx *sql.Tx, reversal Reversal, originalBytes []byte, policyVersion uint64, occurredAt time.Time) (string, error) {
 	idempotency := reversalKey(originalBytes, int64(reversal.AmountMicros), reversal.Reason)
 	var existing []byte
-	err = tx.QueryRowContext(ctx, `SELECT entry_id FROM publisher_payable_ledger
+	err := tx.QueryRowContext(ctx, `SELECT entry_id FROM publisher_payable_ledger
 		WHERE tenant_id = ? AND idempotency_key = ?`, s.tenant, idempotency[:]).Scan(&existing)
 	if err == nil {
 		if commitErr := tx.Commit(); commitErr != nil {
@@ -308,7 +335,10 @@ func (s *Store) AppendPayableReversal(ctx context.Context, reversal Reversal) (s
 	if err != nil {
 		return "", fmt.Errorf("create reversal entry id: %w", err)
 	}
-	entryBytes, _ := hex.DecodeString(entryID)
+	entryBytes, err := hex.DecodeString(entryID)
+	if err != nil {
+		return "", fmt.Errorf("decode entry id: %w", err)
+	}
 	now := time.Now().UTC()
 	_, err = tx.ExecContext(ctx, `INSERT INTO publisher_payable_ledger
 		(tenant_id, entry_id, idempotency_key, source_event_id, publisher_id, auction_id, imp_id,
@@ -380,7 +410,11 @@ func (s *Store) ExportPayable(ctx context.Context, from, to time.Time) (ExportSu
 	if err != nil {
 		return ExportSummary{}, fmt.Errorf("export payable ledger: %w", err)
 	}
-	defer rows.Close()
+	defer func() {
+		if err := rows.Close(); err != nil {
+			slog.Warn("close query rows", "error", err)
+		}
+	}()
 
 	summary := ExportSummary{GeneratedAt: time.Now().UTC(), Totals: []PublisherTotal{}}
 	if !from.IsZero() {
@@ -409,7 +443,10 @@ func appendReversalAudit(ctx context.Context, tx *sql.Tx, tenant, entryBytes, or
 	if err != nil {
 		return fmt.Errorf("create audit id: %w", err)
 	}
-	auditBytes, _ := hex.DecodeString(auditID)
+	auditBytes, err := hex.DecodeString(auditID)
+	if err != nil {
+		return fmt.Errorf("decode audit id: %w", err)
+	}
 	actor := strings.TrimSpace(reversal.Actor)
 	if actor == "" {
 		actor = "finance-operator"
@@ -449,7 +486,11 @@ func (s *Store) ListPayableAudit(ctx context.Context, limit int) ([]AuditEntry, 
 	if err != nil {
 		return nil, fmt.Errorf("list payable audit: %w", err)
 	}
-	defer rows.Close()
+	defer func() {
+		if err := rows.Close(); err != nil {
+			slog.Warn("close query rows", "error", err)
+		}
+	}()
 
 	entries := []AuditEntry{}
 	for rows.Next() {
@@ -504,4 +545,19 @@ func reversalKey(original []byte, amount int64, reason string) [32]byte {
 	var key [32]byte
 	copy(key[:], digest.Sum(nil))
 	return key
+}
+
+func rollback(tx *sql.Tx) {
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		slog.Error("roll back transaction", "error", err)
+	}
+}
+
+func (s *Store) duplicateImpression(ctx context.Context, sourceKey [32]byte) (ImpressionResult, error) {
+	var existing []byte
+	if queryErr := s.db.QueryRowContext(ctx, `SELECT event_id FROM ssp_delivery_event
+				WHERE tenant_id = ? AND source_event_key = ?`, s.tenant, sourceKey[:]).Scan(&existing); queryErr != nil {
+		return ImpressionResult{}, fmt.Errorf("read duplicate delivery event: %w", queryErr)
+	}
+	return ImpressionResult{EventID: hex.EncodeToString(existing), Status: "duplicate"}, nil
 }

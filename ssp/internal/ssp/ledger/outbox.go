@@ -80,39 +80,12 @@ func (s *Store) ClaimDue(ctx context.Context, now time.Time, limit int, lease ti
 	if err != nil {
 		return nil, fmt.Errorf("begin outbox claim: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollback(tx)
 
-	rows, err := tx.QueryContext(ctx, `SELECT event_id, source_event_key, dsp_id, auction_id, bid_id, imp_id,
-		reservation_ref, burl_target_url, amount_micros, currency, occurred_at, attempt_count
-		FROM ssp_billable_outbox
-		WHERE tenant_id = ? AND published_at IS NULL AND status IN ('pending', 'sending') AND next_attempt_at <= ?
-		ORDER BY next_attempt_at LIMIT ? FOR UPDATE SKIP LOCKED`, s.tenant, now.UTC(), limit)
+	items, eventIDs, err := s.selectDue(ctx, tx, now, limit)
 	if err != nil {
-		return nil, fmt.Errorf("select due outbox rows: %w", err)
-	}
-	items := []OutboxItem{}
-	eventIDs := make([][]byte, 0, limit)
-	for rows.Next() {
-		var item OutboxItem
-		var eventID, sourceKey, dspID, reservation []byte
-		if err := rows.Scan(&eventID, &sourceKey, &dspID, &item.AuctionID, &item.BidID, &item.ImpID,
-			&reservation, &item.BURLTarget, &item.AmountMicros, &item.Currency, &item.OccurredAt,
-			&item.AttemptCount); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("scan due outbox row: %w", err)
-		}
-		item.EventID = hex.EncodeToString(eventID)
-		item.SourceEventKey = hex.EncodeToString(sourceKey)
-		item.DSPID = hex.EncodeToString(dspID)
-		item.ReservationRef = string(reservation)
-		items = append(items, item)
-		eventIDs = append(eventIDs, append([]byte(nil), eventID...))
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
 		return nil, err
 	}
-	rows.Close()
 
 	// The locking read selected the exact IDs owned by this transaction.
 	// Claim them one by one on the primary key. MariaDB 13.1 no longer skips
@@ -183,7 +156,11 @@ func (s *Store) ListOutbox(ctx context.Context, status string, limit int) ([]Out
 	if err != nil {
 		return nil, fmt.Errorf("list billable outbox: %w", err)
 	}
-	defer rows.Close()
+	defer func() {
+		if err := rows.Close(); err != nil {
+			slog.Warn("close query rows", "error", err)
+		}
+	}()
 
 	items := []OutboxView{}
 	for rows.Next() {
@@ -234,7 +211,10 @@ func (s *Store) ResolveOutbox(ctx context.Context, eventID string, accept bool, 
 	if err != nil {
 		return fmt.Errorf("resolve billable outbox: %w", err)
 	}
-	affected, _ := result.RowsAffected()
+	affected, err := result.RowsAffected()
+	if err != nil {
+		slog.WarnContext(ctx, "count resolved outbox rows", "error", err)
+	}
 	if affected == 0 {
 		return ErrEntryNotFound
 	}
@@ -341,11 +321,12 @@ func (s *Sender) deliver(ctx context.Context, item OutboxItem) bool {
 	start := time.Now()
 	status, sendErr := s.send(ctx, item)
 	httpStatus = status
+	delivered := sendErr == nil && status >= 200 && status < 300
 	if s.Metrics != nil {
-		s.Metrics.OutboxCallback.Observe(start, sendErr == nil && status >= 200 && status < 300)
+		s.Metrics.OutboxCallback.Observe(start, delivered)
 	}
 	switch {
-	case sendErr == nil && status >= 200 && status < 300:
+	case delivered:
 		outcome = "delivered"
 		start = time.Now()
 		err := s.Store.MarkDelivered(ctx, item, status)
@@ -447,8 +428,15 @@ func (s *Sender) send(ctx context.Context, item OutboxItem) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer response.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4<<10))
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			slog.DebugContext(ctx, "close callback response", "status", response.StatusCode)
+		}
+	}()
+	// Delivery is determined by HTTP status. A failed drain only affects reuse.
+	if _, err := io.Copy(io.Discard, io.LimitReader(response.Body, 4<<10)); err != nil {
+		slog.DebugContext(ctx, "drain callback response", "status", response.StatusCode)
+	}
 	return response.StatusCode, nil
 }
 
@@ -487,4 +475,41 @@ func targetHost(raw string) string {
 		return ""
 	}
 	return parsed.Hostname()
+}
+
+func (s *Store) selectDue(ctx context.Context, tx *sql.Tx, now time.Time, limit int) ([]OutboxItem, [][]byte, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT event_id, source_event_key, dsp_id, auction_id, bid_id, imp_id,
+		reservation_ref, burl_target_url, amount_micros, currency, occurred_at, attempt_count
+		FROM ssp_billable_outbox
+		WHERE tenant_id = ? AND published_at IS NULL AND status IN ('pending', 'sending') AND next_attempt_at <= ?
+		ORDER BY next_attempt_at LIMIT ? FOR UPDATE SKIP LOCKED`, s.tenant, now.UTC(), limit)
+	if err != nil {
+		return nil, nil, fmt.Errorf("select due outbox rows: %w", err)
+	}
+	defer func() {
+		if err := rows.Close(); err != nil {
+			slog.Warn("close due rows", "error", err)
+		}
+	}()
+	items := []OutboxItem{}
+	eventIDs := make([][]byte, 0, limit)
+	for rows.Next() {
+		var item OutboxItem
+		var eventID, sourceKey, dspID, reservation []byte
+		if err := rows.Scan(&eventID, &sourceKey, &dspID, &item.AuctionID, &item.BidID, &item.ImpID,
+			&reservation, &item.BURLTarget, &item.AmountMicros, &item.Currency, &item.OccurredAt,
+			&item.AttemptCount); err != nil {
+			return nil, nil, fmt.Errorf("scan due outbox row: %w", err)
+		}
+		item.EventID = hex.EncodeToString(eventID)
+		item.SourceEventKey = hex.EncodeToString(sourceKey)
+		item.DSPID = hex.EncodeToString(dspID)
+		item.ReservationRef = string(reservation)
+		items = append(items, item)
+		eventIDs = append(eventIDs, append([]byte(nil), eventID...))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	return items, eventIDs, nil
 }

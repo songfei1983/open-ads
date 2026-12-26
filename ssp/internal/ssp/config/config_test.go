@@ -1,7 +1,6 @@
 package config_test
 
 import (
-	"os"
 	"testing"
 	"time"
 
@@ -26,12 +25,8 @@ func TestLoadDefaults(t *testing.T) {
 }
 
 func TestLoadCustomEnv(t *testing.T) {
-	_ = os.Setenv("SSP_PORT", "9090")
-	_ = os.Setenv("SSP_DB_NAME", "custom_ssp")
-	defer func() {
-		_ = os.Unsetenv("SSP_PORT")
-		_ = os.Unsetenv("SSP_DB_NAME")
-	}()
+	t.Setenv("SSP_PORT", "9090")
+	t.Setenv("SSP_DB_NAME", "custom_ssp")
 
 	cfg, err := config.Load()
 	if err != nil {

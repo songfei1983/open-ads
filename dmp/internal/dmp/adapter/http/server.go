@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/songfei1983/open-ads/identity/securehttp"
 	"github.com/songfei1983/open-ads/identity/telemetry"
@@ -272,7 +273,7 @@ func (s *Server) Start() error {
 		s.isReady.Store(true)
 	}
 	s.logger.Info("starting DMP HTTP server", slog.String("addr", s.server.Addr))
-	if err := securehttp.Serve(s.server); err != nil && err != http.ErrServerClosed {
+	if err := securehttp.Serve(s.server); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("listen and serve: %w", err)
 	}
 	return nil
@@ -358,9 +359,9 @@ func (s *Server) loggingMiddleware(next http.Handler) http.Handler {
 
 func (s *Server) recoveryMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer func() {
+		defer func(ctx context.Context) {
 			if rec := recover(); rec != nil {
-				reqID := observability.RequestIDFromContext(r.Context())
+				reqID := observability.RequestIDFromContext(ctx)
 				s.logger.Error("panic recovered",
 					slog.Any("recover", rec),
 					slog.String("request_id", reqID),
@@ -371,7 +372,7 @@ func (s *Server) recoveryMiddleware(next http.Handler) http.Handler {
 					"request_id": reqID,
 				})
 			}
-		}()
+		}(r.Context())
 		next.ServeHTTP(w, r)
 	})
 }
@@ -401,7 +402,9 @@ func (rw *responseWriter) Write(body []byte) (int, error) {
 func writeJSON(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(data)
+	if err := json.NewEncoder(w).Encode(data); err != nil {
+		slog.Warn("write DMP HTTP response", "error", err)
+	}
 }
 
 // authorizeControl prevents workload credentials from borrowing an operator token.

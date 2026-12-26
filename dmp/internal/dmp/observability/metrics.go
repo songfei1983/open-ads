@@ -2,11 +2,19 @@ package observability
 
 import (
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"runtime"
 	"sync/atomic"
 	"time"
 )
+
+func writeMetric(w io.Writer, format string, args ...any) {
+	if _, err := fmt.Fprintf(w, format, args...); err != nil {
+		slog.Debug("write DMP metric", "error", err)
+	}
+}
 
 var metricBuckets = [...]float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25}
 
@@ -56,31 +64,31 @@ func (m *Metrics) Handler(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 	var memory runtime.MemStats
 	runtime.ReadMemStats(&memory)
-	fmt.Fprintf(w, "open_ads_go_heap_alloc_bytes %d\n", memory.HeapAlloc)
-	fmt.Fprintf(w, "open_ads_go_heap_inuse_bytes %d\n", memory.HeapInuse)
-	fmt.Fprintf(w, "open_ads_go_gc_cycles_total %d\n", memory.NumGC)
-	fmt.Fprintf(w, "open_ads_go_gc_pause_seconds_total %.9f\n", float64(memory.PauseTotalNs)/float64(time.Second))
+	writeMetric(w, "open_ads_go_heap_alloc_bytes %d\n", memory.HeapAlloc)
+	writeMetric(w, "open_ads_go_heap_inuse_bytes %d\n", memory.HeapInuse)
+	writeMetric(w, "open_ads_go_gc_cycles_total %d\n", memory.NumGC)
+	writeMetric(w, "open_ads_go_gc_pause_seconds_total %.9f\n", float64(memory.PauseTotalNs)/float64(time.Second))
 	var recentPauseMax uint64
 	for _, pause := range memory.PauseNs {
 		if pause > recentPauseMax {
 			recentPauseMax = pause
 		}
 	}
-	fmt.Fprintf(w, "open_ads_go_gc_last_256_pause_max_seconds %.9f\n", float64(recentPauseMax)/float64(time.Second))
-	fmt.Fprintf(w, "open_ads_go_goroutines %d\n", runtime.NumGoroutine())
+	writeMetric(w, "open_ads_go_gc_last_256_pause_max_seconds %.9f\n", float64(recentPauseMax)/float64(time.Second))
+	writeMetric(w, "open_ads_go_goroutines %d\n", runtime.NumGoroutine())
 	requests := m.requests.Load()
-	fmt.Fprintf(w, "open_ads_http_requests_total %d\n", requests)
-	fmt.Fprintf(w, "open_ads_http_errors_total %d\n", m.errors.Load())
-	fmt.Fprintf(w, "open_ads_http_request_duration_seconds_sum %.9f\n", float64(m.durationNanos.Load())/float64(time.Second))
-	fmt.Fprintf(w, "open_ads_http_request_duration_seconds_count %d\n", requests)
+	writeMetric(w, "open_ads_http_requests_total %d\n", requests)
+	writeMetric(w, "open_ads_http_errors_total %d\n", m.errors.Load())
+	writeMetric(w, "open_ads_http_request_duration_seconds_sum %.9f\n", float64(m.durationNanos.Load())/float64(time.Second))
+	writeMetric(w, "open_ads_http_request_duration_seconds_count %d\n", requests)
 
 	var cumulative uint64
 	for i, bound := range metricBuckets {
 		cumulative += m.buckets[i].Load()
-		fmt.Fprintf(w, "open_ads_http_request_duration_seconds_bucket{le=\"%.3f\"} %d\n", bound, cumulative)
+		writeMetric(w, "open_ads_http_request_duration_seconds_bucket{le=\"%.3f\"} %d\n", bound, cumulative)
 	}
 	cumulative += m.buckets[len(metricBuckets)].Load()
-	fmt.Fprintf(w, "open_ads_http_request_duration_seconds_bucket{le=\"+Inf\"} %d\n", cumulative)
+	writeMetric(w, "open_ads_http_request_duration_seconds_bucket{le=\"+Inf\"} %d\n", cumulative)
 	if business := m.Business(); business != nil {
 		business.Write(w)
 	}

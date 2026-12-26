@@ -84,7 +84,7 @@ func (b *Business) Write(w io.Writer) {
 		if !ok {
 			value = gauges[key]
 		}
-		fmt.Fprintf(w, "%s %g\n", key, value)
+		writeMetric(w, "%s %g\n", key, value)
 	}
 
 	b.mu.Lock()
@@ -127,12 +127,12 @@ func (m *DMPMetrics) writeLatency(w io.Writer) {
 	var cumulative uint64
 	for i, bound := range resolveLatencyBuckets {
 		cumulative += m.latency[i].Load()
-		fmt.Fprintf(w, "dmp_audience_resolve_duration_seconds_bucket{le=\"%.3f\"} %d\n", bound, cumulative)
+		writeMetric(w, "dmp_audience_resolve_duration_seconds_bucket{le=\"%.3f\"} %d\n", bound, cumulative)
 	}
 	cumulative += m.latency[len(resolveLatencyBuckets)].Load()
-	fmt.Fprintf(w, "dmp_audience_resolve_duration_seconds_bucket{le=\"+Inf\"} %d\n", cumulative)
-	fmt.Fprintf(w, "dmp_audience_resolve_duration_seconds_sum %.9f\n", float64(m.seconds.Load())/1e9)
-	fmt.Fprintf(w, "dmp_audience_resolve_duration_seconds_count %d\n", m.lookups.Load())
+	writeMetric(w, "dmp_audience_resolve_duration_seconds_bucket{le=\"+Inf\"} %d\n", cumulative)
+	writeMetric(w, "dmp_audience_resolve_duration_seconds_sum %.9f\n", float64(m.seconds.Load())/1e9)
+	writeMetric(w, "dmp_audience_resolve_duration_seconds_count %d\n", m.lookups.Load())
 }
 
 // Resolve records one audience lookup, its result and how many segments it

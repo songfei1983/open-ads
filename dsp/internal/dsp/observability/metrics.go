@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"runtime"
@@ -42,14 +44,14 @@ func (m *budgetOperation) write(w http.ResponseWriter, operation string) {
 	var count uint64
 	for i, bound := range budgetBuckets {
 		count += m.buckets[i].Load()
-		fmt.Fprintf(w, "open_ads_dsp_budget_duration_seconds_bucket{operation=%q,le=\"%.3f\"} %d\n", operation, bound.Seconds(), count)
+		writeMetric(w, "open_ads_dsp_budget_duration_seconds_bucket{operation=%q,le=\"%.3f\"} %d\n", operation, bound.Seconds(), count)
 	}
 	count += m.buckets[len(budgetBuckets)].Load()
-	fmt.Fprintf(w, "open_ads_dsp_budget_duration_seconds_bucket{operation=%q,le=\"+Inf\"} %d\n", operation, count)
-	fmt.Fprintf(w, "open_ads_dsp_budget_duration_seconds_sum{operation=%q} %.9f\n", operation, float64(m.nanos.Load())/float64(time.Second))
-	fmt.Fprintf(w, "open_ads_dsp_budget_duration_seconds_count{operation=%q} %d\n", operation, count)
-	fmt.Fprintf(w, "open_ads_dsp_budget_failures_total{operation=%q} %d\n", operation, m.failures.Load())
-	fmt.Fprintf(w, "open_ads_dsp_budget_timeouts_total{operation=%q} %d\n", operation, m.timeouts.Load())
+	writeMetric(w, "open_ads_dsp_budget_duration_seconds_bucket{operation=%q,le=\"+Inf\"} %d\n", operation, count)
+	writeMetric(w, "open_ads_dsp_budget_duration_seconds_sum{operation=%q} %.9f\n", operation, float64(m.nanos.Load())/float64(time.Second))
+	writeMetric(w, "open_ads_dsp_budget_duration_seconds_count{operation=%q} %d\n", operation, count)
+	writeMetric(w, "open_ads_dsp_budget_failures_total{operation=%q} %d\n", operation, m.failures.Load())
+	writeMetric(w, "open_ads_dsp_budget_timeouts_total{operation=%q} %d\n", operation, m.timeouts.Load())
 }
 
 // Metrics contains low-cardinality HTTP service metrics.
@@ -132,11 +134,12 @@ func (m *Metrics) ObserveDecision(candidate, noBid bool, err error, duration tim
 	}
 	if err != nil {
 		m.decisionErrors.Add(1)
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
+		switch {
+		case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded):
 			m.decisionTimeouts.Add(1)
-		} else if errors.Is(err, context.Canceled) {
+		case errors.Is(err, context.Canceled):
 			m.decisionCanceled.Add(1)
-		} else {
+		default:
 			m.decisionOtherErrors.Add(1)
 		}
 	}
@@ -170,59 +173,65 @@ func (m *Metrics) Handler(w http.ResponseWriter, _ *http.Request) {
 	m.Shadow.write(w)
 	if read := m.databaseStats.Load(); read != nil {
 		stats := (*read)()
-		fmt.Fprintf(w, "open_ads_dsp_db_max_open_connections %d\n", stats.MaxOpenConnections)
-		fmt.Fprintf(w, "open_ads_dsp_db_open_connections %d\n", stats.OpenConnections)
-		fmt.Fprintf(w, "open_ads_dsp_db_in_use_connections %d\n", stats.InUse)
-		fmt.Fprintf(w, "open_ads_dsp_db_idle_connections %d\n", stats.Idle)
-		fmt.Fprintf(w, "open_ads_dsp_db_waits_total %d\n", stats.WaitCount)
-		fmt.Fprintf(w, "open_ads_dsp_db_wait_seconds_total %.9f\n", stats.WaitDuration.Seconds())
-		fmt.Fprintf(w, "open_ads_dsp_db_max_idle_closed_total %d\n", stats.MaxIdleClosed)
-		fmt.Fprintf(w, "open_ads_dsp_db_idle_time_closed_total %d\n", stats.MaxIdleTimeClosed)
-		fmt.Fprintf(w, "open_ads_dsp_db_lifetime_closed_total %d\n", stats.MaxLifetimeClosed)
+		writeMetric(w, "open_ads_dsp_db_max_open_connections %d\n", stats.MaxOpenConnections)
+		writeMetric(w, "open_ads_dsp_db_open_connections %d\n", stats.OpenConnections)
+		writeMetric(w, "open_ads_dsp_db_in_use_connections %d\n", stats.InUse)
+		writeMetric(w, "open_ads_dsp_db_idle_connections %d\n", stats.Idle)
+		writeMetric(w, "open_ads_dsp_db_waits_total %d\n", stats.WaitCount)
+		writeMetric(w, "open_ads_dsp_db_wait_seconds_total %.9f\n", stats.WaitDuration.Seconds())
+		writeMetric(w, "open_ads_dsp_db_max_idle_closed_total %d\n", stats.MaxIdleClosed)
+		writeMetric(w, "open_ads_dsp_db_idle_time_closed_total %d\n", stats.MaxIdleTimeClosed)
+		writeMetric(w, "open_ads_dsp_db_lifetime_closed_total %d\n", stats.MaxLifetimeClosed)
 	}
 	var memory runtime.MemStats
 	runtime.ReadMemStats(&memory)
-	fmt.Fprintf(w, "open_ads_go_heap_alloc_bytes %d\n", memory.HeapAlloc)
-	fmt.Fprintf(w, "open_ads_go_heap_inuse_bytes %d\n", memory.HeapInuse)
-	fmt.Fprintf(w, "open_ads_go_gc_cycles_total %d\n", memory.NumGC)
-	fmt.Fprintf(w, "open_ads_go_gc_pause_seconds_total %.9f\n", float64(memory.PauseTotalNs)/float64(time.Second))
+	writeMetric(w, "open_ads_go_heap_alloc_bytes %d\n", memory.HeapAlloc)
+	writeMetric(w, "open_ads_go_heap_inuse_bytes %d\n", memory.HeapInuse)
+	writeMetric(w, "open_ads_go_gc_cycles_total %d\n", memory.NumGC)
+	writeMetric(w, "open_ads_go_gc_pause_seconds_total %.9f\n", float64(memory.PauseTotalNs)/float64(time.Second))
 	var recentPauseMax uint64
 	for _, pause := range memory.PauseNs {
 		if pause > recentPauseMax {
 			recentPauseMax = pause
 		}
 	}
-	fmt.Fprintf(w, "open_ads_go_gc_last_256_pause_max_seconds %.9f\n", float64(recentPauseMax)/float64(time.Second))
-	fmt.Fprintf(w, "open_ads_go_goroutines %d\n", runtime.NumGoroutine())
+	writeMetric(w, "open_ads_go_gc_last_256_pause_max_seconds %.9f\n", float64(recentPauseMax)/float64(time.Second))
+	writeMetric(w, "open_ads_go_goroutines %d\n", runtime.NumGoroutine())
 	requests := m.requests.Load()
-	fmt.Fprintf(w, "open_ads_http_requests_total %d\n", requests)
-	fmt.Fprintf(w, "open_ads_http_errors_total %d\n", m.errors.Load())
-	fmt.Fprintf(w, "open_ads_http_request_duration_seconds_sum %.9f\n", float64(m.durationNanos.Load())/float64(time.Second))
-	fmt.Fprintf(w, "open_ads_http_request_duration_seconds_count %d\n", requests)
-	fmt.Fprintf(w, "open_ads_dsp_decision_candidates_total %d\n", m.decisionCandidates.Load())
-	fmt.Fprintf(w, "open_ads_dsp_decision_no_bids_total %d\n", m.decisionNoBids.Load())
-	fmt.Fprintf(w, "open_ads_dsp_decision_errors_total %d\n", m.decisionErrors.Load())
-	fmt.Fprintf(w, "open_ads_dsp_decision_canceled_total %d\n", m.decisionCanceled.Load())
-	fmt.Fprintf(w, "open_ads_dsp_decision_other_errors_total %d\n", m.decisionOtherErrors.Load())
-	fmt.Fprintf(w, "open_ads_dsp_decision_timeouts_total %d\n", m.decisionTimeouts.Load())
-	fmt.Fprintf(w, "open_ads_dsp_decision_duration_seconds_sum %.9f\n", float64(m.decisionDurationNanos.Load())/float64(time.Second))
-	fmt.Fprintf(w, "open_ads_dsp_decision_duration_seconds_count %d\n", m.decisionCount.Load())
+	writeMetric(w, "open_ads_http_requests_total %d\n", requests)
+	writeMetric(w, "open_ads_http_errors_total %d\n", m.errors.Load())
+	writeMetric(w, "open_ads_http_request_duration_seconds_sum %.9f\n", float64(m.durationNanos.Load())/float64(time.Second))
+	writeMetric(w, "open_ads_http_request_duration_seconds_count %d\n", requests)
+	writeMetric(w, "open_ads_dsp_decision_candidates_total %d\n", m.decisionCandidates.Load())
+	writeMetric(w, "open_ads_dsp_decision_no_bids_total %d\n", m.decisionNoBids.Load())
+	writeMetric(w, "open_ads_dsp_decision_errors_total %d\n", m.decisionErrors.Load())
+	writeMetric(w, "open_ads_dsp_decision_canceled_total %d\n", m.decisionCanceled.Load())
+	writeMetric(w, "open_ads_dsp_decision_other_errors_total %d\n", m.decisionOtherErrors.Load())
+	writeMetric(w, "open_ads_dsp_decision_timeouts_total %d\n", m.decisionTimeouts.Load())
+	writeMetric(w, "open_ads_dsp_decision_duration_seconds_sum %.9f\n", float64(m.decisionDurationNanos.Load())/float64(time.Second))
+	writeMetric(w, "open_ads_dsp_decision_duration_seconds_count %d\n", m.decisionCount.Load())
 	m.budgetAvailable.write(w, "availability")
 	m.budgetReserve.write(w, "reserve")
 	m.budgetLoss.write(w, "loss_settlement")
 	m.Settlements.write(w)
-	fmt.Fprintf(w, "open_ads_dsp_snapshot_loads_total %d\n", m.snapshotLoadsTotal.Load())
-	fmt.Fprintf(w, "open_ads_dsp_snapshot_load_errors_total %d\n", m.snapshotLoadErrors.Load())
-	fmt.Fprintf(w, "open_ads_dsp_snapshot_staleness_seconds %.9f\n", float64(m.snapshotStalenessNanos.Load())/float64(time.Second))
+	writeMetric(w, "open_ads_dsp_snapshot_loads_total %d\n", m.snapshotLoadsTotal.Load())
+	writeMetric(w, "open_ads_dsp_snapshot_load_errors_total %d\n", m.snapshotLoadErrors.Load())
+	writeMetric(w, "open_ads_dsp_snapshot_staleness_seconds %.9f\n", float64(m.snapshotStalenessNanos.Load())/float64(time.Second))
 	// Snapshot load duration metrics: sum and count (count aligns with total loads).
-	fmt.Fprintf(w, "open_ads_dsp_snapshot_load_duration_seconds_sum %.9f\n", float64(m.snapshotLoadDurationNanos.Load())/float64(time.Second))
-	fmt.Fprintf(w, "open_ads_dsp_snapshot_load_duration_seconds_count %d\n", m.snapshotLoadsTotal.Load())
+	writeMetric(w, "open_ads_dsp_snapshot_load_duration_seconds_sum %.9f\n", float64(m.snapshotLoadDurationNanos.Load())/float64(time.Second))
+	writeMetric(w, "open_ads_dsp_snapshot_load_duration_seconds_count %d\n", m.snapshotLoadsTotal.Load())
 
 	var cumulative uint64
 	for i, bound := range metricBuckets {
 		cumulative += m.buckets[i].Load()
-		fmt.Fprintf(w, "open_ads_http_request_duration_seconds_bucket{le=\"%.3f\"} %d\n", bound, cumulative)
+		writeMetric(w, "open_ads_http_request_duration_seconds_bucket{le=\"%.3f\"} %d\n", bound, cumulative)
 	}
 	cumulative += m.buckets[len(metricBuckets)].Load()
-	fmt.Fprintf(w, "open_ads_http_request_duration_seconds_bucket{le=\"+Inf\"} %d\n", cumulative)
+	writeMetric(w, "open_ads_http_request_duration_seconds_bucket{le=\"+Inf\"} %d\n", cumulative)
+}
+
+func writeMetric(w io.Writer, format string, args ...any) {
+	if _, err := fmt.Fprintf(w, format, args...); err != nil {
+		slog.Debug("write DSP metric", "error", err)
+	}
 }

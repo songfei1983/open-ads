@@ -22,9 +22,6 @@ import (
 // request body: replaying it could hide a second, different mutation.
 var ErrIdempotencyKeyReuse = errors.New("idempotency key reused with a different request")
 
-// idempotencyTTL bounds how long a recorded response can be replayed.
-const idempotencyTTL = 24 * time.Hour
-
 // IdempotencyRecord is one stored response keyed by caller, route and key.
 type IdempotencyRecord struct {
 	Key         string
@@ -55,7 +52,11 @@ func (s *IdempotencyStore) Lookup(ctx context.Context, key, route string) (Idemp
 	if err != nil {
 		return IdempotencyRecord{}, false, fmt.Errorf("lookup idempotency key: %w", err)
 	}
-	defer rows.Close()
+	defer func() {
+		if err := rows.Close(); err != nil {
+			slog.WarnContext(ctx, "close idempotency rows", "error", err)
+		}
+	}()
 	if !rows.Next() {
 		return IdempotencyRecord{}, false, rows.Err()
 	}
@@ -79,7 +80,9 @@ func (s *IdempotencyStore) Save(ctx context.Context, record IdempotencyRecord) e
 	}
 	if err := batch.Append(s.tenantID, record.Key, record.Route, record.RequestHash,
 		uint16(record.Status), record.Body, s.now()); err != nil {
-		_ = batch.Abort()
+		if abortErr := batch.Abort(); abortErr != nil {
+			slog.WarnContext(ctx, "abort idempotency batch", "error", abortErr)
+		}
 		return fmt.Errorf("append idempotency row: %w", err)
 	}
 	return batch.Send()
@@ -213,6 +216,8 @@ func (h *handler) replayIdempotent(w http.ResponseWriter, r *http.Request, route
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(record.Status)
-	_, _ = w.Write([]byte(record.Body))
+	if _, err := w.Write([]byte(record.Body)); err != nil {
+		h.logger.WarnContext(r.Context(), "write replayed response", "error", err)
+	}
 	return "", true, nil
 }

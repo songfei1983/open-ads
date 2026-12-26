@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -101,7 +102,7 @@ func (s *SQLStore) ListAdvertisers(ctx context.Context) ([]Advertiser, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list advertisers: %w", err)
 	}
-	defer rows.Close()
+	defer func() { reportRowsError(rows.Close()) }()
 
 	items := []Advertiser{}
 	for rows.Next() {
@@ -152,7 +153,7 @@ func (s *SQLStore) UpdateAdvertiser(ctx context.Context, id string, item Adverti
 	if err != nil {
 		return Advertiser{}, fmt.Errorf("begin advertiser update: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx)
 	version, err := lockVersion(ctx, tx, `SELECT version FROM advertiser WHERE tenant_id = ? AND advertiser_id = ? FOR UPDATE`, s.tenantID, resourceID)
 	if err != nil {
 		return Advertiser{}, err
@@ -181,7 +182,7 @@ func (s *SQLStore) ListCampaigns(ctx context.Context) ([]Campaign, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list campaigns: %w", err)
 	}
-	defer rows.Close()
+	defer func() { reportRowsError(rows.Close()) }()
 	items := []Campaign{}
 	for rows.Next() {
 		var id, advertiserID []byte
@@ -248,7 +249,7 @@ func (s *SQLStore) UpdateCampaign(ctx context.Context, id string, item Campaign)
 	if err != nil {
 		return Campaign{}, fmt.Errorf("begin campaign update: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx)
 	version, err := lockVersion(ctx, tx, `SELECT version FROM campaign WHERE tenant_id = ? AND campaign_id = ? FOR UPDATE`, s.tenantID, resourceID)
 	if err != nil {
 		return Campaign{}, err
@@ -279,7 +280,7 @@ func (s *SQLStore) ListCreatives(ctx context.Context) ([]Creative, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list creatives: %w", err)
 	}
-	defer rows.Close()
+	defer func() { reportRowsError(rows.Close()) }()
 	items := []Creative{}
 	for rows.Next() {
 		var id, digest []byte
@@ -373,7 +374,7 @@ func (s *SQLStore) UpdateCreative(ctx context.Context, id string, input Creative
 	if err != nil {
 		return Creative{}, fmt.Errorf("begin creative update: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx)
 	version, err := lockVersion(ctx, tx, `SELECT version FROM creative WHERE tenant_id = ? AND creative_id = ? FOR UPDATE`, s.tenantID, resourceID)
 	if err != nil {
 		return Creative{}, err
@@ -409,7 +410,7 @@ func (s *SQLStore) ListLineItems(ctx context.Context) ([]LineItem, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list line items: %w", err)
 	}
-	defer rows.Close()
+	defer func() { reportRowsError(rows.Close()) }()
 	items := []LineItem{}
 	for rows.Next() {
 		var id, campaignID, targetingJSON []byte
@@ -443,30 +444,7 @@ func (s *SQLStore) ListLineItems(ctx context.Context) ([]LineItem, error) {
 		return items, nil
 	}
 
-	links, err := s.db.QueryContext(ctx, `SELECT line_item_id, creative_id FROM line_item_creative
-		WHERE tenant_id = ? ORDER BY line_item_id, creative_id`, s.tenantID)
-	if err != nil {
-		return nil, fmt.Errorf("list line item creatives: %w", err)
-	}
-	defer links.Close()
-	byID := make(map[string]int, len(items))
-	for i := range items {
-		byID[items[i].ID] = i
-		items[i].CreativeIDs = []string{}
-	}
-	for links.Next() {
-		var lineItemID, creativeID []byte
-		if err := links.Scan(&lineItemID, &creativeID); err != nil {
-			return nil, fmt.Errorf("scan line item creative: %w", err)
-		}
-		if i, ok := byID[hex.EncodeToString(lineItemID)]; ok {
-			items[i].CreativeIDs = append(items[i].CreativeIDs, hex.EncodeToString(creativeID))
-		}
-	}
-	if err := links.Err(); err != nil {
-		return nil, fmt.Errorf("iterate line item creatives: %w", err)
-	}
-	return items, nil
+	return s.attachCreatives(ctx, items)
 }
 
 func (s *SQLStore) CreateLineItem(ctx context.Context, item LineItem) (LineItem, error) {
@@ -489,7 +467,7 @@ func (s *SQLStore) CreateLineItem(ctx context.Context, item LineItem) (LineItem,
 	if err != nil {
 		return LineItem{}, fmt.Errorf("begin line item creation: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx)
 	_, err = tx.ExecContext(ctx, `INSERT INTO line_item
 		(tenant_id, line_item_id, campaign_id, status, starts_at, ends_at, currency, bid_cpm_micros,
 		daily_budget_micros, lifetime_budget_micros, targeting_version, version, updated_at)
@@ -539,7 +517,7 @@ func (s *SQLStore) UpdateLineItem(ctx context.Context, id string, item LineItem)
 	if err != nil {
 		return LineItem{}, fmt.Errorf("begin line item update: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx)
 	var version, targetingVersion uint64
 	if err := tx.QueryRowContext(ctx, `SELECT version, targeting_version FROM line_item
 		WHERE tenant_id = ? AND line_item_id = ? FOR UPDATE`, s.tenantID, resourceID).Scan(&version, &targetingVersion); err != nil {
@@ -610,7 +588,7 @@ func (s *SQLStore) Publish(ctx context.Context, resourceType, id string, expecte
 	if err != nil {
 		return "", fmt.Errorf("begin publish: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx)
 	table, keyColumn := publishTable(resourceType)
 	version, err := lockVersion(ctx, tx, "SELECT version FROM "+table+" WHERE tenant_id = ? AND "+keyColumn+" = ? FOR UPDATE", s.tenantID, resourceID)
 	if err != nil {
@@ -622,42 +600,7 @@ func (s *SQLStore) Publish(ctx context.Context, resourceType, id string, expecte
 	if err := validatePublish(ctx, tx, s.tenantID, resourceType, resourceID, s.assetStore); err != nil {
 		return "", err
 	}
-	configVersion, err := domain.NewUUIDv7()
-	if err != nil {
-		return "", fmt.Errorf("generate config version: %w", err)
-	}
-	configVersionBytes, _ := hex.DecodeString(configVersion)
-	if _, err := tx.ExecContext(ctx, `INSERT INTO dsp_config_manifest_clock (tenant_id, manifest_version)
-		VALUES (?, 1) ON DUPLICATE KEY UPDATE manifest_version = manifest_version + 1`, s.tenantID); err != nil {
-		return "", fmt.Errorf("advance tenant manifest version: %w", err)
-	}
-	var manifestVersion uint64
-	if err := tx.QueryRowContext(ctx, `SELECT manifest_version FROM dsp_config_manifest_clock WHERE tenant_id = ? FOR UPDATE`, s.tenantID).Scan(&manifestVersion); err != nil {
-		return "", fmt.Errorf("read tenant manifest version: %w", err)
-	}
-	payload, err := s.publishedPayload(ctx, tx, resourceType, resourceID)
-	if err != nil {
-		return "", fmt.Errorf("build published configuration projection: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO dsp_published_config
-		(tenant_id, aggregate_type, aggregate_id, aggregate_version, config_version, payload, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE
-		aggregate_version = VALUES(aggregate_version), config_version = VALUES(config_version),
-		payload = VALUES(payload), updated_at = VALUES(updated_at)`,
-		s.tenantID, resourceType, resourceID, expectedVersion, manifestVersion, payload, time.Now().UTC()); err != nil {
-		return "", fmt.Errorf("update published configuration projection: %w", err)
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO dsp_config_outbox
-		(event_id, tenant_id, aggregate_type, aggregate_id, aggregate_version, created_at, published_at)
-		VALUES (?, ?, ?, ?, ?, ?, NULL)`, configVersionBytes, s.tenantID, resourceType, resourceID,
-		expectedVersion, time.Now().UTC())
-	if err != nil {
-		return "", fmt.Errorf("record publish event: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return "", fmt.Errorf("commit publish: %w", err)
-	}
-	return configVersion, nil
+	return s.publishProjection(ctx, tx, resourceType, resourceID, expectedVersion)
 }
 
 func setPublishState(configVersion, publishStatus *string, publishedVersion sql.NullString) {
@@ -687,159 +630,11 @@ func publishTable(resourceType string) (string, string) {
 func validatePublish(ctx context.Context, tx *sql.Tx, tenantID []byte, resourceType string, id []byte, assetStore *assets.FileStore) error {
 	switch resourceType {
 	case "campaign":
-		var advertiserID []byte
-		var status string
-		var startsAt time.Time
-		var endsAt sql.NullTime
-		if err := tx.QueryRowContext(ctx, `SELECT advertiser_id, status, starts_at, ends_at FROM campaign
-			WHERE tenant_id = ? AND campaign_id = ?`, tenantID, id).Scan(&advertiserID, &status, &startsAt, &endsAt); err != nil {
-			return fmt.Errorf("read campaign for publish: %w", err)
-		}
-		if status != "active" && status != "paused" || startsAt.IsZero() || endsAt.Valid && !endsAt.Time.After(startsAt) {
-			return invalid("campaign", "must have a valid status and time window to publish")
-		}
-		var advertiserStatus string
-		if err := tx.QueryRowContext(ctx, `SELECT status FROM advertiser WHERE tenant_id = ? AND advertiser_id = ?`, tenantID, advertiserID).Scan(&advertiserStatus); err != nil {
-			return fmt.Errorf("read campaign advertiser: %w", err)
-		}
-		if status == "active" && advertiserStatus != "active" {
-			return invalid("advertiser", "must be active to publish a campaign")
-		}
+		return validateCampaignPublish(ctx, tx, tenantID, id)
 	case "line_item":
-		var item LineItem
-		var campaignID []byte
-		var startsAt, endsAt sql.NullTime
-		var targetingJSON []byte
-		if err := tx.QueryRowContext(ctx, `SELECT li.campaign_id, li.status, li.bid_cpm_micros, li.currency,
-			li.daily_budget_micros, li.lifetime_budget_micros, li.starts_at, li.ends_at, tiv.targeting_spec
-			FROM line_item li JOIN line_item_targeting_version tiv
-			ON tiv.tenant_id = li.tenant_id AND tiv.line_item_id = li.line_item_id AND tiv.targeting_version = li.targeting_version
-			WHERE li.tenant_id = ? AND li.line_item_id = ?`, tenantID, id).Scan(
-			&campaignID, &item.Status, &item.BidCPMMicros, &item.Currency,
-			&item.DailyBudgetMicros, &item.LifetimeBudgetMicros, &startsAt, &endsAt, &targetingJSON); err != nil {
-			return fmt.Errorf("read line item for publish: %w", err)
-		}
-		if item.Status != "active" && item.Status != "paused" || item.BidCPMMicros <= 0 || item.DailyBudgetMicros <= 0 || item.LifetimeBudgetMicros <= 0 {
-			return invalid("line_item", "must have a valid status and positive bid and budgets to publish")
-		}
-		if startsAt.Valid {
-			value := startsAt.Time
-			item.StartsAt = &value
-		}
-		if endsAt.Valid {
-			value := endsAt.Time
-			item.EndsAt = &value
-		}
-		if err := json.Unmarshal(targetingJSON, &item.Targeting); err != nil {
-			return fmt.Errorf("decode line item targeting: %w", err)
-		}
-		if err := item.Targeting.Validate(); err != nil {
-			return err
-		}
-		var campaignStatus string
-		var campaignVersion uint64
-		if err := tx.QueryRowContext(ctx, `SELECT status, version FROM campaign WHERE tenant_id = ? AND campaign_id = ?`, tenantID, campaignID).Scan(&campaignStatus, &campaignVersion); err != nil {
-			return fmt.Errorf("read line item campaign: %w", err)
-		}
-		campaignPublished, err := isPublished(ctx, tx, tenantID, "campaign", campaignID, campaignVersion)
-		if err != nil {
-			return err
-		}
-		if item.Status == "active" && campaignStatus != "active" || !campaignPublished {
-			return invalid("campaign_id", "must reference an active published campaign")
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT c.creative_id, c.status, c.version FROM line_item_creative lic
-			JOIN creative c ON c.tenant_id = lic.tenant_id AND c.creative_id = lic.creative_id
-			WHERE lic.tenant_id = ? AND lic.line_item_id = ? ORDER BY c.creative_id`, tenantID, id)
-		if err != nil {
-			return fmt.Errorf("read line item creatives: %w", err)
-		}
-		// Drain the creative rows before issuing further queries on the same
-		// transaction: MariaDB connections cannot serve a new result set while
-		// an open one is being iterated ("driver: bad connection").
-		type linkedCreative struct {
-			id      []byte
-			status  string
-			version uint64
-		}
-		var linked []linkedCreative
-		for rows.Next() {
-			var creative linkedCreative
-			if err := rows.Scan(&creative.id, &creative.status, &creative.version); err != nil {
-				rows.Close()
-				return fmt.Errorf("scan line item creative: %w", err)
-			}
-			linked = append(linked, creative)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return fmt.Errorf("iterate line item creatives: %w", err)
-		}
-		if err := rows.Close(); err != nil {
-			return fmt.Errorf("close line item creatives: %w", err)
-		}
-		for _, creative := range linked {
-			published, err := isPublished(ctx, tx, tenantID, "creative", creative.id, creative.version)
-			if err != nil {
-				return err
-			}
-			if item.Status == "active" && (creative.status != "active" || !published) {
-				return invalid("creative_ids", "active line items must reference active published creatives")
-			}
-		}
-		if len(linked) == 0 {
-			return invalid("creative_ids", "at least one creative is required")
-		}
-		todayMidnight := time.Now().UTC().Truncate(24 * time.Hour)
-		epochStart := time.Unix(0, 0).UTC()
-		_, err = tx.ExecContext(ctx, `INSERT INTO budget_account
-			(tenant_id, line_item_id, budget_scope, period_start, currency, budget_limit_micros, spent_micros, leased_micros, version, updated_at)
-			VALUES (?, ?, 'daily', ?, ?, ?, 0, 0, 1, NOW(6))
-			ON DUPLICATE KEY UPDATE budget_limit_micros = VALUES(budget_limit_micros), updated_at = NOW(6)`,
-			tenantID, id, todayMidnight, item.Currency, item.DailyBudgetMicros)
-		if err != nil {
-			return fmt.Errorf("upsert daily budget account: %w", err)
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO budget_account
-			(tenant_id, line_item_id, budget_scope, period_start, currency, budget_limit_micros, spent_micros, leased_micros, version, updated_at)
-			VALUES (?, ?, 'lifetime', ?, ?, ?, 0, 0, 1, NOW(6))
-			ON DUPLICATE KEY UPDATE budget_limit_micros = VALUES(budget_limit_micros), updated_at = NOW(6)`,
-			tenantID, id, epochStart, item.Currency, item.LifetimeBudgetMicros)
-		if err != nil {
-			return fmt.Errorf("upsert lifetime budget account: %w", err)
-		}
+		return validateLineItemPublish(ctx, tx, tenantID, id)
 	case "creative":
-		var item Creative
-		var digest, registeredDigest []byte
-		var registrySize int64
-		var registryWidth, registryHeight int
-		var registryMIME string
-		if err := tx.QueryRowContext(ctx, `SELECT status, format, asset_ref, asset_sha256, asset_width_px,
-			asset_height_px, landing_url FROM creative WHERE tenant_id = ? AND creative_id = ?`, tenantID, id).Scan(
-			&item.Status, &item.Format, &item.AssetRef, &digest, &item.Width, &item.Height, &item.LandingURL); err != nil {
-			return fmt.Errorf("read creative for publish: %w", err)
-		}
-		item.AssetSHA256 = hex.EncodeToString(digest)
-		if err := item.Validate(); err != nil {
-			return err
-		}
-		if err := tx.QueryRowContext(ctx, `SELECT asset_sha256, content_size_bytes, width_px, height_px, mime_type
-			FROM dsp_creative_asset_registry WHERE tenant_id = ? AND asset_ref = ?`, tenantID, item.AssetRef).Scan(
-			&registeredDigest, &registrySize, &registryWidth, &registryHeight, &registryMIME); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return assets.ErrAssetNotFound
-			}
-			return fmt.Errorf("read creative asset registry for publish: %w", err)
-		}
-		if !bytes.Equal(registeredDigest, digest) || registryWidth != item.Width || registryHeight != item.Height || registryMIME != item.Format || registrySize < 1 {
-			return assets.ErrAssetTampered
-		}
-		if assetStore == nil {
-			return errors.New("asset store is not configured")
-		}
-		if err := assetStore.Verify(ctx, hex.EncodeToString(tenantID), item.AssetRef, item.AssetSHA256); err != nil {
-			return err
-		}
+		return validateCreativePublish(ctx, tx, tenantID, id, assetStore)
 	}
 	return nil
 }
@@ -919,7 +714,7 @@ func (s *SQLStore) ListBudgets(ctx context.Context) ([]BudgetSummary, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list budgets: %w", err)
 	}
-	defer rows.Close()
+	defer func() { reportRowsError(rows.Close()) }()
 
 	items := []BudgetSummary{}
 	for rows.Next() {
@@ -962,7 +757,7 @@ func (s *SQLStore) ListQuarantine(ctx context.Context) ([]QuarantineRecord, erro
 	if err != nil {
 		return nil, fmt.Errorf("list quarantine: %w", err)
 	}
-	defer rows.Close()
+	defer func() { reportRowsError(rows.Close()) }()
 
 	items := []QuarantineRecord{}
 	for rows.Next() {
@@ -1033,12 +828,16 @@ func (s *SQLStore) ResolveQuarantine(ctx context.Context, id, reason string) err
 
 func (s *SQLStore) GetStatus(ctx context.Context, loadedSnapshot string) (ConfigStatus, error) {
 	var manifestVersion uint64
-	_ = s.db.QueryRowContext(ctx, `SELECT manifest_version FROM dsp_config_manifest_clock WHERE tenant_id = ?`,
-		s.tenantID).Scan(&manifestVersion)
+	if err := s.db.QueryRowContext(ctx, `SELECT manifest_version FROM dsp_config_manifest_clock WHERE tenant_id = ?`,
+		s.tenantID).Scan(&manifestVersion); err != nil {
+		manifestVersion = 0
+	}
 
 	var pendingCount int
-	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dsp_config_outbox WHERE tenant_id = ? AND published_at IS NULL`,
-		s.tenantID).Scan(&pendingCount)
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dsp_config_outbox WHERE tenant_id = ? AND published_at IS NULL`,
+		s.tenantID).Scan(&pendingCount); err != nil {
+		pendingCount = 0
+	}
 
 	return ConfigStatus{
 		TenantID:           hex.EncodeToString(s.tenantID),
@@ -1046,4 +845,288 @@ func (s *SQLStore) GetStatus(ctx context.Context, loadedSnapshot string) (Config
 		OutboxPendingCount: pendingCount,
 		LoadedSnapshot:     loadedSnapshot,
 	}, nil
+}
+
+func (s *SQLStore) attachCreatives(ctx context.Context, items []LineItem) ([]LineItem, error) {
+	links, err := s.db.QueryContext(ctx, `SELECT line_item_id, creative_id FROM line_item_creative
+		WHERE tenant_id = ? ORDER BY line_item_id, creative_id`, s.tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("list line item creatives: %w", err)
+	}
+	defer func() { reportRowsError(links.Close()) }()
+	byID := make(map[string]int, len(items))
+	for i := range items {
+		byID[items[i].ID] = i
+		items[i].CreativeIDs = []string{}
+	}
+	for links.Next() {
+		var lineItemID, creativeID []byte
+		if err := links.Scan(&lineItemID, &creativeID); err != nil {
+			return nil, fmt.Errorf("scan line item creative: %w", err)
+		}
+		if i, ok := byID[hex.EncodeToString(lineItemID)]; ok {
+			items[i].CreativeIDs = append(items[i].CreativeIDs, hex.EncodeToString(creativeID))
+		}
+	}
+	if err := links.Err(); err != nil {
+		return nil, fmt.Errorf("iterate line item creatives: %w", err)
+	}
+	return items, nil
+}
+
+func (s *SQLStore) publishProjection(ctx context.Context, tx *sql.Tx, resourceType string, resourceID []byte, expectedVersion uint64) (string, error) {
+	configVersion, err := domain.NewUUIDv7()
+	if err != nil {
+		return "", fmt.Errorf("generate config version: %w", err)
+	}
+	configVersionBytes, err := hex.DecodeString(configVersion)
+	if err != nil {
+		return "", fmt.Errorf("decode config version: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO dsp_config_manifest_clock (tenant_id, manifest_version)
+		VALUES (?, 1) ON DUPLICATE KEY UPDATE manifest_version = manifest_version + 1`, s.tenantID); err != nil {
+		return "", fmt.Errorf("advance tenant manifest version: %w", err)
+	}
+	var manifestVersion uint64
+	if err := tx.QueryRowContext(ctx, `SELECT manifest_version FROM dsp_config_manifest_clock WHERE tenant_id = ? FOR UPDATE`, s.tenantID).Scan(&manifestVersion); err != nil {
+		return "", fmt.Errorf("read tenant manifest version: %w", err)
+	}
+	payload, err := s.publishedPayload(ctx, tx, resourceType, resourceID)
+	if err != nil {
+		return "", fmt.Errorf("build published configuration projection: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO dsp_published_config
+		(tenant_id, aggregate_type, aggregate_id, aggregate_version, config_version, payload, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE
+		aggregate_version = VALUES(aggregate_version), config_version = VALUES(config_version),
+		payload = VALUES(payload), updated_at = VALUES(updated_at)`,
+		s.tenantID, resourceType, resourceID, expectedVersion, manifestVersion, payload, time.Now().UTC()); err != nil {
+		return "", fmt.Errorf("update published configuration projection: %w", err)
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO dsp_config_outbox
+		(event_id, tenant_id, aggregate_type, aggregate_id, aggregate_version, created_at, published_at)
+		VALUES (?, ?, ?, ?, ?, ?, NULL)`, configVersionBytes, s.tenantID, resourceType, resourceID,
+		expectedVersion, time.Now().UTC())
+	if err != nil {
+		return "", fmt.Errorf("record publish event: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("commit publish: %w", err)
+	}
+	return configVersion, nil
+}
+
+func validateCampaignPublish(ctx context.Context, tx *sql.Tx, tenantID, id []byte) error {
+	var advertiserID []byte
+	var status string
+	var startsAt time.Time
+	var endsAt sql.NullTime
+	if err := tx.QueryRowContext(ctx, `SELECT advertiser_id, status, starts_at, ends_at FROM campaign
+			WHERE tenant_id = ? AND campaign_id = ?`, tenantID, id).Scan(&advertiserID, &status, &startsAt, &endsAt); err != nil {
+		return fmt.Errorf("read campaign for publish: %w", err)
+	}
+	if status != "active" && status != "paused" || startsAt.IsZero() || endsAt.Valid && !endsAt.Time.After(startsAt) {
+		return invalid("campaign", "must have a valid status and time window to publish")
+	}
+	var advertiserStatus string
+	if err := tx.QueryRowContext(ctx, `SELECT status FROM advertiser WHERE tenant_id = ? AND advertiser_id = ?`, tenantID, advertiserID).Scan(&advertiserStatus); err != nil {
+		return fmt.Errorf("read campaign advertiser: %w", err)
+	}
+	if status == "active" && advertiserStatus != "active" {
+		return invalid("advertiser", "must be active to publish a campaign")
+	}
+	return nil
+}
+
+func validateLineItemPublish(ctx context.Context, tx *sql.Tx, tenantID, id []byte) error {
+	var item LineItem
+	var campaignID []byte
+	var startsAt, endsAt sql.NullTime
+	var targetingJSON []byte
+	if err := tx.QueryRowContext(ctx, `SELECT li.campaign_id, li.status, li.bid_cpm_micros, li.currency,
+			li.daily_budget_micros, li.lifetime_budget_micros, li.starts_at, li.ends_at, tiv.targeting_spec
+			FROM line_item li JOIN line_item_targeting_version tiv
+			ON tiv.tenant_id = li.tenant_id AND tiv.line_item_id = li.line_item_id AND tiv.targeting_version = li.targeting_version
+			WHERE li.tenant_id = ? AND li.line_item_id = ?`, tenantID, id).Scan(
+		&campaignID, &item.Status, &item.BidCPMMicros, &item.Currency,
+		&item.DailyBudgetMicros, &item.LifetimeBudgetMicros, &startsAt, &endsAt, &targetingJSON); err != nil {
+		return fmt.Errorf("read line item for publish: %w", err)
+	}
+	if item.Status != "active" && item.Status != "paused" || item.BidCPMMicros <= 0 || item.DailyBudgetMicros <= 0 || item.LifetimeBudgetMicros <= 0 {
+		return invalid("line_item", "must have a valid status and positive bid and budgets to publish")
+	}
+	if startsAt.Valid {
+		value := startsAt.Time
+		item.StartsAt = &value
+	}
+	if endsAt.Valid {
+		value := endsAt.Time
+		item.EndsAt = &value
+	}
+	if err := json.Unmarshal(targetingJSON, &item.Targeting); err != nil {
+		return fmt.Errorf("decode line item targeting: %w", err)
+	}
+	if err := item.Targeting.Validate(); err != nil {
+		return err
+	}
+	if err := validatePublishedCampaign(ctx, tx, tenantID, campaignID, item.Status); err != nil {
+		return err
+	}
+	if err := validateLinkedCreatives(ctx, tx, tenantID, id, item.Status); err != nil {
+		return err
+	}
+	return upsertBudgetAccounts(ctx, tx, tenantID, id, item)
+}
+
+func validatePublishedCampaign(ctx context.Context, tx *sql.Tx, tenantID, campaignID []byte, status string) error {
+	var campaignStatus string
+	var campaignVersion uint64
+	if err := tx.QueryRowContext(ctx, `SELECT status, version FROM campaign WHERE tenant_id = ? AND campaign_id = ?`, tenantID, campaignID).Scan(&campaignStatus, &campaignVersion); err != nil {
+		return fmt.Errorf("read line item campaign: %w", err)
+	}
+	campaignPublished, err := isPublished(ctx, tx, tenantID, "campaign", campaignID, campaignVersion)
+	if err != nil {
+		return err
+	}
+	if status == "active" && campaignStatus != "active" || !campaignPublished {
+		return invalid("campaign_id", "must reference an active published campaign")
+	}
+	return nil
+}
+
+type linkedCreative struct {
+	id      []byte
+	status  string
+	version uint64
+}
+
+func readLinkedCreatives(ctx context.Context, tx *sql.Tx, tenantID, id []byte) (linked []linkedCreative, err error) {
+	rows, err := tx.QueryContext(ctx, `SELECT c.creative_id, c.status, c.version FROM line_item_creative lic
+			JOIN creative c ON c.tenant_id = lic.tenant_id AND c.creative_id = lic.creative_id
+			WHERE lic.tenant_id = ? AND lic.line_item_id = ? ORDER BY c.creative_id`, tenantID, id)
+	if err != nil {
+		return nil, fmt.Errorf("read line item creatives: %w", err)
+	}
+	defer func() {
+		if closeErr := rows.Close(); closeErr != nil && err == nil {
+			linked = nil
+			err = fmt.Errorf("close line item creatives: %w", closeErr)
+		}
+	}()
+	// Drain the creative rows before issuing further queries on the same
+	// transaction: MariaDB connections cannot serve a new result set while
+	// an open one is being iterated ("driver: bad connection").
+
+	for rows.Next() {
+		var creative linkedCreative
+		if err := rows.Scan(&creative.id, &creative.status, &creative.version); err != nil {
+			return nil, fmt.Errorf("scan line item creative: %w", err)
+		}
+		linked = append(linked, creative)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate line item creatives: %w", err)
+	}
+	return linked, nil
+}
+
+func validateLinkedCreatives(ctx context.Context, tx *sql.Tx, tenantID, id []byte, status string) error {
+	linked, err := readLinkedCreatives(ctx, tx, tenantID, id)
+	if err != nil {
+		return err
+	}
+	for _, creative := range linked {
+		published, err := isPublished(ctx, tx, tenantID, "creative", creative.id, creative.version)
+		if err != nil {
+			return err
+		}
+		if status == "active" && (creative.status != "active" || !published) {
+			return invalid("creative_ids", "active line items must reference active published creatives")
+		}
+	}
+	if len(linked) == 0 {
+		return invalid("creative_ids", "at least one creative is required")
+	}
+	return nil
+}
+
+func upsertBudgetAccounts(ctx context.Context, tx *sql.Tx, tenantID, id []byte, item LineItem) error {
+	todayMidnight := time.Now().UTC().Truncate(24 * time.Hour)
+	epochStart := time.Unix(0, 0).UTC()
+	_, err := tx.ExecContext(ctx, `INSERT INTO budget_account
+			(tenant_id, line_item_id, budget_scope, period_start, currency, budget_limit_micros, spent_micros, leased_micros, version, updated_at)
+			VALUES (?, ?, 'daily', ?, ?, ?, 0, 0, 1, NOW(6))
+			ON DUPLICATE KEY UPDATE budget_limit_micros = VALUES(budget_limit_micros), updated_at = NOW(6)`,
+		tenantID, id, todayMidnight, item.Currency, item.DailyBudgetMicros)
+	if err != nil {
+		return fmt.Errorf("upsert daily budget account: %w", err)
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO budget_account
+			(tenant_id, line_item_id, budget_scope, period_start, currency, budget_limit_micros, spent_micros, leased_micros, version, updated_at)
+			VALUES (?, ?, 'lifetime', ?, ?, ?, 0, 0, 1, NOW(6))
+			ON DUPLICATE KEY UPDATE budget_limit_micros = VALUES(budget_limit_micros), updated_at = NOW(6)`,
+		tenantID, id, epochStart, item.Currency, item.LifetimeBudgetMicros)
+	if err != nil {
+		return fmt.Errorf("upsert lifetime budget account: %w", err)
+	}
+	return nil
+}
+
+func validateCreativePublish(ctx context.Context, tx *sql.Tx, tenantID, id []byte, assetStore *assets.FileStore) error {
+	var item Creative
+	var digest, registeredDigest []byte
+	var registrySize int64
+	var registryWidth, registryHeight int
+	var registryMIME string
+	if err := tx.QueryRowContext(ctx, `SELECT status, format, asset_ref, asset_sha256, asset_width_px,
+			asset_height_px, landing_url FROM creative WHERE tenant_id = ? AND creative_id = ?`, tenantID, id).Scan(
+		&item.Status, &item.Format, &item.AssetRef, &digest, &item.Width, &item.Height, &item.LandingURL); err != nil {
+		return fmt.Errorf("read creative for publish: %w", err)
+	}
+	item.AssetSHA256 = hex.EncodeToString(digest)
+	if err := item.Validate(); err != nil {
+		return err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT asset_sha256, content_size_bytes, width_px, height_px, mime_type
+			FROM dsp_creative_asset_registry WHERE tenant_id = ? AND asset_ref = ?`, tenantID, item.AssetRef).Scan(
+		&registeredDigest, &registrySize, &registryWidth, &registryHeight, &registryMIME); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return assets.ErrAssetNotFound
+		}
+		return fmt.Errorf("read creative asset registry for publish: %w", err)
+	}
+	if !bytes.Equal(registeredDigest, digest) || registryWidth != item.Width || registryHeight != item.Height || registryMIME != item.Format || registrySize < 1 {
+		return assets.ErrAssetTampered
+	}
+	if assetStore == nil {
+		return errors.New("asset store is not configured")
+	}
+	if err := assetStore.Verify(ctx, hex.EncodeToString(tenantID), item.AssetRef, item.AssetSHA256); err != nil {
+		return err
+	}
+	return nil
+}
+
+func closeResource(c io.Closer) {
+	if err := c.Close(); err != nil {
+		slog.Warn("close DSP control resource", "error", err)
+	}
+}
+
+func rollbackTx(tx *sql.Tx) {
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		slog.Warn("rollback DSP control transaction", "error", err)
+	}
+}
+
+func reportWriteError(err error) {
+	if err != nil {
+		slog.Warn("write DSP control response", "error", err)
+	}
+}
+
+func reportRowsError(err error) {
+	if err != nil {
+		slog.Warn("close DSP query", "error", err)
+	}
 }

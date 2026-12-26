@@ -130,7 +130,7 @@ func (g *Gate) Recover(ctx context.Context, load func(context.Context) ([]DenyEn
 	}
 	entries, loadErr := load(ctx)
 	if loadErr != nil {
-		return 0, fmt.Errorf("%w: load tombstones for rebuild: %v", ErrUnavailable, loadErr)
+		return 0, unavailable("load tombstones for rebuild", loadErr)
 	}
 	return g.EnsureEpoch(ctx, entries)
 }
@@ -180,11 +180,11 @@ func (g *Gate) EnsureEpoch(ctx context.Context, tombstones []DenyEntry) (uint64,
 		}
 		args = append(args, reason)
 		if _, err := g.client.Do(ctx, args...); err != nil {
-			return 0, fmt.Errorf("%w: rebuild deny keys: %v", ErrUnavailable, err)
+			return 0, unavailable("rebuild deny keys", err)
 		}
 	}
 	if _, err := g.client.Do(ctx, "SET", g.epochKey(), "1", "NX"); err != nil {
-		return 0, fmt.Errorf("%w: publish epoch: %v", ErrUnavailable, err)
+		return 0, unavailable("publish epoch", err)
 	}
 	g.invalidateEpoch()
 	epoch, err := g.Epoch(ctx)
@@ -226,7 +226,7 @@ func (g *Gate) invalidateEpoch() {
 func (g *Gate) readEpoch(ctx context.Context) (uint64, error) {
 	value, err := g.client.Do(ctx, "GET", g.epochKey())
 	if err != nil {
-		return 0, fmt.Errorf("%w: read epoch: %v", ErrUnavailable, err)
+		return 0, unavailable("read epoch", err)
 	}
 	text, ok := value.(string)
 	if !ok || text == "" {
@@ -250,7 +250,7 @@ func (g *Gate) Admit(ctx context.Context, namespace, token, leaseID string) erro
 		g.epochKey(), g.inflightKey(namespace, token), g.denyKey(namespace, token),
 		strconv.FormatUint(epoch, 10), leaseID, strconv.FormatInt(g.now().UnixMilli(), 10))
 	if err != nil {
-		return fmt.Errorf("%w: admit: %v", ErrUnavailable, err)
+		return unavailable("admit", err)
 	}
 	code := firstInt(reply)
 	switch code {
@@ -277,7 +277,7 @@ func (g *Gate) Finalize(ctx context.Context, namespace, token, leaseID string) e
 		g.epochKey(), g.inflightKey(namespace, token), g.denyKey(namespace, token),
 		leaseID, strconv.FormatUint(epoch, 10))
 	if err != nil {
-		return fmt.Errorf("%w: finalize: %v", ErrUnavailable, err)
+		return unavailable("finalize", err)
 	}
 	switch firstInt(reply) {
 	case 1:
@@ -296,7 +296,7 @@ func (g *Gate) Deny(ctx context.Context, namespace, token, reason string) (uint6
 		g.denyKey(namespace, token), g.inflightKey(namespace, token), reason,
 		strconv.FormatInt(g.now().UnixMilli(), 10))
 	if err != nil {
-		return 0, fmt.Errorf("%w: deny: %v", ErrUnavailable, err)
+		return 0, unavailable("deny", err)
 	}
 	count, ok := reply.(int64)
 	if !ok || count < 0 {
@@ -314,7 +314,7 @@ func (g *Gate) inFlight(ctx context.Context, namespace, token string) (uint64, e
 	value, err := g.client.Do(ctx, "EVAL", drainScript, "1", g.inflightKey(namespace, token),
 		strconv.FormatInt(g.now().UnixMilli(), 10))
 	if err != nil {
-		return 0, fmt.Errorf("%w: count in-flight lookups: %v", ErrUnavailable, err)
+		return 0, unavailable("count in-flight lookups", err)
 	}
 	count, ok := value.(int64)
 	if !ok || count < 0 {
@@ -373,4 +373,10 @@ func NormalizeReason(reason string) string {
 		return reason[:32]
 	}
 	return reason
+}
+
+// Keep the backend failure diagnostic while exposing only the service sentinel
+// to callers that classify errors with errors.Is.
+func unavailable(action string, cause error) error {
+	return fmt.Errorf("%w: %s: %s", ErrUnavailable, action, fmt.Sprint(cause))
 }

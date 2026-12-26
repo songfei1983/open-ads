@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -38,14 +39,22 @@ func (h *handler) handleCreativeAssetUpload(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if r.MultipartForm != nil {
-		defer r.MultipartForm.RemoveAll()
+		defer func(ctx context.Context) {
+			if err := r.MultipartForm.RemoveAll(); err != nil {
+				h.logger.WarnContext(ctx, "remove SSP upload files failed", "error", err)
+			}
+		}(r.Context())
 	}
 	file, _, err := r.FormFile("file")
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, CodeInvalidRequest, "multipart file field is required")
 		return
 	}
-	defer file.Close()
+	defer func(ctx context.Context) {
+		if err := file.Close(); err != nil {
+			h.logger.WarnContext(ctx, "close SSP upload failed", "error", err)
+		}
+	}(r.Context())
 	payload, err := io.ReadAll(io.LimitReader(file, render.MaxUploadBytes+1))
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, CodeInvalidRequest, "creative could not be read")
