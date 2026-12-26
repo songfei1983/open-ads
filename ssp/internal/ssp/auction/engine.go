@@ -316,61 +316,82 @@ func (e *Engine) Run(ctx context.Context, manifest *snapshot.Manifest, request R
 	defer finish()
 	started := e.now()
 	outcome := Outcome{AuctionID: request.AuctionID}
-	defer func() {
-		telemetry.Summary(ctx, attribute.Bool("auction.filled", outcome.Filled),
-			attribute.Int("auction.loser_count", len(outcome.Losers)),
-			attribute.Int("auction.rejection_count", len(outcome.Rejections)))
-		telemetry.Payload(ctx, "auction.result", map[string]any{
-			"filled": outcome.Filled, "winner_bid_id": outcome.Winner.BidID,
-			"winner_endpoint_id": outcome.Winner.EndpointID, "winner_cpm_micros": outcome.Winner.CPMMicros,
-			"loser_count": len(outcome.Losers), "rejections": outcome.Rejections,
-		})
-	}()
+	defer summarizeAuction(ctx, &outcome)
+	// Duration is observed after the returned Outcome has been copied.
 	defer func() {
 		outcome.Duration = e.now().Sub(started)
 		if e.Metrics != nil {
 			e.Metrics.ObserveAuctionDuration(outcome.Duration)
 		}
 	}()
-	if manifest == nil {
-		outcome.Rejections = append(outcome.Rejections, "no_snapshot")
+	noFill := func(reason string) Outcome {
+		if reason != "" {
+			outcome.Rejections = append(outcome.Rejections, reason)
+		}
 		e.observeAuction("no_fill")
 		return outcome
+	}
+	if manifest == nil {
+		return noFill("no_snapshot")
 	}
 	placement, ok := manifest.Supports(request.PlacementID)
 	if !ok {
-		outcome.Rejections = append(outcome.Rejections, "placement_not_active")
-		e.observeAuction("no_fill")
-		return outcome
+		return noFill("placement_not_active")
 	}
 	endpoints := manifest.ActiveDSPEndpoints()
 	if len(endpoints) == 0 {
-		outcome.Rejections = append(outcome.Rejections, "no_dsp_endpoints")
-		e.observeAuction("no_fill")
-		return outcome
+		return noFill("no_dsp_endpoints")
 	}
-	wire := buildWireRequest(request)
-	body, err := json.Marshal(wire)
+	budget := request.TMax
+	if budget <= 0 {
+		budget = 50 * time.Millisecond
+	}
+	deadline := started.Add(budget)
+	results, err := e.requestBids(ctx, endpoints, request, deadline)
 	if err != nil {
-		outcome.Rejections = append(outcome.Rejections, "request_encode_failed")
-		e.observeAuction("no_fill")
-		return outcome
+		return noFill("request_encode_failed")
 	}
-	// When audience signing is enabled, other bidders only get context.
-	contextual := body
-	if e.AudienceKey != "" && wire.User != nil {
-		wire.User = nil
-		contextual, err = json.Marshal(wire)
-		if err != nil {
-			outcome.Rejections = append(outcome.Rejections, "request_encode_failed")
-			e.observeAuction("no_fill")
-			return outcome
-		}
+	candidates := e.collectBids(ctx, results, request, placement, deadline, &outcome)
+	if len(candidates) == 0 {
+		return noFill("")
 	}
-	deadline := started.Add(request.TMax)
-	if request.TMax <= 0 {
-		deadline = started.Add(50 * time.Millisecond)
+	outcome.rank(ctx, candidates)
+	e.observeAuction("filled")
+	return outcome
+}
+
+func summarizeAuction(ctx context.Context, outcome *Outcome) {
+	telemetry.Summary(ctx, attribute.Bool("auction.filled", outcome.Filled),
+		attribute.Int("auction.loser_count", len(outcome.Losers)),
+		attribute.Int("auction.rejection_count", len(outcome.Rejections)))
+	telemetry.Payload(ctx, "auction.result", map[string]any{
+		"filled": outcome.Filled, "winner_bid_id": outcome.Winner.BidID,
+		"winner_endpoint_id": outcome.Winner.EndpointID, "winner_cpm_micros": outcome.Winner.CPMMicros,
+		"loser_count": len(outcome.Losers), "rejections": outcome.Rejections,
+	})
+}
+
+func encodeBidRequest(request Request, restrictAudience bool) (body, contextual []byte, err error) {
+	wire := buildWireRequest(request)
+	body, err = json.Marshal(wire)
+	if err != nil {
+		return nil, nil, err
 	}
+	if !restrictAudience || wire.User == nil {
+		return body, body, nil
+	}
+	// Only the configured audience bidder may receive user data.
+	wire.User = nil
+	contextual, err = json.Marshal(wire)
+	return body, contextual, err
+}
+
+func (e *Engine) requestBids(ctx context.Context, endpoints []snapshot.DSPEndpoint, request Request, deadline time.Time) (<-chan bidderResult, error) {
+	body, contextual, err := encodeBidRequest(request, e.AudienceKey != "")
+	if err != nil {
+		return nil, err
+	}
+	// One buffered slot per bidder lets all calls finish before validation.
 	results := make(chan bidderResult, len(endpoints))
 	var wg sync.WaitGroup
 	for _, endpoint := range endpoints {
@@ -386,17 +407,14 @@ func (e *Engine) Run(ctx context.Context, manifest *snapshot.Manifest, request R
 	}
 	wg.Wait()
 	close(results)
+	return results, nil
+}
 
+func (e *Engine) collectBids(ctx context.Context, results <-chan bidderResult, request Request, placement snapshot.Placement, deadline time.Time, outcome *Outcome) []Bid {
 	var candidates []Bid
 	for result := range results {
 		if result.err != nil {
-			if result.outcome == "qps_limited" {
-				if e.Metrics != nil {
-					e.Metrics.ObserveDSPQPSLimited()
-				}
-			} else {
-				e.observeDSPCall(result.outcome)
-			}
+			e.observeBidderFailure(result.outcome)
 			outcome.Rejections = append(outcome.Rejections, "dsp_"+result.outcome)
 			continue
 		}
@@ -411,31 +429,38 @@ func (e *Engine) Run(ctx context.Context, manifest *snapshot.Manifest, request R
 		outcome.Notices = append(outcome.Notices, notices...)
 		outcome.Rejections = append(outcome.Rejections, rejected...)
 	}
-	if len(candidates) == 0 {
-		outcome.Filled = false
-		e.observeAuction("no_fill")
-		return outcome
+	return candidates
+}
+
+func (e *Engine) observeBidderFailure(reason string) {
+	if reason != "qps_limited" {
+		e.observeDSPCall(reason)
+		return
 	}
+	if e.Metrics != nil {
+		e.Metrics.ObserveDSPQPSLimited()
+	}
+}
+
+func (outcome *Outcome) rank(ctx context.Context, candidates []Bid) {
 	_, finishRank := telemetry.Stage(ctx, "business", "ssp.bid.rank")
-	sortCandidates(candidates, request.AuctionID)
+	sortCandidates(candidates, outcome.AuctionID)
 	finishRank()
 	outcome.Winner = candidates[0]
 	outcome.Losers = candidates[1:]
 	for _, loser := range outcome.Losers {
 		if loser.LURL != "" {
 			outcome.Notices = append(outcome.Notices, Notice{URL: loser.LURL, ReplaySafe: loser.NoticeReplaySafe, Reason: LossHigherBid,
-				PriceMicros: loser.CPMMicros, EndpointID: loser.EndpointID, BidID: loser.BidID, NoticeID: noticeID(request.AuctionID, loser.EndpointID, loser.BidID, LossHigherBid),
+				PriceMicros: loser.CPMMicros, EndpointID: loser.EndpointID, BidID: loser.BidID, NoticeID: noticeID(outcome.AuctionID, loser.EndpointID, loser.BidID, LossHigherBid),
 				signingSecret: loser.signingSecret})
 		}
 	}
 	if outcome.Winner.NURL != "" {
 		outcome.Notices = append(outcome.Notices, Notice{URL: outcome.Winner.NURL, ReplaySafe: outcome.Winner.NoticeReplaySafe, Reason: 0,
-			PriceMicros: outcome.Winner.CPMMicros, EndpointID: outcome.Winner.EndpointID, BidID: outcome.Winner.BidID, NoticeID: noticeID(request.AuctionID, outcome.Winner.EndpointID, outcome.Winner.BidID, 0),
+			PriceMicros: outcome.Winner.CPMMicros, EndpointID: outcome.Winner.EndpointID, BidID: outcome.Winner.BidID, NoticeID: noticeID(outcome.AuctionID, outcome.Winner.EndpointID, outcome.Winner.BidID, 0),
 			signingSecret: outcome.Winner.signingSecret})
 	}
 	outcome.Filled = true
-	e.observeAuction("filled")
-	return outcome
 }
 
 func (e *Engine) callBidder(ctx context.Context, endpoint snapshot.DSPEndpoint, body []byte, request Request, deadline time.Time) (result bidderResult) {

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -105,6 +106,60 @@ func request() auction.Request {
 		Currency: "USD", FloorCPMMicros: 1_000_000, TMax: 150 * time.Millisecond}
 }
 
+func TestRunRejectsBeforeDispatch(t *testing.T) {
+	bad := request()
+	bad.Device = json.RawMessage("{")
+	active := manifestFor(endpoint("one", 1, "https://one.test"))
+	for _, tc := range []struct {
+		name     string
+		manifest *snapshot.Manifest
+		req      auction.Request
+		reason   string
+	}{
+		{"nil snapshot", nil, request(), "no_snapshot"},
+		{"zero placement", active, auction.Request{}, "placement_not_active"},
+		{"no endpoints", manifestFor(), request(), "no_dsp_endpoints"},
+		{"encoding failure", active, bad, "request_encode_failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := engine()
+			e.Client = &http.Client{Transport: noticeTransport(func(r *http.Request) (*http.Response, error) {
+				t.Errorf("unexpected request to %s", r.URL)
+				return nil, context.Canceled
+			})}
+			got := e.Run(t.Context(), tc.manifest, tc.req)
+			want := auction.Outcome{AuctionID: tc.req.AuctionID, Rejections: []string{tc.reason}}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("got %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestRunCancelsConcurrentBidders(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	e := engine()
+	var started, finished atomic.Int32
+	e.Client = &http.Client{Transport: noticeTransport(func(r *http.Request) (*http.Response, error) {
+		if started.Add(1) == 2 {
+			cancel()
+		}
+		<-r.Context().Done()
+		finished.Add(1)
+		return nil, r.Context().Err()
+	})}
+	first, second := endpoint("one", 1, "https://one.test"), endpoint("two", 2, "https://two.test")
+	first.TimeoutMS, second.TimeoutMS = 0, 0
+	req := request()
+	req.TMax = 3 * time.Second
+	got := e.Run(ctx, manifestFor(first, second), req)
+	want := auction.Outcome{AuctionID: req.AuctionID, Rejections: []string{"dsp_error", "dsp_error"}}
+	if finished.Load() != 2 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("completed %d requests, got %+v, want %+v", finished.Load(), got, want)
+	}
+}
+
 func TestHighestPriceWinsAndLoserIsNotified(t *testing.T) {
 	low, _ := bidder(t, 1.5, nil)
 	high, _ := bidder(t, 2.5, nil)
@@ -114,17 +169,13 @@ func TestHighestPriceWinsAndLoserIsNotified(t *testing.T) {
 	if !outcome.Filled || outcome.Winner.CPMMicros != 2_500_000 {
 		t.Fatalf("unexpected outcome: %+v", outcome)
 	}
-	losses := 0
-	for _, notice := range outcome.Notices {
-		if !notice.ReplaySafe {
-			t.Fatal("missing replay capability")
-		}
-		if notice.Reason == auction.LossHigherBid {
-			losses++
-		}
+	if len(outcome.Losers) != 1 || len(outcome.Notices) != 2 {
+		t.Fatalf("expected one loss and one win: %+v", outcome)
 	}
-	if losses != 1 {
-		t.Fatalf("expected one losing bidder notice, got %v", outcome.Notices)
+	loss, win := outcome.Notices[0], outcome.Notices[1]
+	if !loss.ReplaySafe || loss.Reason != auction.LossHigherBid || loss.EndpointID != outcome.Losers[0].EndpointID ||
+		!win.ReplaySafe || win.Reason != 0 || win.EndpointID != outcome.Winner.EndpointID {
+		t.Fatalf("expected replay-safe loss before win: %+v", outcome.Notices)
 	}
 }
 

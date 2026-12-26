@@ -114,21 +114,41 @@ func (w *Worker) RunOnce(ctx context.Context) (Report, error) {
 		}()
 	}
 
+	if err := w.expireSnapshots(ctx, &report); err != nil {
+		return report, err
+	}
+	if err := w.purgeRevocations(ctx, &report); err != nil {
+		return report, err
+	}
+
+	report.FinishedAt = w.now()
+	w.logger.Info("retention sweep finished",
+		slog.Int("expired_snapshots", len(report.ExpiredSnapshots)),
+		slog.Uint64("deleted_rows", report.DeletedRows),
+		slog.Int("purged_subjects", report.PurgedSubjects),
+		slog.Int("pending_purges", report.PendingPurges),
+		slog.Int("failures", len(report.Failures)))
+	return report, nil
+}
+
+func (w *Worker) expireSnapshots(ctx context.Context, report *Report) error {
 	jobs, err := w.snapshots.ListJobs(ctx)
 	if err != nil {
-		return report, fmt.Errorf("list snapshots: %w", err)
+		return fmt.Errorf("list snapshots: %w", err)
 	}
 	cutoff := report.StartedAt.Add(-w.policy.MembershipRetention)
 	for _, job := range jobs {
 		if job.CreatedAt.After(cutoff) || job.Status == snapshot.StatusRetired {
 			continue
 		}
-		if current, pubErr := w.snapshots.CurrentPublication(ctx, job.ProviderID, job.Namespace); pubErr == nil && current.SnapshotID == job.SnapshotID {
+		current, pubErr := w.snapshots.CurrentPublication(ctx, job.ProviderID, job.Namespace)
+		if pubErr == nil && current.SnapshotID == job.SnapshotID {
 			// The serving snapshot is never deleted; retention cannot silently
 			// break resolution.
 			report.Failures = append(report.Failures, "snapshot "+job.SnapshotID+" is past retention but still serving")
 			continue
-		} else if pubErr != nil && !errors.Is(pubErr, snapshot.ErrNoPublication) {
+		}
+		if pubErr != nil && !errors.Is(pubErr, snapshot.ErrNoPublication) {
 			report.Failures = append(report.Failures, "publication check "+job.SnapshotID+": "+pubErr.Error())
 			continue
 		}
@@ -140,61 +160,58 @@ func (w *Worker) RunOnce(ctx context.Context) (Report, error) {
 		report.ExpiredSnapshots = append(report.ExpiredSnapshots, job.SnapshotID)
 		report.DeletedRows += deleted
 	}
+	return nil
+}
 
+func (w *Worker) purgeRevocations(ctx context.Context, report *Report) error {
 	graceCutoff := report.StartedAt.Add(-w.policy.PhysicalDeleteGrace)
 	statuses, err := w.revocations.ListPendingPurges(ctx, graceCutoff, 200)
 	if err != nil {
-		return report, fmt.Errorf("list revocations: %w", err)
+		return fmt.Errorf("list revocations: %w", err)
 	}
 	slaCutoff := report.StartedAt.Add(-w.policy.PhysicalDeleteSLA)
 	for _, status := range statuses {
-		if status.PhysicalDeleteStatus != revocation.DeletePending {
-			continue
-		}
-		if status.UpdatedAt.After(graceCutoff) {
+		if status.PhysicalDeleteStatus != revocation.DeletePending || status.UpdatedAt.After(graceCutoff) {
 			continue
 		}
 		if status.UpdatedAt.Before(slaCutoff) {
 			report.Failures = append(report.Failures, "revocation "+status.RevocationID+" exceeded the physical-delete SLA")
 		}
-		tombstones, tokenErr := w.revocations.TokensOf(ctx, status.RevocationID)
-		if tokenErr == nil && len(tombstones) == 0 {
-			tokenErr = revocation.ErrNotFound
-		}
-		if tokenErr != nil {
-			report.Failures = append(report.Failures, "tokens "+status.RevocationID+": "+tokenErr.Error())
-			report.PendingPurges++
-			continue
-		}
-		purged := 0
-		for _, tombstone := range tombstones {
-			if _, purgeErr := w.revocations.PurgeSubject(ctx, tombstone.Namespace, tombstone.Token); purgeErr != nil {
-				report.Failures = append(report.Failures, "purge "+status.RevocationID+": "+purgeErr.Error())
-				continue
-			}
-			purged++
-		}
-		if purged != len(tombstones) {
-			report.PendingPurges++
-			continue
-		}
-		status.PhysicalDeleteStatus = revocation.DeleteCompleted
-		if _, appendErr := w.revocations.AppendStatus(ctx, status); appendErr != nil {
-			report.Failures = append(report.Failures, "status "+status.RevocationID+": "+appendErr.Error())
-			report.PendingPurges++
-			continue
-		}
-		report.PurgedSubjects += purged
+		w.purgeRevocation(ctx, status, report)
 	}
+	return nil
+}
 
-	report.FinishedAt = w.now()
-	w.logger.Info("retention sweep finished",
-		slog.Int("expired_snapshots", len(report.ExpiredSnapshots)),
-		slog.Uint64("deleted_rows", report.DeletedRows),
-		slog.Int("purged_subjects", report.PurgedSubjects),
-		slog.Int("pending_purges", report.PendingPurges),
-		slog.Int("failures", len(report.Failures)))
-	return report, nil
+// Count subjects only after every token has been purged and completion is durable.
+func (w *Worker) purgeRevocation(ctx context.Context, status revocation.Status, report *Report) {
+	tombstones, tokenErr := w.revocations.TokensOf(ctx, status.RevocationID)
+	if tokenErr == nil && len(tombstones) == 0 {
+		tokenErr = revocation.ErrNotFound
+	}
+	if tokenErr != nil {
+		report.Failures = append(report.Failures, "tokens "+status.RevocationID+": "+tokenErr.Error())
+		report.PendingPurges++
+		return
+	}
+	purged := 0
+	for _, tombstone := range tombstones {
+		if _, purgeErr := w.revocations.PurgeSubject(ctx, tombstone.Namespace, tombstone.Token); purgeErr != nil {
+			report.Failures = append(report.Failures, "purge "+status.RevocationID+": "+purgeErr.Error())
+			continue
+		}
+		purged++
+	}
+	if purged != len(tombstones) {
+		report.PendingPurges++
+		return
+	}
+	status.PhysicalDeleteStatus = revocation.DeleteCompleted
+	if _, appendErr := w.revocations.AppendStatus(ctx, status); appendErr != nil {
+		report.Failures = append(report.Failures, "status "+status.RevocationID+": "+appendErr.Error())
+		report.PendingPurges++
+		return
+	}
+	report.PurgedSubjects += purged
 }
 
 // Run loops until the context is cancelled.
