@@ -1,6 +1,76 @@
 # 核心验收阶段记录（2026-12-27）
 
-基线 fe81353，最新候选 a2c6719，历史明细表截至 edded2c。参见[固定清单和复测命令](../guides/core-acceptance.md)。Go 1.27.5。下表保留首轮基线，按各包原始语句数计算，变化列单位为百分点。默认与集成分开统计。
+基线 fe81353，最新候选 875e7bf，历史明细表截至 edded2c。参见[固定清单和复测命令](../guides/core-acceptance.md)。Go 1.27.5。下表保留首轮基线，按各包原始语句数计算，变化列单位为百分点。默认与集成分开统计。
+
+## DSP HTTP 与 Valkey（2026-12-28，8db66fa → 875e7bf）
+
+五模块默认 7976 → 8051/14714（54.72%），核心达标 21 → 23/40。三服务真实集成 10667 → 10742/14017（76.64%），核心达标 23 → 25/34。43 包 489 项顶层测试通过 race，零跳过。两轮均为报告模式，仍有 17 和 9 个核心包未达标。SSP noticeoutbox 两轮各少命中 1 条，未改该包。原始证据见本机 /private/tmp/oa8db66 下 default、integration 第二行所指目录，另见 replay、overlay.json、db.yml、up 和 down。本轮独立网络、普通卷和容器已清理。
+
+两轮 DSP HTTP 357 → 407/476，Valkey 156 → 182/201。通过带 integration 标签的 vet、golangci-lint。HTTP 经 Handler 验证席位拒绝不决策、令牌或币种拒绝不调用结算、失败后再次送达的参数和状态码，以及真实文件跨租户隔离。保留已有重复扣款冲突、连接复用及冷启动测试。新 TCP 故障测试使用脚本化对端，未做真实 TLS 握手。现有决策和结算接口足够注入，未更换 FileStore、全局快照或连接池。迁移契约见验收指南。
+
+本批只改测试与文档，未重跑严格 E2E 或长压测。上轮 a590a4a 严格 16/16，场景 11 为 3/8、25200 micros、冻结 0，不能计为本候选新实测。历史预占超时仍未定位，保留 25 ms，30 分钟压测留独立机。
+
+### SSP 共享 nonce 回退评估（未修改生产策略）
+
+- 生产装配见 ssp/cmd/ssp/main.go。POST /openrtb2/auction 和 POST /internal/v1/supply/impressions 在强制签名或携带签名头时经过 verifySupplySignature。可选签名且未提供签名时跳过此检查。启用管理入口并安装 Partner 处理器时，/partner/v1/dsp-endpoints/{id}/ 下 creative-assets 的 POST 和 creative-registry 的 GET、POST 都要求签名，经 ConsumePartnerNonce 进入同一 consumeNonce。键按 supply/partner、端点和 nonce 隔离。DSP 入站席位使用另一套进程内记录。
+- 共享 SET NX PX 返回空值时拒绝，出错（含 300 ms 上限或回包丢失）时改查本机。共享成功不写本机，本机成功也不补写共享。故障切换、多副本、重启或恢复都可能出现记录缺口。上轮 TestPartnerReplayDuringStoreFailure 第三次调用在第 60 秒，正好到 TTL。仓库外 overlay 仅把时点改成 0、1、2、3、62 秒，race 实测依次接受、拒绝、接受、拒绝、接受。第 2 秒已在原 TTL 内。该测试直接调用 nonce 消费器，使用模拟存储，未通过完整签名入口复现业务写入。
+- 风险限于仍能通过凭据、来源、时效和签名等检查的请求。可能重复触发竞价、展示处理或素材操作，不能据此推断绕过 HMAC、跨租户访问或重复扣款。展示令牌与账本幂等仍须独立验证。另有时间边界需评估，identity/requestauth.Verify 按秒接受正负偏差且包含端点，首次消费后固定一个 TTL 可能早于未来时间戳签名失效。
+- 建议独立审批后将消费结果区分为首次、重复、依赖不可用，沿现有注入点同步调整 Partner 回调。共享模式出错或缺失时在业务处理前拒绝，重复仍为 401，依赖故障建议 503。代价是故障期间签名流量不可用，写入后丢回复时重新签名仍需保持业务幂等键。仅布尔返回可先拒绝错误，但会误报重放。本地模式只能提供单进程保证。
+- 迁移时保留键空间和原共享记录，核算覆盖完整签名有效期的 TTL 与容量。所有副本统一切换，旧本机记录无法合并时需隔离旧流量并等待旧签名全部失效。用两个实例、固定时钟和真实共享库验证并发首用、期限边界、故障前后、写后丢回复、重启、恢复及作用域隔离。逐入口检查拒绝时无下游竞价、账务、通知或素材写入，恢复后新请求正常。保留 300 ms 上限，分开统计重复和依赖错误，不记录密钥或签名。
+
+<details>
+<summary>本轮逐包数据（命中语句 / 全部语句）</summary>
+
+| 范围 | 默认 | 真实集成 |
+|---|---:|---:|
+| total | 8051/14714 54.72% | 10742/14017 76.64% |
+| module:console | 194/261 74.33% | — |
+| module:dmp | 1500/3268 45.90% | 2432/3268 74.42% |
+| module:dsp | 2612/5129 50.93% | 3982/5129 77.64% |
+| module:identity | 335/436 76.83% | — |
+| module:ssp | 3410/5620 60.68% | 4328/5620 77.01% |
+| console | 194/261 74.33% | — |
+| dmp/internal/dmp/adapter/http | 158/181 87.29% | 158/181 87.29% |
+| dmp/internal/dmp/authn | 46/48 95.83% | 46/48 95.83% |
+| dmp/internal/dmp/control | 245/691 35.46% | 483/691 69.90% |
+| dmp/internal/dmp/domain | 28/30 93.33% | 28/30 93.33% |
+| dmp/internal/dmp/gate | 0/130 0.00% | 86/130 66.15% |
+| dmp/internal/dmp/internalapi | 359/536 66.98% | 375/536 69.96% |
+| dmp/internal/dmp/retention | 108/115 93.91% | 112/115 97.39% |
+| dmp/internal/dmp/revocation | 146/482 30.29% | 365/482 75.73% |
+| dmp/internal/dmp/snapshot | 86/524 16.41% | 447/524 85.31% |
+| dmp/internal/dmp/valkey | 112/126 88.89% | 120/126 95.24% |
+| dsp/internal/dsp/adapter/http | 407/476 85.50% | 407/476 85.50% |
+| dsp/internal/dsp/assets | 248/291 85.22% | 248/291 85.22% |
+| dsp/internal/dsp/control | 516/1380 37.39% | 1179/1380 85.43% |
+| dsp/internal/dsp/conversion | 27/60 45.00% | 51/60 85.00% |
+| dsp/internal/dsp/decision | 220/251 87.65% | 220/251 87.65% |
+| dsp/internal/dsp/domain | 37/70 52.86% | 37/70 52.86% |
+| dsp/internal/dsp/lease | 387/1241 31.18% | 1057/1241 85.17% |
+| dsp/internal/dsp/prediction | 32/56 57.14% | 32/56 57.14% |
+| dsp/internal/dsp/snapshot | 138/220 62.73% | 138/220 62.73% |
+| dsp/internal/dsp/valkey | 182/201 90.55% | 182/201 90.55% |
+| identity | 43/47 91.49% | — |
+| identity/audience | 15/15 100.00% | — |
+| identity/requestauth | 40/41 97.56% | — |
+| identity/securehttp | 56/65 86.15% | — |
+| identity/vast | 12/14 85.71% | — |
+| ssp/internal/ssp/adapter/http | 495/576 85.94% | 495/576 85.94% |
+| ssp/internal/ssp/auction | 418/489 85.48% | 418/489 85.48% |
+| ssp/internal/ssp/control | 887/1645 53.92% | 1402/1645 85.23% |
+| ssp/internal/ssp/dmp | 51/58 87.93% | 51/58 87.93% |
+| ssp/internal/ssp/domain | 51/56 91.07% | 51/56 91.07% |
+| ssp/internal/ssp/ledger | 182/653 27.87% | 508/653 77.79% |
+| ssp/internal/ssp/limiter | 43/44 97.73% | 43/44 97.73% |
+| ssp/internal/ssp/netguard | 30/35 85.71% | 30/35 85.71% |
+| ssp/internal/ssp/noticeoutbox | 169/252 67.06% | 220/252 87.30% |
+| ssp/internal/ssp/render | 261/306 85.29% | 261/306 85.29% |
+| ssp/internal/ssp/runtime | 30/59 50.85% | 56/59 94.92% |
+| ssp/internal/ssp/snapshot | 179/264 67.80% | 179/264 67.80% |
+| ssp/internal/ssp/token | 52/57 91.23% | 52/57 91.23% |
+| ssp/internal/ssp/valkey | 90/94 95.74% | 90/94 95.74% |
+
+</details>
 
 ## SSP 与 DMP HTTP 入口（2026-12-28，a590a4a → a2c6719）
 
@@ -201,7 +271,7 @@ Docker 根盘剩余约 215 MiB。隔离项目 oaf94eb67 和严格 E2E 均使用 
 | ssp/internal/ssp/token | 75.44 → 75.44 | +0.00 | 75.44 → 75.44 | +0.00 |
 | ssp/internal/ssp/valkey | 0.00 → 0.00 | +0.00 | 0.00 → 0.00 | +0.00 |
 
-## 缺口与下一批
+## 历史缺口与当时建议（截至 a2c6719）
 
 1. SSP control 集成仅高出约 0.23 个百分点，后续补真实行锁超时、提交失败和恢复后重放。DSP lease 集成仅高于门槛约 0.17 个百分点，继续补真实存储故障和默认可执行的输入边界。Valkey LoadReservation 遇到空结果并伴随读取错误时会返回 ErrInvalidSettlement，可能遮蔽取消或连接故障，ValkeyReserver.Settle 直接透传此错误，调整前需评估通知重试语义。
 2. DSP control 的 GetStatus 在查询失败时返回零值和 nil，可能误报积压已清空。getStatus 直接将结果交给 HTTP 响应，当前验收另查数据库确认交付。是否调整接口错误语义须独立评估。ClickHouse 分步写入中断用现有驱动接口注入故障，未新增生产抽象。
