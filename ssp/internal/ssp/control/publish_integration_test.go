@@ -52,7 +52,7 @@ func publicationStore(t *testing.T) (*SQLStore, *valkey.Client) {
 		if _, delErr := v.Do(ctx, "DEL", "ssp:manifest:{"+tenant+"}"); delErr != nil {
 			t.Error(delErr)
 		}
-		for _, table := range []string{"ssp_config_outbox", "ssp_config_manifest", "ssp_published_config", "placement", "auction_policy", "property", "publisher", "tenant"} {
+		for _, table := range []string{"ssp_config_outbox", "ssp_config_manifest", "ssp_published_config", "dsp_endpoint_creative_review", "dsp_endpoint_creative_whitelist", "dsp_endpoint", "supply_endpoint", "placement", "auction_policy", "property", "publisher", "tenant"} {
 			if _, delErr := db.ExecContext(ctx, "DELETE FROM "+table+" WHERE tenant_id=UNHEX(?)", tenant); delErr != nil {
 				t.Error(delErr)
 			}
