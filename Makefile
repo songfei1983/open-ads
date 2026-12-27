@@ -10,6 +10,8 @@ help:
 		'  make demo-report Show local campaign performance' \
 		'  make demo        Start and seed a clean local sandbox' \
 		'  make build       Build all three Go applications (ssp, dsp, dmp) into bin/' \
+		'  make coverage    Report default statement coverage across five modules' \
+		'  make coverage-integration  Report race coverage against isolated test services' \
 		'  make test        Run tests across all five Go modules' \
 		'  make lint        Lint all Go workspace modules, reporting all failures' \
 		'  make lint-ssp    Lint one workspace module (replace ssp with its directory)' \
@@ -167,3 +169,10 @@ demo-report:
 .PHONY: analytics
 analytics:
 	python3 -B deployments/demo/analytics.py
+
+.PHONY: coverage coverage-integration
+coverage:
+	python3 deployments/scripts/core-coverage.py $(COVERAGE_FLAGS)
+
+coverage-integration:
+	python3 deployments/scripts/core-coverage.py --integration $(COVERAGE_FLAGS)
