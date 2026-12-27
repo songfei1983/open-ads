@@ -1,33 +1,34 @@
 # 核心验收阶段记录（2026-12-27）
 
-基线 fe81353，最新候选 ea4edd8，历史明细表截至 edded2c。参见[固定清单和复测命令](../guides/core-acceptance.md)。Go 1.27.5。下表保留首轮基线，按各包原始语句数计算，变化列单位为百分点。默认与集成分开统计。
+基线 fe81353，最新候选 a2c6719，历史明细表截至 edded2c。参见[固定清单和复测命令](../guides/core-acceptance.md)。Go 1.27.5。下表保留首轮基线，按各包原始语句数计算，变化列单位为百分点。默认与集成分开统计。
 
-## SSP 渲染与请求边界（2026-12-28，基线 f94eb67）
+## SSP 与 DMP HTTP 入口（2026-12-28，a590a4a → a2c6719）
 
-8ed937d 补限流、令牌和网络策略测试，ea4edd8 修复渲染输出并补测。四包带 integration 的 vet、lint 及定向 race 通过。两轮分别按原始语句计算，render 238/305 → 261/306，limiter 34 → 43/44，token 43 → 52/57，netguard 22 → 30/35。
+本批只改测试与记录。cfed0c6 覆盖 SSP 入口，a2c6719 覆盖 DMP 管理授权与关闭顺序。两包分别通过带 integration 标签的 race、vet、golangci-lint。
 
-- 修复前 TestShellOutputContexts 用包含换行和脚本结束标签的签名字段复现脚本提前截断。改用标准 JSON 编码，正常 Base64URL 值不变。未证明外部请求能签发异常字段。复测 HTML 属性转义、每次响应的 CSP nonce 与脚本和样式匹配、素材缺失或格式不支持时禁止缓存和无效点击无跳转。迁移保留 Clicks.RecordClick 边界，ReadStore 仍绑定本地目录，替换时复跑摘要、文件及 HTTP 拒绝契约。
-- Codec 负责受众、版本及认证，调用方检查租户和到期时间。三类声明在到期前 1 ns 有效，到期即失效。保留事件键顺序、无效配置与截断报文拒绝行为，沿用已有篡改测试。
-- Limiter 通过 SetRemote 接入 Do，非整数回包和断开远端沿用本地桶。固定时钟下 64 个竞争者恰放行 4 个，回拨不增发，分段补充不超容量。替换共享桶需另验服务端时间、原子扣减和过期，本地回退不保证全局上限。
-- 保留 DialContext 私网开关和拒绝错误，验证映射地址、共享地址段边界、取消和地址解析错误。未覆盖混合 DNS 应答。域名预检与实际拨号仍可分别解析，未验证两次结果一致。
+- SSP 通过 Handler 发送 SDK 和 OpenRTB 请求。无效站点、来源、尺寸、币种、超限、取消等路径核对响应及 DSP、DMP 调用数。Supply 展示上报验证密钥优先级、签名过期、来源地址和重放。来源拒绝后同一签名可继续验证，签名通过但账本未安装时返回 503，再用同一签名返回 401。此处未安装真实账本，拒绝后账本不变由 E2E 08 另验。
+- 替换 SSP 共享存储时保留限流键隔离、nonce 作用域、SET NX PX 及 300 ms 调用上限。故障注入复现共享存储已接受的 nonce 在切换到本机检查时可再次被接受，随后本机在 TTL 内拒绝重复。此为已知风险，不能依赖回退提供跨副本防重放。未调整可用性策略。SetLedger 和 SetNoticeOutbox 仍接收具体 Store。通知持久化使用脱离请求取消的 500 ms 上下文，失败转进程内发送。替换时须另验持久化失败与重启后的交付，保持展示和通知幂等。
+- DMP 沿用 control.Store，在 HTTP 层注入已验证证书链，未做 TLS 握手。无证书、未知身份、跨租户、只读权限或错误管理令牌均未调用 CreateNamespace。授权成功仅调用一次并传递操作者及请求 ID。存储读取 panic 时响应不含内部详情。Shutdown 早于 Start 后刷新探针仍返回 503。替换存储应保留这些行为，实际写入与审计另由存储层验证。
 
-五模块 make coverage 7823/14714（53.17%），核心 15 → 19/40。三服务 make coverage-integration 10515/14017（75.02%），核心 17 → 21/34。43 包 472 项顶层测试通过 race，零跳过。除目标包外仅集成 noticeoutbox 多命中 1 条，未改该包。两轮报告模式仍有 21 和 13 包未达标。下一阶段建议 SSP adapter/http（两轮 368/576），优先从路由验证令牌拒绝后无写入。
+Docker 根盘可用 175.2 GiB，恢复普通独立卷。首次严格 E2E 因默认地址池耗尽在建网阶段停止。仓库外脚本副本追加仅指定子网的 Compose 覆盖文件，以 a590a4a 构建，开启 --check-scenarios。3 项浏览器测试通过，无 API 替代，场景 16/16，必测无缺失。未验证断电恢复或复跑长压测。
 
-Docker 根盘剩余约 215 MiB。隔离项目 oaf94eb67 和严格 E2E 均使用 MariaDB、ClickHouse 各 1 GiB tmpfs。E2E 在仓库外用 run-e2e.py 副本指定该 Compose 文件与原部署目录，保留 HEAD 构建和 --check-scenarios。真实浏览器通过 16/16，必测无缺失，场景 11 八次请求三次填充。未定位历史 25 ms 预占超时，未改期限。未验证磁盘持久性、未压测。原始证据在本机 /private/tmp/oaf94eb67，见 default、integration 第二行所指目录及 e2e/summary.json，临时配置见 c.yml、e2e.py。
+场景 11 并发 8 次填充 3 次，累计支出 25200 micros、冻结 0。reserve 增加 8 次，全部在 10 ms 桶内，5 次失败日志为预算租约不足或不可用，耗时 4.844–5.186 ms。Valkey wait/connect/write/read 分别增加 6/4/8/8 次，累计耗时增量约 7.81/13.86/0.55/3.06 ms。各阶段和预占超时增量均为零，read 超时计数采样前后均为 1。未复现历史超时，保留 25 ms 期限和原预算断言。证据位于本机 /private/tmp/oa590http，见 e2e/execution.log、net.yml、run.py、disk/summary.json、disk/dsp.log 及 default、integration 第二行指向的目录。
+
+五模块默认 7976/14714（54.21%），核心 19 → 21/40。三服务真实集成 10667/14017（76.10%），核心 21 → 23/34。43 包 483 项顶层测试通过 race，零跳过。两轮 SSP HTTP 368 → 495/576（85.94%），DMP HTTP 133 → 158/181（87.29%）。另有默认 noticeoutbox 多命中 1 条，未改该包。报告模式仍分别有 19、11 个核心包低于 85%。
 
 <details>
 <summary>本轮逐包数据（命中语句 / 全部语句）</summary>
 
 | 范围 | 默认 | 真实集成 |
 |---|---:|---:|
-| total | 7823/14714 53.17% | 10515/14017 75.02% |
+| total | 7976/14714 54.21% | 10667/14017 76.10% |
 | module:console | 194/261 74.33% | — |
-| module:dmp | 1475/3268 45.13% | 2407/3268 73.65% |
+| module:dmp | 1500/3268 45.90% | 2432/3268 74.42% |
 | module:dsp | 2536/5129 49.44% | 3906/5129 76.16% |
 | module:identity | 335/436 76.83% | — |
-| module:ssp | 3283/5620 58.42% | 4202/5620 74.77% |
+| module:ssp | 3411/5620 60.69% | 4329/5620 77.03% |
 | console | 194/261 74.33% | — |
-| dmp/internal/dmp/adapter/http | 133/181 73.48% | 133/181 73.48% |
+| dmp/internal/dmp/adapter/http | 158/181 87.29% | 158/181 87.29% |
 | dmp/internal/dmp/authn | 46/48 95.83% | 46/48 95.83% |
 | dmp/internal/dmp/control | 245/691 35.46% | 483/691 69.90% |
 | dmp/internal/dmp/domain | 28/30 93.33% | 28/30 93.33% |
@@ -52,7 +53,7 @@ Docker 根盘剩余约 215 MiB。隔离项目 oaf94eb67 和严格 E2E 均使用 
 | identity/requestauth | 40/41 97.56% | — |
 | identity/securehttp | 56/65 86.15% | — |
 | identity/vast | 12/14 85.71% | — |
-| ssp/internal/ssp/adapter/http | 368/576 63.89% | 368/576 63.89% |
+| ssp/internal/ssp/adapter/http | 495/576 85.94% | 495/576 85.94% |
 | ssp/internal/ssp/auction | 418/489 85.48% | 418/489 85.48% |
 | ssp/internal/ssp/control | 887/1645 53.92% | 1402/1645 85.23% |
 | ssp/internal/ssp/dmp | 51/58 87.93% | 51/58 87.93% |
@@ -60,7 +61,7 @@ Docker 根盘剩余约 215 MiB。隔离项目 oaf94eb67 和严格 E2E 均使用 
 | ssp/internal/ssp/ledger | 182/653 27.87% | 508/653 77.79% |
 | ssp/internal/ssp/limiter | 43/44 97.73% | 43/44 97.73% |
 | ssp/internal/ssp/netguard | 30/35 85.71% | 30/35 85.71% |
-| ssp/internal/ssp/noticeoutbox | 169/252 67.06% | 221/252 87.70% |
+| ssp/internal/ssp/noticeoutbox | 170/252 67.46% | 221/252 87.70% |
 | ssp/internal/ssp/render | 261/306 85.29% | 261/306 85.29% |
 | ssp/internal/ssp/runtime | 30/59 50.85% | 56/59 94.92% |
 | ssp/internal/ssp/snapshot | 179/264 67.80% | 179/264 67.80% |
@@ -68,6 +69,19 @@ Docker 根盘剩余约 215 MiB。隔离项目 oaf94eb67 和严格 E2E 均使用 
 | ssp/internal/ssp/valkey | 90/94 95.74% | 90/94 95.74% |
 
 </details>
+
+## SSP 渲染与请求边界（2026-12-28，基线 f94eb67）
+
+8ed937d 补限流、令牌和网络策略测试，ea4edd8 修复渲染输出并补测。四包带 integration 的 vet、lint 及定向 race 通过。两轮分别按原始语句计算，render 238/305 → 261/306，limiter 34 → 43/44，token 43 → 52/57，netguard 22 → 30/35。
+
+- 修复前 TestShellOutputContexts 用包含换行和脚本结束标签的签名字段复现脚本提前截断。改用标准 JSON 编码，正常 Base64URL 值不变。未证明外部请求能签发异常字段。复测 HTML 属性转义、每次响应的 CSP nonce 与脚本和样式匹配、素材缺失或格式不支持时禁止缓存和无效点击无跳转。迁移保留 Clicks.RecordClick 边界，ReadStore 仍绑定本地目录，替换时复跑摘要、文件及 HTTP 拒绝契约。
+- Codec 负责受众、版本及认证，调用方检查租户和到期时间。三类声明在到期前 1 ns 有效，到期即失效。保留事件键顺序、无效配置与截断报文拒绝行为，沿用已有篡改测试。
+- Limiter 通过 SetRemote 接入 Do，非整数回包和断开远端沿用本地桶。固定时钟下 64 个竞争者恰放行 4 个，回拨不增发，分段补充不超容量。替换共享桶需另验服务端时间、原子扣减和过期，本地回退不保证全局上限。
+- 保留 DialContext 私网开关和拒绝错误，验证映射地址、共享地址段边界、取消和地址解析错误。未覆盖混合 DNS 应答。域名预检与实际拨号仍可分别解析，未验证两次结果一致。
+
+五模块 make coverage 7823/14714（53.17%），核心 15 → 19/40。三服务 make coverage-integration 10515/14017（75.02%），核心 17 → 21/34。43 包 472 项顶层测试通过 race，零跳过。除目标包外仅集成 noticeoutbox 多命中 1 条，未改该包。两轮报告模式仍有 21 和 13 包未达标。下一阶段建议 SSP adapter/http（两轮 368/576），优先从路由验证令牌拒绝后无写入。
+
+Docker 根盘剩余约 215 MiB。隔离项目 oaf94eb67 和严格 E2E 均使用 MariaDB、ClickHouse 各 1 GiB tmpfs。E2E 在仓库外用 run-e2e.py 副本指定该 Compose 文件与原部署目录，保留 HEAD 构建和 --check-scenarios。真实浏览器通过 16/16，必测无缺失，场景 11 八次请求三次填充。未定位历史 25 ms 预占超时，未改期限。未验证磁盘持久性、未压测。原始证据在本机 /private/tmp/oaf94eb67，见 default、integration 第二行所指目录及 e2e/summary.json，临时配置见 c.yml、e2e.py。
 
 ## 保留清理与通知恢复（2026-12-28，基线 3f59506）
 
@@ -192,4 +206,4 @@ Docker 根盘剩余约 215 MiB。隔离项目 oaf94eb67 和严格 E2E 均使用 
 1. SSP control 集成仅高出约 0.23 个百分点，后续补真实行锁超时、提交失败和恢复后重放。DSP lease 集成仅高于门槛约 0.17 个百分点，继续补真实存储故障和默认可执行的输入边界。Valkey LoadReservation 遇到空结果并伴随读取错误时会返回 ErrInvalidSettlement，可能遮蔽取消或连接故障，ValkeyReserver.Settle 直接透传此错误，调整前需评估通知重试语义。
 2. DSP control 的 GetStatus 在查询失败时返回零值和 nil，可能误报积压已清空。getStatus 直接将结果交给 HTTP 响应，当前验收另查数据库确认交付。是否调整接口错误语义须独立评估。ClickHouse 分步写入中断用现有驱动接口注入故障，未新增生产抽象。
 3. DSP control 与 DMP snapshot 的正常事务路径依赖真实存储，默认覆盖率仍低。下一轮优先可独立表达的权限、预算、输入校验、取消与协议行为。对真实存储特性保留集成验证，不能以重复模拟 SQL 的方式替代实际事务。
-4. 下一批建议核对 SSP render 和 limiter 的输入、取消和限流边界。场景 11 仍有偶发风险。在空间充足的独立机按指南用新标签、新卷和 --check-scenarios 重复冷启动，保留每次结果。对比 budget_probe 前后 wait/connect/write/read 的计数、耗时桶和超时增量，按 DSP 日志时间对齐容器 CPU 限流、Valkey 慢日志与宿主机调度延迟。若复现，在隔离副本对照预热连接，固定 8 并发、25 ms 和预算，区分排队与已写未读。适配器替换前后重复本轮契约。
+4. 下一批建议核对 DSP adapter/http（357/476）的授权、取消与通知重放，并单独评估 SSP 共享 nonce 存储故障时的防重放策略。场景 11 仍有偶发风险。在空间充足的独立机按指南用新标签、新卷和 --check-scenarios 重复冷启动，保留每次结果。对比 budget_probe 前后 wait/connect/write/read 的计数、耗时桶和超时增量，按 DSP 日志时间对齐容器 CPU 限流、Valkey 慢日志与宿主机调度延迟。若复现，在隔离副本对照预热连接，固定 8 并发、25 ms 和预算，区分排队与已写未读。适配器替换前后重复本轮契约。
