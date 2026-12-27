@@ -67,12 +67,32 @@ test("SSP UI draft -> explicit publish -> real SDK impression -> both ledgers", 
   await expect(page.getByLabel("真实 Placement ID", { exact: true })).toHaveValue(/^[0-9a-f]{32}$/);
   await page.getByLabel("SSP Sandbox 地址", { exact: true }).fill("http://127.0.0.1:8080");
   await expect(page.locator("#consent")).not.toBeChecked();
+  const endpoint = "http://127.0.0.1:8080/sdk/v1/impressions";
+  await page.route(endpoint, async route => {
+    if (route.request().method() === "POST") {
+      fs.writeFileSync(path.join(evidence, "impression-ready"), "");
+      await expect.poll(() => fs.existsSync(path.join(evidence, "dsp-paused")), { timeout: 10000 }).toBe(true);
+    }
+    await route.continue();
+  });
   const impression = page.waitForRequest(req =>
     req.method() === "POST" && new URL(req.url()).pathname === "/sdk/v1/impressions");
   await page.getByRole("button", { name: /发送广告请求/ }).click();
   await expect(page.locator("#result-badge")).toContainText("真实API · 广告已填充");
   await page.locator("#render-frame").scrollIntoViewIfNeeded();
   await expect.poll(async () => (await records(request, "ssp")).length, { timeout: 20_000 }).toBe(beforeSSP.length + 1);
+  const payable = (await records(request, "ssp")).find(row =>
+    !beforeSSP.some(old => old.entry_id === row.entry_id));
+  const eventStatus = async () => {
+    const result = await request.get("/api/ssp/admin/v1/billable-outbox?limit=200");
+    expect(result.status()).toBe(200);
+    return (await result.json()).find(row => row.event_id === payable.source_event_id);
+  };
+  await expect.poll(async () => {
+    const row = await eventStatus();
+    return row?.status === "pending" && row.attempt_count >= 1 && Boolean(row.last_error);
+  }, { timeout: 12000, intervals: [100, 200] }).toBe(true);
+  fs.writeFileSync(path.join(evidence, "retry-recorded"), "");
   await expect.poll(async () => (await records(request, "dsp")).length, { timeout: 20_000 }).toBe(beforeDSP.length + 1);
   const afterSSP = await records(request, "ssp");
   const afterDSP = await records(request, "dsp");
@@ -82,7 +102,6 @@ test("SSP UI draft -> explicit publish -> real SDK impression -> both ledgers", 
   expect(ssp[0].amount_micros).toBe(4200); expect(dsp[0].amount_micros).toBe(4200);
   expect(ssp[0].currency).toBe("USD"); expect(dsp[0].currency).toBe("USD");
   const original = await impression;
-  const endpoint = "http://127.0.0.1:8080/sdk/v1/impressions";
   expect(original.url()).toBe(endpoint);
   // Never include the event token in screenshots or the result summary.
   const replay = () => request.post(endpoint, { data: original.postDataBuffer() });
@@ -125,7 +144,13 @@ test("SSP UI draft -> explicit publish -> real SDK impression -> both ledgers", 
   expect(await records(request, "dsp")).toEqual(afterDSP);
   fs.writeFileSync(path.join(evidence, "ledger-check.json"), JSON.stringify({ ssp_added: ssp.length, dsp_added: dsp.length, amount_micros: 4200, currency: "USD", outbox_delivered: true }));
   expect(errors).toEqual([]);
-  verified(1, 2, 3, 7, 8);
+  fs.writeFileSync(path.join(evidence, "booking.json"), JSON.stringify({
+    ssp: ssp[0].entry_id, dsp: dsp[0].entry_id,
+  }));
+  const recovered = await eventStatus();
+  expect(recovered.status).toBe("delivered");
+  expect(recovered.attempt_count).toBeGreaterThanOrEqual(2);
+  verified(1, 2, 3, 7, 8, 12);
 });
 
 test("DSP UI creates and publishes a real campaign; all read menus render", async ({ page, request }) => {
@@ -180,7 +205,7 @@ test("DSP UI creates and publishes a real campaign; all read menus render", asyn
   verified(4, 9, 10);
 });
 
-test("DMP creates definitions, verifies and publishes a snapshot, then revokes a synthetic subject", async ({ page }) => {
+test("DMP creates definitions, verifies and publishes a snapshot, then revokes a synthetic subject", async ({ page, request }) => {
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   const provider = `i10-provider-${fixture.label}`, segment = `i10-segment-${fixture.label}`;
@@ -218,6 +243,29 @@ test("DMP creates definitions, verifies and publishes a snapshot, then revokes a
   await expect(job).toContainText("当前服务", { timeout: 15000 });
   await page.goto("/ui/dmp#overview");
   await expect(page.getByRole("table")).toContainText(provider);
+  const publications = async () => {
+    const response = await request.get("/api/dmp/internal/v1/publications");
+    expect(response.status()).toBe(200);
+    return (await response.json()).filter(row => row.provider_id === provider);
+  };
+  const serving = await publications();
+  expect(serving).toHaveLength(1);
+  const snapshots = "/api/dmp/internal/v1/snapshots";
+  const invalid = await request.post(snapshots, { data: {
+    provider_id: provider, namespace: fixture.namespace, schema_version: 1,
+    source_version: "incomplete", expected_rows: 1,
+  } });
+  expect(invalid.status()).toBe(201);
+  const pending = (await invalid.json()).snapshot_id;
+  expect(pending).toBeTruthy();
+  const verification = await request.post(`${snapshots}/${pending}/verify`);
+  expect(verification.status()).toBe(422);
+  expect((await verification.json()).code).toBe("verification_failed");
+  const rejected = await request.post(`${snapshots}/${pending}/publish`);
+  expect(rejected.status()).toBe(409);
+  expect((await rejected.json()).code).toBe("invalid_state");
+  expect(await publications()).toEqual(serving);
+  verified(14);
   await page.goto("/ui/dmp#revocations");
   await page.getByRole("button", { name: "登记撤回" }).click();
   await dialog.getByLabel("Namespace").selectOption(fixture.namespace);

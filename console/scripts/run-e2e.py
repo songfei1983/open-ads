@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build a committed candidate and exercise the console against fresh real services."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import ipaddress
 import hashlib
 import json
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import urllib.error
 import urllib.request
 
 from importlib.util import module_from_spec, spec_from_file_location
@@ -20,6 +22,95 @@ REPO = Path(__file__).resolve().parents[2]
 spec = spec_from_file_location('ui_runner', Path(__file__).with_name('run-ui-tests.py'))
 ui = module_from_spec(spec)
 spec.loader.exec_module(ui)
+
+
+def verify_reversals(tokens, booking):
+    """Use only the synthetic booking from this run and keep finance tokens outside the browser."""
+    for service, port, ledger, suffix in (
+        ('ssp', 28080, 'publisher-payable', ':reversal'),
+        ('dsp', 28081, 'spend-ledger', '/reversal'),
+    ):
+        original = booking[service]
+        if not re.fullmatch('[a-f0-9]{32}', original):
+            raise ValueError('unexpected booking identifier')
+        base = f'http://127.0.0.1:{port}/admin/v1/{ledger}'
+        headers = {'Authorization': 'Bearer ' + tokens[service.upper() + '_FINANCE_TOKEN'],
+                   'Content-Type': 'application/json', 'X-Actor': 'sandbox-finance'}
+
+        def call(path, expected, data=None):
+            body = None if data is None else json.dumps(data).encode()
+            req = urllib.request.Request(base + path, data=body, headers=headers)
+            try:
+                response = urllib.request.urlopen(req, timeout=10)
+            except urllib.error.HTTPError as error:
+                response = error
+            with response:
+                if response.code != expected:
+                    raise RuntimeError(f'{service} ledger expected {expected}, received {response.code}')
+                return json.load(response)
+
+        path = '/' + original + suffix
+        adjustment = {'amount_micros': 2000, 'reason': 'sandbox-adjustment'}
+        first = call(path, 201, adjustment)
+        assert first['reverses_entry_id'] == original
+        assert call(path, 201, adjustment) == first
+        assert call(path, 422, {'amount_micros': 2201, 'reason': 'over-limit'})['code'] == 'reversal_rejected'
+        for route in ('?limit=200', '/audit?limit=200'):
+            rows = [r for r in call(route, 200) if r.get('reverses_entry_id') == original]
+            assert len(rows) == 1 and rows[0]['entry_id'] == first['entry_id']
+            assert rows[0]['amount_micros'] == -2000
+            if route.startswith('/audit'):
+                assert rows[0]['action'] == 'reversal' and rows[0]['reason'] == adjustment['reason']
+
+
+def verify_tenant_boundary(namespace, first_token, second_token):
+    """Two real DMP instances share storage but have distinct configured tenants."""
+    def namespaces(port, token, payload=None):
+        body = json.dumps(payload).encode() if payload else None
+        req = urllib.request.Request(f'http://127.0.0.1:{port}/admin/v1/namespaces', data=body,
+                                     headers={'Authorization': 'Bearer '+token, 'Content-Type': 'application/json'})
+        with urllib.request.urlopen(req, timeout=10) as response:
+            assert response.status == (201 if payload else 200)
+            return json.load(response)
+
+    assert not any(row['id'] == namespace for row in namespaces(28084, second_token))
+    namespaces(28084, second_token, {'id': namespace, 'display_name': 'Second tenant',
+                                    'hashing_algorithm': 'hmac-sha256', 'subject_key_version': 1,
+                                    'retention_months': 3})
+    for port, token, display in [(28082, first_token, 'Browser fixture'), (28084, second_token, 'Second tenant')]:
+        rows = [row for row in namespaces(port, token) if row['id'] == namespace]
+        assert len(rows) == 1 and rows[0]['display_name'] == display
+
+
+def run_browser_with_outage(run, command, evidence, app, runtime_images):
+    """Pause only this sandbox's DSP between the bid and the real impression POST."""
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        browser = pool.submit(run, command)
+
+        def await_signal(name, timeout):
+            deadline = time.monotonic() + timeout
+            while not (evidence/name).exists():
+                if browser.done():
+                    browser.result()
+                    raise RuntimeError('Browser ended before ' + name)
+                if time.monotonic() > deadline:
+                    raise TimeoutError('Missing browser signal: ' + name)
+                time.sleep(.05)
+
+        await_signal('impression-ready', 150)
+        if runtime_images:
+            stop, resume = ['docker', 'pause', app+'-dsp'], ['docker', 'unpause', app+'-dsp']
+        else:
+            signal = ['docker', 'exec', app, 'sh', '-ec']
+            stop = signal + ['kill -STOP "$(pidof dsp)"']
+            resume = signal + ['kill -CONT "$(pidof dsp)"']
+        run(stop)
+        try:
+            (evidence/'dsp-paused').touch()
+            await_signal('retry-recorded', 15)
+        finally:
+            run(resume)
+        browser.result()
 
 
 def main():
@@ -31,6 +122,8 @@ def main():
     parser.add_argument('--subnet', type=ipaddress.IPv4Network, help='dedicated private Docker subnet when automatic allocation is exhausted')
     parser.add_argument('--check-scenarios', action='store_true', help='require 85% and all mandatory scenarios')
     args = parser.parse_args()
+    if not __debug__:
+        parser.error('E2E assertions require Python without -O')
     root = args.output.resolve()
     if not re.fullmatch('[a-z0-9-]{1,25}', args.label) or root.is_relative_to(REPO):
         parser.error('use a new short sandbox label and private output outside the repository')
@@ -68,14 +161,14 @@ def main():
         try:
             # Compose mounts these checkout files; require them to match the built candidate.
             run(['git', '-c', 'core.fsmonitor=false', 'diff', '--exit-code', args.revision, '--', 'ssp', 'dsp', 'dmp', 'identity', 'deployments/docker-compose.yml', 'deployments/mariadb-init', 'deployments/valkey'])
-            for suffix in ('mariadb', 'valkey', 'clickhouse', 'app', 'browser', 'app-ssp', 'app-dsp', 'app-dmp', 'app-console'):
+            for suffix in ('mariadb', 'valkey', 'clickhouse', 'app', 'browser', 'app-ssp', 'app-dsp', 'app-dmp', 'app-dmp-other', 'app-console'):
                 if capture(['docker', 'ps', '-aq', '--filter', 'name=^/'+base+'-'+suffix+'$']).strip():
                     raise RuntimeError('sandbox container name already exists')
             for kind in ('ps', 'volume ls', 'network ls'):
                 flags = ['-aq'] if kind == 'ps' else ['-q']
                 if capture(['docker', *kind.split(), *flags, '--filter', 'label=com.docker.compose.project='+base]).strip():
                     raise RuntimeError('sandbox label already owns resources; choose a new label')
-            for port in (28080, 28081, 28082, 28083):
+            for port in (28080, 28081, 28082, 28083, 28084):
                 with socket.socket() as probe:
                     probe.bind(('127.0.0.1', port))
             architecture = capture(['docker', 'info', '--format', '{{.Architecture}}']).decode().strip()
@@ -120,10 +213,12 @@ def main():
             app = base+'-app'
             (root/'assets').mkdir()
             owned.append(app)
-            ports = [arg for port in range(8080, 8084) for arg in ('-p', f'127.0.0.1:{port+20000}:{port}')]
+            ports = [arg for port in range(8080, 8085) for arg in ('-p', f'127.0.0.1:{port+20000}:{port}')]
             run(['docker', 'run', '--rm', '-d', '--name', app, '--user', f'{os.getuid()}:{os.getgid()}', '--network', base+'_default', '-v', str(root)+':/probe', *ports,
                  '--entrypoint', '/bin/sh', 'valkey/valkey:7.2-alpine', '-c', 'sleep 7200'])
-            for service in ('dmp', 'dsp', 'ssp', 'console'):
+            other_token = secrets.token_hex(24)
+            for instance in ('dmp', 'dmp-other', 'dsp', 'ssp', 'console'):
+                service = instance.split('-')[0]
                 settings = config[service]['environment'] | tokens | {
                     'SSP_DB_HOST': base+'-mariadb', 'DSP_DB_HOST': base+'-mariadb',
                     'CLICKHOUSE_ADDR': base+'-clickhouse:9000', 'VALKEY_ADDR': base+'-valkey:6379', 'DSP_VALKEY_ADDR': base+'-valkey:6379',
@@ -132,17 +227,20 @@ def main():
                     'OPENADS_ASSET_STORE_ROOT': '/probe/assets', 'DSP_SETTLEMENT_CACHE_EPOCH': base,
                     'SSP_ADMIN_URL': 'http://127.0.0.1:8080', 'DSP_ADMIN_URL': 'http://127.0.0.1:8081', 'DMP_ADMIN_URL': 'http://127.0.0.1:8082',
                     'CONSOLE_WEB_DIR': '/probe/release/console-web', 'CONSOLE_PORT': '8083'}
+                if instance == 'dmp-other':
+                    settings.update(DMP_PORT='8084', DMP_ADMIN_TENANT_ID=secrets.token_hex(16),
+                                    DMP_ADMIN_TOKEN=other_token, DMP_INTERNAL_TOKEN=secrets.token_hex(24))
                 flags = [arg for key, value in settings.items() for arg in ('-e', f'{key}={value}')]
                 if runtime_images:
                     if service == 'console':
                         flags += ['-e', 'CONSOLE_WEB_DIR=/app/web']
-                    name = app+'-'+service
+                    name = app+'-'+instance
                     owned.append(name)
                     run(['docker', 'run', '--rm', '-d', '--name', name, '--user', f'{os.getuid()}:{os.getgid()}',
                          '--network', 'container:'+app, '-v', str(root)+':/probe', *flags, runtime_images[service]])
                 else:
-                    run(['docker', 'exec', '-d', *flags, app, '/bin/sh', '-c', f'/probe/release/bin/{service} >/probe/{service}.log 2>&1'])
-            for port in range(28080, 28084):
+                    run(['docker', 'exec', '-d', *flags, app, '/bin/sh', '-c', f'/probe/release/bin/{service} >/probe/{instance}.log 2>&1'])
+            for port in range(28080, 28085):
                 wait(['curl', '-fsS', f'http://127.0.0.1:{port}/healthz'])
             wait(['curl', '-fsS', 'http://127.0.0.1:28082/readyz'])
             fixture = root/'fixture.json'
@@ -155,6 +253,8 @@ def main():
             request = urllib.request.Request('http://127.0.0.1:28082/admin/v1/namespaces', data=json.dumps({'id': namespace, 'display_name': 'Browser fixture', 'hashing_algorithm': 'hmac-sha256', 'subject_key_version': 1, 'retention_months': 3}).encode(), headers={'Authorization': 'Bearer '+tokens['DMP_ADMIN_TOKEN'], 'Content-Type': 'application/json'})
             with urllib.request.urlopen(request, timeout=10) as response:
                 assert response.status == 201
+            wait(['curl', '-fsS', 'http://127.0.0.1:28084/readyz'])
+            verify_tenant_boundary(namespace, tokens['DMP_ADMIN_TOKEN'], other_token)
             fixture.write_text(json.dumps(json.loads(fixture.read_text()) | {'namespace': namespace, 'label': args.label})+'\n')
             run(['npm', '--prefix', 'console', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'])
             # A digest-pinned local browser image is also usable offline.
@@ -166,8 +266,9 @@ def main():
             browser = base+'-browser'
             owned.append(browser)
             (root/'browser').mkdir()
-            run(['docker', 'run', '--rm', '--init', '--name', browser, '--network', 'container:'+app, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--shm-size', '512m', '--user', f'{os.getuid()}:{os.getgid()}',
-                 '-v', str(REPO/'console')+':/work:ro', '-v', str(root)+':/evidence', '-w', '/work', '-e', 'CONSOLE_REAL_FIXTURE=/evidence/fixture.json', '-e', 'CONSOLE_E2E_OUTPUT=/evidence/browser', ui.IMAGE, 'npx', 'playwright', 'test'])
+            (root/'browser/scenario-15.ok').write_text('passed\n')
+            run_browser_with_outage(run, ['docker', 'run', '--rm', '--init', '--name', browser, '--network', 'container:'+app, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--shm-size', '512m', '--user', f'{os.getuid()}:{os.getgid()}',
+                 '-v', str(REPO/'console')+':/work:ro', '-v', str(root)+':/evidence', '-w', '/work', '-e', 'CONSOLE_REAL_FIXTURE=/evidence/fixture.json', '-e', 'CONSOLE_E2E_OUTPUT=/evidence/browser', ui.IMAGE, 'npx', 'playwright', 'test'], root/'browser', app, runtime_images)
             stats = json.loads((root/'browser/ui-report.json').read_text())['stats']
             assert stats['expected'] == 3 and stats['unexpected'] == stats['flaky'] == stats['skipped'] == 0
             workflow = json.loads((root/'browser/ledger-check.json').read_text())
@@ -178,6 +279,8 @@ def main():
                     assert hashlib.sha256((release/relative).read_bytes()).hexdigest() == expected
             pictures = sorted((root/'browser').glob('*.png'))
             assert len(pictures) >= 6
+            verify_reversals(tokens, json.loads((root/'browser/booking.json').read_text()))
+            (root/'browser/scenario-13.ok').write_text('passed\n')
             scenarios = set(range(1, 17))
             mandatory = scenarios - {1, 4, 5}
             verified = {i for i in scenarios if (root/'browser'/f'scenario-{i}.ok').is_file()}
