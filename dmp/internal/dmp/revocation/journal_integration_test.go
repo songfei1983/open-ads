@@ -13,7 +13,8 @@ import (
 	"github.com/songfei1983/open-ads/dmp/internal/dmp/control"
 )
 
-func TestJournalImportsHistoryPreservesDeadlineAndRefusesLostWrites(t *testing.T) {
+func historyStore(t *testing.T) (context.Context, *Store) {
+	t.Helper()
 	address := os.Getenv("DMP_CLICKHOUSE_TEST_ADDR")
 	if address == "" {
 		t.Skip("DMP_CLICKHOUSE_TEST_ADDR is not set")
@@ -25,13 +26,17 @@ func TestJournalImportsHistoryPreservesDeadlineAndRefusesLostWrites(t *testing.T
 		return fallback
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	conn, err := control.OpenClickHouse(ctx, address, env("DMP_CLICKHOUSE_TEST_USER", "dmp_user"), env("DMP_CLICKHOUSE_TEST_PASSWORD", "dmp_clickhouse_password"), env("DMP_CLICKHOUSE_TEST_DATABASE", "dmp"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer checkJournalClose(t, conn.Close)
-	store := NewStore(conn, uuid.New())
+	t.Cleanup(func() { checkJournalClose(t, conn.Close) })
+	return ctx, NewStore(conn, uuid.New())
+}
+
+func TestJournalImportsHistoryPreservesDeadlineAndRefusesLostWrites(t *testing.T) {
+	ctx, store := historyStore(t)
 	defer checkJournalClose(t, store.CloseJournal)
 	received := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Millisecond)
 	now := received
@@ -154,5 +159,61 @@ func checkOfflineJournal(ctx context.Context, t *testing.T, store *Store, reques
 	tokens, err := store.TokensOf(ctx, newRequest.RevocationID)
 	if err != nil || len(tokens) != 0 {
 		t.Fatalf("CH write happened before journal: %v", err)
+	}
+}
+
+func TestJournalBootstrapRejectsAmbiguousTenantHistory(t *testing.T) {
+	for _, kind := range []string{"namespace", "late-token"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx, s := historyStore(t)
+			other := NewStore(s.conn, uuid.New())
+			r := recoveryRequest(t)
+			r.Tokens = r.Tokens[:1]
+			now := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
+			s.now = func() time.Time { return now }
+			if err := s.Record(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+			if err := other.Record(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+			if kind == "namespace" {
+				r.Namespace = "conflict"
+			} else {
+				now = now.Add(time.Minute)
+				if _, err := s.AppendStatus(ctx, Status{RevocationID: r.RevocationID, PhysicalDeleteStatus: DeleteCompleted, OnlineStatus: OnlineDenied}); err != nil {
+					t.Fatal(err)
+				}
+				r.Tokens[0].KeyVersion++
+			}
+			now = now.Add(time.Minute)
+			if err := s.Record(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(t.TempDir(), "ambiguous")
+			if err := s.InitializeJournal(ctx, dir); err == nil || !strings.Contains(err.Error(), "historical") {
+				t.Fatalf("bootstrap: %v", err)
+			}
+			if err := s.EnableJournal(ctx, dir); err == nil {
+				t.Fatal("enabled partial history")
+			}
+			checkIsolatedRecovery(ctx, t, other, r.RevocationID)
+		})
+	}
+}
+
+func checkIsolatedRecovery(ctx context.Context, t *testing.T, other *Store, id string) {
+	t.Helper()
+	clean := filepath.Join(t.TempDir(), "clean")
+	if err := other.InitializeJournal(ctx, clean); err != nil {
+		t.Fatal(err)
+	}
+	if err := other.EnableJournal(ctx, clean); err != nil {
+		t.Fatal(err)
+	}
+	defer checkJournalClose(t, other.CloseJournal)
+	tokens, err := other.TokensOf(ctx, id)
+	if err != nil || len(tokens) != 1 || tokens[0].Namespace != "privacy" || tokens[0].KeyVersion != 1 {
+		t.Fatalf("foreign history: %+v %v", tokens, err)
 	}
 }
