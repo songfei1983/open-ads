@@ -544,3 +544,108 @@ func checkDualScopeRollback(t *testing.T, ctx context.Context, db *sql.DB, store
 		t.Fatal("duplicate source must roll back both accounts")
 	}
 }
+
+func TestRuntimeReserveLostReply(t *testing.T) {
+	db := newIntegrationDB(t)
+	ctx := t.Context()
+	tenant, line := randomHex(t, 16), randomHex(t, 16)
+	seedLineItem(t, ctx, db, tenant, randomHex(t, 16), randomHex(t, 16), line, "USD")
+	tenantID, lineID := hex.EncodeToString(tenant), hex.EncodeToString(line)
+	store, err := lease.NewSQLBudgetStore(db, tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	for _, scope := range []string{"daily", "lifetime"} {
+		if err := store.EnsureAccount(ctx, lineID, scope, now, "USD", 100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grants, err := store.AllocateRuntimeGrants(ctx, lineID, "owner", "request", 100, now)
+	if err != nil || len(grants) != 2 {
+		t.Fatal(grants, err)
+	}
+	for _, g := range grants {
+		if ok, err := store.ClaimRuntimeInstall(ctx, g.LeaseID); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	exerciseLostReply(t, tenantID, grants, now)
+	for _, step := range []struct {
+		after       time.Duration
+		count, held int
+	}{
+		{time.Minute, 0, 100}, {16 * time.Minute, 2, 0}, {17 * time.Minute, 0, 0},
+	} {
+		if n, err := store.ReclaimExpiredLeases(ctx, now.Add(step.after)); err != nil || n != step.count {
+			t.Fatalf("reclaimed %d: %v", n, err)
+		}
+		var matched int
+		err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM budget_account a JOIN budget_lease l
+ ON l.tenant_id=a.tenant_id AND l.line_item_id=a.line_item_id AND l.budget_scope=a.budget_scope AND l.period_start=a.period_start
+ WHERE a.tenant_id=? AND a.spent_micros=0 AND a.leased_micros=? AND l.held_micros=a.leased_micros
+ AND a.spent_micros+a.leased_micros<=a.budget_limit_micros`, tenant, step.held).Scan(&matched)
+		if err != nil || matched != 2 {
+			t.Fatalf("after %s: %d balanced scopes: %v", step.after, matched, err)
+		}
+	}
+}
+
+func exerciseLostReply(t *testing.T, tenant string, grants []lease.LeaseGrant, now time.Time) {
+	t.Helper()
+	client := &valkey.Client{Address: os.Getenv("DSP_VALKEY_TEST_ADDR"), Username: os.Getenv("DSP_VALKEY_TEST_USER"), Password: os.Getenv("DSP_VALKEY_TEST_PASSWORD")}
+	if client.Address == "" {
+		t.Skip("DSP_VALKEY_TEST_ADDR is not set")
+	}
+	defer closeTestResource(t, client)
+	a, err := lease.NewValkeyBudgetAllocator(client, tenant, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := lease.NewValkeyReserver(a, 30*time.Second, 11*time.Minute, time.Second, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if err := r.InstallRuntimeGrants(ctx, grants, []bool{true, true}); err != nil {
+		t.Fatal(err)
+	}
+	demands := make([]lease.Demand, 0, len(grants))
+	for _, g := range grants {
+		demands = append(demands, lease.Demand{ScopeID: g.ScopeID, AmountMicros: 60})
+	}
+	// Stall only the reader of the warm connection after sending EVAL.
+	bid, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
+	defer cancel()
+	client.ObserveStage = func(stage string, _ time.Duration, err error) {
+		if stage == "write" && err == nil {
+			<-bid.Done()
+		}
+	}
+	id := randomUUIDString(t)
+	_, err = r.ReserveForBid(bid, id, demands, now)
+	client.ObserveStage = nil
+	if !errors.Is(err, os.ErrDeadlineExceeded) && !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("lost reply: %v", err)
+	}
+	if _, err := r.ReserveForBid(ctx, randomUUIDString(t), demands, now); !errors.Is(err, lease.ErrInsufficientBudget) {
+		t.Fatalf("second hold: %v", err)
+	}
+	if _, err := r.ReserveForBid(ctx, id, demands, now); err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	assertLostReplyBalances(t, client, tenant, grants)
+}
+
+func assertLostReplyBalances(t *testing.T, client *valkey.Client, tenant string, grants []lease.LeaseGrant) {
+	t.Helper()
+	ctx := t.Context()
+	for _, g := range grants {
+		for field, want := range map[string]string{"available_micros": "40", "held_micros": "60"} {
+			got, err := client.Do(ctx, "HGET", "dsp:budget:runtime:{"+tenant+"}:"+g.LeaseID, field)
+			if err != nil || got != want {
+				t.Fatalf("%s %s=%v: %v", g.ScopeID, field, got, err)
+			}
+		}
+	}
+}
