@@ -1,7 +1,9 @@
 package dmp_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -161,5 +163,28 @@ func TestResolveRejectsTrailingAndOversizedResponse(t *testing.T) {
 				t.Fatal("invalid DMP response accepted")
 			}
 		})
+	}
+}
+
+func TestResolveCanceledOrInvalidTarget(t *testing.T) {
+	var calls atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
+	defer s.Close()
+	a := newAdapter(s.URL, []byte(strings.Repeat("k", 31)))
+	if token, err := a.SubjectToken("user"); err == nil || token != "" {
+		t.Fatal("short key issued a token")
+	}
+	a.HMACKey = append(a.HMACKey, 'k')
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if segments, err := a.Resolve(ctx, "req", "user", 1); !errors.Is(err, dmp.ErrUnavailable) || segments != nil {
+		t.Fatalf("canceled: %v %v", segments, err)
+	}
+	a.BaseURL = "http://%zz"
+	if segments, err := a.Resolve(t.Context(), "req", "user", 1); !errors.Is(err, dmp.ErrUnavailable) || segments != nil {
+		t.Fatalf("invalid URL: %v %v", segments, err)
+	}
+	if calls.Load() != 0 {
+		t.Fatal("unexpected identity lookup")
 	}
 }

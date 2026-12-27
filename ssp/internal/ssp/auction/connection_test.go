@@ -3,6 +3,7 @@ package auction
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -179,5 +180,16 @@ func TestBidderSkipsUnusableParentBudget(t *testing.T) {
 	result := engine.callBidder(ctx, snapshot.DSPEndpoint{BidURL: "https://dsp.test/bid", TimeoutMS: 50}, []byte(`{}`), Request{}, time.Now().Add(time.Second))
 	if result.outcome != "timeout" {
 		t.Fatalf("unexpected late request: %s", result.outcome)
+	}
+}
+
+func TestExpiredParentPreventsBidDispatch(t *testing.T) {
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("dispatched after deadline") }))
+	defer server.Close()
+	got := (&Engine{}).callBidder(ctx, snapshot.DSPEndpoint{BidURL: server.URL}, nil, Request{}, time.Now().Add(time.Second))
+	if got.outcome != "timeout" || !errors.Is(got.err, context.DeadlineExceeded) {
+		t.Fatalf("expired bid: %+v", got)
 	}
 }

@@ -398,3 +398,40 @@ func checkWinnerLoss(t *testing.T, n auction.Notice, lossURL string) {
 		t.Fatalf("invalid loss: %+v", n)
 	}
 }
+
+func TestRejectedBidLossContract(t *testing.T) {
+	for _, tc := range []struct {
+		field  string
+		value  any
+		reason string
+	}{
+		{"impid", "2", "invalid_response"},
+		{"price", -1, "invalid_response"},
+		{"id", "", "invalid_response"},
+		{"reservation_ref", "", "invalid_response"},
+		{"w", 729, "creative_not_whitelisted"},
+		{"asset_ref", "other", "creative_not_whitelisted"},
+		{"asset_height_px", 91, "creative_not_whitelisted"},
+		{"landing_url", "https://other.test", "creative_not_whitelisted"},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			server, _ := bidder(t, 2, func(response map[string]any) {
+				seat := response["seatbid"].([]any)[0].(map[string]any)
+				bid := seat["bid"].([]any)[0].(map[string]any)
+				ext := bid["ext"].(map[string]any)
+				target := bid
+				switch tc.field {
+				case "reservation_ref":
+					target = ext
+				case "asset_ref", "asset_height_px", "landing_url":
+					target = ext["openads"].(map[string]any)
+				}
+				target[tc.field] = tc.value
+			})
+			got := engine().Run(t.Context(), manifestFor(endpoint("one", 1, server.URL)), request())
+			if got.Filled || !contains(got.Rejections, tc.reason) || len(got.Notices) != 1 || got.Notices[0].Reason != auction.LossExchangeFilter || got.Notices[0].ReplaySafe != (tc.field != "reservation_ref") {
+				t.Fatalf("unexpected rejection: %+v", got)
+			}
+		})
+	}
+}
