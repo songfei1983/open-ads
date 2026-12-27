@@ -41,13 +41,7 @@ func TestDatabaseParametersPreserveValuesWithoutPerCallPrepare(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeDatabaseTest(t, legacyConn)
-	var client, connection, results, collation string
-	if err := conn.QueryRowContext(ctx, "SELECT @@character_set_client, @@character_set_connection, @@character_set_results, @@collation_connection").Scan(&client, &connection, &results, &collation); err != nil {
-		t.Fatal(err)
-	}
-	if client != "utf8mb4" || connection != "utf8mb4" || results != "utf8mb4" || collation != "utf8mb4_general_ci" {
-		t.Fatal("unsafe or unexpected connection character set")
-	}
+	checkDatabaseSessions(t, db, conn)
 	var label string
 	var before, after int64
 	if err := conn.QueryRowContext(ctx, "SHOW SESSION STATUS LIKE 'Com_stmt_prepare'").Scan(&label, &before); err != nil {
@@ -66,6 +60,26 @@ func TestDatabaseParametersPreserveValuesWithoutPerCallPrepare(t *testing.T) {
 	}
 	if after != before {
 		t.Fatal("one-shot parameter queries still prepared statements")
+	}
+}
+
+func checkDatabaseSessions(t *testing.T, db *sql.DB, first *sql.Conn) {
+	t.Helper()
+	// Keep the first connection leased so the pool has to initialize another session.
+	second, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeDatabaseTest(t, second)
+	for i, conn := range []*sql.Conn{first, second} {
+		var client, connection, results, collation string
+		row := conn.QueryRowContext(t.Context(), "SELECT @@character_set_client, @@character_set_connection, @@character_set_results, @@collation_connection")
+		if err := row.Scan(&client, &connection, &results, &collation); err != nil {
+			t.Fatal(err)
+		}
+		if client != "utf8mb4" || connection != "utf8mb4" || results != "utf8mb4" || collation != "utf8mb4_general_ci" {
+			t.Errorf("session %d: client=%q connection=%q results=%q collation=%q, want utf8mb4 with utf8mb4_general_ci", i+1, client, connection, results, collation)
+		}
 	}
 }
 

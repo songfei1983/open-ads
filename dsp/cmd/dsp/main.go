@@ -152,9 +152,12 @@ func openDatabase(cfg *config.Config) (*sql.DB, error) {
 		Loc:       time.UTC,
 		// Avoid prepare/execute/close for each statement while holding budget locks.
 		InterpolateParams: true,
-		Collation:         "utf8mb4_general_ci",
 		// MariaDB uses the native password plugin; ensure the driver uses it.
 		AllowNativePasswords: true,
+	}
+	// Set both values so each new session runs SET NAMES with an explicit collation.
+	if err := dbConfig.Apply(mysql.Charset("utf8mb4", "utf8mb4_general_ci")); err != nil {
+		return nil, fmt.Errorf("configure DSP database charset: %w", err)
 	}
 	dsn := dbConfig.FormatDSN()
 	db, err := sql.Open("mysql", dsn)
