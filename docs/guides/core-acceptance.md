@@ -23,6 +23,8 @@
 
 运行 `python3 console/scripts/run-e2e.py --label <唯一短名> --revision HEAD --output <仓库外新目录>`，使用独立卷及合成凭据。按下列固定场景 ID 去重，分母 16。至少 14 项有通过证据、全部已实现测试通过且所有标 ★ 项通过才达标。跳过、失败、仅替代 API、单元或包集成均不算真实场景通过。基线 696b036 的真实三条工作流证明 01–06，6/16（37.50%）。每次以新候选的证据重算。加 `--check-scenarios` 启用严格验收。只在独立测试环境运行，要求本机 28080–28084 空闲。脚本会暂停并恢复本轮新建的 DSP，在两个 DMP 租户写入同名资源，对新建的合成展示执行冲正。结果读取输出目录的 summary.json，budget 和 quarantine 记录场景 11、16。隔离处置只记录原因和时间，无独立操作者字段。passed 表示执行结果，仍需核对 scenarios.mandatory_missing。
 
+场景 11 的 summary.json 中，budget_probe.statuses 记录并发结果，accounts 按采样顺序保存两范围的限额、支出、租出和 SQL 租约冻结量。并发返回后先记录再判断填充数。before、after 为 DSP 预算及 Valkey 累计指标，比较两次差值，不将并发累计耗时与单请求期限直接比较。SQL 租约冻结不能推算每笔 Valkey 预占。超时复核可在隔离测试库配置 DSP_MARIADB_TEST_DSN 和 DSP_VALKEY_TEST_* 后运行 `go test -race -tags integration -count=3 -v ./dsp/internal/dsp/lease -run '^(TestReserveScriptDeadline|TestRuntimeReserveLostReply)$'`，确认两个测试均执行且未跳过。
+
 | ID | 可观察结果 | 验证方式 |
 |---|---|---|
 | 01 | SSP 草稿显式发布后真实 SDK 填充 | SSP |
