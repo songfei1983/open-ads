@@ -122,7 +122,7 @@ jobs:
           echo "$tables"
           for table in dmp_membership_snapshot dmp_snapshot_publication dmp_segment_definition_version \
             dmp_identity_revocation dmp_identity_revocation_status dmp_event \
-            dmp_namespace_version dmp_provider_version dmp_control_audit; do
+            dmp_namespace_version dmp_provider_version dmp_control_audit dmp_idempotency; do
             grep -qx "$table" <<< "$tables" || { echo "missing table: $table"; exit 1; }
           done
       - name: Verify DMP with ClickHouse and Valkey

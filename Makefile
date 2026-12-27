@@ -126,6 +126,8 @@ migration-check:
 	@test -s dmp/migrations/000006_dmp_control_audit_phases.down.sql
 	@test -s dmp/migrations/000007_dmp_idempotency.up.sql
 	@test -s dmp/migrations/000007_dmp_idempotency.down.sql
+	@test -s dmp/migrations/000008_dmp_idempotency_retention.up.sql
+	@test -s dmp/migrations/000008_dmp_idempotency_retention.down.sql
 	@echo "==> Migration files and compose wiring are valid"
 
 run-ssp:

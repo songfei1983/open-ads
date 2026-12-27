@@ -51,6 +51,21 @@ flowchart TD
 
 **已有数据卷**　开发 Compose 只在新建卷时执行[初始化清单](../../deployments/mariadb-init/02-apply-migrations.sql)。先核实备份与已执行版本。基于 SSP 000004、DSP 000007 的旧库分别按序补齐 [SSP 000005 和 000006](../../ssp/migrations/) 以及 [DSP 000008 和 000009](../../dsp/migrations/)。更早的库需要先补齐前置版本。创建存储过程与运行账号授权见[升级说明](../../deployments/scripts/shared-capacity.md#dsp-双预算结算与观测)。不要在已有业务数据的库里重复导入演示种子。
 
+### DMP 幂等记录保留期升级
+
+新建 ClickHouse 卷会按序执行 [000007 建表](../../dmp/migrations/000007_dmp_idempotency.up.sql)和 [000008 保留期迁移](../../dmp/migrations/000008_dmp_idempotency_retention.up.sql)。已有卷重启不会补跑迁移。确认连接的是隔离沙箱、已备份并已应用 000007 后，在仓库根目录执行以下命令。
+
+```sh
+docker compose -f deployments/docker-compose.yml exec -T clickhouse clickhouse-client \
+  < dmp/migrations/000008_dmp_idempotency_retention.up.sql
+docker compose -f deployments/docker-compose.yml exec -T clickhouse clickhouse-client \
+  --query 'SHOW CREATE TABLE dmp.dmp_idempotency FORMAT TSVRaw'
+```
+
+核对 TTL 包含 `toIntervalSecond(604801)`。ClickHouse 按整秒计算过期时间，多保留一秒可覆盖毫秒截断，确保从 `recorded_at` 起至少保留 7 天。迁移会重算已有数据的过期时间，运行前预留合并空间与时间。已被旧规则清理的记录无法恢复。过期数据由后台异步清除。
+
+应用回退时保留新的 TTL。仅在完成备份、履行已有的 7 天重放承诺并确认允许缩短保留期后，才可执行 [000008 下行迁移](../../dmp/migrations/000008_dmp_idempotency_retention.down.sql)恢复 24 小时。000007 下行脚本会删除整张表。
+
 ## 服务与端口
 
 以下端口默认仅绑定本机 `127.0.0.1`。
