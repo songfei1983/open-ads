@@ -1,6 +1,71 @@
 # 核心验收阶段记录（2026-12-27）
 
-基线 fe81353，最新候选 e28268b，历史明细表截至 edded2c。参见[固定清单和复测命令](../guides/core-acceptance.md)。Go 1.27.5。下表保留首轮基线，按各包原始语句数计算，变化列单位为百分点。默认与集成分开统计。
+基线 fe81353，最新候选 51930c6，历史明细表截至 edded2c。参见[固定清单和复测命令](../guides/core-acceptance.md)。Go 1.27.5。下表保留首轮基线，按各包原始语句数计算，变化列单位为百分点。默认与集成分开统计。
+
+## 保留清理与通知恢复（2026-12-28，基线 3f59506）
+
+94c7835 和 51930c6 仅改测试，另更新本报告。五模块默认 make coverage 7774/14713（52.84%），核心 14 → 15/40。DMP retention 77 → 108/115，SSP noticeoutbox 148 → 169/252，后者距最低 215 条还差 46 条。默认 profile 的 store.go 有 64 条未命中，覆盖全部发送逻辑仍不足 85%。保留真实 SQL 契约，不向默认轮引入数据库或模拟 SQL。
+
+- DMP 固定时钟核对保留期等号、晚 1 ns 和已退役快照。发布查询失败不删，撤回在宽限期和 SLA 等号处执行，完成状态写失败不记成功，下一轮重放同一令牌。取消时检查释放租约，获取失败与其他实例持锁分开。默认测试验证调用与统计，未证明 ClickHouse 物理删除的持久性。
+- SSP 分开检查 HTTP 成功数和回写结果。交付、重试和终止写失败均留警告，发送途中取消不回写。真实 MariaDB 严格模式下第二行 ID 超过 64 字符触发插入失败，整批回滚，修正后两行入队。租约到期前一秒不可领取，到期可领取，旧尝试重试或报错、当前尝试重复完成及重复入队后，原 URL、状态 delivered、尝试数 2、HTTP 204 均保持。未注入提交时断连。
+- 替换路径沿用 NewWorker 的 Snapshots、Revocations 和 WithLocker，以及 Sender.Store 的 Queue。新适配器先复跑 worker 和发送契约，再在独立库替换测试构造器，用后端原生查询核对状态。保留 Valkey 比较令牌释放、MariaDB 同事务锁行领取和租户、状态、尝试数条件更新。Store 的连接池诊断及锁语法留在存储侧，未增加生产接口。
+- Docker 根盘只读检查余 216 MiB，隔离项目 oa3f59506 沿用上轮配置，MariaDB、ClickHouse 数据目录各用 1 GiB tmpfs，不能验证磁盘持久性或性能。仅测试变更且空间受限，未重跑严格 E2E 或压测。前轮两次 16/16 仅作历史证据，场景 11 偶发超时仍未定位，保留 25 ms 和下节证据。原始输出见本机 /private/tmp/oa3f59506/{default,integration} 第二行所指目录。
+
+三服务 make coverage-integration 10465/14016（74.66%），核心 15 → 17/34。retention 92 → 112/115，noticeoutbox 198 → 220/252。43 包、462 项顶层测试通过 race，零跳过。其余包命中数不变。两轮均为报告模式，仍有 25 和 17 个核心包未过。拆分 DMP 回放断言后，两包带 integration 的 vet 和 lint 通过。本轮临时容器和网络已移除。
+
+<details>
+<summary>本轮逐包数据（命中语句 / 全部语句）</summary>
+
+| 范围 | 默认 | 真实集成 |
+|---|---:|---:|
+| total | 7774/14713 52.84% | 10465/14016 74.66% |
+| module:console | 194/261 74.33% | — |
+| module:dmp | 1475/3268 45.13% | 2407/3268 73.65% |
+| module:dsp | 2536/5129 49.44% | 3906/5129 76.16% |
+| module:identity | 335/436 76.83% | — |
+| module:ssp | 3234/5619 57.55% | 4152/5619 73.89% |
+| console | 194/261 74.33% | — |
+| dmp/internal/dmp/adapter/http | 133/181 73.48% | 133/181 73.48% |
+| dmp/internal/dmp/authn | 46/48 95.83% | 46/48 95.83% |
+| dmp/internal/dmp/control | 245/691 35.46% | 483/691 69.90% |
+| dmp/internal/dmp/domain | 28/30 93.33% | 28/30 93.33% |
+| dmp/internal/dmp/gate | 0/130 0.00% | 86/130 66.15% |
+| dmp/internal/dmp/internalapi | 359/536 66.98% | 375/536 69.96% |
+| dmp/internal/dmp/retention | 108/115 93.91% | 112/115 97.39% |
+| dmp/internal/dmp/revocation | 146/482 30.29% | 365/482 75.73% |
+| dmp/internal/dmp/snapshot | 86/524 16.41% | 447/524 85.31% |
+| dmp/internal/dmp/valkey | 112/126 88.89% | 120/126 95.24% |
+| dsp/internal/dsp/adapter/http | 357/476 75.00% | 357/476 75.00% |
+| dsp/internal/dsp/assets | 248/291 85.22% | 248/291 85.22% |
+| dsp/internal/dsp/control | 516/1380 37.39% | 1179/1380 85.43% |
+| dsp/internal/dsp/conversion | 27/60 45.00% | 51/60 85.00% |
+| dsp/internal/dsp/decision | 220/251 87.65% | 220/251 87.65% |
+| dsp/internal/dsp/domain | 37/70 52.86% | 37/70 52.86% |
+| dsp/internal/dsp/lease | 387/1241 31.18% | 1057/1241 85.17% |
+| dsp/internal/dsp/prediction | 32/56 57.14% | 32/56 57.14% |
+| dsp/internal/dsp/snapshot | 138/220 62.73% | 138/220 62.73% |
+| dsp/internal/dsp/valkey | 156/201 77.61% | 156/201 77.61% |
+| identity | 43/47 91.49% | — |
+| identity/audience | 15/15 100.00% | — |
+| identity/requestauth | 40/41 97.56% | — |
+| identity/securehttp | 56/65 86.15% | — |
+| identity/vast | 12/14 85.71% | — |
+| ssp/internal/ssp/adapter/http | 368/576 63.89% | 368/576 63.89% |
+| ssp/internal/ssp/auction | 418/489 85.48% | 418/489 85.48% |
+| ssp/internal/ssp/control | 887/1645 53.92% | 1402/1645 85.23% |
+| ssp/internal/ssp/dmp | 51/58 87.93% | 51/58 87.93% |
+| ssp/internal/ssp/domain | 51/56 91.07% | 51/56 91.07% |
+| ssp/internal/ssp/ledger | 182/653 27.87% | 508/653 77.79% |
+| ssp/internal/ssp/limiter | 34/44 77.27% | 34/44 77.27% |
+| ssp/internal/ssp/netguard | 22/35 62.86% | 22/35 62.86% |
+| ssp/internal/ssp/noticeoutbox | 169/252 67.06% | 220/252 87.30% |
+| ssp/internal/ssp/render | 238/305 78.03% | 238/305 78.03% |
+| ssp/internal/ssp/runtime | 30/59 50.85% | 56/59 94.92% |
+| ssp/internal/ssp/snapshot | 179/264 67.80% | 179/264 67.80% |
+| ssp/internal/ssp/token | 43/57 75.44% | 43/57 75.44% |
+| ssp/internal/ssp/valkey | 90/94 95.74% | 90/94 95.74% |
+
+</details>
 
 ## 输入边界与预占超时（2026-12-28，1428868 → e28268b）
 
@@ -114,4 +179,4 @@
 1. SSP control 集成仅高出约 0.23 个百分点，后续补真实行锁超时、提交失败和恢复后重放。DSP lease 集成仅高于门槛约 0.17 个百分点，继续补真实存储故障和默认可执行的输入边界。Valkey LoadReservation 遇到空结果并伴随读取错误时会返回 ErrInvalidSettlement，可能遮蔽取消或连接故障，ValkeyReserver.Settle 直接透传此错误，调整前需评估通知重试语义。
 2. DSP control 的 GetStatus 在查询失败时返回零值和 nil，可能误报积压已清空。getStatus 直接将结果交给 HTTP 响应，当前验收另查数据库确认交付。是否调整接口错误语义须独立评估。ClickHouse 分步写入中断用现有驱动接口注入故障，未新增生产抽象。
 3. DSP control 与 DMP snapshot 的正常事务路径依赖真实存储，默认覆盖率仍低。下一轮优先可独立表达的权限、预算、输入校验、取消与协议行为。对真实存储特性保留集成验证，不能以重复模拟 SQL 的方式替代实际事务。
-4. 下一批优先 DMP retention（集成 92/115）和 SSP noticeoutbox（198/252）的删除边界、失败重试与旧领取者回写。场景 11 仍有偶发风险。在空间充足的独立机按指南用新标签、新卷和 --check-scenarios 重复冷启动，保留每次结果。对比 budget_probe 前后 wait/connect/write/read 的计数、耗时桶和超时增量，按 DSP 日志时间对齐容器 CPU 限流、Valkey 慢日志与宿主机调度延迟。若复现，在隔离副本对照预热连接，固定 8 并发、25 ms 和预算，区分排队与已写未读。适配器替换前后重复本轮契约。
+4. 下一批建议核对 SSP render 和 limiter 的输入、取消和限流边界。场景 11 仍有偶发风险。在空间充足的独立机按指南用新标签、新卷和 --check-scenarios 重复冷启动，保留每次结果。对比 budget_probe 前后 wait/connect/write/read 的计数、耗时桶和超时增量，按 DSP 日志时间对齐容器 CPU 限流、Valkey 慢日志与宿主机调度延迟。若复现，在隔离副本对照预热连接，固定 8 并发、25 ms 和预算，区分排队与已写未读。适配器替换前后重复本轮契约。
