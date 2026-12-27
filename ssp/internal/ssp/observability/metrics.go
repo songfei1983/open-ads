@@ -35,6 +35,7 @@ type Metrics struct {
 	dspCalls             atomic.Uint64
 	dspErrors            atomic.Uint64
 	dspTimeouts          atomic.Uint64
+	dspCircuitOpen       atomic.Uint64
 	dspQPSLimited        atomic.Uint64
 	invalidResponse      atomic.Uint64
 	belowFloor           atomic.Uint64
@@ -44,9 +45,8 @@ type Metrics struct {
 	noticesSent          atomic.Uint64
 	noticeRetries        atomic.Uint64
 	noticesFailed        atomic.Uint64
-	noticeOutboxPending  atomic.Int64
-	noticeOutboxOldestMS atomic.Int64
-	noticeOutboxFailed   atomic.Int64
+	noticeStats          atomic.Pointer[noticeSnapshot]
+	noticeStatsErrors    atomic.Uint64
 	rendersServed        atomic.Uint64
 	rendersFailed        atomic.Uint64
 	assetsTampered       atomic.Uint64
@@ -116,6 +116,8 @@ func (m *Metrics) ObserveDSPCall(outcome string) {
 		m.dspErrors.Add(1)
 	case "timeout":
 		m.dspTimeouts.Add(1)
+	case "circuit_open":
+		m.dspCircuitOpen.Add(1)
 	}
 }
 
@@ -154,25 +156,32 @@ func (m *Metrics) ObserveNotice(ok bool) {
 	m.noticesFailed.Add(1)
 }
 
-// SetNoticeOutboxBacklog reports the current durable notice queue state.
-// Values are gauges owned by the outbox worker, not cumulative counters.
-func (m *Metrics) SetNoticeOutboxBacklog(pending int64, oldest time.Duration) {
-	if pending < 0 {
-		pending = 0
-	}
-	if oldest < 0 {
-		oldest = 0
-	}
-	m.noticeOutboxPending.Store(pending)
-	m.noticeOutboxOldestMS.Store(oldest.Milliseconds())
+type noticeSnapshot struct {
+	pending, failed int64
+	oldest          time.Duration
+	started         time.Time
 }
 
-// SetNoticeOutboxFailed reports terminal notice delivery failures.
-func (m *Metrics) SetNoticeOutboxFailed(failed int64) {
-	if failed < 0 {
-		failed = 0
+// SetNoticeStats publishes one coherent sample, aged from query start.
+func (m *Metrics) SetNoticeStats(pending, failed int64, oldest time.Duration, started time.Time) {
+	m.noticeStats.Store(&noticeSnapshot{max(0, pending), max(0, failed), max(0, oldest), started})
+}
+
+func (m *Metrics) ObserveNoticeStatsError() { m.noticeStatsErrors.Add(1) }
+
+func (m *Metrics) writeNoticeStats(w io.Writer) {
+	sample := m.noticeStats.Load()
+	age := -1.0
+	if sample == nil {
+		sample = &noticeSnapshot{}
+	} else {
+		age = time.Since(sample.started).Seconds()
 	}
-	m.noticeOutboxFailed.Store(failed)
+	writeMetric(w, "open_ads_ssp_notice_outbox_stats_age_seconds %.3f\n", age)
+	writeMetric(w, "open_ads_ssp_notice_outbox_stats_errors_total %d\n", m.noticeStatsErrors.Load())
+	writeMetric(w, "open_ads_ssp_notice_outbox_pending %d\n", sample.pending)
+	writeMetric(w, "open_ads_ssp_notice_outbox_oldest_pending_seconds %.3f\n", sample.oldest.Seconds())
+	writeMetric(w, "open_ads_ssp_notice_outbox_failed %d\n", sample.failed)
 }
 
 // ObserveImpression only exports fixed labels. Storage failures are not invalid traffic.
@@ -305,6 +314,7 @@ func (m *Metrics) writeBidMetrics(w io.Writer) {
 	writeMetric(w, "open_ads_ssp_dsp_calls_total %d\n", m.dspCalls.Load())
 	writeMetric(w, "open_ads_ssp_dsp_errors_total %d\n", m.dspErrors.Load())
 	writeMetric(w, "open_ads_ssp_dsp_timeouts_total %d\n", m.dspTimeouts.Load())
+	writeMetric(w, "open_ads_ssp_dsp_circuit_open_skips_total %d\n", m.dspCircuitOpen.Load())
 	writeMetric(w, "open_ads_ssp_dsp_qps_limited_total %d\n", m.dspQPSLimited.Load())
 	writeMetric(w, "open_ads_ssp_bids_invalid_response_total %d\n", m.invalidResponse.Load())
 	writeMetric(w, "open_ads_ssp_bids_below_floor_total %d\n", m.belowFloor.Load())
@@ -314,9 +324,7 @@ func (m *Metrics) writeBidMetrics(w io.Writer) {
 	writeMetric(w, "open_ads_ssp_notice_retries_total %d\n", m.noticeRetries.Load())
 	writeMetric(w, "open_ads_ssp_notices_sent_total %d\n", m.noticesSent.Load())
 	writeMetric(w, "open_ads_ssp_notices_failed_total %d\n", m.noticesFailed.Load())
-	writeMetric(w, "open_ads_ssp_notice_outbox_pending %d\n", m.noticeOutboxPending.Load())
-	writeMetric(w, "open_ads_ssp_notice_outbox_oldest_pending_seconds %.3f\n", float64(m.noticeOutboxOldestMS.Load())/1000)
-	writeMetric(w, "open_ads_ssp_notice_outbox_failed %d\n", m.noticeOutboxFailed.Load())
+	m.writeNoticeStats(w)
 
 }
 

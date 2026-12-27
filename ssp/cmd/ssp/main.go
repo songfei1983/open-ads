@@ -232,8 +232,15 @@ func startTenant(cfg *config.Config, server *adapterHTTP.Server, db *sql.DB, log
 
 	go refreshConfig(workerCtx, server, store, valkeyClient, cfg, instanceID, logger)
 	go billableOutbox.Run(workerCtx, time.Second)
-	go noticeSender.Run(workerCtx, time.Second)
-	return cancel
+	noticeDone := make(chan struct{})
+	go func() {
+		defer close(noticeDone)
+		noticeSender.Run(workerCtx, time.Second)
+	}()
+	return func() {
+		cancel()
+		<-noticeDone
+	}
 }
 
 func outboxSenders(cfg *config.Config, server *adapterHTTP.Server, logger *slog.Logger, noticeStore *noticeoutbox.Store, ledgerStore *ledger.Store) (*noticeoutbox.Sender, *ledger.Sender) {

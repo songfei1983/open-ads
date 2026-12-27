@@ -84,7 +84,6 @@ func (s *Sender) drain(ctx context.Context) (sent, claimed int, err error) {
 	}
 	items, err := s.Store.ClaimDue(ctx, s.now(), noticeBatchSize, noticeClaimLease)
 	if err != nil || len(items) == 0 {
-		s.observeStats(ctx)
 		return 0, 0, err
 	}
 
@@ -111,27 +110,40 @@ func (s *Sender) drain(ctx context.Context) (sent, claimed int, err error) {
 		})
 	}
 	workers.Wait()
-	s.observeStats(ctx)
 	return int(completed.Load()), len(items), nil
 }
 
-func (s *Sender) observeStats(ctx context.Context) {
-	if s.Metrics == nil || s.Store == nil {
-		return
-	}
-	stats, err := s.Store.Stats(ctx)
-	if err != nil {
-		return
-	}
-	oldest := time.Duration(0)
-	if stats.Oldest.Valid {
-		oldest = s.now().Sub(stats.Oldest.Time)
-		if oldest < 0 {
-			oldest = 0
+// Wait after each query so a slow scan cannot trigger back-to-back scans.
+func (s *Sender) refreshStats(ctx context.Context) {
+	for ctx.Err() == nil {
+		started := time.Now()
+		query, cancel := context.WithTimeout(ctx, 10*time.Second)
+		stats, err := s.Store.Stats(query)
+		if err == nil {
+			err = query.Err()
+		}
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			s.Metrics.ObserveNoticeStatsError()
+			if s.Logger != nil {
+				s.Logger.Warn("notice outbox stats failed", "error_class", errorClass(err, 0))
+			}
+		} else {
+			var oldest time.Duration
+			if stats.Oldest.Valid {
+				oldest = s.now().Sub(stats.Oldest.Time)
+			}
+			s.Metrics.SetNoticeStats(stats.Pending, stats.Failed, oldest, started)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(10 * time.Second):
 		}
 	}
-	s.Metrics.SetNoticeOutboxBacklog(stats.Pending, oldest)
-	s.Metrics.SetNoticeOutboxFailed(stats.Failed)
 }
 
 func (s *Sender) deliver(ctx context.Context, item Item) bool {
@@ -205,6 +217,11 @@ func (s *Sender) Run(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = time.Second
 	}
+	var background sync.WaitGroup
+	if s.Metrics != nil && s.Store != nil {
+		background.Go(func() { s.refreshStats(ctx) })
+		defer background.Wait()
+	}
 	delay := interval
 	for ctx.Err() == nil {
 		_, claimed, err := s.drain(ctx)
@@ -215,7 +232,6 @@ func (s *Sender) Run(ctx context.Context, interval time.Duration) {
 			delay = min(interval, 25*time.Millisecond)
 			continue
 		}
-		s.observeStats(ctx)
 		select {
 		case <-ctx.Done():
 			return

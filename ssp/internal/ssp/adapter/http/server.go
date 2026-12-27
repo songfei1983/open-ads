@@ -688,9 +688,11 @@ func (s *Server) dispatchNotices(ctx context.Context, outcome auction.Outcome) {
 	// path instead of silently dropping the notice.
 	enqueueCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 500*time.Millisecond)
 	defer cancel()
-	if _, err := s.noticeQueue.Enqueue(enqueueCtx, items, time.Now().UTC()); err != nil {
+	started := time.Now()
+	if _, err := s.noticeQueue.Enqueue(enqueueCtx, items, started.UTC()); err != nil {
 		s.logger.Error("failed to persist DSP notices; using in-process fallback",
-			"auction_id", outcome.AuctionID, "notice_count", len(items), "error_class", "enqueue")
+			"auction_id", outcome.AuctionID, "notice_count", len(items), "error_class", "enqueue",
+			s.noticeQueue.EnqueueFailure(enqueueCtx, err, time.Since(started)))
 		go s.engine.Notify(context.WithoutCancel(ctx), outcome)
 	}
 }
