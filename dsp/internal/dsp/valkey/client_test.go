@@ -24,6 +24,13 @@ func TestClientReusesAuthenticatedConnectionAndDiscardsFailedConnection(t *testi
 
 	client := &Client{Address: listener.Addr().String(), Password: "synthetic", Timeout: time.Second}
 	defer checkClose(t, client)
+	stages := map[string]int{}
+	client.ObserveStage = func(stage string, _ time.Duration, err error) {
+		stages[stage]++
+		if err != nil {
+			stages[stage+"_err"]++
+		}
+	}
 	for _, command := range []string{"PING", "EVAL", "PING"} {
 		result, err := client.Do(t.Context(), command)
 		if command == "EVAL" {
@@ -35,6 +42,11 @@ func TestClientReusesAuthenticatedConnectionAndDiscardsFailedConnection(t *testi
 		}
 	}
 	<-done
+	for stage, want := range map[string]int{"wait": 2, "connect": 2, "write": 3, "read": 3, "read_err": 1} {
+		if stages[stage] != want {
+			t.Errorf("stage %s got %d want %d", stage, stages[stage], want)
+		}
+	}
 	close(received)
 	for _, want := range []string{"AUTH", "PING", "EVAL", "AUTH", "PING"} {
 		value := <-received

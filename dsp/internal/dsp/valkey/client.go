@@ -24,6 +24,8 @@ type Client struct {
 	Password string
 	TLS      bool
 	Timeout  time.Duration
+	// ObserveStage receives concurrent measurements without command arguments.
+	ObserveStage func(string, time.Duration, error)
 
 	mu      sync.Mutex
 	idle    []*pooledConnection
@@ -40,6 +42,12 @@ const maxIdleConnections = 16
 
 // Bound DNS, TCP/TLS and AUTH work when a wave of timeouts drains the pool.
 const maxColdConnections = 4
+
+func (c *Client) observe(stage string, start time.Time, err error) {
+	if c.ObserveStage != nil {
+		c.ObserveStage(stage, time.Since(start), err)
+	}
+}
 
 // Do sends one command and returns the decoded reply.
 func (c *Client) Do(ctx context.Context, args ...string) (any, error) {
@@ -109,10 +117,15 @@ func (c *Client) exchange(ctx context.Context, conn *pooledConnection, deadline 
 		}
 	}()
 	reader := conn.reader
-	if err := writeCommand(conn, args); err != nil {
+	start := time.Now()
+	err := writeCommand(conn, args)
+	c.observe("write", start, err)
+	if err != nil {
 		return nil, err
 	}
+	start = time.Now()
 	value, err := readValue(reader)
+	c.observe("read", start, err)
 	if err != nil {
 		return nil, err
 	}
@@ -304,9 +317,12 @@ func readValue(r *bufio.Reader) (any, error) {
 // acquire returns whether the caller owns a cold-connection permit. Keep that
 // permit through the first command so queued requests can reuse the socket.
 func (c *Client) acquire(waitCtx context.Context, timeout time.Duration) (*pooledConnection, bool, error) {
+	start := time.Now()
 	select {
 	case c.dialing <- struct{}{}:
+		c.observe("wait", start, nil)
 	case <-waitCtx.Done():
+		c.observe("wait", start, waitCtx.Err())
 		return nil, false, waitCtx.Err()
 	}
 	// Another caller may have returned a socket while we waited.
@@ -323,7 +339,9 @@ func (c *Client) acquire(waitCtx context.Context, timeout time.Duration) (*poole
 		<-c.dialing
 		return conn, false, nil
 	}
+	start = time.Now()
 	conn, err = c.connectFor(waitCtx, timeout)
+	c.observe("connect", start, err)
 	return conn, err == nil, err
 }
 

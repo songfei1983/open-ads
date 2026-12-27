@@ -268,7 +268,7 @@ func startTenant(cfg *config.Config, server *adapterHTTP.Server, store *control.
 		logger.Error("failed to create DSP instance incarnation", slog.Any("error", err))
 		return nil, nil
 	}
-	valkeyClient := &valkey.Client{Address: cfg.ValkeyAddr, Username: cfg.ValkeyUser, Password: cfg.ValkeyPassword, TLS: cfg.ValkeyTLS, Timeout: 2 * time.Second}
+	valkeyClient := &valkey.Client{ObserveStage: server.Metrics().ObserveValkeyStage, Address: cfg.ValkeyAddr, Username: cfg.ValkeyUser, Password: cfg.ValkeyPassword, TLS: cfg.ValkeyTLS, Timeout: 2 * time.Second}
 
 	valkeyAllocator, err := lease.NewValkeyBudgetAllocator(valkeyClient, tenantID, instanceID)
 	if err != nil {

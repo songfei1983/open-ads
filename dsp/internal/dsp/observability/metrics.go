@@ -41,21 +41,37 @@ func (m *budgetOperation) observe(duration time.Duration, err error) {
 }
 
 func (m *budgetOperation) write(w http.ResponseWriter, operation string) {
+	m.writeSeries(w, "budget", "operation", operation)
+}
+func (m *budgetOperation) writeSeries(w http.ResponseWriter, family, label, operation string) {
 	var count uint64
 	for i, bound := range budgetBuckets {
 		count += m.buckets[i].Load()
-		writeMetric(w, "open_ads_dsp_budget_duration_seconds_bucket{operation=%q,le=\"%.3f\"} %d\n", operation, bound.Seconds(), count)
+		writeMetric(w, "open_ads_dsp_%s_duration_seconds_bucket{%s=%q,le=\"%.3f\"} %d\n", family, label, operation, bound.Seconds(), count)
 	}
 	count += m.buckets[len(budgetBuckets)].Load()
-	writeMetric(w, "open_ads_dsp_budget_duration_seconds_bucket{operation=%q,le=\"+Inf\"} %d\n", operation, count)
-	writeMetric(w, "open_ads_dsp_budget_duration_seconds_sum{operation=%q} %.9f\n", operation, float64(m.nanos.Load())/float64(time.Second))
-	writeMetric(w, "open_ads_dsp_budget_duration_seconds_count{operation=%q} %d\n", operation, count)
-	writeMetric(w, "open_ads_dsp_budget_failures_total{operation=%q} %d\n", operation, m.failures.Load())
-	writeMetric(w, "open_ads_dsp_budget_timeouts_total{operation=%q} %d\n", operation, m.timeouts.Load())
+	writeMetric(w, "open_ads_dsp_%s_duration_seconds_bucket{%s=%q,le=\"+Inf\"} %d\n", family, label, operation, count)
+	writeMetric(w, "open_ads_dsp_%s_duration_seconds_sum{%s=%q} %.9f\n", family, label, operation, float64(m.nanos.Load())/float64(time.Second))
+	writeMetric(w, "open_ads_dsp_%s_duration_seconds_count{%s=%q} %d\n", family, label, operation, count)
+	writeMetric(w, "open_ads_dsp_%s_failures_total{%s=%q} %d\n", family, label, operation, m.failures.Load())
+	writeMetric(w, "open_ads_dsp_%s_timeouts_total{%s=%q} %d\n", family, label, operation, m.timeouts.Load())
+}
+
+var valkeyStages = [...]string{"wait", "connect", "write", "read"}
+
+// ObserveValkeyStage measures caller time for pool misses and command I/O.
+func (m *Metrics) ObserveValkeyStage(stage string, duration time.Duration, err error) {
+	for i, name := range valkeyStages {
+		if name == stage {
+			m.valkey[i].observe(duration, err)
+			return
+		}
+	}
 }
 
 // Metrics contains low-cardinality HTTP service metrics.
 type Metrics struct {
+	valkey                 [len(valkeyStages)]budgetOperation
 	Settlements            SettlementMetrics
 	Shadow                 ShadowMetrics
 	databaseStats          atomic.Pointer[func() sql.DBStats]
@@ -210,9 +226,7 @@ func (m *Metrics) Handler(w http.ResponseWriter, _ *http.Request) {
 	writeMetric(w, "open_ads_dsp_decision_timeouts_total %d\n", m.decisionTimeouts.Load())
 	writeMetric(w, "open_ads_dsp_decision_duration_seconds_sum %.9f\n", float64(m.decisionDurationNanos.Load())/float64(time.Second))
 	writeMetric(w, "open_ads_dsp_decision_duration_seconds_count %d\n", m.decisionCount.Load())
-	m.budgetAvailable.write(w, "availability")
-	m.budgetReserve.write(w, "reserve")
-	m.budgetLoss.write(w, "loss_settlement")
+	m.writeBudgetMetrics(w)
 	m.Settlements.write(w)
 	writeMetric(w, "open_ads_dsp_snapshot_loads_total %d\n", m.snapshotLoadsTotal.Load())
 	writeMetric(w, "open_ads_dsp_snapshot_load_errors_total %d\n", m.snapshotLoadErrors.Load())
@@ -233,5 +247,14 @@ func (m *Metrics) Handler(w http.ResponseWriter, _ *http.Request) {
 func writeMetric(w io.Writer, format string, args ...any) {
 	if _, err := fmt.Fprintf(w, format, args...); err != nil {
 		slog.Debug("write DSP metric", "error", err)
+	}
+}
+
+func (m *Metrics) writeBudgetMetrics(w http.ResponseWriter) {
+	m.budgetAvailable.write(w, "availability")
+	m.budgetReserve.write(w, "reserve")
+	m.budgetLoss.write(w, "loss_settlement")
+	for i, stage := range valkeyStages {
+		m.valkey[i].writeSeries(w, "valkey", "stage", stage)
 	}
 }

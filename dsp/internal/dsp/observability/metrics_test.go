@@ -107,3 +107,25 @@ func TestDecisionCancellationIsNotATimeout(t *testing.T) {
 		}
 	}
 }
+
+func TestValkeyStageMetrics(t *testing.T) {
+	m := &Metrics{}
+	m.ObserveValkeyStage("read", 25*time.Millisecond, os.ErrDeadlineExceeded)
+	m.ObserveValkeyStage("write", time.Millisecond, nil)
+	m.ObserveValkeyStage("unknown", time.Millisecond, nil)
+	w := httptest.NewRecorder()
+	m.Handler(w, httptest.NewRequestWithContext(t.Context(), "GET", "/metrics", nil))
+	for _, want := range []string{
+		`open_ads_dsp_valkey_duration_seconds_sum{stage="read"} 0.025000000`,
+		`open_ads_dsp_valkey_timeouts_total{stage="read"} 1`,
+		`open_ads_dsp_valkey_failures_total{stage="write"} 0`,
+		`open_ads_dsp_valkey_duration_seconds_count{stage="connect"} 0`,
+	} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Contains(w.Body.String(), `stage="unknown"`) {
+		t.Error("unexpected stage label")
+	}
+}
