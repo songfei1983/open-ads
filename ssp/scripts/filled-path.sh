@@ -165,7 +165,7 @@ echo "==> syncing the DSP creative registry into SSP"
 sync="$(curl --fail --silent -X POST "$DSP_BASE/admin/v1/ssp/creative-registry/sync" \
   "${dsp_auth[@]}" -d "{\"dsp_endpoint_id\":\"$dsp_endpoint\"}")"
 echo "$sync"
-echo "$sync" | grep -qE '"accepted_count":[1-9]'
+grep -qE '"accepted_count":[1-9]' <<< "$sync"
 # New or changed registrations start in review_state=pending (round-6 P0
 # creative review). This script is a self-contained sandbox operator, so it
 # approves the fresh endpoint's pending entries before running traffic.
@@ -187,28 +187,56 @@ done <<<"$pending_creatives"
 echo "==> waiting for the filled manifest"
 wait_for "$SSP_BASE/readyz" 200 60
 
+# A warm-up bid against a stale creative whitelist can consume a small
+# lifetime grant. Wait for a successful refresh after outbox delivery instead.
+sdk_attempts=30
+if [ "${FILLED_PATH_SINGLE_BID:-0}" = 1 ]; then
+  sdk_attempts=1
+  sync_before=""
+  loaded=false
+  for _ in $(seq 1 30); do
+    if [ -z "$sync_before" ]; then
+      for state in pending failed; do
+        curl --fail --silent "$SSP_BASE/admin/v1/config-outbox?status=$state" "${ssp_auth[@]}" > "$workdir/$state.json"
+      done
+      if python3 -c 'import json,sys; sys.exit(0 if all(json.load(open(p)) == [] for p in sys.argv[1:]) else 1)' "$workdir/pending.json" "$workdir/failed.json"; then
+        sync_before="$(curl --fail --silent "$SSP_BASE/metrics" | awk '$1 == "open_ads_ssp_config_syncs_total" {print $2}')"
+        [[ "$sync_before" =~ ^[0-9]+$ ]] || exit 1
+      fi
+    else
+      sync_after="$(curl --fail --silent "$SSP_BASE/metrics" | awk '$1 == "open_ads_ssp_config_syncs_total" {print $2}')"
+      if [ "$sync_after" -gt "$sync_before" ]; then
+        loaded=true
+        break
+      fi
+    fi
+    sleep 1
+  done
+  [ "$loaded" = true ] || { echo "timeout waiting for SSP configuration refresh" >&2; exit 1; }
+fi
+
 echo "==> SDK ingress returns a filled ad"
 sdk_body="{\"placement_id\":\"$placement\",\"slot\":{\"id\":\"leaderboard\",\"width\":728,\"height\":90},\"page\":{\"origin\":\"$SITE_ORIGIN\",\"path\":\"/demo\"}}"
 # Readiness flips on the first manifest load, so poll until this run's
 # placement is served and the DSP has installed its budget lease.
-for _ in $(seq 1 30); do
+for _ in $(seq 1 "$sdk_attempts"); do
   sdk_response="$(curl -s -w '\n%{http_code}' -X POST "$SSP_BASE/sdk/v1/ad-requests" -H 'Content-Type: application/json' -H "Origin: $SITE_ORIGIN" -d "$sdk_body")"
   sdk_code="${sdk_response##*$'\n'}"
   sdk="${sdk_response%$'\n'*}"
-  if echo "$sdk" | grep -q '"status":"filled"'; then
+  if grep -q '"status":"filled"' <<< "$sdk"; then
     break
   fi
   sleep 1
 done
 test "$sdk_code" = "200"
-echo "$sdk" | grep -q '"status":"filled"'
+grep -q '"status":"filled"' <<< "$sdk"
 render_url="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["ad"]["render_url"])' <<<"$sdk")"
 click_url="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["ad"]["click_url"])' <<<"$sdk")"
 event_token="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["ad"]["event_token"])' <<<"$sdk")"
 
 echo "==> render shell and asset bytes"
 render_html="$(curl --fail --silent "$render_url")"
-echo "$render_html" | grep -q '/render/v1/assets/'
+grep -q '/render/v1/assets/' <<< "$render_html"
 asset_path="$(echo "$render_html" | python3 -c 'import re,sys; match=re.search(r"/render/v1/assets/([A-Za-z0-9_-]+)", sys.stdin.read()); print(match.group(1) if match else "")')"
 test -n "$asset_path"
 asset_code="$(curl -s -o "$workdir/asset.png" -w '%{http_code}' "$SSP_BASE/render/v1/assets/$asset_path")"
@@ -220,10 +248,10 @@ event_id="$(python3 -c 'import hashlib; print(hashlib.sha256(b"filled-path").hex
 impression="{\"event_token\":\"$event_token\",\"event_id\":\"$event_id\",\"occurred_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"
 first="$(curl --fail --silent -X POST "$SSP_BASE/sdk/v1/impressions" -H 'Content-Type: application/json' -d "$impression")"
 echo "$first"
-echo "$first" | grep -q '"status":"accepted"'
+grep -q '"status":"accepted"' <<< "$first"
 second="$(curl --fail --silent -X POST "$SSP_BASE/sdk/v1/impressions" -H 'Content-Type: application/json' -d "$impression")"
 echo "$second"
-echo "$second" | grep -q '"status":"duplicate"'
+grep -q '"status":"duplicate"' <<< "$second"
 
 echo "==> publisher payable is booked exactly once"
 auction_id="$(echo "$sdk" | python3 -c 'import json,sys; print(json.load(sys.stdin)["diagnostics"]["auction_id"])')"
@@ -293,8 +321,9 @@ supply_response="$(curl -s -w '\n%{http_code}' -X POST "$SSP_BASE/openrtb2/aucti
   -H "X-OpenAds-Nonce: $SIGN_NONCE" \
   -H "X-OpenAds-Signature: $SIGN_SIGNATURE" -d "$supply_body")"
 supply_code="${supply_response##*$'\n'}"
+test "$supply_code" = "200"
 response="${supply_response%$'\n'*}"
-echo "$response" | grep -q '"seatbid"'
+grep -q '"seatbid"' <<< "$response"
 
 echo "==> Supply reports the impression through the shared ledger"
 supply_token="$(echo "$response" | python3 -c '
@@ -309,7 +338,7 @@ first_supply="$(curl --fail --silent -X POST "$SSP_BASE/internal/v1/supply/impre
   -H "X-OpenAds-Nonce: $SIGN_NONCE" \
   -H "X-OpenAds-Signature: $SIGN_SIGNATURE" -d "$supply_impression")"
 echo "$first_supply"
-echo "$first_supply" | grep -q '"status":"accepted"'
+grep -q '"status":"accepted"' <<< "$first_supply"
 sign_supply_request POST "$SSP_BASE/internal/v1/supply/impressions" "$supply_impression" "$SUPPLY_KEY"
 second_supply="$(curl --fail --silent -X POST "$SSP_BASE/internal/v1/supply/impressions" \
   -H 'Content-Type: application/json' -H "X-Supply-Key: $SUPPLY_KEY" \
@@ -317,7 +346,7 @@ second_supply="$(curl --fail --silent -X POST "$SSP_BASE/internal/v1/supply/impr
   -H "X-OpenAds-Nonce: $SIGN_NONCE" \
   -H "X-OpenAds-Signature: $SIGN_SIGNATURE" -d "$supply_impression")"
 echo "$second_supply"
-echo "$second_supply" | grep -q '"status":"duplicate"'
+grep -q '"status":"duplicate"' <<< "$second_supply"
 test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$SSP_BASE/internal/v1/supply/impressions" \
   -H 'Content-Type: application/json' -H 'X-Supply-Key: wrong-credential' -d "$supply_impression")" = "401"
 

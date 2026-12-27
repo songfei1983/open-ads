@@ -361,7 +361,8 @@ def main():
             seed_env = env | tokens | {'SSP_BASE_URL': 'http://127.0.0.1:28080', 'DSP_BASE_URL': 'http://127.0.0.1:28081',
                 'SSP_DSP_BID_URL': 'http://127.0.0.1:8081/openrtb2/bid', 'SSP_DSP_CALLBACK_HOST': '127.0.0.1',
                 'FILLED_PATH_FIXTURE_FILE': str(fixture), 'FILLED_PATH_SITE_DOMAIN': base+'.test',
-                'FILLED_PATH_DAILY_BUDGET_MICROS': '10000000000', 'FILLED_PATH_LIFETIME_BUDGET_MICROS': '25200'}
+                'FILLED_PATH_DAILY_BUDGET_MICROS': '10000000000', 'FILLED_PATH_LIFETIME_BUDGET_MICROS': '25200',
+                'FILLED_PATH_SINGLE_BID': '1'}
             subprocess.run(['bash', str(REPO/'ssp/scripts/filled-path.sh')], cwd=REPO, env=seed_env, stdout=log, stderr=log, check=True, timeout=180)
             namespace = 'i10-browser-namespace'
             request = urllib.request.Request('http://127.0.0.1:28082/admin/v1/namespaces', data=json.dumps({'id': namespace, 'display_name': 'Browser fixture', 'hashing_algorithm': 'hmac-sha256', 'subject_key_version': 1, 'retention_months': 3}).encode(), headers={'Authorization': 'Bearer '+tokens['DMP_ADMIN_TOKEN'], 'Content-Type': 'application/json'})
