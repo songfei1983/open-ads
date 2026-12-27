@@ -89,9 +89,13 @@ redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
 return redis.call('ZCARD', KEYS[1])
 `
 
+type commandClient interface {
+	Do(context.Context, ...string) (any, error)
+}
+
 // Gate is the Valkey-backed deny barrier for one tenant.
 type Gate struct {
-	client    *valkey.Client
+	client    commandClient
 	tenant    string
 	now       func() time.Time
 	epochMu   sync.Mutex

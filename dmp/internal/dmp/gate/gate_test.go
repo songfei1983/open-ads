@@ -142,3 +142,38 @@ func TestGateEpochMismatchFailsClosed(t *testing.T) {
 		t.Fatal("admission without an epoch must fail")
 	}
 }
+
+func TestRecoverLiveGateIsolation(t *testing.T) {
+	ctx := t.Context()
+	revoked, other := newTestGate(t), newTestGate(t)
+	if revoked.KeyPrefix() == other.KeyPrefix() {
+		t.Fatal("tenant collision")
+	}
+	load := func(context.Context) ([]gate.DenyEntry, error) {
+		return []gate.DenyEntry{{Namespace: "ns", Token: "subject"}}, nil
+	}
+	if _, err := revoked.Recover(ctx, load); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.EnsureEpoch(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := revoked.Admit(ctx, "ns", "subject", "denied"); !errors.Is(err, gate.ErrSubjectDenied) {
+		t.Fatal(err)
+	}
+	if n, err := revoked.InFlight(ctx, "ns", "subject"); n != 0 || err != nil {
+		t.Fatal(n, err)
+	}
+	if err := other.Admit(ctx, "ns", "subject", "live"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := other.Deny(ctx, "ns", "subject", "withdrawn"); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	if err := other.Finalize(ctx, "ns", "subject", "live"); !errors.Is(err, gate.ErrSubjectDenied) {
+		t.Fatal(err)
+	}
+	if n, err := other.InFlight(ctx, "ns", "subject"); n != 0 || err != nil {
+		t.Fatal(n, err)
+	}
+}
