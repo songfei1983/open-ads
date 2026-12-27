@@ -69,7 +69,10 @@ func Recall(version, host string, size domain.BannerSize, segments map[string]bo
 			return
 		}
 		idx := m.index
-		lists := idx.postings(host, size, segments)
+		// Domain and size unions need at most two lists. Larger segment
+		// unions grow on demand without modifying the shared index.
+		var scratch [2][]int
+		lists := idx.postings(scratch[:0], host, size, segments)
 		for {
 			rank := nextRank(lists, len(idx.ids))
 			if rank == len(idx.ids) {
@@ -90,8 +93,8 @@ func Recall(version, host string, size domain.BannerSize, segments map[string]bo
 	}
 }
 
-func (idx *recallIndex) postings(host string, size domain.BannerSize, segments map[string]bool) [][]int {
-	lists := [][]int{idx.domains[""]}
+func (idx *recallIndex) postings(lists [][]int, host string, size domain.BannerSize, segments map[string]bool) [][]int {
+	lists = append(lists, idx.domains[""])
 	count := len(idx.domains[""])
 	if host != "" {
 		lists = append(lists, idx.domains[host])
@@ -100,7 +103,7 @@ func (idx *recallIndex) postings(host string, size domain.BannerSize, segments m
 
 	wildcard := idx.sizes[domain.BannerSize{}]
 	if n := len(wildcard) + len(idx.sizes[size]); n < count {
-		lists = [][]int{wildcard, idx.sizes[size]}
+		lists = append(lists[:0], wildcard, idx.sizes[size])
 		count = n
 	}
 	n := len(idx.segments[""])
@@ -108,7 +111,7 @@ func (idx *recallIndex) postings(host string, size domain.BannerSize, segments m
 		n += len(idx.segments[seg])
 	}
 	if n < count {
-		lists = [][]int{idx.segments[""]}
+		lists = append(lists[:0], idx.segments[""])
 		for seg := range segments {
 			if set := idx.segments[seg]; len(set) > 0 {
 				lists = append(lists, set)
