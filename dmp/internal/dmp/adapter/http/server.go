@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -27,6 +28,8 @@ import (
 // read or write ClickHouse and therefore cannot use the bid-path deadline.
 const managementRequestTimeout = 10 * time.Second
 
+const readinessTimeout = 3 * time.Second
+
 // Server wraps the standard library http.Server for DMP.
 type Server struct {
 	server          *http.Server
@@ -37,6 +40,10 @@ type Server struct {
 	isReady         atomic.Bool
 	readyErr        atomic.Value
 	readyCheck      func(context.Context) error
+	probeMu         sync.Mutex
+	stopping        bool
+	cancelProbe     context.CancelFunc
+	probeDone       chan struct{}
 	control         control.Store
 	snapshots       internalapi.SnapshotService
 	gate            internalapi.DenyGate
@@ -165,6 +172,11 @@ func NewServer(cfg *config.Config, logger *slog.Logger, opts ...Option) *Server 
 
 // SetReady updates the readiness state of the server.
 func (s *Server) SetReady(ready bool) {
+	s.probeMu.Lock()
+	defer s.probeMu.Unlock()
+	if s.stopping && ready {
+		return
+	}
 	s.isReady.Store(ready)
 	if ready {
 		s.readyErr.Store("")
@@ -178,7 +190,7 @@ func (s *Server) RefreshReadiness(ctx context.Context) error {
 		s.SetReady(true)
 		return nil
 	}
-	checkCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	checkCtx, cancel := context.WithTimeout(ctx, readinessTimeout)
 	defer cancel()
 	if err := s.readyCheck(checkCtx); err != nil {
 		s.readyErr.Store(err.Error())
@@ -267,38 +279,85 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 
 // Start runs the HTTP server.
 func (s *Server) Start() error {
-	if s.readyCheck != nil {
-		go s.readinessLoop()
-	} else {
-		s.isReady.Store(true)
+	if !s.startReadiness() {
+		return nil
 	}
 	s.logger.Info("starting DMP HTTP server", slog.String("addr", s.server.Addr))
-	if err := securehttp.Serve(s.server); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return fmt.Errorf("listen and serve: %w", err)
+	serveErr := securehttp.Serve(s.server)
+	probeErr := waitForProbe(context.Background(), s.stopReadiness())
+	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		return fmt.Errorf("listen and serve: %w", serveErr)
 	}
-	return nil
+	return probeErr
 }
 
 // Shutdown gracefully stops the server.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.logger.Info("shutting down DMP HTTP server")
-	s.isReady.Store(false)
-	return s.server.Shutdown(ctx)
+	done := s.stopReadiness()
+	if err := s.server.Shutdown(ctx); err != nil {
+		return err
+	}
+	return waitForProbe(ctx, done)
 }
 
-// readinessLoop refreshes the readiness checks until the process exits, so a
-// gate rebuild or a store outage is reflected without a restart.
-func (s *Server) readinessLoop() {
+// Shutdown may arrive before Start has registered the probe.
+func (s *Server) startReadiness() bool {
+	s.probeMu.Lock()
+	defer s.probeMu.Unlock()
+	if s.stopping || s.probeDone != nil {
+		return false
+	}
+	if s.readyCheck == nil {
+		s.isReady.Store(true)
+		return true
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.cancelProbe = cancel
+	s.probeDone = make(chan struct{})
+	go s.readinessLoop(ctx, s.probeDone)
+	return true
+}
+
+func (s *Server) stopReadiness() <-chan struct{} {
+	s.probeMu.Lock()
+	defer s.probeMu.Unlock()
+	s.stopping = true
+	s.isReady.Store(false)
+	if s.cancelProbe != nil {
+		s.cancelProbe()
+	}
+	return s.probeDone
+}
+
+func waitForProbe(ctx context.Context, done <-chan struct{}) error {
+	if done == nil {
+		return nil
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, readinessTimeout)
+	defer cancel()
+	select {
+	case <-done:
+		return nil
+	case <-waitCtx.Done():
+		return fmt.Errorf("stop readiness probe: %w", waitCtx.Err())
+	}
+}
+
+func (s *Server) readinessLoop(ctx context.Context, done chan<- struct{}) {
+	defer close(done)
+	defer s.isReady.Store(false)
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
-	for {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		err := s.RefreshReadiness(ctx)
-		cancel()
-		if err != nil {
+	for ctx.Err() == nil {
+		if err := s.RefreshReadiness(ctx); err != nil && ctx.Err() == nil {
 			s.logger.Warn("readiness check failed", slog.Any("error", err))
 		}
-		<-ticker.C
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
 }
 
