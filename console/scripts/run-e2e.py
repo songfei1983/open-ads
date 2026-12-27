@@ -24,6 +24,120 @@ ui = module_from_spec(spec)
 spec.loader.exec_module(ui)
 
 
+def request_json(url, data=None, token=None, expected=200, origin=None):
+    headers = {'Content-Type': 'application/json'}
+    if origin:
+        headers['Origin'] = origin
+    if token:
+        headers['Authorization'] = 'Bearer ' + token
+    req = urllib.request.Request(url, data=None if data is None else json.dumps(data).encode(), headers=headers)
+    try:
+        response = urllib.request.urlopen(req, timeout=10)
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        assert response.code == expected, (response.code, expected)
+        raw = response.read()
+        return json.loads(raw) if raw else None
+
+
+def check_books(sql, count):
+    books = []
+    for table in ('ssp_db.publisher_payable_ledger', 'dsp_db.advertiser_spend_ledger'):
+        rows = sql(f'SELECT HEX(source_event_id),amount_micros,currency FROM {table} ORDER BY source_event_id')
+        assert len(rows) == len({r[0] for r in rows}) == count, (table, len(rows), count)
+        assert all(r[1:] == ['4200', 'USD'] for r in rows)
+        books.append(rows)
+    assert books[0] == books[1]
+    return books[0]
+
+
+def verify_budget(sql, fixture):
+    # The smoke script books SDK and Supply once each, then the UI books one.
+    initial = check_books(sql, 3)
+    sdk = 'http://127.0.0.1:28080/sdk/v1/'
+    origin = fixture['origin']
+    body = {'placement_id': fixture['placement'], 'slot': {'id': 'leaderboard', 'width': 728, 'height': 90},
+            'page': {'origin': origin, 'path': '/demo'}}
+
+    def bid(_):
+        return request_json(sdk + 'ad-requests', body, origin=origin)
+
+    def balances(spent):
+        rows = sql("""SELECT a.budget_scope,a.budget_limit_micros,a.spent_micros,a.leased_micros,
+            (SELECT SUM(l.held_micros) FROM dsp_db.budget_lease l WHERE l.tenant_id=a.tenant_id
+             AND l.line_item_id=a.line_item_id AND l.budget_scope=a.budget_scope AND l.period_start=a.period_start)
+            FROM dsp_db.budget_account a ORDER BY a.budget_scope""")
+        assert [r[0] for r in rows] == ['daily', 'lifetime'], rows
+        assert rows[1][1] == '25200', rows
+        for _, limit, booked, leased, held in rows:
+            assert int(booked) == spent and int(leased) == int(held) == 25200 - spent, rows
+            assert int(limit) >= spent + int(leased), rows
+
+    balances(12600)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(bid, range(8)))
+    winners = [r for r in results if r['status'] == 'filled']
+    assert len(winners) == 3 and sum(r['status'] == 'no_fill' for r in results) == 5, [r['status'] for r in results]
+    assert bid(None)['status'] == 'no_fill'
+    balances(12600)
+    for winner in winners:
+        event = {'event_token': winner['ad']['event_token']}
+        for status, code in (('accepted', 202), ('duplicate', 200)):
+            assert request_json(sdk + 'impressions', event, expected=code)['status'] == status
+    for _ in range(60):
+        if sql("SELECT COUNT(*) FROM ssp_db.ssp_billable_outbox WHERE status='delivered'") == [['6']]:
+            break
+        time.sleep(.5)
+    else:
+        raise RuntimeError('budget notifications did not drain')
+    assert bid(None)['status'] == 'no_fill'
+    balances(25200)
+    final = check_books(sql, 6)
+    assert all(row in final for row in initial)
+    auctions = {r['diagnostics']['auction_id'] for r in winners}
+    delivered = sql("SELECT auction_id,HEX(event_id) FROM ssp_db.ssp_billable_outbox WHERE status='delivered'")
+    assert len(auctions) == 3
+    assert {event for auction, event in delivered if auction in auctions} == {
+        row[0] for row in final if row not in initial}
+    return dict(requests=8, filled=3, lifetime_micros=25200, spent_micros=25200, held_micros=0)
+
+
+def verify_conflict(sql, token):
+    # Reuse an actual delivered notice. Never write its reservation token to evidence.
+    books = check_books(sql, 6)
+    fields, = sql("""SELECT LOWER(HEX(event_id)),LOWER(HEX(source_event_key)),auction_id,bid_id,imp_id,
+        reservation_ref,currency,DATE_FORMAT(occurred_at,'%Y-%m-%dT%H:%i:%s.%fZ')
+        FROM ssp_db.ssp_billable_outbox WHERE status='delivered' ORDER BY occurred_at DESC LIMIT 1""")
+    notice = dict(zip(('event_id', 'source_event_key', 'auction_id', 'bid_id', 'imp_id',
+                       'reservation_ref', 'currency', 'occurred_at'), fields, strict=True))
+    notice['amount_micros'] = 4200
+    base = 'http://127.0.0.1:28081'
+    callback = base + '/rtb/v1/billable/' + notice['bid_id']
+    queue = base + '/admin/v1/quarantine'
+    request_json(callback, notice, expected=204)
+    conflict = notice | {'amount_micros': 4199}
+    for _ in range(2):
+        assert request_json(callback, conflict, expected=409)['code'] == 'reservation_conflict'
+    pending, = request_json(queue, token=token)
+    assert pending['status'] == 'pending' and pending['reason_code'] == 'settlement_conflict'
+    assert pending['source_event_key'] == notice['source_event_key'] and pending['received_at']
+    resolve = queue + '/' + pending['quarantine_id'] + '/resolve'
+    reason = 'verified original spend against publisher payable'
+    request_json(resolve, {'reason': reason}, expected=401)
+    assert request_json(queue, token=token) == [pending]
+    assert request_json(resolve, {'reason': reason}, token)['status'] == 'resolved'
+    resolved, = request_json(queue, token=token)
+    assert resolved == pending | {'status': 'resolved', 'resolved_at': resolved['resolved_at'],
+                                  'resolution_reason': reason}
+    assert resolved['resolved_at']
+    request_json(resolve, {'reason': 'replay'}, token)
+    request_json(callback, notice, expected=204)
+    assert request_json(queue, token=token) == [resolved]
+    assert check_books(sql, 6) == books
+    return {k: resolved[k] for k in ('reason_code', 'status', 'received_at', 'resolved_at', 'resolution_reason')}
+
+
 def verify_reversals(tokens, booking):
     """Use only the synthetic booking from this run and keep finance tokens outside the browser."""
     for service, port, ledger, suffix in (
@@ -247,7 +361,7 @@ def main():
             seed_env = env | tokens | {'SSP_BASE_URL': 'http://127.0.0.1:28080', 'DSP_BASE_URL': 'http://127.0.0.1:28081',
                 'SSP_DSP_BID_URL': 'http://127.0.0.1:8081/openrtb2/bid', 'SSP_DSP_CALLBACK_HOST': '127.0.0.1',
                 'FILLED_PATH_FIXTURE_FILE': str(fixture), 'FILLED_PATH_SITE_DOMAIN': base+'.test',
-                'FILLED_PATH_DAILY_BUDGET_MICROS': '10000000000', 'FILLED_PATH_LIFETIME_BUDGET_MICROS': '100000000000'}
+                'FILLED_PATH_DAILY_BUDGET_MICROS': '10000000000', 'FILLED_PATH_LIFETIME_BUDGET_MICROS': '25200'}
             subprocess.run(['bash', str(REPO/'ssp/scripts/filled-path.sh')], cwd=REPO, env=seed_env, stdout=log, stderr=log, check=True, timeout=180)
             namespace = 'i10-browser-namespace'
             request = urllib.request.Request('http://127.0.0.1:28082/admin/v1/namespaces', data=json.dumps({'id': namespace, 'display_name': 'Browser fixture', 'hashing_algorithm': 'hmac-sha256', 'subject_key_version': 1, 'retention_months': 3}).encode(), headers={'Authorization': 'Bearer '+tokens['DMP_ADMIN_TOKEN'], 'Content-Type': 'application/json'})
@@ -279,6 +393,15 @@ def main():
                     assert hashlib.sha256((release/relative).read_bytes()).hexdigest() == expected
             pictures = sorted((root/'browser').glob('*.png'))
             assert len(pictures) >= 6
+            def sql(query):
+                result = capture(['docker', 'exec', base+'-mariadb', 'sh', '-c',
+                                  'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb -uroot -NB -e "$1"', 'sql', query])
+                return [line.split('\t') for line in result.decode().splitlines()]
+
+            report['budget'] = verify_budget(sql, json.loads(fixture.read_text()))
+            (root/'browser/scenario-11.ok').write_text('passed\n')
+            report['quarantine'] = verify_conflict(sql, tokens['DSP_ADMIN_TOKEN'])
+            (root/'browser/scenario-16.ok').write_text('passed\n')
             verify_reversals(tokens, json.loads((root/'browser/booking.json').read_text()))
             (root/'browser/scenario-13.ok').write_text('passed\n')
             scenarios = set(range(1, 17))
