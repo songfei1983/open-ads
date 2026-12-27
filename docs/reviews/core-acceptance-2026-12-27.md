@@ -1,6 +1,70 @@
 # 核心验收阶段记录（2026-12-27）
 
-基线 fe81353，最新候选 875e7bf，历史明细表截至 edded2c。参见[固定清单和复测命令](../guides/core-acceptance.md)。Go 1.27.5。下表保留首轮基线，按各包原始语句数计算，变化列单位为百分点。默认与集成分开统计。
+基线 fe81353，最新候选 d3ce67b，历史明细表截至 edded2c。参见[固定清单和复测命令](../guides/core-acceptance.md)。Go 1.27.5。下表保留首轮基线，按各包原始语句数计算，变化列单位为百分点。默认与集成分开统计。
+
+## DMP 撤回门禁与 DSP 领域规则（2026-12-28，edffa2e → d3ce67b）
+
+选取两种口径均未通过的包中默认覆盖率最低的 DMP gate 和集成覆盖率最低的 DSP domain，分别覆盖撤回与金额精度。SSP ledger 默认仍需增加 374 条命中，大量路径依赖真实事务，本批未用 SQL 模拟替代。
+
+- 095f295 将 Gate 的私有客户端字段收窄为 Do 接口。公开 New 仍接收 *valkey.Client，未改 Lua、缓存、锁、错误分类、超时或生产鉴权。固定时钟核对键和命令顺序，覆盖 501 条分批恢复、第二批失败后重试、发布竞争回读、缓存失配、异常响应与依赖中断。真实 Valkey 另验租户隔离、拒绝后无新增租约、撤回发生在查询中途时拒绝结果并释放租约。批次故障和发布竞争使用预设响应，未实测真实故障切换。默认 0 → 123/130，集成 86 → 128/130。
+- d3ce67b 只加测试。DSP domain 两轮 37 → 68/70。验证 CPM 整数运算、半偶舍入、负数和极大金额、标识输入，以及 VAST 字节摘要与租户引用。未改变账务逻辑。迁移约束见验收指南。
+- 五模块默认 8051 → 8206/14714（55.77%），核心 23 → 25/40。三服务真实集成 10742 → 10816/14017（77.16%），核心 25 → 27/34。43 包、499 项顶层测试通过 race，零跳过。两包带 integration 标签的 vet、golangci-lint 通过。两轮报告模式仍有 15 和 7 个核心包低于 85%。未改动的 SSP noticeoutbox 两轮各多命中 1 条。
+- d3ce67b 在普通独立卷和固定子网上通过严格 E2E 16/16，必测无缺失，3 项浏览器测试通过，无 API 替代。场景 11 并发 8 次填充 3 次，日与生命周期支出均为 25200 micros，租出和冻结均为 0。reserve 次数 3 → 11，预占超时 0 → 0，Valkey 读超时 1 → 1，其他阶段无超时增量。历史 25 ms 预占超时原因仍未确定，保留原期限。未重跑长压测，30 分钟留独立机。
+- 本机证据在 /private/tmp/oaedffa，default、integration 第二行指向原始日志与覆盖文件，e2e/summary.json 记录场景结果。本轮测试容器、网络与数据卷已清理。
+
+<details>
+<summary>本轮逐包数据（命中语句 / 全部语句）</summary>
+
+| 范围 | 默认 | 真实集成 |
+|---|---:|---:|
+| total | 8206/14714 55.77% | 10816/14017 77.16% |
+| module:console | 194/261 74.33% | — |
+| module:dmp | 1623/3268 49.66% | 2474/3268 75.70% |
+| module:dsp | 2643/5129 51.53% | 4013/5129 78.24% |
+| module:identity | 335/436 76.83% | — |
+| module:ssp | 3411/5620 60.69% | 4329/5620 77.03% |
+| console | 194/261 74.33% | — |
+| dmp/internal/dmp/adapter/http | 158/181 87.29% | 158/181 87.29% |
+| dmp/internal/dmp/authn | 46/48 95.83% | 46/48 95.83% |
+| dmp/internal/dmp/control | 245/691 35.46% | 483/691 69.90% |
+| dmp/internal/dmp/domain | 28/30 93.33% | 28/30 93.33% |
+| dmp/internal/dmp/gate | 123/130 94.62% | 128/130 98.46% |
+| dmp/internal/dmp/internalapi | 359/536 66.98% | 375/536 69.96% |
+| dmp/internal/dmp/retention | 108/115 93.91% | 112/115 97.39% |
+| dmp/internal/dmp/revocation | 146/482 30.29% | 365/482 75.73% |
+| dmp/internal/dmp/snapshot | 86/524 16.41% | 447/524 85.31% |
+| dmp/internal/dmp/valkey | 112/126 88.89% | 120/126 95.24% |
+| dsp/internal/dsp/adapter/http | 407/476 85.50% | 407/476 85.50% |
+| dsp/internal/dsp/assets | 248/291 85.22% | 248/291 85.22% |
+| dsp/internal/dsp/control | 516/1380 37.39% | 1179/1380 85.43% |
+| dsp/internal/dsp/conversion | 27/60 45.00% | 51/60 85.00% |
+| dsp/internal/dsp/decision | 220/251 87.65% | 220/251 87.65% |
+| dsp/internal/dsp/domain | 68/70 97.14% | 68/70 97.14% |
+| dsp/internal/dsp/lease | 387/1241 31.18% | 1057/1241 85.17% |
+| dsp/internal/dsp/prediction | 32/56 57.14% | 32/56 57.14% |
+| dsp/internal/dsp/snapshot | 138/220 62.73% | 138/220 62.73% |
+| dsp/internal/dsp/valkey | 182/201 90.55% | 182/201 90.55% |
+| identity | 43/47 91.49% | — |
+| identity/audience | 15/15 100.00% | — |
+| identity/requestauth | 40/41 97.56% | — |
+| identity/securehttp | 56/65 86.15% | — |
+| identity/vast | 12/14 85.71% | — |
+| ssp/internal/ssp/adapter/http | 495/576 85.94% | 495/576 85.94% |
+| ssp/internal/ssp/auction | 418/489 85.48% | 418/489 85.48% |
+| ssp/internal/ssp/control | 887/1645 53.92% | 1402/1645 85.23% |
+| ssp/internal/ssp/dmp | 51/58 87.93% | 51/58 87.93% |
+| ssp/internal/ssp/domain | 51/56 91.07% | 51/56 91.07% |
+| ssp/internal/ssp/ledger | 182/653 27.87% | 508/653 77.79% |
+| ssp/internal/ssp/limiter | 43/44 97.73% | 43/44 97.73% |
+| ssp/internal/ssp/netguard | 30/35 85.71% | 30/35 85.71% |
+| ssp/internal/ssp/noticeoutbox | 170/252 67.46% | 221/252 87.70% |
+| ssp/internal/ssp/render | 261/306 85.29% | 261/306 85.29% |
+| ssp/internal/ssp/runtime | 30/59 50.85% | 56/59 94.92% |
+| ssp/internal/ssp/snapshot | 179/264 67.80% | 179/264 67.80% |
+| ssp/internal/ssp/token | 52/57 91.23% | 52/57 91.23% |
+| ssp/internal/ssp/valkey | 90/94 95.74% | 90/94 95.74% |
+
+</details>
 
 ## DSP HTTP 与 Valkey（2026-12-28，8db66fa → 875e7bf）
 
