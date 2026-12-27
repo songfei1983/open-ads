@@ -2,6 +2,7 @@ package netguard
 
 import (
 	"context"
+	"errors"
 	"net"
 	"strings"
 	"testing"
@@ -61,5 +62,28 @@ func TestDialContextAllowsPrivateTargetsWhenOptedIn(t *testing.T) {
 	blocked := err != nil && strings.Contains(err.Error(), ErrBlockedAddress.Error())
 	if blocked {
 		t.Fatalf("opted-in dial was still refused by netguard: %v", err)
+	}
+}
+
+func TestDialPolicyBoundaries(t *testing.T) {
+	if !IsBlockedIP(nil) || !IsBlockedHost("0.1.2.3") || !IsBlockedHost("100.127.255.255") || IsBlockedHost("100.128.0.0") {
+		t.Fatal("unexpected IPv4 range policy")
+	}
+	dial := DialContext(time.Second, false)
+	for _, addr := range []string{"[::ffff:127.0.0.1]:80", "API.INTERNAL:443"} {
+		if _, err := dial(t.Context(), "tcp", addr); !errors.Is(err, ErrBlockedAddress) {
+			t.Errorf("%s: expected policy denial, got %v", addr, err)
+		}
+	}
+	var addrErr *net.AddrError
+	if _, err := dial(t.Context(), "tcp", "missing-port"); !errors.As(err, &addrErr) {
+		t.Errorf("expected address error, got %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, addr := range []string{"8.8.8.8:443", "example.invalid:443"} {
+		if _, err := dial(ctx, "tcp", addr); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: expected cancellation, got %v", addr, err)
+		}
 	}
 }
