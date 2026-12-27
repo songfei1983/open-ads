@@ -187,3 +187,19 @@ R3-03、连接排序规则、SSP 回退通知追踪及背压策略均未变更�
 - 每约 10 秒采集实例级 InnoDB 计数。12:19:25–12:19:35 UTC（约第 444–454 秒）物理读从 120,360 增至 126,369 页，约 596 页/秒。12:20:05–12:20:15 增 6,139 页。12:21:56 已达 219,618 页，停流后继续上升，含边界查询和恢复工作，不计为稳态。全程采样最长行锁等待 109 ms。无回退事件可按 begin / insert / commit 分组，未获得失败日志中的池等待增量，不能推断池等待为零或据此确定上轮全部回退的原因。
 
 本机证据在 /private/tmp/notice.lRbhjkMc/rootcause/ 下的 ten/、ten-summary.txt、ten-detail.txt、db-status.tsv、ten-checksums.txt 和 project-*.log。五模块 make lint、go vet、默认 race（44 个有测试的包）、脚本 21 项单测和 diff --check 通过。复用同一候选 green.log 中五项 MariaDB 13.1 集成 race 各三轮通过的证据。本轮仅为本地复测，正式发布仍需通过发布门禁。
+
+### 696b036 最终功能回归
+
+测试提交 696b03622d9821000a04efe1ced65e6f5fb2df9b。独立 Docker 项目和新数据卷，使用本机已有镜像。原始证据位于本机 /private/tmp/reg696.nCihVgp6/，checksums.txt 校验通过。测试服务已停止。
+
+| 门禁 | 结果 | 证据 |
+| --- | --- | --- |
+| 真实服务 E2E | 3/3，未替换 API。SSP 应付和 DSP 支出各增 1 笔，金额 4,200 micros USD，Outbox 已交付 | real/summary.json、real/execution.log |
+| Console 构建与前端 | 生产及设计构建成功，Vitest 9 文件 37/37，Node 16/16 | ui/execution.log、ui/unit-tests.tap |
+| 浏览器交互与截图 | 使用替代 API，88/88，未更新截图基线 | ui/summary.json、ui/ui-report.json |
+| 三模块 integration race | MariaDB 13.1、ClickHouse 26.9、Valkey 9.2，39 包通过，379 项顶层测试，零跳过，另 7 包无测试 | integration.log |
+| consoleui race | 1 包 14 项顶层测试，零跳过 | console-race.log |
+| Jaeger 实际导出 | TestJaegerExport 1/1，经过项目 Collector 配置，按 Trace ID 回查成功 | trace.log |
+| 特殊标签 lint 与迁移 | Console consoleui、DSP/DMP integration 三组均 0 问题，make migration-check 通过 | 三份 *-lint.log、migration.log |
+
+本次补测零失败、零跳过。复用上一节同源码候选的五模块 lint、vet、默认 race（44 包通过、9 包无测试）、21 项压测脚本测试和 strict 10 分钟报告。默认 race 原日志未启用详细输出，不能据此统计跳过数。数据库与 Jaeger 以本节显式配置后的结果为准。未重复长测。独立服务器上的正式 30 分钟发布压测尚未执行。
