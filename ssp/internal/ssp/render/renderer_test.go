@@ -196,3 +196,88 @@ func TestClickMeasurement(t *testing.T) {
 		t.Fatal(store.calls)
 	}
 }
+
+func TestShellOutputContexts(t *testing.T) {
+	r, codec, digest := setup(t)
+	c := renderClaims(digest)
+	c.EventToken = "x\n</script><b>unexpected</b>"
+	c.ClickToken = `x" title="unexpected`
+	c.FrameAncestor = ""
+	raw, err := codec.Seal(token.AudienceRender, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := ""
+	for range 2 {
+		w := httptest.NewRecorder()
+		r.Render(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), raw)
+		body := w.Body.String()
+		csp := w.Header().Get("Content-Security-Policy")
+		_, tail, ok := strings.Cut(csp, "script-src 'nonce-")
+		nonce, _, _ := strings.Cut(tail, "'")
+		if !ok || nonce == "" || nonce == previous || strings.Count(body, `nonce="`+nonce+`"`) != 2 || !strings.HasSuffix(csp, "frame-ancestors *") {
+			t.Fatal("expected fresh matching script and style nonces and default frame policy")
+		}
+		previous = nonce
+		if strings.Count(body, "</script>") != 1 || !strings.Contains(body, `event_token:"x\n\u003c/script\u003e`) || !strings.Contains(body, `href="/click/v1/x&#34; title=&#34;unexpected"`) {
+			t.Fatal("unsafe inline script or link encoding")
+		}
+	}
+}
+
+func TestAssetDenials(t *testing.T) {
+	r, codec, digest := setup(t)
+	for _, tc := range []struct {
+		name   string
+		change func(*token.RenderClaims)
+		status int
+	}{
+		{"wrong tenant", func(c *token.RenderClaims) { c.TenantID = "other" }, 404},
+		{"expired", func(c *token.RenderClaims) { c.ExpiresAt = time.Time{} }, 404},
+		{"active content", func(c *token.RenderClaims) { c.MIMEType = "image/svg+xml" }, 503},
+		{"invalid reference", func(c *token.RenderClaims) { c.AssetRef = "../bad" }, 503},
+		{"digest mismatch", func(c *token.RenderClaims) { c.AssetSHA256 = strings.Repeat("0", 64) }, 503},
+		{"missing file", func(c *token.RenderClaims) { *c = renderClaims(strings.Repeat("0", 64)) }, 503},
+		{"unconfigured", func(_ *token.RenderClaims) { r.Store = nil }, 503},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := r.Store
+			defer func() { r.Store = store }()
+			c := renderClaims(digest)
+			tc.change(&c)
+			raw, err := codec.Seal(token.AudienceRender, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			r.Asset(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), raw)
+			if w.Code != tc.status || w.Header().Get("Cache-Control") != "no-store" || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") || strings.Contains(w.Body.String(), "fake-png-bytes") {
+				t.Fatalf("unsafe denial %d %q", w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestClickRejectsInvalidClaims(t *testing.T) {
+	r, codec, _ := setup(t)
+	valid := token.ClickClaims{TenantID: testTenant, LandingURL: "https://example.test", ExpiresAt: time.Now().Add(time.Hour)}
+	for _, change := range []func(*token.ClickClaims){
+		func(c *token.ClickClaims) { c.TenantID = "other" },
+		func(c *token.ClickClaims) { c.ExpiresAt = time.Time{} },
+		func(c *token.ClickClaims) { c.LandingURL = "" },
+	} {
+		c := valid
+		change(&c)
+		raw, err := codec.Seal(token.AudienceClick, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, value := range []string{raw, "!"} {
+			w := httptest.NewRecorder()
+			r.Click(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), value)
+			if w.Code != 404 || w.Header().Get("Location") != "" {
+				t.Fatal("invalid click must not redirect")
+			}
+		}
+	}
+}

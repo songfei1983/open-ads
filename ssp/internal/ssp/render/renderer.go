@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"html"
 	"log/slog"
@@ -220,9 +221,12 @@ func normalizeMIME(value string) (string, bool) {
 }
 
 func jsonString(value string) string {
-	escaped := strings.ReplaceAll(value, "\\", "\\\\")
-	escaped = strings.ReplaceAll(escaped, "\"", "\\\"")
-	return "\"" + escaped + "\""
+	// JSON encoding also escapes HTML delimiters in inline script data.
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return `""`
+	}
+	return string(encoded)
 }
 
 func writeRenderError(w http.ResponseWriter, status int, code string) {
