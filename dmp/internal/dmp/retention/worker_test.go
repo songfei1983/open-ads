@@ -306,3 +306,61 @@ func TestRetentionListFailurePreservesSnapshotProgress(t *testing.T) {
 		t.Fatalf("report = %+v, deleted = %v, lease held = %v", report, snapshots.deleted, locker.held)
 	}
 }
+
+type interruptedSnapshots struct{ *fakeSnapshots }
+
+func (s interruptedSnapshots) ListJobs(ctx context.Context) ([]snapshot.Job, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return s.jobs, nil
+}
+
+func (s interruptedSnapshots) CurrentPublication(context.Context, string, string) (snapshot.Publication, error) {
+	return snapshot.Publication{}, context.DeadlineExceeded
+}
+
+func TestRetentionCutoffRecovery(t *testing.T) {
+	now := time.Now().UTC()
+	cutoff := now.Add(-time.Hour)
+	jobs := &fakeSnapshots{jobs: []snapshot.Job{
+		{SnapshotID: "due", CreatedAt: cutoff},
+		{SnapshotID: "fresh", CreatedAt: cutoff.Add(time.Nanosecond)},
+		{SnapshotID: "retired", CreatedAt: cutoff, Status: snapshot.StatusRetired},
+	}}
+	rev := &fakeRevocations{statuses: []revocation.Status{{RevocationID: "r", UpdatedAt: cutoff, PhysicalDeleteStatus: revocation.DeletePending}},
+		tokens: map[string][]revocation.Tombstone{"r": {{Namespace: "ns", Token: "x"}}}, appendErr: context.DeadlineExceeded}
+	policy := retention.Policy{MembershipRetention: time.Hour, PhysicalDeleteGrace: time.Hour, PhysicalDeleteSLA: time.Hour}
+	w := retention.NewWorker(interruptedSnapshots{jobs}, rev, policy, nil)
+	w.SetClockForTest(func() time.Time { return now })
+	r, err := w.RunOnce(t.Context())
+	if err != nil || len(r.Failures) != 2 || r.PendingPurges != 1 || r.PurgedSubjects != 0 || len(jobs.deleted) != 0 || len(rev.appended) != 1 {
+		t.Fatalf("interrupted: %+v %v", r, err)
+	}
+	rev.appendErr = nil
+	w = retention.NewWorker(jobs, rev, w.Policy(), nil)
+	w.SetClockForTest(func() time.Time { return now })
+	r, err = w.RunOnce(t.Context())
+	if err != nil || len(r.Failures) != 0 || r.PurgedSubjects != 1 || r.PendingPurges != 0 || r.DeletedRows != 2 || !slices.Equal(jobs.deleted, []string{"due"}) {
+		t.Fatalf("snapshot recovery: %+v %v", r, err)
+	}
+	checkPurgeReplay(t, rev)
+}
+
+func checkPurgeReplay(t *testing.T, rev *fakeRevocations) {
+	t.Helper()
+	if !slices.Equal(rev.purged, []string{"ns/x", "ns/x"}) || len(rev.appended) != 2 || rev.appended[1].PhysicalDeleteStatus != revocation.DeleteCompleted {
+		t.Fatalf("purge replay: %+v", rev)
+	}
+}
+
+func TestRetentionCanceledSweep(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	lock := new(fakeLocker)
+	w := retention.NewWorker(interruptedSnapshots{new(fakeSnapshots)}, nil, retention.Policy{}, nil).WithLocker(lock, "key")
+	w.Run(ctx, 0)
+	if lock.held || len(lock.tokens) != 1 {
+		t.Fatalf("lease after cancellation: %+v", lock)
+	}
+}

@@ -64,3 +64,23 @@ func envOr(key, fallback string) string {
 	}
 	return fallback
 }
+
+func TestLeaseUnavailable(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	locker := retention.LockerValkey(&valkey.Client{Address: "127.0.0.1:0", Timeout: time.Second})
+	w := retention.NewWorker(nil, nil, retention.Policy{}, nil).WithLocker(locker, "lease")
+	if r, err := w.RunOnce(ctx); err == nil || r.Skipped || !r.FinishedAt.IsZero() {
+		t.Fatalf("acquire: %+v %v", r, err)
+	}
+	if err := locker.Release(ctx, "lease", "old"); err == nil {
+		t.Fatal("release failure hidden")
+	}
+	disabled := retention.LockerValkey(nil)
+	if token, ok, err := disabled.TryAcquire(ctx, "lease", time.Minute); err != nil || !ok || token != "" {
+		t.Fatalf("disabled: %q %v %v", token, ok, err)
+	}
+	if err := disabled.Release(ctx, "lease", ""); err != nil {
+		t.Fatal(err)
+	}
+}
