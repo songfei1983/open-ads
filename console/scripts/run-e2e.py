@@ -52,7 +52,17 @@ def check_books(sql, count):
     return books[0]
 
 
-def verify_budget(sql, fixture):
+def budget_metrics():
+    # Aggregate stages only. Never copy request identifiers or labels from other families.
+    try:
+        with urllib.request.urlopen('http://127.0.0.1:28081/metrics', timeout=2) as response:
+            return [line for line in response.read().decode().splitlines()
+                    if line.startswith(('open_ads_dsp_valkey_', 'open_ads_dsp_budget_'))]
+    except (OSError, ValueError) as exc:
+        return {'error': type(exc).__name__}
+
+
+def verify_budget(sql, fixture, evidence):
     # The smoke script books SDK and Supply once each, then the UI books one.
     initial = check_books(sql, 3)
     sdk = 'http://127.0.0.1:28080/sdk/v1/'
@@ -68,6 +78,7 @@ def verify_budget(sql, fixture):
             (SELECT SUM(l.held_micros) FROM dsp_db.budget_lease l WHERE l.tenant_id=a.tenant_id
              AND l.line_item_id=a.line_item_id AND l.budget_scope=a.budget_scope AND l.period_start=a.period_start)
             FROM dsp_db.budget_account a ORDER BY a.budget_scope""")
+        evidence.setdefault('accounts', []).append(rows)
         assert [r[0] for r in rows] == ['daily', 'lifetime'], rows
         assert rows[1][1] == '25200', rows
         for _, limit, booked, leased, held in rows:
@@ -75,8 +86,12 @@ def verify_budget(sql, fixture):
             assert int(limit) >= spent + int(leased), rows
 
     balances(12600)
+    evidence['before'] = budget_metrics()
     with ThreadPoolExecutor(max_workers=8) as pool:
         results = list(pool.map(bid, range(8)))
+    evidence['statuses'] = [r['status'] for r in results]
+    evidence['after'] = budget_metrics()
+    balances(12600)
     winners = [r for r in results if r['status'] == 'filled']
     assert len(winners) == 3 and sum(r['status'] == 'no_fill' for r in results) == 5, [r['status'] for r in results]
     assert bid(None)['status'] == 'no_fill'
@@ -399,7 +414,8 @@ def main():
                                   'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mariadb -uroot -NB -e "$1"', 'sql', query])
                 return [line.split('\t') for line in result.decode().splitlines()]
 
-            report['budget'] = verify_budget(sql, json.loads(fixture.read_text()))
+            report['budget_probe'] = {}
+            report['budget'] = verify_budget(sql, json.loads(fixture.read_text()), report['budget_probe'])
             (root/'browser/scenario-11.ok').write_text('passed\n')
             report['quarantine'] = verify_conflict(sql, tokens['DSP_ADMIN_TOKEN'])
             (root/'browser/scenario-16.ok').write_text('passed\n')
