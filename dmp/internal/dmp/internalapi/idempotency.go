@@ -54,7 +54,7 @@ func (s *IdempotencyStore) Lookup(ctx context.Context, key, route string) (Idemp
 	}
 	defer func() {
 		if err := rows.Close(); err != nil {
-			slog.WarnContext(ctx, "close idempotency rows", "error", err)
+			slog.WarnContext(ctx, "close idempotency rows", "error_type", fmt.Sprintf("%T", err))
 		}
 	}()
 	if !rows.Next() {
@@ -81,7 +81,7 @@ func (s *IdempotencyStore) Save(ctx context.Context, record IdempotencyRecord) e
 	if err := batch.Append(s.tenantID, record.Key, record.Route, record.RequestHash,
 		uint16(record.Status), record.Body, s.now()); err != nil {
 		if abortErr := batch.Abort(); abortErr != nil {
-			slog.WarnContext(ctx, "abort idempotency batch", "error", abortErr)
+			slog.WarnContext(ctx, "abort idempotency batch", "error_type", fmt.Sprintf("%T", abortErr))
 		}
 		return fmt.Errorf("append idempotency row: %w", err)
 	}
@@ -168,25 +168,40 @@ func (h *handler) withIdempotency(route string, next http.HandlerFunc) http.Hand
 
 		recorder := &recordingWriter{}
 		next(recorder, r)
-		for name, values := range recorder.header {
-			w.Header()[name] = values
-		}
 		if recorder.status == 0 {
 			recorder.status = http.StatusOK
 		}
-		w.WriteHeader(recorder.status)
-		if _, err := w.Write(recorder.body); err != nil {
-			return
-		}
-		// Only successful answers are replayable: a failure must be retryable.
 		if recorder.status >= http.StatusOK && recorder.status < http.StatusMultipleChoices {
-			if err := h.idempotency.Save(r.Context(), IdempotencyRecord{
+			err := h.saveResult(r.Context(), IdempotencyRecord{
 				Key: key, Route: route, RequestHash: body, Status: recorder.status, Body: string(recorder.body),
-			}); err != nil {
-				h.logger.Error("DMP idempotency record failed", slog.String("request_id", requestID), slog.Any("error", err))
+			})
+			if err != nil {
+				h.idempotencyUnavailable(w, requestID, "save", err)
+				return
 			}
 		}
+		for name, values := range recorder.header {
+			w.Header()[name] = values
+		}
+		w.WriteHeader(recorder.status)
+		if _, err := w.Write(recorder.body); err != nil {
+			h.logger.Warn("write DMP response failed", "request_id", requestID)
+		}
 	}
+}
+
+// The mutation has succeeded. Finish saving its result even if the caller
+// disconnects, but bound the time spent waiting for storage.
+func (h *handler) saveResult(ctx context.Context, record IdempotencyRecord) error {
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	return h.idempotency.Save(saveCtx, record)
+}
+
+func (h *handler) idempotencyUnavailable(w http.ResponseWriter, requestID, operation string, err error) {
+	// Driver errors can include the raw key, query parameters or response body.
+	h.logger.Error("DMP idempotency storage failed", "request_id", requestID, "operation", operation, "error_type", fmt.Sprintf("%T", err))
+	writeError(w, requestID, http.StatusServiceUnavailable, "idempotency_unavailable", "idempotency state is unavailable")
 }
 
 // replayIdempotent returns the request fingerprint and whether it answered.
@@ -201,8 +216,7 @@ func (h *handler) replayIdempotent(w http.ResponseWriter, r *http.Request, route
 
 	record, found, err := h.idempotency.Lookup(r.Context(), key, route)
 	if err != nil {
-		h.logger.Error("DMP idempotency lookup failed", slog.String("request_id", requestID), slog.Any("error", err))
-		writeError(w, requestID, http.StatusServiceUnavailable, "idempotency_unavailable", "idempotency state is unavailable")
+		h.idempotencyUnavailable(w, requestID, "lookup", err)
 		return "", true, err
 	}
 	if !found {
@@ -217,7 +231,7 @@ func (h *handler) replayIdempotent(w http.ResponseWriter, r *http.Request, route
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(record.Status)
 	if _, err := w.Write([]byte(record.Body)); err != nil {
-		h.logger.WarnContext(r.Context(), "write replayed response", "error", err)
+		h.logger.WarnContext(r.Context(), "write replayed response failed", "request_id", requestID)
 	}
 	return "", true, nil
 }

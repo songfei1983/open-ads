@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/songfei1983/open-ads/dmp/internal/dmp/authn"
 	"github.com/songfei1983/open-ads/dmp/internal/dmp/internalapi"
 	"github.com/songfei1983/open-ads/dmp/internal/dmp/observability"
 )
@@ -165,5 +166,38 @@ func TestIdempotencyKeyRefusedWhenUnconfigured(t *testing.T) {
 		`{"provider_id":"dmp-provider-01","namespace":"publisher-account-v1","schema_version":1,"source_version":"feed-y","expected_rows":1}`, "")
 	if response.StatusCode != http.StatusCreated {
 		t.Fatalf("requests without the header must still work: %d %s", response.StatusCode, body)
+	}
+}
+
+func TestIdempotencyReplayRequiresCurrentTenantAndScope(t *testing.T) {
+	store := newMemoryIdempotency()
+	snapshots := newFakeSnapshots()
+	const body = `{"provider_id":"dmp-provider-01","namespace":"publisher-account-v1","schema_version":1,"source_version":"feed-access","expected_rows":1}`
+	for _, tc := range []struct {
+		tenant string
+		scope  authn.Scope
+		want   int
+	}{
+		{testTenantID, authn.ScopeSnapshotsWrite, http.StatusCreated},
+		{testTenantID, authn.ScopeSnapshotsRead, http.StatusForbidden},
+		{"00000000-0000-0000-0000-000000000002", authn.ScopeSnapshotsWrite, http.StatusForbidden},
+	} {
+		handler := internalapi.NewHandler(internalapi.HandlerOptions{
+			TenantID: testTenantID, Snapshots: snapshots, Idempotency: store,
+			Authenticator: authn.NewBearerAuth(authn.Credential{
+				Token: testToken, Caller: "adapter", Tenant: tc.tenant, Scopes: []authn.Scope{tc.scope},
+			}),
+		})
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/internal/v1/snapshots", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+testToken)
+		r.Header.Set("Idempotency-Key", "shared")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != tc.want || w.Header().Get("Idempotency-Replayed") != "" {
+			t.Fatalf("tenant %s, scope %s: got %d, want %d without replay", tc.tenant, tc.scope, w.Code, tc.want)
+		}
+	}
+	if store.saves != 1 || len(snapshots.jobs) != 1 {
+		t.Fatal("unauthorized retries changed the saved result")
 	}
 }
