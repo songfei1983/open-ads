@@ -29,6 +29,7 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--runtime-image-prefix', help='test local PREFIX-service:<revision first 12 chars> runtime images')
     parser.add_argument('--subnet', type=ipaddress.IPv4Network, help='dedicated private Docker subnet when automatic allocation is exhausted')
+    parser.add_argument('--check-scenarios', action='store_true', help='require 85% and all mandatory scenarios')
     args = parser.parse_args()
     root = args.output.resolve()
     if not re.fullmatch('[a-z0-9-]{1,25}', args.label) or root.is_relative_to(REPO):
@@ -156,7 +157,12 @@ def main():
                 assert response.status == 201
             fixture.write_text(json.dumps(json.loads(fixture.read_text()) | {'namespace': namespace, 'label': args.label})+'\n')
             run(['npm', '--prefix', 'console', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'])
-            run(['docker', 'pull', ui.IMAGE])
+            # A digest-pinned local browser image is also usable offline.
+            if '@sha256:' not in ui.IMAGE or subprocess.run(
+                ['docker', 'image', 'inspect', ui.IMAGE], env=env, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, timeout=30,
+            ).returncode:
+                run(['docker', 'pull', ui.IMAGE])
             browser = base+'-browser'
             owned.append(browser)
             (root/'browser').mkdir()
@@ -172,7 +178,15 @@ def main():
                     assert hashlib.sha256((release/relative).read_bytes()).hexdigest() == expected
             pictures = sorted((root/'browser').glob('*.png'))
             assert len(pictures) >= 6
-            report.update(passed=True, browser_tests=3, ledger=workflow, screenshot_sha256={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in pictures}, image=ui.IMAGE)
+            scenarios = set(range(1, 17))
+            mandatory = scenarios - {1, 4, 5}
+            verified = {i for i in scenarios if (root/'browser'/f'scenario-{i}.ok').is_file()}
+            report['scenarios'] = {'passed_ids': sorted(verified), 'total': len(scenarios),
+                                   'coverage_percent': 100 * len(verified) / len(scenarios),
+                                   'mandatory_missing': sorted(mandatory - verified)}
+            if args.check_scenarios and (mandatory - verified or 100 * len(verified) < 85 * len(scenarios)):
+                raise RuntimeError('Scenario coverage below target or mandatory evidence missing')
+            report.update(passed=True, browser_tests=stats['expected'], ledger=workflow, screenshot_sha256={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in pictures}, image=ui.IMAGE)
         finally:
             # Keep private fixtures and screenshots out of CI logs. Report only
             # static test names and source locations when a browser test fails.
