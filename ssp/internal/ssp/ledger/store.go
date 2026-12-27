@@ -304,19 +304,12 @@ func (s *Store) AppendPayableReversal(ctx context.Context, reversal Reversal) (s
 		return "", fmt.Errorf("%w: only billable entries can be reversed", ErrReversalRejected)
 	}
 
-	var reversed int64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(-amount_micros), 0) FROM publisher_payable_ledger
-		WHERE tenant_id = ? AND reverses_entry_id = ?`, s.tenant, originalBytes).Scan(&reversed); err != nil {
-		return "", fmt.Errorf("sum existing reversals: %w", err)
-	}
-	if reversed+int64(reversal.AmountMicros) > amount {
-		return "", fmt.Errorf("%w: cumulative reversal exceeds the original amount", ErrReversalRejected)
-	}
-
-	return s.applyReversal(ctx, tx, reversal, originalBytes, policyVersion, occurredAt)
+	return s.applyReversal(ctx, tx, reversal, originalBytes, amount, policyVersion, occurredAt)
 }
 
-func (s *Store) applyReversal(ctx context.Context, tx *sql.Tx, reversal Reversal, originalBytes []byte, policyVersion uint64, occurredAt time.Time) (string, error) {
+func (s *Store) applyReversal(ctx context.Context, tx *sql.Tx, reversal Reversal, originalBytes []byte,
+	amount int64, policyVersion uint64, occurredAt time.Time) (string, error) {
+	// A replay consumes no additional balance, even after the last refund.
 	idempotency := reversalKey(originalBytes, int64(reversal.AmountMicros), reversal.Reason)
 	var existing []byte
 	err := tx.QueryRowContext(ctx, `SELECT entry_id FROM publisher_payable_ledger
@@ -329,6 +322,15 @@ func (s *Store) applyReversal(ctx context.Context, tx *sql.Tx, reversal Reversal
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("check replayed reversal: %w", err)
+	}
+
+	var reversed int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(-amount_micros), 0) FROM publisher_payable_ledger
+		WHERE tenant_id = ? AND reverses_entry_id = ?`, s.tenant, originalBytes).Scan(&reversed); err != nil {
+		return "", fmt.Errorf("sum existing reversals: %w", err)
+	}
+	if reversed < 0 || reversed > amount || int64(reversal.AmountMicros) > amount-reversed {
+		return "", fmt.Errorf("%w: cumulative reversal exceeds the original amount", ErrReversalRejected)
 	}
 
 	entryID, err := domain.NewUUIDv7()

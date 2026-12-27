@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
+	"github.com/go-sql-driver/mysql"
 
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/domain"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/ledger"
@@ -227,6 +228,89 @@ func TestAppendPayableReversalEnforcesAppendOnlyRules(t *testing.T) {
 	}
 }
 
+func reversalFixture(t *testing.T) (*ledger.Store, ledger.Reversal) {
+	t.Helper()
+	store, _, _ := newStore(t)
+	imp := sampleImpression(t)
+	if _, err := store.RecordImpression(t.Context(), imp); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := store.ListPayable(t.Context(), 10)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("list payable: %v (%d entries)", err, len(entries))
+	}
+	return store, ledger.Reversal{EntryID: entries[0].EntryID, AmountMicros: imp.AmountMicros, Reason: "refund"}
+}
+
+func checkReversalWrites(t *testing.T, store *ledger.Store, want int) {
+	t.Helper()
+	entries, err := store.ListPayable(t.Context(), 10)
+	if err != nil || len(entries) != want+1 {
+		t.Fatalf("payable rows = %d, want %d including original, err = %v", len(entries), want+1, err)
+	}
+	audit, err := store.ListPayableAudit(t.Context(), 10)
+	if err != nil || len(audit) != want {
+		t.Fatalf("audit rows = %d, want %d, err = %v", len(audit), want, err)
+	}
+}
+
+func TestReversalRejectsOverflowAfterPartialRefund(t *testing.T) {
+	store, reversal := reversalFixture(t)
+	reversal.AmountMicros = 1000
+	if _, err := store.AppendPayableReversal(t.Context(), reversal); err != nil {
+		t.Fatal(err)
+	}
+	reversal.AmountMicros = math.MaxInt64
+	if _, err := store.AppendPayableReversal(t.Context(), reversal); !errors.Is(err, ledger.ErrReversalRejected) {
+		t.Errorf("overflow reversal error = %v, want ErrReversalRejected", err)
+	}
+	checkReversalWrites(t, store, 1)
+}
+
+func TestReversalConcurrentFullRefundReplay(t *testing.T) {
+	store, reversal := reversalFixture(t)
+	type result struct {
+		id  string
+		err error
+	}
+	start := make(chan struct{})
+	results := make(chan result, 2)
+	for range 2 {
+		go func() {
+			<-start
+			id, err := store.AppendPayableReversal(t.Context(), reversal)
+			results <- result{id, err}
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	if first.err != nil || second.err != nil || first.id == "" || first.id != second.id {
+		t.Fatalf("full refund and replay = %q (%v), %q (%v), want same successful entry", first.id, first.err, second.id, second.err)
+	}
+	reversal.Reason = "another refund"
+	if _, err := store.AppendPayableReversal(t.Context(), reversal); !errors.Is(err, ledger.ErrReversalRejected) {
+		t.Errorf("distinct full refund error = %v, want ErrReversalRejected", err)
+	}
+	checkReversalWrites(t, store, 1)
+}
+
+func TestReversalRollsBackOnAuditFailure(t *testing.T) {
+	store, reversal := reversalFixture(t)
+	// request_id is limited to 64 characters in the audit table only.
+	reversal.RequestID = strings.Repeat("x", 65)
+	_, err := store.AppendPayableReversal(t.Context(), reversal)
+	var dbErr *mysql.MySQLError
+	if !errors.As(err, &dbErr) || dbErr.Number != 1406 {
+		t.Fatalf("audit insert error = %v, want data too long", err)
+	}
+	checkReversalWrites(t, store, 0)
+	reversal.RequestID = "valid"
+	if _, err := store.AppendPayableReversal(t.Context(), reversal); err != nil {
+		t.Fatalf("retry after rollback: %v", err)
+	}
+	checkReversalWrites(t, store, 1)
+}
+
 func TestAdminHandlerRoutesLedgerEndpoints(t *testing.T) {
 	store, _, _ := newStore(t)
 	ctx := context.Background()
@@ -268,6 +352,13 @@ func TestAdminHandlerRoutesLedgerEndpoints(t *testing.T) {
 		`{"amount_micros":1000,"reason":"partial"}`, true)
 	if replay.Code != http.StatusCreated || replay.Body.String() != reversal.Body.String() {
 		t.Fatalf("replayed reversal = %d (%s), want the first entry", replay.Code, replay.Body.String())
+	}
+	const remainder = `{"amount_micros":1500,"reason":"remainder"}`
+	path := "/admin/v1/publisher-payable/" + entryID + ":reversal"
+	final := do(http.MethodPost, path, remainder, true)
+	retry := do(http.MethodPost, path, remainder, true)
+	if final.Code != http.StatusCreated || retry.Code != http.StatusCreated || retry.Body.String() != final.Body.String() {
+		t.Fatalf("final reversal and replay = %d (%s), %d (%s)", final.Code, final.Body.String(), retry.Code, retry.Body.String())
 	}
 	if over := do(http.MethodPost, "/admin/v1/publisher-payable/"+entryID+":reversal",
 		`{"amount_micros":9000,"reason":"too much"}`, true); over.Code != http.StatusUnprocessableEntity {
