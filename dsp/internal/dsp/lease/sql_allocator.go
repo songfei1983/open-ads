@@ -561,13 +561,20 @@ func (st *settlementTx) recordReceipt(ctx context.Context, l settlementLease, de
 	// At READ COMMITTED both replicas can miss the first lookup.
 	// Roll back every scope before consulting the winning receipt.
 	// A source-key collision alone must never count as success.
-	var duplicate *mysql.MySQLError
-	if errors.As(err, &duplicate) && duplicate.Number == 1062 {
+	if isDuplicateKey(err) {
 		if done, verifyErr := st.verifyDuplicate(ctx); done || verifyErr != nil {
 			return done, verifyErr
 		}
+		if params.Outcome == OutcomeBillable {
+			return false, fmt.Errorf("%w: billable source already settled", ErrReservationConflict)
+		}
 	}
 	return false, fmt.Errorf("insert budget reservation settlement: %w", err)
+}
+
+func isDuplicateKey(err error) bool {
+	var duplicate *mysql.MySQLError
+	return errors.As(err, &duplicate) && duplicate.Number == 1062
 }
 
 func (st *settlementTx) verifyDuplicate(ctx context.Context) (bool, error) {
@@ -583,25 +590,30 @@ func (st *settlementTx) verifyDuplicate(ctx context.Context) (bool, error) {
 	return st.store.checkSettlementReplay(ctx, verify, st.params, st.reservationID, st.source)
 }
 
-// For billable outcomes, record dsp_delivery_event and advertiser_spend_ledger.
-// Attribution is always resolved from the persisted line item and campaign
-// rows, never from the notice body, so a spoofed notice cannot bill another
-// advertiser.
-
-func (st *settlementTx) recordBillable(ctx context.Context, settledLineItem []byte) error {
-	s, tx, params, trace := st.store, st.tx, st.params, st.trace
-	currency, now, sourceKeyBytes := st.currency, st.now, st.source
-	eventUUID := params.EventID
+func billableEventID(eventUUID string) (string, []byte, error) {
 	if eventUUID == "" {
 		var err error
 		eventUUID, err = domain.NewUUIDv7()
 		if err != nil {
-			return fmt.Errorf("create billable event id: %w", err)
+			return "", nil, fmt.Errorf("create billable event id: %w", err)
 		}
 	}
 	eventBytes, err := normalizeUUIDBytes(eventUUID)
 	if err != nil {
-		return fmt.Errorf("invalid event ID: %w", err)
+		return "", nil, fmt.Errorf("invalid event ID: %w", err)
+	}
+	return eventUUID, eventBytes, nil
+}
+
+// Record the delivery and its spend ledger entry in the same settlement transaction.
+// For HTTP notices, resolve attribution from the persisted line item and campaign,
+// never from the notice body, so a spoofed notice cannot bill another advertiser.
+func (st *settlementTx) recordBillable(ctx context.Context, settledLineItem []byte) error {
+	s, tx, params, trace := st.store, st.tx, st.params, st.trace
+	currency, now, sourceKeyBytes := st.currency, st.now, st.source
+	eventUUID, eventBytes, err := billableEventID(params.EventID)
+	if err != nil {
+		return err
 	}
 	advBytes, campBytes, liBytes, err := s.resolveAttribution(ctx, tx, params, settledLineItem)
 	trace.Mark(observability.Attribution)
@@ -614,15 +626,19 @@ func (st *settlementTx) recordBillable(ctx context.Context, settledLineItem []by
 		occurredAt = now
 	}
 
+	// Exact replays finish at the receipt check. Another reservation must
+	// never overwrite a delivery or charge the same event a second time.
 	_, err = tx.ExecContext(ctx, `INSERT INTO dsp_delivery_event
 			(tenant_id, event_id, source_event_key, event_type, auction_id, bid_id, imp_id,
 			 advertiser_id, campaign_id, line_item_id, creative_id, currency, amount_micros, occurred_at, received_at, schema_version)
-			VALUES (?, ?, ?, 'billable', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-			ON DUPLICATE KEY UPDATE received_at = VALUES(received_at)`,
+			VALUES (?, ?, ?, 'billable', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
 		s.tenantID, eventBytes, sourceKeyBytes, params.AuctionID, params.BidID, params.ImpID,
 		advBytes, campBytes, liBytes, crBytes, currency, params.ActualAmount, occurredAt, now)
 	trace.Mark(observability.Delivery)
 	if err != nil {
+		if isDuplicateKey(err) {
+			return fmt.Errorf("%w: billable event already recorded", ErrReservationConflict)
+		}
 		return fmt.Errorf("insert dsp delivery event: %w", err)
 	}
 

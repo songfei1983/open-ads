@@ -377,6 +377,28 @@ func signedLossFixture(t *testing.T) (*lease.TokenCodec, string) {
 	return codec, token
 }
 
+func TestBillableStoreConflictResponse(t *testing.T) {
+	codec, token := signedLossFixture(t)
+	body := fmt.Sprintf(`{"event_id":"event","source_event_key":"source","reservation_ref":%q,"amount_micros":7}`, token)
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{fmt.Errorf("%w: billable event already recorded", lease.ErrReservationConflict), http.StatusConflict, "reservation_conflict"},
+		{context.DeadlineExceeded, http.StatusInternalServerError, "settlement_failed"},
+	} {
+		srv := newTestServer()
+		srv.SetTokenCodec(codec)
+		srv.SetSettlementStore(lossStoreFunc(func(context.Context, lease.SettlementParams) error { return tc.err }))
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "POST", "/rtb/v1/billable/bid", strings.NewReader(body)))
+		if w.Code != tc.status || !strings.Contains(w.Body.String(), `"code":"`+tc.code+`"`) {
+			t.Fatalf("store error %v: status=%d body=%s", tc.err, w.Code, w.Body)
+		}
+	}
+}
+
 func TestLossCommitSurvivesClientDisconnect(t *testing.T) {
 	codec, token := signedLossFixture(t)
 	srv := newTestServer()

@@ -184,6 +184,95 @@ func TestPacedGrantsShareOneDailyLimit(t *testing.T) {
 	}
 }
 
+func TestBillableEventCollisionAcrossStores(t *testing.T) {
+	for _, sameSource := range []bool{false, true} {
+		name := "different source"
+		if sameSource {
+			name = "same source"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			db := newIntegrationDB(t)
+			tenant, item := randomHex(t, 16), randomHex(t, 16)
+			seedLineItem(t, ctx, db, tenant, randomHex(t, 16), randomHex(t, 16), item, "USD")
+			id, line := hex.EncodeToString(tenant), hex.EncodeToString(item)
+			a, err := lease.NewSQLBudgetStore(db, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := lease.NewSQLBudgetStore(db, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC()
+			for _, scope := range []string{"daily", "lifetime"} {
+				if err := a.EnsureAccount(ctx, line, scope, now, "USD", 1000); err != nil {
+					t.Fatal(err)
+				}
+			}
+			grants, err := a.AllocateRuntimeGrants(ctx, line, "owner", "collision", 20, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			batch, _ := dualScopeBatch(t, id, grants, 2)
+			batch[1].Outcome, batch[1].ActualAmount = lease.OutcomeBillable, 7
+			batch[1].EventID = batch[0].EventID
+			if sameSource {
+				batch[1].SourceEventKey = batch[0].SourceEventKey
+			}
+			winner := raceBillableEvent(t, ctx, a, b, batch)
+			if err := b.SettleReservation(ctx, batch[winner]); err != nil {
+				t.Fatalf("winning replay: %v", err)
+			}
+			if err := a.SettleReservation(ctx, batch[1-winner]); !errors.Is(err, lease.ErrReservationConflict) {
+				t.Fatalf("losing retry: %v", err)
+			}
+			assertSingleBillableEvent(t, ctx, db, tenant, batch[winner])
+		})
+	}
+}
+
+func raceBillableEvent(t *testing.T, ctx context.Context, a, b *lease.SQLBudgetStore, batch []lease.SettlementParams) int {
+	t.Helper()
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var results [2]error
+	for i, store := range []*lease.SQLBudgetStore{a, b} {
+		wg.Go(func() {
+			<-start
+			results[i] = store.SettleReservation(ctx, batch[i])
+		})
+	}
+	close(start)
+	wg.Wait()
+	for i, err := range results {
+		if err == nil && errors.Is(results[1-i], lease.ErrReservationConflict) {
+			return i
+		}
+	}
+	t.Fatalf("want one success and one reservation conflict, got %v", results)
+	return -1
+}
+
+func assertSingleBillableEvent(t *testing.T, ctx context.Context, db *sql.DB, tenant []byte, winner lease.SettlementParams) {
+	t.Helper()
+	var accounts, holds, receipts, events, entries int
+	err := db.QueryRowContext(ctx, `SELECT
+ (SELECT COUNT(*) FROM budget_account WHERE tenant_id=? AND leased_micros=10 AND spent_micros=7),
+ (SELECT COUNT(*) FROM budget_lease WHERE tenant_id=? AND held_micros=10 AND status='active'),
+ (SELECT COUNT(*) FROM budget_reservation_settlement WHERE tenant_id=?),
+ (SELECT COUNT(*) FROM dsp_delivery_event WHERE tenant_id=? AND bid_id=?),
+ (SELECT COUNT(*) FROM advertiser_spend_ledger WHERE tenant_id=?)`,
+		tenant, tenant, tenant, tenant, winner.BidID, tenant).Scan(&accounts, &holds, &receipts, &events, &entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if accounts != 2 || holds != 2 || receipts != 2 || events != 1 || entries != 1 {
+		t.Fatalf("accounts=%d holds=%d receipts=%d events=%d entries=%d", accounts, holds, receipts, events, entries)
+	}
+}
+
 func TestRuntimeDualScopeBatchAndRollback(t *testing.T) {
 	db := newIntegrationDB(t)
 	ctx := t.Context()
