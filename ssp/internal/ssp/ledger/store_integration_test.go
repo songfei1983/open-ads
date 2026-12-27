@@ -620,3 +620,61 @@ func checkRemainingClaims(ctx context.Context, t *testing.T, store *ledger.Store
 		}
 	}
 }
+
+func TestOutboxFencesExpiredClaimAndForeignTenant(t *testing.T) {
+	store, _, _ := newStore(t)
+	other, _, _ := newStore(t)
+	ctx := t.Context()
+	result, err := store.RecordImpression(ctx, sampleImpression(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := func(at time.Time) ledger.OutboxItem {
+		t.Helper()
+		items, err := store.ClaimDue(ctx, at, 1, time.Minute)
+		if err != nil || len(items) != 1 || items[0].EventID != result.EventID {
+			t.Fatalf("claim: %+v %v", items, err)
+		}
+		return items[0]
+	}
+	now := time.Now().UTC().Add(time.Minute)
+	old := claim(now)
+	current := claim(now.Add(2 * time.Minute))
+	if current.AttemptCount != old.AttemptCount+1 {
+		t.Fatal("claim generation did not advance")
+	}
+	for _, err := range []error{
+		store.MarkDelivered(ctx, old, 200),
+		store.MarkRetry(ctx, old, 503, "late", now),
+		store.MarkQuarantined(ctx, old, 400, "late"),
+		other.MarkDelivered(ctx, current, 200),
+		store.MarkQuarantined(ctx, current, 400, "review"),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := other.ResolveOutbox(ctx, result.EventID, true, "foreign"); !errors.Is(err, ledger.ErrEntryNotFound) {
+		t.Fatalf("foreign resolution: %v", err)
+	}
+	checkOperatorResolution(t, store, result.EventID)
+}
+func checkOperatorResolution(t *testing.T, store *ledger.Store, eventID string) {
+	t.Helper()
+	ctx := t.Context()
+	path := "/admin/v1/billable-outbox/" + eventID + ":resolve"
+	handler := ledger.NewAdminHandler(store, "operator")
+	for _, want := range []int{200, 404} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(`{"accept":true,"reason":"confirmed"}`))
+		req.Header.Set("Authorization", "Bearer operator")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("resolution: %d %s", w.Code, w.Body)
+		}
+	}
+	rows, err := store.ListOutbox(ctx, ledger.OutboxDelivered, 1)
+	if err != nil || len(rows) != 1 || rows[0].EventID != eventID {
+		t.Fatalf("delivery: %+v %v", rows, err)
+	}
+}
