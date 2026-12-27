@@ -1,29 +1,31 @@
 # 核心验收阶段记录（2026-12-27）
 
-基线 fe81353，最新候选 51930c6，历史明细表截至 edded2c。参见[固定清单和复测命令](../guides/core-acceptance.md)。Go 1.27.5。下表保留首轮基线，按各包原始语句数计算，变化列单位为百分点。默认与集成分开统计。
+基线 fe81353，最新候选 ea4edd8，历史明细表截至 edded2c。参见[固定清单和复测命令](../guides/core-acceptance.md)。Go 1.27.5。下表保留首轮基线，按各包原始语句数计算，变化列单位为百分点。默认与集成分开统计。
 
-## 保留清理与通知恢复（2026-12-28，基线 3f59506）
+## SSP 渲染与请求边界（2026-12-28，基线 f94eb67）
 
-94c7835 和 51930c6 仅改测试，另更新本报告。五模块默认 make coverage 7774/14713（52.84%），核心 14 → 15/40。DMP retention 77 → 108/115，SSP noticeoutbox 148 → 169/252，后者距最低 215 条还差 46 条。默认 profile 的 store.go 有 64 条未命中，覆盖全部发送逻辑仍不足 85%。保留真实 SQL 契约，不向默认轮引入数据库或模拟 SQL。
+8ed937d 补限流、令牌和网络策略测试，ea4edd8 修复渲染输出并补测。四包带 integration 的 vet、lint 及定向 race 通过。两轮分别按原始语句计算，render 238/305 → 261/306，limiter 34 → 43/44，token 43 → 52/57，netguard 22 → 30/35。
 
-- DMP 固定时钟核对保留期等号、晚 1 ns 和已退役快照。发布查询失败不删，撤回在宽限期和 SLA 等号处执行，完成状态写失败不记成功，下一轮重放同一令牌。取消时检查释放租约，获取失败与其他实例持锁分开。默认测试验证调用与统计，未证明 ClickHouse 物理删除的持久性。
-- SSP 分开检查 HTTP 成功数和回写结果。交付、重试和终止写失败均留警告，发送途中取消不回写。真实 MariaDB 严格模式下第二行 ID 超过 64 字符触发插入失败，整批回滚，修正后两行入队。租约到期前一秒不可领取，到期可领取，旧尝试重试或报错、当前尝试重复完成及重复入队后，原 URL、状态 delivered、尝试数 2、HTTP 204 均保持。未注入提交时断连。
-- 替换路径沿用 NewWorker 的 Snapshots、Revocations 和 WithLocker，以及 Sender.Store 的 Queue。新适配器先复跑 worker 和发送契约，再在独立库替换测试构造器，用后端原生查询核对状态。保留 Valkey 比较令牌释放、MariaDB 同事务锁行领取和租户、状态、尝试数条件更新。Store 的连接池诊断及锁语法留在存储侧，未增加生产接口。
-- Docker 根盘只读检查余 216 MiB，隔离项目 oa3f59506 沿用上轮配置，MariaDB、ClickHouse 数据目录各用 1 GiB tmpfs，不能验证磁盘持久性或性能。仅测试变更且空间受限，未重跑严格 E2E 或压测。前轮两次 16/16 仅作历史证据，场景 11 偶发超时仍未定位，保留 25 ms 和下节证据。原始输出见本机 /private/tmp/oa3f59506/{default,integration} 第二行所指目录。
+- 修复前 TestShellOutputContexts 用包含换行和脚本结束标签的签名字段复现脚本提前截断。改用标准 JSON 编码，正常 Base64URL 值不变。未证明外部请求能签发异常字段。复测 HTML 属性转义、每次响应的 CSP nonce 与脚本和样式匹配、素材缺失或格式不支持时禁止缓存和无效点击无跳转。迁移保留 Clicks.RecordClick 边界，ReadStore 仍绑定本地目录，替换时复跑摘要、文件及 HTTP 拒绝契约。
+- Codec 负责受众、版本及认证，调用方检查租户和到期时间。三类声明在到期前 1 ns 有效，到期即失效。保留事件键顺序、无效配置与截断报文拒绝行为，沿用已有篡改测试。
+- Limiter 通过 SetRemote 接入 Do，非整数回包和断开远端沿用本地桶。固定时钟下 64 个竞争者恰放行 4 个，回拨不增发，分段补充不超容量。替换共享桶需另验服务端时间、原子扣减和过期，本地回退不保证全局上限。
+- 保留 DialContext 私网开关和拒绝错误，验证映射地址、共享地址段边界、取消和地址解析错误。未覆盖混合 DNS 应答。域名预检与实际拨号仍可分别解析，未验证两次结果一致。
 
-三服务 make coverage-integration 10465/14016（74.66%），核心 15 → 17/34。retention 92 → 112/115，noticeoutbox 198 → 220/252。43 包、462 项顶层测试通过 race，零跳过。其余包命中数不变。两轮均为报告模式，仍有 25 和 17 个核心包未过。拆分 DMP 回放断言后，两包带 integration 的 vet 和 lint 通过。本轮临时容器和网络已移除。
+五模块 make coverage 7823/14714（53.17%），核心 15 → 19/40。三服务 make coverage-integration 10515/14017（75.02%），核心 17 → 21/34。43 包 472 项顶层测试通过 race，零跳过。除目标包外仅集成 noticeoutbox 多命中 1 条，未改该包。两轮报告模式仍有 21 和 13 包未达标。下一阶段建议 SSP adapter/http（两轮 368/576），优先从路由验证令牌拒绝后无写入。
+
+Docker 根盘剩余约 215 MiB。隔离项目 oaf94eb67 和严格 E2E 均使用 MariaDB、ClickHouse 各 1 GiB tmpfs。E2E 在仓库外用 run-e2e.py 副本指定该 Compose 文件与原部署目录，保留 HEAD 构建和 --check-scenarios。真实浏览器通过 16/16，必测无缺失，场景 11 八次请求三次填充。未定位历史 25 ms 预占超时，未改期限。未验证磁盘持久性、未压测。原始证据在本机 /private/tmp/oaf94eb67，见 default、integration 第二行所指目录及 e2e/summary.json，临时配置见 c.yml、e2e.py。
 
 <details>
 <summary>本轮逐包数据（命中语句 / 全部语句）</summary>
 
 | 范围 | 默认 | 真实集成 |
 |---|---:|---:|
-| total | 7774/14713 52.84% | 10465/14016 74.66% |
+| total | 7823/14714 53.17% | 10515/14017 75.02% |
 | module:console | 194/261 74.33% | — |
 | module:dmp | 1475/3268 45.13% | 2407/3268 73.65% |
 | module:dsp | 2536/5129 49.44% | 3906/5129 76.16% |
 | module:identity | 335/436 76.83% | — |
-| module:ssp | 3234/5619 57.55% | 4152/5619 73.89% |
+| module:ssp | 3283/5620 58.42% | 4202/5620 74.77% |
 | console | 194/261 74.33% | — |
 | dmp/internal/dmp/adapter/http | 133/181 73.48% | 133/181 73.48% |
 | dmp/internal/dmp/authn | 46/48 95.83% | 46/48 95.83% |
@@ -56,16 +58,27 @@
 | ssp/internal/ssp/dmp | 51/58 87.93% | 51/58 87.93% |
 | ssp/internal/ssp/domain | 51/56 91.07% | 51/56 91.07% |
 | ssp/internal/ssp/ledger | 182/653 27.87% | 508/653 77.79% |
-| ssp/internal/ssp/limiter | 34/44 77.27% | 34/44 77.27% |
-| ssp/internal/ssp/netguard | 22/35 62.86% | 22/35 62.86% |
-| ssp/internal/ssp/noticeoutbox | 169/252 67.06% | 220/252 87.30% |
-| ssp/internal/ssp/render | 238/305 78.03% | 238/305 78.03% |
+| ssp/internal/ssp/limiter | 43/44 97.73% | 43/44 97.73% |
+| ssp/internal/ssp/netguard | 30/35 85.71% | 30/35 85.71% |
+| ssp/internal/ssp/noticeoutbox | 169/252 67.06% | 221/252 87.70% |
+| ssp/internal/ssp/render | 261/306 85.29% | 261/306 85.29% |
 | ssp/internal/ssp/runtime | 30/59 50.85% | 56/59 94.92% |
 | ssp/internal/ssp/snapshot | 179/264 67.80% | 179/264 67.80% |
-| ssp/internal/ssp/token | 43/57 75.44% | 43/57 75.44% |
+| ssp/internal/ssp/token | 52/57 91.23% | 52/57 91.23% |
 | ssp/internal/ssp/valkey | 90/94 95.74% | 90/94 95.74% |
 
 </details>
+
+## 保留清理与通知恢复（2026-12-28，基线 3f59506）
+
+94c7835 和 51930c6 仅改测试，另更新本报告。五模块默认 make coverage 7774/14713（52.84%），核心 14 → 15/40。DMP retention 77 → 108/115，SSP noticeoutbox 148 → 169/252，后者距最低 215 条还差 46 条。默认 profile 的 store.go 有 64 条未命中，覆盖全部发送逻辑仍不足 85%。保留真实 SQL 契约，不向默认轮引入数据库或模拟 SQL。
+
+- DMP 固定时钟核对保留期等号、晚 1 ns 和已退役快照。发布查询失败不删，撤回在宽限期和 SLA 等号处执行，完成状态写失败不记成功，下一轮重放同一令牌。取消时检查释放租约，获取失败与其他实例持锁分开。默认测试验证调用与统计，未证明 ClickHouse 物理删除的持久性。
+- SSP 分开检查 HTTP 成功数和回写结果。交付、重试和终止写失败均留警告，发送途中取消不回写。真实 MariaDB 严格模式下第二行 ID 超过 64 字符触发插入失败，整批回滚，修正后两行入队。租约到期前一秒不可领取，到期可领取，旧尝试重试或报错、当前尝试重复完成及重复入队后，原 URL、状态 delivered、尝试数 2、HTTP 204 均保持。未注入提交时断连。
+- 替换路径沿用 NewWorker 的 Snapshots、Revocations 和 WithLocker，以及 Sender.Store 的 Queue。新适配器先复跑 worker 和发送契约，再在独立库替换测试构造器，用后端原生查询核对状态。保留 Valkey 比较令牌释放、MariaDB 同事务锁行领取和租户、状态、尝试数条件更新。Store 的连接池诊断及锁语法留在存储侧，未增加生产接口。
+- Docker 根盘只读检查余 216 MiB，隔离项目 oa3f59506 沿用上轮配置，MariaDB、ClickHouse 数据目录各用 1 GiB tmpfs，不能验证磁盘持久性或性能。仅测试变更且空间受限，未重跑严格 E2E 或压测。前轮两次 16/16 仅作历史证据，场景 11 偶发超时仍未定位，保留 25 ms 和下节证据。原始输出见本机 /private/tmp/oa3f59506/{default,integration} 第二行所指目录。
+
+三服务 make coverage-integration 10465/14016（74.66%），核心 15 → 17/34。retention 92 → 112/115，noticeoutbox 198 → 220/252。43 包、462 项顶层测试通过 race，零跳过。其余包命中数不变。两轮均为报告模式，仍有 25 和 17 个核心包未过。拆分 DMP 回放断言后，两包带 integration 的 vet 和 lint 通过。本轮临时容器和网络已移除。
 
 ## 输入边界与预占超时（2026-12-28，1428868 → e28268b）
 
