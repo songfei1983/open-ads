@@ -19,7 +19,7 @@ for module, packages in {
 def collect(folder, integration):
     flags = ["go", "test", "-count=1", "-covermode=atomic"]
     services = ("DSP_MARIADB_TEST_DSN", "SSP_MARIADB_TEST_DSN", "DMP_CLICKHOUSE_TEST_ADDR",
-                "DSP_VALKEY_TEST_ADDR", "DMP_VALKEY_TEST_ADDR")
+                "DSP_VALKEY_TEST_ADDR", "DMP_VALKEY_TEST_ADDR", "SSP_VALKEY_TEST_ADDR")
     if not integration and any(os.getenv(key) for key in (*services, "OTEL_TEST_JAEGER_URL")):
         raise SystemExit("Unset integration endpoints before measuring default unit coverage")
     if integration:

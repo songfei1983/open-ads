@@ -4,7 +4,7 @@
 
 ## 固定口径
 
-运行 `make coverage` 采集五模块默认测试。仅在独立测试库配置完整时运行 `make coverage-integration`，使用 CI 的 DSP/SSP MariaDB、DSP/DMP Valkey、DMP ClickHouse 测试变量，三服务含 integration 标签和 race，跳过即失败。两条命令分别加 `COVERAGE_FLAGS=--check` 可强制逐包 85%，报告模式保留所有低覆盖项。原始日志与 atomic profile 在命令输出的独立临时目录。按已执行语句数除以全部语句数，包内插桩，不合并两轮分子。无数据不能通过。不得以四舍五入、模块均值、跨包调用或浏览器断言替代包内结果。
+运行 `make coverage` 采集五模块默认测试。仅在独立测试库配置完整时运行 `make coverage-integration`，使用 CI 的 DSP/SSP MariaDB、DSP/DMP/SSP Valkey、DMP ClickHouse 测试变量，SSP 发布链需另设 SSP_VALKEY_TEST_ADDR、SSP_VALKEY_TEST_USER 和 SSP_VALKEY_TEST_PASSWORD。三服务含 integration 标签和 race，跳过即失败。两条命令分别加 `COVERAGE_FLAGS=--check` 可强制逐包 85%，报告模式保留所有低覆盖项。原始日志与 atomic profile 在命令输出的独立临时目录。按已执行语句数除以全部语句数，包内插桩，不合并两轮分子。无数据不能通过。不得以四舍五入、模块均值、跨包调用或浏览器断言替代包内结果。
 
 固定清单见 [core-coverage.py](../../deployments/scripts/core-coverage.py) 的 CORE。新增关键包须同步登记。入口命令、配置、遥测及模拟工具仍计入全仓。下表规定更换环境或存储后也必须验证的行为。
 
