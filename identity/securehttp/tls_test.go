@@ -219,3 +219,20 @@ func checkRoundTrip(t *testing.T, tr http.RoundTripper, url string) error {
 	}
 	return err
 }
+
+func TestLocalProfileTransportSelection(t *testing.T) {
+	for _, key := range []string{"OPENADS_TLS_CERT_FILE", "OPENADS_TLS_KEY_FILE", "OPENADS_TLS_CA_FILE", "OPENADS_TLS_ALLOWED_PEERS", "OPENADS_DEPLOYMENT_PROFILE"} {
+		t.Setenv(key, "")
+	}
+	cfg, err := Load(true)
+	if err != nil || cfg != nil || cfg.Client() != nil || cfg.Server() != nil {
+		t.Fatalf("local configuration: %+v %v", cfg, err)
+	}
+	transport := &http.Transport{}
+	if HTTPSOnly(transport, false) != transport || transport.ForceAttemptHTTP2 {
+		t.Fatal("local transport was changed")
+	}
+	if HTTPSOnly(transport, true) == transport || !transport.ForceAttemptHTTP2 {
+		t.Fatal("shared transport missing HTTPS enforcement or HTTP/2")
+	}
+}
