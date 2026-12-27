@@ -41,6 +41,7 @@ type harness struct {
 	ts       *httptest.Server
 	dsp      *httptest.Server
 	dmpCalls *atomic.Int32
+	bidCalls *atomic.Int32
 	asset    []byte
 	digest   string
 	cfg      *config.Config
@@ -82,15 +83,19 @@ func newBidHarness(t *testing.T, dmpStatus int, price float64, mint bool) *harne
 		LandingURLHost: "publisher.test", LandingURL: "https://publisher.test/landing",
 		Status: snapshot.StatusActive, Version: 1}
 
-	dsp := startBidServer(t, creative, price, notices)
+	var bids atomic.Int32
+	dsp := startBidServer(t, creative, price, notices, &bids)
 	activateTestManifest(t, dsp.URL, creative)
-	return startTestSSP(t, root, mint, dsp, dmpServer, &dmpCalls, notices, asset, digest)
+	h := startTestSSP(t, root, mint, dsp, dmpServer, &dmpCalls, notices, asset, digest)
+	h.bidCalls = &bids
+	return h
 }
-func startBidServer(t *testing.T, creative snapshot.Creative, price float64, notices chan<- string) *httptest.Server {
+func startBidServer(t *testing.T, creative snapshot.Creative, price float64, notices chan<- string, bids *atomic.Int32) *httptest.Server {
 	t.Helper()
 	dsp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/openrtb2/bid":
+			bids.Add(1)
 			var request struct {
 				ID string `json:"id"`
 			}
