@@ -1,6 +1,104 @@
 # 核心验收阶段记录（2026-12-27）
 
-基线 fe81353，最新候选 ec4464f，历史明细表截至 edded2c。参见[固定清单和复测命令](../guides/core-acceptance.md)。Go 1.27.5。下表保留首轮基线，按各包原始语句数计算，变化列单位为百分点。默认与集成分开统计。
+基线 fe81353，最新候选 ff2c0dc，历史明细表截至 edded2c。参见[固定清单和复测命令](../guides/core-acceptance.md)。Go 1.27.5。下表保留首轮基线，按各包原始语句数计算，变化列单位为百分点。默认与集成分开统计。
+
+## DMP 管理面（2026-12-28，6227ad1 → ff2c0dc）
+
+- `make coverage-integration COVERAGE_FLAGS=--check` 通过，核心 33 → 34/34，全量 11308/14017（80.67%）。43 包 530 项顶层测试通过 race，无跳过。DMP control 483 → 603/691（87.26%），比最低整数门槛多 15 条。未改动的 SSP noticeoutbox 少命中 1 条。
+- `make coverage COVERAGE_FLAGS=--check` 测试执行完成，逐包门禁未通过（make 退出 2）。核心 29/40，全量 8794/14714（59.77%）。DMP control 245 → 303/691（43.85%）。两轮均独立采集，85% 仅按各核心包判定。DMP control 带 integration 标签的 vet 和 golangci-lint 均通过。
+- 测试通过管理 HTTP 入口覆盖拒绝、错误映射、维护能力、同名租户资源和过期版本。对真实 ClickHouse 在准备写批次前注入故障，验证更新前失败保留原值，结果审计中断时新版本已可见，重试旧版本发生冲突。另测预取消、过期意图跨租户配对。没有证明发送期间断网、并发提交或自动回滚。现有 Store、可选 Maintenance 和连接注入已能隔离这些行为，未新增 repository。见[替换契约](../guides/core-acceptance.md#dmp-管理面存储替换验收)。
+- 普通独立卷 `run-e2e.py --label ctl6227 --revision HEAD --output /tmp/oa6227/e2e --subnet 10.239.61.0/24 --check-scenarios` 通过 3 条浏览器工作流，16/16，mandatory_missing 为空，无 API 替代。场景 11 并发 8 次，填充 3、无填充 5，日及累计支出均为 25200 micros，租约与冻结归零。单次冷启动通过仍不能排除历史偶发超时。场景 16 settlement_conflict 已 resolved，收到和处置时间均为 2026-12-28T00:43:02Z，原因是已核对原支出与发布商应付。重复处置和回调后队列及六笔账目不变，无独立操作者字段。已核对两个项目的容器、网络及卷均无残留。
+- 仅改测试和文档，未改鉴权、25 ms 期限、业务或资金语义。未重跑长压测。
+
+### 默认门禁下一步
+
+下表按可独立测试的行为、风险及存储依赖排序。差额为达到 85% 尚需命中的语句数，文件后为本次默认未命中数。真实锁、批次、队列领取和原子写入仍由集成验证。
+
+| 顺序 | 包 | 差额 | 证据和迁移切入点 |
+|---|---|---:|---|
+| 1 | DSP conversion | 24 | handler.go 33。将 record 的持久化边界与 HTTP 分开，保留重放与冲突分类 |
+| 2 | Console | 28 | main.go 67。优先测代理失败、静态路径、版本读取，区分启动专用分支 |
+| 3 | SSP runtime | 21 | status.go 29。分离心跳读写与 Valkey，核对过期、缺行及取消 |
+| 4 | SSP noticeoutbox | 45 | sender.go 18、store.go 64。先用 Queue 测重试，单测发送器不足以达标 |
+| 5 | SSP ledger | 216 | store.go 166、outbox.go 117。抽出冲正约束，保持入账和通知同事务 |
+| 6 | DSP lease | 668 | sql_allocator.go 433、admin.go 140。先测范围及余额不变量，保留真实行锁 |
+| 7 | DMP revocation | 146 | store.go 130、journal.go 88。按撤回记录与恢复边界验证中断重放 |
+| 8 | DMP snapshot | 360 | store.go 260、publication.go 159。隔离发布步骤，验证失败后可恢复性 |
+| 9 | DSP control | 657 | sql_store.go 469、published.go 127。先分离发布校验，评估状态查询失败返回零值的影响 |
+| 10 | SSP control | 512 | publish.go 144、resources.go 141。分开资源校验与发布事务，检查发布后刷新 |
+| 11 | DMP control | 285 | clickhouse_store.go 325、maintenance.go 51。其余文件合计只缺 12 条，优先保留真实追加和裁决测试 |
+
+<details>
+<summary>本轮逐包数据（命中语句 / 全部语句）</summary>
+
+| 范围 | 默认 | 真实集成 |
+|---|---:|---:|
+| total | 8794/14714 59.77% | 11308/14017 80.67% |
+| module:console | 194/261 74.33% | — |
+| module:dmp | 1905/3268 58.29% | 2749/3268 84.12% |
+| module:dsp | 2727/5129 53.17% | 4100/5129 79.94% |
+| module:identity | 335/436 76.83% | — |
+| module:ssp | 3633/5620 64.64% | 4459/5620 79.34% |
+| console | 194/261 74.33% | — |
+| dmp/internal/dmp/adapter/http | 158/181 87.29% | 158/181 87.29% |
+| dmp/internal/dmp/authn | 46/48 95.83% | 46/48 95.83% |
+| dmp/internal/dmp/control | 303/691 43.85% | 603/691 87.26% |
+| dmp/internal/dmp/domain | 28/30 93.33% | 28/30 93.33% |
+| dmp/internal/dmp/gate | 123/130 94.62% | 128/130 98.46% |
+| dmp/internal/dmp/internalapi | 465/536 86.75% | 481/536 89.74% |
+| dmp/internal/dmp/retention | 108/115 93.91% | 112/115 97.39% |
+| dmp/internal/dmp/revocation | 264/482 54.77% | 414/482 85.89% |
+| dmp/internal/dmp/snapshot | 86/524 16.41% | 447/524 85.31% |
+| dmp/internal/dmp/valkey | 112/126 88.89% | 120/126 95.24% |
+| dsp/internal/dsp/adapter/http | 407/476 85.50% | 407/476 85.50% |
+| dsp/internal/dsp/assets | 248/291 85.22% | 248/291 85.22% |
+| dsp/internal/dsp/control | 516/1380 37.39% | 1181/1380 85.58% |
+| dsp/internal/dsp/conversion | 27/60 45.00% | 51/60 85.00% |
+| dsp/internal/dsp/decision | 220/251 87.65% | 220/251 87.65% |
+| dsp/internal/dsp/domain | 68/70 97.14% | 68/70 97.14% |
+| dsp/internal/dsp/lease | 387/1241 31.18% | 1057/1241 85.17% |
+| dsp/internal/dsp/prediction | 52/56 92.86% | 52/56 92.86% |
+| dsp/internal/dsp/snapshot | 202/220 91.82% | 202/220 91.82% |
+| dsp/internal/dsp/valkey | 182/201 90.55% | 183/201 91.04% |
+| identity | 43/47 91.49% | — |
+| identity/audience | 15/15 100.00% | — |
+| identity/requestauth | 40/41 97.56% | — |
+| identity/securehttp | 56/65 86.15% | — |
+| identity/vast | 12/14 85.71% | — |
+| ssp/internal/ssp/adapter/http | 495/576 85.94% | 495/576 85.94% |
+| ssp/internal/ssp/auction | 418/489 85.48% | 418/489 85.48% |
+| ssp/internal/ssp/control | 887/1645 53.92% | 1404/1645 85.35% |
+| ssp/internal/ssp/dmp | 51/58 87.93% | 51/58 87.93% |
+| ssp/internal/ssp/domain | 51/56 91.07% | 51/56 91.07% |
+| ssp/internal/ssp/ledger | 340/653 52.07% | 573/653 87.75% |
+| ssp/internal/ssp/limiter | 43/44 97.73% | 43/44 97.73% |
+| ssp/internal/ssp/netguard | 30/35 85.71% | 30/35 85.71% |
+| ssp/internal/ssp/noticeoutbox | 170/252 67.46% | 220/252 87.30% |
+| ssp/internal/ssp/render | 261/306 85.29% | 261/306 85.29% |
+| ssp/internal/ssp/runtime | 30/59 50.85% | 56/59 94.92% |
+| ssp/internal/ssp/snapshot | 243/264 92.05% | 243/264 92.05% |
+| ssp/internal/ssp/token | 52/57 91.23% | 52/57 91.23% |
+| ssp/internal/ssp/valkey | 90/94 95.74% | 90/94 95.74% |
+
+其他计入总量的包如下。
+
+| 范围 | 默认 | 真实集成 |
+|---|---:|---:|
+| dmp/cmd/dmp | 0/137 0.00% | 0/137 0.00% |
+| dmp/internal/dmp/config | 78/104 75.00% | 78/104 75.00% |
+| dmp/internal/dmp/observability | 134/164 81.71% | 134/164 81.71% |
+| dsp/cmd/bid-sim | 0/24 0.00% | 0/24 0.00% |
+| dsp/cmd/dsp | 4/328 1.22% | 17/328 5.18% |
+| dsp/internal/dsp/config | 162/223 72.65% | 162/223 72.65% |
+| dsp/internal/dsp/observability | 134/180 74.44% | 134/180 74.44% |
+| dsp/internal/dsp/simulation | 118/128 92.19% | 118/128 92.19% |
+| identity/telemetry | 169/254 66.54% | — |
+| ssp/cmd/ssp | 0/237 0.00% | 0/237 0.00% |
+| ssp/internal/ssp/config | 151/223 67.71% | 151/223 67.71% |
+| ssp/internal/ssp/observability | 137/217 63.13% | 137/217 63.13% |
+| ssp/scripts/sdk-load | 184/355 51.83% | 184/355 51.83% |
+
+</details>
 
 ## SSP 快照和 DMP 内部 API（2026-12-28，5c29bcf → ec4464f）
 
