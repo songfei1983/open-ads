@@ -277,7 +277,7 @@ func startTenant(cfg *config.Config, server *adapterHTTP.Server, store *control.
 	}
 	// Cross-instance budget coordination: leases live 30s and renew every
 	// 5s; reservations stay settleable for 11 minutes after a bid.
-	reserver, err := lease.NewValkeyReserver(valkeyAllocator, 30*time.Second, 11*time.Minute, 25*time.Millisecond, server.Metrics())
+	reserver, err := lease.NewValkeyReserver(valkeyAllocator, 30*time.Second, 11*time.Minute, lease.BidReserveTimeout, server.Metrics())
 	if err != nil {
 		logger.Error("failed to create DSP budget reserver", slog.Any("error", err))
 		return valkeyClient, nil

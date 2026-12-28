@@ -546,6 +546,14 @@ func checkDualScopeRollback(t *testing.T, ctx context.Context, db *sql.DB, store
 }
 
 func TestRuntimeReserveLostReply(t *testing.T) {
+	if lease.BidReserveTimeout != 25*time.Millisecond {
+		t.Fatal(lease.BidReserveTimeout)
+	}
+	t.Run("caller", func(t *testing.T) { runLostReply(t, time.Second, 25*time.Millisecond) })
+	t.Run("operation", func(t *testing.T) { runLostReply(t, lease.BidReserveTimeout, time.Second) })
+}
+
+func runLostReply(t *testing.T, operationTTL, callerTTL time.Duration) {
 	db := newIntegrationDB(t)
 	ctx := t.Context()
 	tenant, line := randomHex(t, 16), randomHex(t, 16)
@@ -570,7 +578,7 @@ func TestRuntimeReserveLostReply(t *testing.T) {
 			t.Fatal(ok, err)
 		}
 	}
-	exerciseLostReply(t, tenantID, grants, now)
+	exerciseLostReply(t, tenantID, grants, now, operationTTL, callerTTL)
 	for _, step := range []struct {
 		after       time.Duration
 		count, held int
@@ -591,7 +599,7 @@ func TestRuntimeReserveLostReply(t *testing.T) {
 	}
 }
 
-func exerciseLostReply(t *testing.T, tenant string, grants []lease.LeaseGrant, now time.Time) {
+func exerciseLostReply(t *testing.T, tenant string, grants []lease.LeaseGrant, now time.Time, operationTTL, callerTTL time.Duration) {
 	t.Helper()
 	client := &valkey.Client{Address: os.Getenv("DSP_VALKEY_TEST_ADDR"), Username: os.Getenv("DSP_VALKEY_TEST_USER"), Password: os.Getenv("DSP_VALKEY_TEST_PASSWORD")}
 	if client.Address == "" {
@@ -602,7 +610,7 @@ func exerciseLostReply(t *testing.T, tenant string, grants []lease.LeaseGrant, n
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := lease.NewValkeyReserver(a, 30*time.Second, 11*time.Minute, time.Second, nil)
+	r, err := lease.NewValkeyReserver(a, 30*time.Second, 11*time.Minute, operationTTL, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -615,16 +623,14 @@ func exerciseLostReply(t *testing.T, tenant string, grants []lease.LeaseGrant, n
 		demands = append(demands, lease.Demand{ScopeID: g.ScopeID, AmountMicros: 60})
 	}
 	// Stall only the reader of the warm connection after sending EVAL.
-	bid, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
+	bid, cancel := context.WithTimeout(ctx, callerTTL)
 	defer cancel()
-	client.ObserveStage = func(stage string, _ time.Duration, err error) {
-		if stage == "write" && err == nil {
-			<-bid.Done()
-		}
-	}
+	client.ObserveStage = stallReserveRead(t, bid, operationTTL, callerTTL)
 	id := randomUUIDString(t)
 	_, err = r.ReserveForBid(bid, id, demands, now)
-	client.ObserveStage = nil
+	if operationTTL < callerTTL && bid.Err() != nil {
+		t.Fatal("caller expired before operation timeout")
+	}
 	if !errors.Is(err, os.ErrDeadlineExceeded) && !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("lost reply: %v", err)
 	}
@@ -634,6 +640,7 @@ func exerciseLostReply(t *testing.T, tenant string, grants []lease.LeaseGrant, n
 	if _, err := r.ReserveForBid(ctx, id, demands, now); err != nil {
 		t.Fatalf("replay: %v", err)
 	}
+	client.ObserveStage = nil
 	assertLostReplyBalances(t, client, tenant, grants)
 }
 
@@ -645,6 +652,21 @@ func assertLostReplyBalances(t *testing.T, client *valkey.Client, tenant string,
 			got, err := client.Do(ctx, "HGET", "dsp:budget:runtime:{"+tenant+"}:"+g.LeaseID, field)
 			if err != nil || got != want {
 				t.Fatalf("%s %s=%v: %v", g.ScopeID, field, got, err)
+			}
+		}
+	}
+}
+
+func stallReserveRead(t *testing.T, bid context.Context, operationTTL, callerTTL time.Duration) func(string, time.Duration, error) {
+	stalled := false
+	return func(stage string, elapsed time.Duration, err error) {
+		t.Logf("reserve %s=%s failed=%t", stage, elapsed, err != nil)
+		if stage == "write" && err == nil && bid.Err() == nil && !stalled {
+			stalled = true
+			if callerTTL < operationTTL {
+				<-bid.Done()
+			} else {
+				time.Sleep(2 * operationTTL)
 			}
 		}
 	}

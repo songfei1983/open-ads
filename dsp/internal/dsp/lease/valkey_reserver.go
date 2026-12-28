@@ -25,6 +25,9 @@ type ValkeyReserver struct {
 	grants map[string]LeaseGrant
 }
 
+// BidReserveTimeout bounds a DSP budget operation even without a caller deadline.
+const BidReserveTimeout = 25 * time.Millisecond
+
 // NewValkeyReserver wraps an allocator. leaseTTL defines how long installed
 // leases survive without renewal, settlementTTL how long reservations must be
 // settleable after a bid, and callTTL bounds each Valkey round trip.
