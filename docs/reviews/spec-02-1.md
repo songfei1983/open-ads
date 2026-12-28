@@ -19,7 +19,7 @@ identity 独占 tenant（ID、授权纪元）、organization（不可变 parent�
 
 |角色|显式范围|允许动作|
 |---|---|---|
-|tenant_admin|tenant|组织、成员、绑定的读与管理，不含付款|
+|tenant_admin|tenant|组织、成员、绑定的读与管理，合成人员可读本租户分群定义版本号，不含成员画像与付款|
 |agency_operator|advertiser|订单读、创建、上传、发布，仅明确分配的广告主|
 |advertiser_operator|advertiser|本组织订单读、创建、上传、发布|
 |publisher_operator|publisher|本组织库存读、发布|

@@ -115,3 +115,10 @@ SSP/DSP 的 SQLStore/预算构造时绑定 tenant，DMP 有租户作用域，P12
 GET /admin/v2/publishers/{publisher}/placements/{placement} 返回名称、状态及版本。POST 同路径追加 /publish，JSON version 必须为正。事务锁定租户、广告位、站点和发布商，要求活动且父级当前版本已发布，复用既有发布校验、投影和 outbox。在同一事务记录媒体主、主体、请求版本、结果版本与纪元。原主体重放同一版本取原回执，其他陈旧请求 409。提交未知时相同身份和版本回查。202 仅表示已进入待投递队列，不证明 Valkey 或广告投放已更新。回退先关闭入口、排空事务，保留回执和事件；非空 down 预期拒绝。
 
 验证：sh ssp/scripts/synthetic/check.sh 2/2，三台隔离 MariaDB 13.1 和真实 HTTP，双租户相同媒体及广告位 ID 各自读出不同名称，拒绝仅存在于另一租户的广告位和错媒体发布；伪造头无效、撤权和旧纪元拒绝、审计注入失败时版本/投影/outbox 全回滚、重启重放只有一次发布。sh dsp/scripts/synthetic/check.sh 2/2，两端空库回执 up/down/up、非空 down 均按预期返回 1644。sh identity/rbac/live.sh 30/30，699/771。make migration-check、定向 race、inventorylive lint 和 vet 通过，首轮测试嵌套 lint 已拆分。make coverage COVERAGE_FLAGS=--check 默认 41/41，SSP control 1496/1735、identity/rbac 664/771。临时目录 $TMPDIR/spec023b.huqc9oCT、$TMPDIR/rbac-live.PioXdOkU、$TMPDIR/open-ads-cover-4_jraiyh。未跑原 34 包全量集成和 16+4 E2E；DMP、Console、异步投递与全域隔离未验收。02.3 继续保持部分完成。
+
+### 02.3c · DMP 分群定义版本
+
+基线 38ebb7c，代码候选 `72255310679c91f274900919d4018938bec4569a`。仅显式 NewSyntheticSegmentHandler，最多 32 个租户，独立监听器。GET /admin/v2/segments/{id}/version 只返回 version 数字。仅本租户人员 tenant_admin 具有 segment.version.read。会话限定上限，IAM 主库在查询前及返回缓冲值前核验组织、人员、成员、绑定、epoch 和 fence_release。最后一次核验为读授权时点，不保证跨库原子性。失效凭据 401，缺失或越权 404，依赖故障 503。ClickHouseStore 使用绑定租户与分群 ID，按版本倒序取一条，限制读取行数、字节和时间，关闭查询缓存，HTTP no-store。未接 Valkey、成员、画像、快照、写入、生产、v1 或真实身份。
+
+- sh dmp/scripts/synthetic/check.sh 在独立 MariaDB 13.1、ClickHouse 26.9 空库迁移，真实 HTTP + race 2/2。同 ID 不同版本、伪造租户头无效、仅 B 存在、更新后立即可见、绑定撤销、旧纪元、缺少放行记录、移表故障与恢复、容器及服务重启。无新表，回退移除独立处理器。
+- go test -race -count=1 -cover ./identity/rbac ./dmp/internal/dmp/control 通过。相同两包 go vet -tags segmentlive 与 golangci-lint run --build-tags segmentlive 通过。初次 lint 三处错误处理已修复。make migration-check 通过。sh identity/rbac/live.sh 31/31，728/802。make coverage COVERAGE_FLAGS=--check 核心 41/41，RBAC 693/802，DMP control 666/732。全量 34 包集成和 16+4 E2E 留待最终候选。
