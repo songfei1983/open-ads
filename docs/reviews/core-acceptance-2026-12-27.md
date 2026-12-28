@@ -1,6 +1,95 @@
 # 核心验收阶段记录（2026-12-27）
 
-基线 fe81353，最新候选 930954b，历史明细表截至 edded2c。参见[固定清单和复测命令](../guides/core-acceptance.md)。Go 1.27.5。下表保留首轮基线，按各包原始语句数计算，变化列单位为百分点。默认与集成分开统计。
+基线 fe81353，最新候选 3a37c9d，历史明细表截至 edded2c。参见[固定清单和复测命令](../guides/core-acceptance.md)。Go 1.27.5。下表保留首轮基线，按各包原始语句数计算，变化列单位为百分点。默认与集成分开统计。
+
+## DMP 快照（2026-12-28，5ae9897 → 3a37c9d）
+
+- 默认 `make coverage COVERAGE_FLAGS=--check` 测试完成，核心 37/40，仍因下表三包未达标退出失败。全量 10426/14739（70.74%）。snapshot 从 86/524（16.41%）提升至 459/524（87.60%），增加 373 条，比 85% 最低整数门槛多 13 条。
+- 真实 `make coverage-integration COVERAGE_FLAGS=--check` 通过，核心 34/34，全量 11508/14042（81.95%）。43 包 581 项顶层测试通过 race，零跳过。包含默认测试的 snapshot 从 447/524 提升至 479/524（91.41%）。SSP noticeoutbox 集成比上轮少命中 1 条，仍达标。snapshot 默认 race、两种标签 vet 和 lint 通过。
+- [快照替换验收](../guides/core-acceptance.md#dmp-快照存储替换验收)复用 NewStore。默认回包验证密钥版本、批次回放、5% 重复率边界、状态版本、发布前重算与清理后拒绝、已有标记只补状态、删除残留及读取故障。真实 ClickHouse 通过 TestImportRecoversAcrossWriteBoundaries、TestSnapshotPublishAndResolve 和 TestSealedSnapshotAfterRevocationPurge，覆盖写入前中断恢复、跨租户隔离和清理后封存。未验证真实发送后丢失确认，不承诺跨表原子性。
+- 仅新增测试和更新文档，固定分母、生产逻辑和中间件不变。未重跑严格 E2E（最近一次 16/16）、性能对照或长压测。oa28snap 使用普通独立卷和 10.239.78.0/24，已核对容器、卷和网络无残留。
+
+### 默认门禁下一步
+
+下表按可独立测试的行为、风险及存储依赖排序。差额为达到 85% 尚需命中的语句数，文件后为本次默认未命中数。真实锁、批次、队列领取和原子写入仍由集成验证。
+
+| 顺序 | 包 | 差额 | 证据和迁移切入点 |
+|---|---|---:|---|
+| 1 | DSP control | 657 | sql_store.go 469、published.go 127。先分离发布校验，评估状态查询失败返回零值的影响 |
+| 2 | SSP control | 512 | publish.go 144、resources.go 141。分开资源校验与发布事务，检查发布后刷新 |
+| 3 | DMP control | 285 | clickhouse_store.go 325、maintenance.go 51。其余文件合计只缺 12 条，优先保留真实追加和裁决测试 |
+
+<details>
+<summary>本轮逐包数据（命中语句 / 全部语句）</summary>
+
+| 范围 | 默认 | 真实集成 |
+|---|---:|---:|
+| total | 10426/14739 70.74% | 11508/14042 81.95% |
+| module:console | 224/261 85.82% | — |
+| module:dmp | 2436/3268 74.54% | 2789/3268 85.34% |
+| module:dsp | 3469/5138 67.52% | 4212/5138 81.98% |
+| module:identity | 335/436 76.83% | — |
+| module:ssp | 3962/5636 70.30% | 4507/5636 79.97% |
+| console | 224/261 85.82% | — |
+| dmp/internal/dmp/adapter/http | 158/181 87.29% | 158/181 87.29% |
+| dmp/internal/dmp/authn | 46/48 95.83% | 46/48 95.83% |
+| dmp/internal/dmp/control | 303/691 43.85% | 603/691 87.26% |
+| dmp/internal/dmp/domain | 28/30 93.33% | 28/30 93.33% |
+| dmp/internal/dmp/gate | 123/130 94.62% | 128/130 98.46% |
+| dmp/internal/dmp/internalapi | 465/536 86.75% | 481/536 89.74% |
+| dmp/internal/dmp/retention | 108/115 93.91% | 112/115 97.39% |
+| dmp/internal/dmp/revocation | 422/482 87.55% | 422/482 87.55% |
+| dmp/internal/dmp/snapshot | 459/524 87.60% | 479/524 91.41% |
+| dmp/internal/dmp/valkey | 112/126 88.89% | 120/126 95.24% |
+| dsp/internal/dsp/adapter/http | 407/476 85.50% | 407/476 85.50% |
+| dsp/internal/dsp/assets | 248/291 85.22% | 248/291 85.22% |
+| dsp/internal/dsp/control | 516/1380 37.39% | 1181/1380 85.58% |
+| dsp/internal/dsp/conversion | 63/69 91.30% | 67/69 97.10% |
+| dsp/internal/dsp/decision | 220/251 87.65% | 220/251 87.65% |
+| dsp/internal/dsp/domain | 68/70 97.14% | 68/70 97.14% |
+| dsp/internal/dsp/lease | 1093/1241 88.07% | 1154/1241 92.99% |
+| dsp/internal/dsp/prediction | 52/56 92.86% | 52/56 92.86% |
+| dsp/internal/dsp/snapshot | 202/220 91.82% | 202/220 91.82% |
+| dsp/internal/dsp/valkey | 182/201 90.55% | 182/201 90.55% |
+| identity | 43/47 91.49% | — |
+| identity/audience | 15/15 100.00% | — |
+| identity/requestauth | 40/41 97.56% | — |
+| identity/securehttp | 56/65 86.15% | — |
+| identity/vast | 12/14 85.71% | — |
+| ssp/internal/ssp/adapter/http | 495/576 85.94% | 495/576 85.94% |
+| ssp/internal/ssp/auction | 418/489 85.48% | 418/489 85.48% |
+| ssp/internal/ssp/control | 887/1645 53.92% | 1404/1645 85.35% |
+| ssp/internal/ssp/dmp | 51/58 87.93% | 51/58 87.93% |
+| ssp/internal/ssp/domain | 51/56 91.07% | 51/56 91.07% |
+| ssp/internal/ssp/ledger | 593/667 88.91% | 613/667 91.90% |
+| ssp/internal/ssp/limiter | 43/44 97.73% | 43/44 97.73% |
+| ssp/internal/ssp/netguard | 30/35 85.71% | 30/35 85.71% |
+| ssp/internal/ssp/noticeoutbox | 216/252 85.71% | 224/252 88.89% |
+| ssp/internal/ssp/render | 261/306 85.29% | 261/306 85.29% |
+| ssp/internal/ssp/runtime | 60/61 98.36% | 60/61 98.36% |
+| ssp/internal/ssp/snapshot | 243/264 92.05% | 243/264 92.05% |
+| ssp/internal/ssp/token | 52/57 91.23% | 52/57 91.23% |
+| ssp/internal/ssp/valkey | 90/94 95.74% | 90/94 95.74% |
+
+其他计入总量的包如下。
+
+| 范围 | 默认 | 真实集成 |
+|---|---:|---:|
+| dmp/cmd/dmp | 0/137 0.00% | 0/137 0.00% |
+| dmp/internal/dmp/config | 78/104 75.00% | 78/104 75.00% |
+| dmp/internal/dmp/observability | 134/164 81.71% | 134/164 81.71% |
+| dsp/cmd/bid-sim | 0/24 0.00% | 0/24 0.00% |
+| dsp/cmd/dsp | 4/328 1.22% | 17/328 5.18% |
+| dsp/internal/dsp/config | 162/223 72.65% | 162/223 72.65% |
+| dsp/internal/dsp/observability | 134/180 74.44% | 134/180 74.44% |
+| dsp/internal/dsp/simulation | 118/128 92.19% | 118/128 92.19% |
+| identity/telemetry | 169/254 66.54% | — |
+| ssp/cmd/ssp | 0/237 0.00% | 0/237 0.00% |
+| ssp/internal/ssp/config | 151/223 67.71% | 151/223 67.71% |
+| ssp/internal/ssp/observability | 137/217 63.13% | 137/217 63.13% |
+| ssp/scripts/sdk-load | 184/355 51.83% | 184/355 51.83% |
+
+</details>
 
 ## DMP 撤回（2026-12-28，f5e377d → 930954b）
 
