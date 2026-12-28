@@ -24,7 +24,7 @@ type stubConn struct {
 
 func (stubConn) Close() error { return nil }
 func (c stubConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	if c.fail || query != lookupSQL || len(args) != 7 {
+	if c.fail || query != lookupSQL || len(args) != 11 {
 		return nil, errors.New("private database error")
 	}
 	return &stubRows{done: c.missing}, nil

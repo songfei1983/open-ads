@@ -77,7 +77,8 @@ try:
     def read(tenant, epoch=1):
         return sql(f"""PREPARE lookup FROM '{lookup.replace("'", "''")}';
         SET @t={tenant}, @epoch={epoch}, @id=CAST('1' AS BINARY(16)), @kind='advertiser';
-        EXECUTE lookup USING @t,@epoch,@id,@id,@id,@id,@kind;""")
+        SET @human='human', @role='readonly', @scope='organization';
+        EXECUTE lookup USING @t,@epoch,@id,@id,@id,@id,@kind,@human,@role,@scope,@id;""")
     assert not read(a)
     for key in [a,t]:
         sql(f"INSERT INTO role_binding(tenant_id,id,membership_id,role_name,scope_type,scope_id) VALUES ({key},3,1,'readonly','organization',1)")

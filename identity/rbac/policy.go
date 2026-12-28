@@ -15,6 +15,7 @@ type Principal struct {
 	Kind                                    string // membership organization kind
 	Epoch                                   uint64
 	ReadGrant                               Binding
+	Service                                 bool
 }
 
 func (p Principal) valid() bool {
