@@ -44,6 +44,9 @@ try:
     sql(up)
     add, remove = [(root / f'000002_revocation.{direction}.sql').read_text() for direction in ('up','down')]
     sql(add)
+    fence, unfence = [(root / f'000003_fence.{direction}.sql').read_text() for direction in ('up','down')]
+    sql(fence)
+    sql(unfence)
     sql(remove)
     sql(down)
     assert not sql('SHOW TABLES')
@@ -59,6 +62,7 @@ try:
     assert before == '00000000000000000000000000000001\tSandbox\tactive\t1'
     sql(up)
     sql(add)
+    sql(fence)
     # Import only the existing sandbox boundary, never a default grant.
     sql((root / 'sandbox.sql').read_text())
     sql((root / 'sandbox.sql').read_text())
@@ -94,6 +98,8 @@ try:
     sql((root / 'sandbox.sql').read_text())
     assert not read(a) and read(a,9)
     sql(f"INSERT INTO pending_revocation VALUES ({a},1,1,9,1,1,UTC_TIMESTAMP(6)+INTERVAL 5 MINUTE)")
+    sql(f"INSERT INTO fence_release VALUES ({a},9)")
+    sql(unfence,1644)
     sql(remove,1644)
     sql(down,1644)
     assert sql('SELECT epoch FROM tenant ORDER BY tenant_id')=='9\n1'

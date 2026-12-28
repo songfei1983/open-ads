@@ -30,6 +30,10 @@ func (h synthetic) vote(w http.ResponseWriter, r *http.Request, s Session, id ID
 		return
 	}
 	status := h.revoke(r.Context(), s, id, version)
+	if status == 204 && h.fence != nil && h.fence.Recover(r.Context(), p.Tenant) != nil {
+		writeFailure(w, 503, "revocation_committed_fence_pending")
+		return
+	}
 	if status >= 400 {
 		writeFailure(w, status, map[int]string{404: "not_found", 409: "conflict", 412: "precondition_failed", 503: "unavailable"}[status])
 		return

@@ -112,23 +112,7 @@ func liveDB(t *testing.T) (*sql.DB, func(string, ...any)) {
 
 func TestLiveRevocation(t *testing.T) {
 	db, run := liveDB(t)
-	p := sessionForTest().Subject
-	p.Tenant = ID{20}
-	run("INSERT INTO tenant VALUES (?,2)", p.Tenant[:])
-	run("INSERT INTO organization(tenant_id,id,name,kind) VALUES (?,?,'A','publisher')", p.Tenant[:], p.Organization[:])
-	credentials := map[string]Session{}
-	keys := []string{uuid.NewString(), uuid.NewString(), uuid.NewString()}
-	for i, key := range keys {
-		p.Actor, p.Membership = ID{byte(i + 1)}, ID{byte(i + 1)}
-		run("INSERT INTO principal(tenant_id,id,kind) VALUES (?,?,'human')", p.Tenant[:], p.Actor[:])
-		run("INSERT INTO membership(tenant_id,id,principal_id,organization_id) VALUES (?,?,?,?)", p.Tenant[:], p.Membership[:], p.Actor[:], p.Organization[:])
-		grant := Binding{"tenant_admin", "tenant", p.Tenant}
-		if i == 2 {
-			grant = Binding{"readonly", "organization", p.Organization}
-		}
-		run("INSERT INTO role_binding(tenant_id,id,membership_id,role_name,scope_type,scope_id) VALUES (?,?,?,?,?,?)", p.Tenant[:], p.Actor[:], p.Membership[:], grant.Role, grant.Scope, grant.Target[:])
-		credentials[key] = Session{Subject: p, Grants: []Binding{grant}, Expires: sessionForTest().Expires}
-	}
+	p, credentials, keys := seedRevocation(t, run)
 	h, err := NewSyntheticHandler(db, credentials)
 	if err != nil {
 		t.Fatal(err)
@@ -185,4 +169,26 @@ func raceConfirm(t *testing.T, submit func(int, string) int) {
 	if min(a, b) != 204 || max(a, b) != 404 {
 		t.Fatalf("concurrent confirmation %d %d", a, b)
 	}
+}
+
+func seedRevocation(t *testing.T, run func(string, ...any)) (Principal, map[string]Session, []string) {
+	t.Helper()
+	p := sessionForTest().Subject
+	p.Tenant = ID{20}
+	run("INSERT INTO tenant VALUES (?,2)", p.Tenant[:])
+	run("INSERT INTO organization(tenant_id,id,name,kind) VALUES (?,?,'A','publisher')", p.Tenant[:], p.Organization[:])
+	credentials := map[string]Session{}
+	keys := []string{uuid.NewString(), uuid.NewString(), uuid.NewString()}
+	for i, key := range keys {
+		p.Actor, p.Membership = ID{byte(i + 1)}, ID{byte(i + 1)}
+		run("INSERT INTO principal(tenant_id,id,kind) VALUES (?,?,'human')", p.Tenant[:], p.Actor[:])
+		run("INSERT INTO membership(tenant_id,id,principal_id,organization_id) VALUES (?,?,?,?)", p.Tenant[:], p.Membership[:], p.Actor[:], p.Organization[:])
+		grant := Binding{"tenant_admin", "tenant", p.Tenant}
+		if i == 2 {
+			grant = Binding{"readonly", "organization", p.Organization}
+		}
+		run("INSERT INTO role_binding(tenant_id,id,membership_id,role_name,scope_type,scope_id) VALUES (?,?,?,?,?,?)", p.Tenant[:], p.Actor[:], p.Membership[:], grant.Role, grant.Scope, grant.Target[:])
+		credentials[key] = Session{Subject: p, Grants: []Binding{grant}, Expires: sessionForTest().Expires}
+	}
+	return p, credentials, keys
 }

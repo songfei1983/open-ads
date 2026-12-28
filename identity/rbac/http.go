@@ -28,6 +28,7 @@ type resolved Principal
 func (p resolved) Resolve(context.Context) (Principal, error) { return Principal(p), nil }
 
 type synthetic struct {
+	fence    *Fence
 	repo     SQLRepository
 	sessions map[[32]byte]Session
 }
@@ -35,7 +36,16 @@ type synthetic struct {
 // NewSyntheticHandler is opt-in and deliberately not mounted by any binary.
 // Provision a distinct random opaque bearer per synthetic membership.
 func NewSyntheticHandler(db *sql.DB, credentials map[string]Session) (http.Handler, error) {
-	h := synthetic{SQLRepository{DB: db}, make(map[[32]byte]Session)}
+	return newHandler(db, credentials, nil)
+}
+
+// NewFencedHandler reports successful revocation only after both targets drain.
+func (f *Fence) NewFencedHandler(credentials map[string]Session) (http.Handler, error) {
+	return newHandler(f.identity, credentials, f)
+}
+
+func newHandler(db *sql.DB, credentials map[string]Session, f *Fence) (http.Handler, error) {
+	h := synthetic{repo: SQLRepository{DB: db}, sessions: make(map[[32]byte]Session), fence: f}
 	for token, s := range credentials {
 		if len(token) < 32 || strings.ContainsAny(token, " \t\r\n") || !s.Subject.valid() {
 			return nil, ErrUnauthenticated

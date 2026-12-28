@@ -1,0 +1,6 @@
+DELIMITER //
+IF EXISTS (SELECT 1 FROM tenant_fence) THEN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='retain target epochs';
+END IF//
+DELIMITER ;
+DROP TABLE tenant_fence;
