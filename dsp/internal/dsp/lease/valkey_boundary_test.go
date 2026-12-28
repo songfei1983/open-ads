@@ -69,3 +69,76 @@ func TestValkeySettlementErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestReservationProtocolRejectsMismatchedReplay(t *testing.T) {
+	var fingerprint [32]byte
+	for _, tc := range []struct {
+		reply string
+		want  error
+	}{
+		{"BID_DEADLINE_EXCEEDED", context.DeadlineExceeded},
+		{"RESERVATION_CONFLICT", ErrReservationConflict},
+		{"INSUFFICIENT_BUDGET", ErrInsufficientBudget},
+	} {
+		if got, err := decodeReservation(nil, errors.New(tc.reply), fingerprint); got.ID != "" || !errors.Is(err, tc.want) {
+			t.Fatalf("%+v %v", got, err)
+		}
+	}
+	for _, bad := range []any{int64(1), "{", nil} {
+		if got, err := decodeReservation(bad, nil, fingerprint); err == nil || got.ID != "" {
+			t.Fatalf("%+v %v", got, err)
+		}
+	}
+	const stored = `{"fingerprint":"0000000000000000000000000000000000000000000000000000000000000000","reservation":{"id":"bid","demands":[{"scope_id":"daily","amount_micros":9007199254740991}]}}`
+	got, err := decodeReservation(stored, nil, fingerprint)
+	if err != nil || got.ID != "bid" || len(got.Demands) != 1 || got.Demands[0].AmountMicros != 9007199254740991 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	fingerprint[0] = 1
+	if got, err := decodeReservation(stored, nil, fingerprint); got.ID != "" || !errors.Is(err, ErrReservationConflict) {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestRuntimeGrantFailureKeepsPreviousView(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	a, err := NewValkeyBudgetAllocator(&valkey.Client{}, "tenant", "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := NewValkeyReserver(a, time.Minute, time.Hour, time.Second, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	g := LeaseGrant{ScopeID: dailyScope, LeaseID: contractDaily, Available: maxLuaSafeMicros, ExpiresAt: now.Add(time.Minute), RetainUntil: now.Add(time.Hour)}
+	grants := []LeaseGrant{g, g}
+	grants[1].ScopeID = totalScope
+	grants[1].LeaseID = contractTotal
+	r.grants[dailyScope] = LeaseGrant{ScopeID: dailyScope, LeaseID: "old", ExpiresAt: now}
+	for _, create := range []bool{true, false} {
+		if err := r.InstallRuntimeGrants(ctx, grants, []bool{create, create}); !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	}
+	if err := r.RefreshRuntimeGrants(ctx, grants); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if len(r.grants) != 1 || r.grants[dailyScope].LeaseID != "old" {
+		t.Fatalf("%v", r.grants)
+	}
+	if n, err := r.AvailableForBid(t.Context(), dailyScope, now); n != 0 || err != nil {
+		t.Fatalf("%d %v", n, err)
+	}
+	if err := r.InstallRuntimeGrants(ctx, grants, nil); !errors.Is(err, ErrInvalidLease) {
+		t.Fatal(err)
+	}
+	if err := r.RefreshRuntimeGrants(ctx, grants[:1]); !errors.Is(err, ErrInvalidLease) {
+		t.Fatal(err)
+	}
+	g.Available++
+	if err := a.InstallRuntime(ctx, g, true); !errors.Is(err, ErrInvalidLease) {
+		t.Fatal(err)
+	}
+}
