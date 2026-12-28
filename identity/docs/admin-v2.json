@@ -545,7 +545,17 @@
         }
       },
       "post": {
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
         "responses": {
           "201": {
             "description": "Success",
@@ -582,6 +592,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Error"
+          },
+          "202": {
+            "description": "Awaiting independent confirmation"
           }
         },
         "requestBody": {
@@ -593,7 +606,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Two live human administrators submit identical content with one tenant-scoped UUID key within five minutes. Self-grant and tenant_admin issuance are disabled. Services can receive only readonly. Expired or altered proposals require a new key. A confirmed key cannot create another grant."
       }
     },
     "/admin/v2/role-bindings/{id}": {

@@ -67,6 +67,9 @@ func parseUUID(raw string) *uuid.UUID {
 
 func creation(resource string, v map[string]string) (record, bool) {
 	item := record{Version: 1, State: "active"}
+	if resource == "role-bindings" {
+		return grantFields(item, v)
+	}
 	if resource == "memberships" {
 		item.Actor, item.Organization = parseUUID(v["principal_id"]), parseUUID(v["organization_id"])
 		return item, len(v) == 2 && item.Actor != nil && item.Organization != nil
@@ -107,6 +110,17 @@ func (h synthetic) create(w http.ResponseWriter, r *http.Request, s Session, res
 	}
 	digest := sha256.Sum256(append([]byte(resource), canonical...))
 	status := h.insert(r.Context(), s, *key, digest, &item, resource)
+	h.created(w, r, p, resource, status, item)
+}
+func (h synthetic) created(w http.ResponseWriter, r *http.Request, p Principal, resource string, status int, item record) {
+	if status == 202 {
+		w.WriteHeader(202)
+		return
+	}
+	if status == 201 && resource == "role-bindings" && h.fence != nil && h.fence.Recover(r.Context(), p.Tenant) != nil {
+		writeFailure(w, 503, "grant_committed_fence_pending")
+		return
+	}
 	if status == 409 {
 		writeFailure(w, 409, "conflict")
 		return
@@ -136,18 +150,18 @@ func (h synthetic) insert(ctx context.Context, s Session, key uuid.UUID, digest 
 		}
 	}()
 	p := s.Subject
-	var epoch uint64
-	if err := tx.QueryRowContext(ctx, "SELECT epoch FROM tenant WHERE tenant_id=? FOR UPDATE", p.Tenant[:]).Scan(&epoch); err != nil {
-		return 503
+	if code := checkCreator(ctx, tx, s); code != 0 {
+		return code
 	}
-	if epoch != p.Epoch || !time.Now().Before(s.Expires) {
-		return 403
-	}
-	switch liveAdmin(ctx, tx, p.Tenant, p.Actor[:], p.Membership[:], p.Organization[:], p.Kind) {
-	case 404:
-		return 403
-	case 503:
-		return 503
+	if resource == "role-bindings" {
+		code := grant(ctx, tx, p, key, digest, item)
+		if code != 201 && code != 202 {
+			return code
+		}
+		if tx.Commit() != nil {
+			return 503
+		}
+		return code
 	}
 	if code := receipt(ctx, tx, p, key, digest, item); code != 0 {
 		return code
@@ -218,4 +232,29 @@ func recordCreation(ctx context.Context, tx *sql.Tx, p Principal, key uuid.UUID,
 	_, err = tx.ExecContext(ctx, `INSERT INTO audit_event(tenant_id,id,actor_id,request_id,action_name,resource_type,resource_id,policy_version,outcome,change_kind,occurred_at)
  VALUES(?,?,?,?,?,?,?,1,'allow','create',UTC_TIMESTAMP(6))`, p.Tenant[:], event[:], p.Actor[:], request[:], resource+".create", resource, id[:])
 	return err
+}
+
+func checkCreator(ctx context.Context, tx *sql.Tx, s Session) int {
+	p := s.Subject
+	var epoch uint64
+	if err := tx.QueryRowContext(ctx, "SELECT epoch FROM tenant WHERE tenant_id=? FOR UPDATE", p.Tenant[:]).Scan(&epoch); err != nil {
+		return 503
+	}
+	if epoch != p.Epoch || !time.Now().Before(s.Expires) {
+		return 403
+	}
+	switch liveAdmin(ctx, tx, p.Tenant, p.Actor[:], p.Membership[:], p.Organization[:], p.Kind) {
+	case 404:
+		return 403
+	case 503:
+		return 503
+	}
+	return 0
+}
+
+func grantFields(item record, v map[string]string) (record, bool) {
+	item.Membership, item.Target = parseUUID(v["membership_id"]), parseUUID(v["scope_id"])
+	item.Role, item.Scope = v["role"], v["scope_type"]
+	rule, ok := rules[item.Role]
+	return item, len(v) == 4 && ok && rule.scope == item.Scope && item.Membership != nil && item.Target != nil
 }

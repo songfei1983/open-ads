@@ -160,7 +160,7 @@ func seedTargets(t *testing.T, f *Fence, a, b Principal) {
 func TestFenceHTTP(t *testing.T) {
 	f := liveFence(t)
 	run := func(q string, args ...any) { execute(t, f.identity, q, args...) }
-	p, creds, keys := seedRevocation(t, run)
+	p, creds, keys := seedRevocation(t, run, ID{20})
 	execute(t, f.supply, "INSERT INTO tenant_fence VALUES (?,'supply',2)", p.Tenant[:])
 	execute(t, f.demand, "INSERT INTO tenant_fence VALUES (?,'demand',2)", p.Tenant[:])
 	if err := f.Recover(t.Context(), p.Tenant); err != nil {

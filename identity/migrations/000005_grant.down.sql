@@ -1,0 +1,6 @@
+DELIMITER //
+IF EXISTS (SELECT 1 FROM grant_request) THEN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='retain grant approvals';
+END IF//
+DELIMITER ;
+DROP TABLE grant_request;

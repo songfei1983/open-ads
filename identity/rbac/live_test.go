@@ -112,7 +112,7 @@ func liveDB(t *testing.T) (*sql.DB, func(string, ...any)) {
 
 func TestLiveRevocation(t *testing.T) {
 	db, run := liveDB(t)
-	p, credentials, keys := seedRevocation(t, run)
+	p, credentials, keys := seedRevocation(t, run, ID{20})
 	h, err := NewSyntheticHandler(db, credentials)
 	if err != nil {
 		t.Fatal(err)
@@ -171,10 +171,10 @@ func raceConfirm(t *testing.T, submit func(int, string) int) {
 	}
 }
 
-func seedRevocation(t *testing.T, run func(string, ...any)) (Principal, map[string]Session, []string) {
+func seedRevocation(t *testing.T, run func(string, ...any), tenant ID) (Principal, map[string]Session, []string) {
 	t.Helper()
 	p := sessionForTest().Subject
-	p.Tenant = ID{20}
+	p.Tenant = tenant
 	run("INSERT INTO tenant VALUES (?,2)", p.Tenant[:])
 	run("INSERT INTO organization(tenant_id,id,name,kind) VALUES (?,?,'A','publisher')", p.Tenant[:], p.Organization[:])
 	credentials := map[string]Session{}

@@ -61,7 +61,7 @@ func newHandler(db *sql.DB, credentials map[string]Session, f *Fence) (http.Hand
 		mux.HandleFunc("GET /admin/v2/"+resource, h.route(resource))
 		mux.HandleFunc("GET /admin/v2/"+resource+"/{id}", h.route(resource))
 	}
-	for _, resource := range []string{"organizations", "memberships"} {
+	for _, resource := range []string{"organizations", "memberships", "role-bindings"} {
 		mux.HandleFunc("POST /admin/v2/"+resource, h.route(resource))
 	}
 	mux.HandleFunc("DELETE /admin/v2/role-bindings/{id}", h.route("role-bindings"))
