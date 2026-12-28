@@ -420,3 +420,87 @@ func checkGetStatus(t *testing.T, client *http.Client, url string, want int) {
 		t.Fatalf("%s returned %d, want %d", url, resp.StatusCode, want)
 	}
 }
+
+func request(t *testing.T, h http.Handler, method, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequestWithContext(t.Context(), method, path, nil)
+	r.Header.Set("Cookie", "session=private")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func TestProxyFailures(t *testing.T) {
+	for _, service := range []string{"DSP", "SSP", "DMP"} {
+		t.Setenv(service+"_ADMIN_URL", "unsupported://example.invalid")
+		t.Setenv(service+"_ADMIN_TOKEN", "private-token")
+	}
+	h := console.NewServer(t.TempDir())
+	for _, service := range []string{"dsp", "ssp", "dmp"} {
+		w := request(t, h, "GET", "/api/"+service+"/admin/v1/providers")
+		if w.Code != 502 || !strings.Contains(w.Body.String(), "unreachable") || strings.Contains(w.Body.String(), "private-token") {
+			t.Fatal(service, w.Code, w.Body)
+		}
+	}
+	t.Setenv("SSP_ADMIN_URL", "missing-host")
+	if w := request(t, console.NewServer(t.TempDir()), "POST", "/api/video-impressions"); w.Code != 503 {
+		t.Fatal(w.Code)
+	}
+}
+
+func TestVideoProxy(t *testing.T) {
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/sdk/v1/impressions" || r.Method != "POST" || r.Header.Get("Cookie") != "" {
+			t.Error("unexpected impression request")
+		}
+		w.WriteHeader(204)
+	}))
+	defer stub.Close()
+	t.Setenv("SSP_ADMIN_URL", stub.URL)
+	if w := request(t, console.NewServer(t.TempDir()), "POST", "/api/video-impressions"); w.Code != 204 {
+		t.Fatal(w.Code)
+	}
+}
+
+func TestStaticRoot(t *testing.T) {
+	dir := t.TempDir()
+	for name, data := range map[string]string{"index.html": "fragment", "file.js": "content"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(outside, []byte("secret"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "outside")); err != nil {
+		t.Fatal(err)
+	}
+	h := console.NewServer(dir)
+	for path, want := range map[string]string{"/": "fragment", "/healthz": "ok", "/readyz": "ready", "/file.js": "content"} {
+		w := request(t, h, "GET", path)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), want) {
+			t.Fatal(path, w.Code, w.Body)
+		}
+		if path == "/file.js" && (w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("X-Content-Type-Options") != "nosniff") {
+			t.Fatal(w.Header())
+		}
+	}
+	for _, path := range []string{"/sub", "/outside", "/missing"} {
+		if w := request(t, h, "GET", path); w.Code != 404 {
+			t.Fatal(path, w.Code)
+		}
+	}
+}
+func TestMissingRoot(t *testing.T) {
+	h := console.NewServer(filepath.Join(t.TempDir(), "missing"))
+	if w := request(t, h, "GET", "/"); w.Code != 404 {
+		t.Fatal(w.Code)
+	}
+	if w := request(t, h, "GET", "/revision"); w.Code != 200 || !strings.Contains(w.Body.String(), `"error"`) {
+		t.Fatal(w.Code, w.Body)
+	}
+}
