@@ -23,12 +23,49 @@ SSP payable、DSP spend、预算租约、通知 outbox、冲正和 P13 事件级
 
 所有新增接口、字段、策略名均为拟议契约；实现前先核对对应模块迁移与实际调用者，遵循统一标准的兼容、授权、错误及数据所有权约束。
 
+### 2.1 07.4 实施前必须冻结的资金执行协议
+
+本节是强制契约，不是实现已完成。07.1–07.3 可先只读/合成；07.4 开工前要冻结状态机、请求键、选用适配器和真实故障测试，不得按“先独立扣授信、再扣预算”的方案实现。
+
+**单一权威及不变量**：
+
+- 权威 SQL 状态含 funding_account/授信策略版本、funding_epoch、grant、已确认账本及审批命令；grant 绑定 (tenant,advertiser,currency,day_budget_id,lifetime_budget_id,experiment/deal 子范围可选,owner fence)。实验与 Deal 子限制只可缩小 grant 可用额度；融资账户键不含 campaign/experiment/deal，切日不重建 funding account。首期不混币，不混授信/预付。
+- 以整数 micros 预占合同可产生的最高广告主毛费用（包含已约定需同时扣减的费用/税，若不能确定上界则 no-bid）。未变更且未冻结的授信账户必须满足 U+R+F≤L、预付账户满足 R+F≤P；F 是额外未被 U/R 包含的独立冻结额。更严格的日/生命周期预算约束同样成立。不可把已开票应收与未开票合并时重复计 U。
+- U、P 由 DSP 同一权威事务中的已确认财务过账调整；R 是所有不可再发放的余额，包括 grant 中未使用可预留额度、未结 bid hold、待结/隔离无法确认项，三个互斥分桶，未知不是 0。运行时原子移动分桶永不增加 SQL 已授予的总 R。SQL grant 只由 DSP allocator 发放，Valkey 仅消费已单独划拨的一份 grant，不从账户自行授予额度。若跨 key/分片不能实现原子移动，改用单权威事务适配器，不能拆成多次扣款。
+
+| 操作 / 幂等键 | 原子边界与状态推进（同一账户序列化） | 必须保持 / 失败行为 |
+|---|---|---|
+| AllocateGrant：account+request_id | SQL 同一事务固定锁序：funding account→日 budget→生命周期 budget→可选子范围→grant；查等价重放优先，校验 active/version/fence 和各范围可用额；同 grant_id 同时扣可用、记 R、写持久化结果 | 失败三范围及子范围均不变；commit/安装回执未知时 grant 全额仍占 R。不能重发新 grant，按 grant_id 查证；运行时未安装不准出价 |
+| Install / Hold / AuthorizeBid：grant_id+generation+opportunity_key | 单账户同一原子运行时命令域（同槽键或等价单权威事务）：校验当前 epoch、owner/version、grant 状态及有界期限，把额度由 unused→held，绑定各范围；出价对外授权线性化前重新检查 fence，原子记录 issued。只在明确成功后发送；不得为同机会生成第二 token | hold 不增加总 R、不能超任一 grant/子份额；未授权不发送，对外发送失败/回包未知保留 held；旧 generation 不能签发新的 bid，已授权但是否送达未知照在途记账 |
+| Settle：tenant+opportunity_key+authoritative event_id | DSP SQL 同事务锁账户及原 grant/预算范围，校验等价/冲突重放，再写权威 spend/event/审计；if billable，按实际毛额将 held/待结 R 转 U（授信）或扣 P（预付），同时更新原日/生命周期预算的已支出；未用差额仅在终态已证且运行时失效后释放 | actual≤held；异常实际费用超 hold 时留权威事件证据、冻结并隔离待人工调整，不静默补发或丢账；SQL 结果未知保留 R、下游重试查证；运行时只能按确认回执更新、不得提前复用 |
+| Loss / Reclaim：grant_id+hold_id+generation+terminal version | 可信终态证明无有效展示，或 token acceptance horizon 已过且权威水位确认无 accepted，先 atomically 标记不可再用/关闭 owner，再经 SQL 同锁序回收三范围的剩余额度一次；只在 SQL 成功确认后能重新 Allocate | TTL 到期、日切、进程重启、单侧确认、Valkey 状态丢失均不是安全释放证明；隔离未知 exposure，旧 owner/旧回执不能回收或恢复已回收余额，重复回收 no-op |
+| Funding update / Freeze / Unfreeze：command_id+expected_version | 财务审批只提交命令，DSP SQL 按 funding account 锁 CAS 和审计，进入 fencing，停新 grant；运行时以同一命令原子提升 account epoch、拒绝旧 epoch 的 Hold/AuthorizeBid，并停旧 owner。验证所有在途授权/unused 区间已 fenced 或持久隔离后，DSP SQL 确认新 policy 和状态 | 两存储不是分布式原子事务；冻结请求到有效确认期间明确 fencing/pending，旧 grant 上限已计 R、在运行时 fence 生效前可能继续消耗已授权 grant，fence 生效后只允许先前已获授权的在途结算，不能声称即时停止；命令重试等价 no-op，丢回复/断联不确认解冻、不新发授权 |
+
+**下调/争议/故障语义**：
+
+1. 上限下调、预付撤回、拒付、争议冻结及解除均走上述版本命令，同一账户 freeze 先于新的额度分配；冻结/调整请求在 SQL 接受后禁止新 grant，运行时 fence 生效前已有授权仍由既有 R 覆盖；若不能证明 fence 已生效，状态保持 pending 且禁止解冻/重发 grant。有效状态对外仅在 fence 确认后显示；不假定 SQL 与缓存同步成功。已签承诺继续按原 token/价格范围验签结算，不能用新 fence 拒绝真实旧账；fence 只阻止新的授权或旧 owner 的余额操作。
+2. 新 L 或 P 低于既有承诺、或新增 F 导致超额时，记为已授权在途/既有债务暴露，available=0；先回收已证安全的 unused，不撤销有效 hold、不抹账。争议金额如果已经在 U/R 中，F 不重复增加；额外冻结 F 只覆盖独立未计入的义务，保留 dispute_id、金额及审批版本。不可解释差异/无法确定风险时整账户冻结；只有核销凭据、审批及新 epoch 已确认后按剩余可用额恢复新 grant，旧 epoch 永不解冻复活。
+3. 日切/活动删除/实验结束/Deal 暂停只停止新准入，不释放已签承诺。旧日 grant 不可供新日发 bid，全部活动仍共用 advertiser funding account；迟到结算按签发 grant 所绑定的原日预算记入，财务发生日按权威 occurred_at 单报；跨日 R 持续占用直至终态。预算日与资金账期不可混用。
+4. SQL 是资金守恒事实源。运行时丢状态后暂停该账户新授权，找回 grant、持久化授权记录与权威事件水位逐机会核对；未证明 unused/held 的部分完整保留 R，不能通过重建缓存补发。重建使用新 epoch 与单 writer fencing，恢复审批/冻结状态、再开放。任何一侧未知，优先保留已授权上界。
+
+**07.4 的精确验收矩阵（真实 SQL + 运行时适配器，多副本）**
+
+| 编号 | 竞态 / 条件 | 精确断言 |
+|---|---|---|
+| F1 | L=100、U=40、R=30、F=0；跨 campaign、A/B 组、Deal、两个 replica 合计申请 50 | 新 grant 合计至多 30；按允许部分申请的夹具强制合计 30，R=60、available=0；任一预算约束失败均不留下其他范围占用；重复 grant/hold 不增加 R |
+| F2 | 上例 10 已授权 held 正常 settle；确认付款20；重复付款与全额冲正重放 | settle 后 U=50、R=50、available=0；付款后 U=30、R=50、available=20，等价重放不再变化；冲正仅按原单扣 U 或产生已清偿贷项，不能重复释放 |
+| F3 | L 由100下调至50（U=40、R=30），并发旧 writer 授权；F 单独测试已在 U 中的争议10与独立冻结10 | 请求后无新 grant；runtime fence 之后无旧 epoch 新授权；旧在途照结，回收已证 unused 前 available=0、暴露20；争议已在 U 时 F=0，独立冻结时 F=10；解除后只使用权威新余额，新 epoch 不复活旧 grant |
+| F4 | 预付 P=100、R=80，再授20，授权其中20并 settle | settle 后 P=80、R=80、available=0；消费不是新增额度；实际确认退/入金按版本命令更新，重复不变化 |
+| F5 | 日切、实验暂停、Deal 结束、失联、TTL、SQL/Valkey commit 丢回复与旧 owner 复活 | 不重发余额；未证终态的 R 保留；迟到真实接受结算原 grant 日，异键/异额冲突隔离；全部未知查证/安全回收后逐事件差异为零 |
+
+每项记录账户/日/生命周期/子范围的变更前后数值、epoch、幂等键与权威账本事件；必须通过并发属性测试、故障注入、真实多副本 E2E。若 07.4 无法提供上述证据，仅 07.1–07.3 只读子账可验收，**禁止宣称授信/预付硬门禁已实现或 Verified**。
+
 ## 3. 可独立交付的 PR 顺序
 
 1. [ ] 07.1 金额/交易/合同口径；独立验证及记录证据。
 2. [ ] 07.2 读模型与复式子账；独立验证及记录证据。
 3. [ ] 07.3 对账工单/账期/审批；独立验证及记录证据。
-4. [ ] 07.4 DSP 单一资金分配事务、运行时三约束/回收与风控沙箱（未完成不得称硬门禁）；独立验证及记录证据。
+4. [ ] 07.4 按 §2.1 冻结资金执行协议及 F1–F5；实现 DSP 单一资金事务、运行时三约束/回收与风控沙箱（未完成不得称硬门禁）；独立验证及记录证据。
 
 ## 4. AC · 验收测试
 

@@ -36,8 +36,8 @@
 | ConsentDecision（03.1/03.2） | DMP consent application，签发短期断言、policy_version/consent_revision/deny_epoch；持久化许可/撤回与共享 gate | SSP/DSP、05/06/08/10/15；每用途实时 admission/finalize，未知/过期/fence 后拒绝身份，06 不另签发 |
 | 单 imp source.schain（03.2） | SSP adapter 负责结构与许可字段，来源/完整性保留，禁止补造；04 QualityEvaluator 独立校验 seller | 04 Web 供应链依赖 03.2；13 扩展多 imp/pod；15 App 扩展 app-ads.txt；06 无关 |
 | Measurement/QualityDecision（04） | SSP 质量域，规则/分类/证据/测量版本，measurement_id 关联权威事件；测量非计费 | 07/10/12/15；unknown 单列，自动封禁未达标 observe；15 实现视频/OM/移动，04 不承担其 AC |
-| FrequencyHold（05） | DSP 频控域；hold_id、fence、实际窗口；耐久 hold/terminal/tombstone 与原子热适配器 | SSP 权威有效曝光提交；迟到 accepted 计一次，已释放异常→超额/冻结，未知不释放；不得删账 |
-| 预算、授信/预付与 FundingGrant（07） | DSP lease/ledger 唯一分配；同事务占日/生命周期/advertiser funding，版本/fence/幂等；财务审批命令、子账只读 | 09 实验、11 出价、12 HB、13 multi-imp、14 PG、16 HA 单一额度入口；未知保留 exposure，不另建分配者 |
+| FrequencyHold（05） | DSP 频控域；hold_id、fence、实际窗口；耐久 hold/terminal/tombstone 与原子热适配器 | 新准入约束 committed+active+uncertain≤cap；非任意时序的展示硬上限。SSP accepted 迟到计一次，异常超额冻结、未知不释放；不删账 |
+| 预算、授信/预付与 FundingGrant（07） | DSP lease/ledger 唯一分配，SQL 权威 grant 与结算、Valkey 仅消费；同事务占日/生命周期/advertiser funding，版本/fence/幂等；财务审批命令、子账只读 | 09/11/12/13/14/16 单一入口；07.4 §2.1 为强制契约，freeze pending 不确认新 epoch，未知保留 exposure，不另建分配者 |
 | EventEnvelope/权威账本水位（03/07） | SSP payable 与 DSP spend/转化各自权威；事务 outbox、event_id/version/occurred_at、水位、FX/佣金版本 | 分析/财务子账/08/09/10；重复等价 no-op、未知查证，投影不可发钱，账差逐事件核对 |
 | AttributionRevision（08） | DSP 转化/归因域；order+revision+model_version，退款重算，Apple adapter 只聚合 | 09/10/11/15；旧窗口/版本保留，未成熟/匿名分离，15 真机不重建服务端 adapter |
 | Header bid lifecycle（12） | SSP partner profile 只返回 tentative bid，PBS/媒体广告服务器为外部最终裁决者；上游状态与 SSP accepted exposure 幂等绑定 | 07/05 hold 依据已证结果释放，外层选中本身不计费，未知保留；旧直连不可复用提前 finalize 副作用 |

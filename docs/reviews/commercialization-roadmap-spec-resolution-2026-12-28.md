@@ -16,3 +16,17 @@
 | 其他跨 SPEC 约束 | [统一标准](../specs/commercialization/README.md) 契约 owner/版本/存储/失败边界表；09/11/14 统一资金入口；11 数值金样明确量纲；01 测量不等于 release_approved | 实施前逐项冻结 AC，保留放行记录 |
 
 所有 SPEC 仍为 Draft，保持 64 个未完成交付步骤、既有 coverage/E2E 门禁及生产鉴权未批准状态。以上语义为修订提案；实际 schema、实现、生产风险审批和独立服务器环境仍需按各 SPEC 验收，不得把文档审查当作通过测试。
+
+## 远端 c365643 冻结前复核
+
+已对照远端 HEAD 与本地提交，确认第一轮 03.2/04/13/15 分工、15→08 直接依赖、DMP ConsentAuthority、跨 SPEC 契约表、04→07 与 05→06 在 08 汇合均已落地；原评审未被覆写。再把 04 的视频/OM 范围只放在非目标，FR/AC 限 Web Banner；05 统一准入不变量与异常迟到过量语义；07.4 前冻结 SQL grant / runtime hold / 授权 / 结算 / 回收 / freeze 两阶段 fence 的状态机和 F1–F5 精确验收矩阵；Roadmap 与 16 使用同一字面容量口径。该复核仍不代表运行验收。
+
+## PR 正文草稿（创建时使用）
+
+**标题**：docs: define commercialization roadmap and phased acceptance specs
+
+**范围**：仅 Markdown 规划与评审文档。五阶段、16 个 Draft SPEC、64 个独立实施步骤，包含依赖、架构契约、测试验收、回退及差距映射；冻结前明确 Web/移动和供应链边界、权威资金/额度、频控迟到、DMP 许可、Prebid 角色及容量口径。没有修改业务逻辑、schema、部署、CI、安全策略或运行服务。
+
+**验证**：仅静态检查 Markdown 链接、SPEC/阶段/依赖 DAG、容量口径及 Git 空白检查。未重新运行 Go 单元/集成、浏览器/真实 E2E、压测、外部平台认证或模型训练。历史指标只是对应候选的引用，不是本次 SHA 的实测。
+
+**状态**：所有 SPEC 仍 Draft；合并仅代表接受规划文档进入仓库，不是 Ready 批准、实现完成、发布批准、生产容量承诺或正式 SLA。后续各阶段按原质量门禁独立提交和验收。

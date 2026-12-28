@@ -99,7 +99,9 @@ flowchart TD
 
 ## 5. 生产容量与验收档
 
-R0（300 QPS ×30 分钟，独立机 strict 现有发布门禁，120 秒预热另计，540,000 正式请求，4h 不属于 R0）→ R1（1k）→ R2（3k）→ R3（10k）→ R4（30k）→ R5（100k）；R1–R5 每档 30min steady 与独立 ≥4h soak 均通过才升级，24h 为生产试点建议，均使用独立环境。本机连续 ≤10min。每档同候选、固定环境和 profile 记录请求/imp、fanout、候选、误码、P95/P99/P99.9、成本和队列，容量不可外推。R3 初拟指定同区域 Web Banner SSP auction API P99 ≤50ms、DSP bid API P99 ≤20ms（服务端入口至响应完成，公网另测）；月可用率 ≥99.9% 必须实际完整月验证，非短窗推断。旧外部 SLA 草案 auction engine P95/P99 150/250ms 与 R0 原阈值均不替换；跨区、视频、不同 tmax 单列，未签约。详见 [SPEC-16](../specs/commercialization/16-production-scale-ha.md)。资金/隐私/权限/对账正确性始终高于性能、填充率和模型提升。
+**冻结容量口径（与 SPEC-16 同文）**：R0：独立机 strict 300 QPS × 30 min，120 秒预热另计，540,000 正式主请求，按现有发布门禁（不新增 4h soak）。R1（1k）、R2（3k）、R3（10k）、R4（30k）、R5（100k）：每档同候选 30 min steady + 独立 ≥4h soak，均通过后才进入下一档。24h 为生产试点建议，本机连续压测 ≤10 min。R3 指定同区域 Web Banner profile 的内部 API SLO：SSP /openrtb2/auction P99 ≤50ms，DSP /openrtb2/bid P99 ≤20ms（服务端入口至响应完成，公网 RTT 另测）；实际完整月可用率 ≥99.9% 才能声称月度达标。旧外部 SLA 草案 auction engine P95/P99 150/250ms、R0 原阈值不变；新 SLO 不替代外部 SLA，不是签约承诺。
+
+每档同候选、固定环境和 profile 记录请求/imp、fanout、候选、误码、P95/P99/P99.9、成本和队列，容量不可外推。跨区、视频、不同 tmax 各单列。详见 [SPEC-16](../specs/commercialization/16-production-scale-ha.md)。资金/隐私/权限/对账正确性始终高于性能、填充率和模型提升。
 
 ## 6. 官方规范索引（实施前固定具体发布版本与许可）
 
