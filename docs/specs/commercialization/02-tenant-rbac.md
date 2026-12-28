@@ -145,3 +145,15 @@ sh console/session-live.sh 2/2（TLS HTTP + 隔离 MariaDB 13.1 双租户同组�
 - sh dsp/scripts/synthetic/browser.sh 1/1。真实 Chrome 三个独立上下文、TLS Console 和 HTTP DSP。两租户同广告主 ID 并发创建、重放，代理跨租户读取 404，直达越权、缺失 CSRF、财务越权拒绝。双管理员撤销后旧会话读写均 503。核实两个主体与纪元对应两条回执和两个草稿，发布 outbox 为零。sh dsp/scripts/synthetic/check.sh 2/2，含重启、审计失败回滚、同 ID 隔离和回退 1644 保留审计。sh ssp/scripts/synthetic/browser.sh 与 sh console/session-live.sh 回归通过。
 - go test -race -count=1 -cover ./console ./dsp/internal/dsp/control，两个包 go vet -tags consolelive,publisherbrowser,draftlive,draftbrowser 及 golangci-lint run --build-tags consolelive,publisherbrowser,draftlive,draftbrowser，make migration-check 均通过。make coverage COVERAGE_FLAGS=--check 核心 41/41，Console 404/455，DSP control 1318/1498。
 - 冻结 1 的所有者创建组织与成员、冻结 2 的上传发布、异步回调、缓存和竞价预算尚未完成。未验收财务正向场景、生产接线或常规 SPA。全量 34 包集成和 16+4 E2E 未复跑，以上仅局部证据。
+
+### 02.4a · 冻结场景 1 所有者
+
+实测代码 `9607957e51e83e1cf009449aabb510c83251ca81`。本地合成新增场景 1/4。独立复跑 sh console/scripts/synthetic/check.sh，TestFrozenOwner 两次通过，最终记录 $TMPDIR/spec02owner.IZ4wM6pY/console-scripts-synthetic-check.sh。未运行原 16 项或全量 34 包集成，未完成项 2–4 不计通过。
+
+共享 TLS 会话与独立 Console 页面，4 个 Chrome 上下文、真实进程内 IAM NewFencedHandler、IAM/SSP/DSP 三个隔离 MariaDB 主库。两个租户预置同名同 ID 组织和相同成员 ID，以不同版本辨别。并发点击创建同名组织和成员，服务端独立分配新 ID。浏览器通过受保护的代理并发读取两类列表和详情，核对同 ID 的版本、私有 ID 互读 404、跨租户游标 400、自报租户及 actor 头 403、正文 actor 400 和空 CSRF 403。创建和登录用页面操作，详情、越权和复核请求使用同一浏览器会话的 fetch。
+
+A 的另外两名管理员经代理撤销所有者兼任的 publisher_operator，202、同人 409、独立确认 204。按既有策略保留 tenant_admin 身份。A 旧会话新建组织 403，B 同时同键创建 201。验证两库栅栏与 IAM 放行纪元 A=2/B=1，绑定状态、提案清空、组织和成员数量、创建回执、真实 actor 的允许和拒绝审计，以及两名复核人的独立审计。代理层提前拒绝的伪造头未到达 IAM，未计作 IAM 拒绝日志。
+
+go test -race -count=1 -cover ./console ./identity/rbac、go vet -tags consolelive,ownere2e ./console、golangci-lint run --build-tags consolelive,ownere2e ./console、make migration-check 均通过。初次 lint 两项已修正。sh identity/rbac/live.sh 31/31，728/802。sh console/session-live.sh 2/2，sh dsp/scripts/synthetic/browser.sh 与 sh ssp/scripts/synthetic/browser.sh 回归通过。make coverage COVERAGE_FLAGS=--check 41/41，Console 469/525，RBAC 693/802。
+
+**场景 2 最小差距**。DSP control.SQLStore.UploadAsset 先写文件再通过 db 登记，000002 素材表仅按 tenant_id、asset_ref 索引。需独立广告主归属记录、失败文件隔离和重试策略。CampaignAccess.Do 当前仅允许 order.read/create。增加 creative.upload 和 campaign.publish 时，须在 demand 栅栏内核验分配广告主、素材归属及当前版本。SQLStore.Publish 自启事务且 publishProjection 直接提交，需先抽出调用方持有事务的投影与 outbox 写入，连同主体审计、幂等回执一起提交，保留 v1 行为。异步交付、缓存、回调及竞价预算隔离仍须单独验证。
