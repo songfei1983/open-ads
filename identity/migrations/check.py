@@ -1,0 +1,83 @@
+"""Run only against a fresh, private, disposable MariaDB container."""
+import json
+from pathlib import Path
+import subprocess
+import time
+
+root = Path(__file__).resolve().parent
+api = json.loads((root.parent / 'docs/admin-v2.json').read_text())
+assert api['security'] == [{'verifiedSession': []}]
+for resource in ['organizations','memberships','role-bindings']:
+    path = '/admin/v2/' + resource
+    collection = api['paths'][path]
+    item = api['paths'][path + '/{id}']
+    assert '403' in collection['get']['responses']
+    assert '404' in item['get']['responses'] and '403' not in item['get']['responses']
+    assert {'412','428'} <= item['delete']['responses'].keys()
+    assert any(p['name']=='If-Match' and p['required'] for p in item['delete']['parameters'])
+    schema = api['components']['schemas']['create_'+resource.replace('-','_')]
+    assert not schema['additionalProperties'] and not {'tenant_id','actor'} & schema['properties'].keys()
+
+up, down = [(root / f'000001_rbac.{direction}.sql').read_text() for direction in ('up','down')]
+cid = subprocess.check_output(['docker','run','--rm','--network','none','-d','-e',
+    'MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1','-e','MARIADB_DATABASE=iam','mariadb:13.1'],text=True).strip()
+
+
+def sql(statement, error=None):
+    result = subprocess.run(['docker','exec','-i',cid,'mariadb','-N','iam'],
+                            input=statement,text=True,capture_output=True)
+    if error:
+        assert result.returncode and f'ERROR {error} ' in result.stderr, result.stderr
+    elif result.returncode:
+        raise RuntimeError(result.stderr)
+    return result.stdout.strip()
+
+
+try:
+    for _ in range(60):
+        if not subprocess.call(['docker','exec',cid,'healthcheck.sh','--connect','--innodb_initialized'],
+                               stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL):
+            break
+        time.sleep(1)
+    else:
+        raise TimeoutError('MariaDB startup')
+    sql(up)
+    sql(down)
+    assert not sql('SHOW TABLES')
+    repo = root.parents[1]
+    init = repo / 'deployments/mariadb-init'
+    sql((init / '01-init-databases.sql').read_text())
+    for service in ('dsp','ssp'):
+        for migration in sorted((repo / service / 'migrations').glob('*.up.sql')):
+            sql(f'USE {service}_db;\n' + migration.read_text())
+    sql((init / '03-seed-sandbox-tenant.sql').read_text())
+    legacy = 'SELECT HEX(tenant_id),display_name,status,version FROM dsp_db.tenant'
+    before = sql(legacy)
+    assert before == '00000000000000000000000000000001\tSandbox\tactive\t1'
+    sql(up)
+    # Import only the existing sandbox boundary, never a default grant.
+    sql((root / 'sandbox.sql').read_text())
+    sql((root / 'sandbox.sql').read_text())
+    assert sql('SELECT count(*) FROM role_binding')=='0'
+    sql('INSERT INTO tenant (tenant_id) VALUES (UNHEX(LPAD(2,32,0)))')
+    for tenant in (1,2):
+        t=f'UNHEX(LPAD({tenant},32,0))'
+        sql(f"""INSERT INTO organization(tenant_id,id,name,kind) VALUES ({t},1,'same','advertiser');
+        INSERT INTO principal(tenant_id,id,kind) VALUES ({t},1,'human');
+        INSERT INTO membership(tenant_id,id,principal_id,organization_id) VALUES ({t},1,1,1);
+        INSERT INTO role_binding(tenant_id,id,membership_id,role_name,scope_type,scope_id)
+        VALUES ({t},1,1,'advertiser_operator','advertiser',1);""")
+    assert sql("SELECT count(*) FROM organization WHERE name='same'")=='2'
+    sql(f"INSERT INTO organization(tenant_id,id,name,kind) VALUES ({t},2,'B','publisher')")
+    a='UNHEX(LPAD(1,32,0))'
+    sql(f"INSERT INTO membership(tenant_id,id,principal_id,organization_id) VALUES ({a},2,1,2)",1452)
+    sql(f"INSERT INTO service_account(tenant_id,principal_id) VALUES ({a},1)",1452)
+    sql(f"INSERT INTO role_binding(tenant_id,id,membership_id,role_name,scope_type,scope_id) VALUES ({a},2,1,'finance','organization',2)",1452)
+    sql(f"UPDATE tenant SET epoch=9 WHERE tenant_id={a}")
+    sql((root / 'sandbox.sql').read_text())
+    sql(down,1644)
+    assert sql('SELECT epoch FROM tenant ORDER BY tenant_id')=='9\n1'
+    assert sql(legacy) == before
+    print('PASS OpenAPI boundaries, empty up/down/up, sandbox import, isolation and guarded rollback')
+finally:
+    subprocess.run(['docker','stop',cid],check=True)
