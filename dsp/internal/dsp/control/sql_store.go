@@ -608,7 +608,14 @@ func (s *SQLStore) Publish(ctx context.Context, resourceType, id string, expecte
 	if err := validatePublish(ctx, tx, s.tenantID, resourceType, resourceID, s.assetStore); err != nil {
 		return "", err
 	}
-	return s.publishProjection(ctx, tx, resourceType, resourceID, expectedVersion)
+	configVersion, err := s.publishProjection(ctx, tx, resourceType, resourceID, expectedVersion)
+	if err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("commit publish: %w", err)
+	}
+	return configVersion, nil
 }
 
 func setPublishState(configVersion, publishStatus *string, publishedVersion sql.NullString) {
@@ -921,9 +928,6 @@ func (s *SQLStore) publishProjection(ctx context.Context, tx *sql.Tx, resourceTy
 		expectedVersion, time.Now().UTC())
 	if err != nil {
 		return "", fmt.Errorf("record publish event: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return "", fmt.Errorf("commit publish: %w", err)
 	}
 	return configVersion, nil
 }
