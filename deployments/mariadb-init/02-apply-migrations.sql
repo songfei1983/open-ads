@@ -24,3 +24,4 @@ SOURCE /migrations/dsp/000009_runtime_settlement.up.sql;
 SOURCE /migrations/dsp/000010_vast_creatives.up.sql;
 SOURCE /migrations/dsp/000011_video_line_item.up.sql;
 SOURCE /migrations/dsp/000012_video_publication.up.sql;
+SOURCE /migrations/dsp/000013_quarantine_actor.up.sql;

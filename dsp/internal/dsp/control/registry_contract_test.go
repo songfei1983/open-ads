@@ -28,10 +28,19 @@ VALUES (?,UNHEX(?),UNHEX(?),UNHEX(REPEAT('a',64)),'loss','conflict',UNHEX(REPEAT
 	if len(rows) != 1 || rows[0].Status != "pending" || rows[0].ResolvedAt != "" {
 		t.Fatalf("unexpected resolution: %+v", rows)
 	}
-	adminCall(t, h, "POST", path, map[string]string{"reason": " checked "}, 200, nil)
+	req := httptest.NewRequestWithContext(t.Context(), "POST", "/admin/v1/"+path, strings.NewReader(`{"reason":" checked "}`))
+	req.Header.Set("X-Actor", "forged")
+	for _, code := range []int{401, 200} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != code {
+			t.Fatal(w.Code)
+		}
+		req.Header.Set("Authorization", "Bearer test-admin")
+	}
 	adminCall(t, h, "POST", path, nil, 200, nil)
 	adminCall(t, h, "GET", "quarantine", nil, 200, &rows)
-	if len(rows) != 1 || rows[0].Status != "resolved" || rows[0].ResolutionReason != "checked" || rows[0].ResolvedAt == "" {
+	if len(rows) != 1 || rows[0].ResolvedBy != "service:dsp-admin" || rows[0].Status != "resolved" || rows[0].ResolutionReason != "checked" || rows[0].ResolvedAt == "" {
 		t.Fatalf("resolution overwritten: %+v", rows)
 	}
 }

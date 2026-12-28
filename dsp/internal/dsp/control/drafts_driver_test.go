@@ -165,8 +165,8 @@ func TestQuarantineAndStatus(t *testing.T) {
 	end := contractDay.Add(time.Hour)
 
 	var records []QuarantineRecord
-	readAdmin(t, "quarantine", &records, tenantCall("FROM dsp_notice_quarantine", raw(ctlItem), raw(ctlCampaign), raw(ctlCreative), "win", "late", "resolved", contractDay, end, "reviewed"))
-	if len(records) != 1 || records[0].ResolutionReason != "reviewed" || records[0].ResolvedAt != end.Format(time.RFC3339) {
+	readAdmin(t, "quarantine", &records, tenantCall("FROM dsp_notice_quarantine", raw(ctlItem), raw(ctlCampaign), raw(ctlCreative), "win", "late", "resolved", contractDay, end, "reviewed", "service:dsp-admin"))
+	if len(records) != 1 || records[0].ResolvedBy != "service:dsp-admin" || records[0].ResolutionReason != "reviewed" || records[0].ResolvedAt != end.Format(time.RFC3339) {
 		t.Fatal(records)
 	}
 	var status ConfigStatus

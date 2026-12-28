@@ -210,12 +210,22 @@ func spendReversalKey(original []byte, amount int64, reason string) [32]byte {
 
 // NewAdminHandler exposes the DSP finance surface: the advertiser spend ledger,
 // its adjustment audit and append-only reversals. Any configured bearer secret
-// is accepted; D-01 replaces this with role-scoped identities.
+// is accepted. The wiring supplies admin then finance. Shared credentials
+// identify the service only, never a particular operator.
 func NewAdminHandler(store *SQLBudgetStore, bearerSecrets ...string) http.Handler {
 	secrets := make([]string, 0, len(bearerSecrets))
-	for _, secret := range bearerSecrets {
+	var principals []string
+	for i, secret := range bearerSecrets {
 		if trimmed := strings.TrimSpace(secret); trimmed != "" {
 			secrets = append(secrets, trimmed)
+			principal := "service:dsp-admin"
+			if i == 1 {
+				principal = "service:dsp-finance"
+			}
+			if i > 1 || (i == 1 && trimmed == strings.TrimSpace(bearerSecrets[0])) {
+				principal = "service:dsp-shared"
+			}
+			principals = append(principals, principal)
 		}
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -230,7 +240,8 @@ func NewAdminHandler(store *SQLBudgetStore, bearerSecrets ...string) http.Handle
 			writeLedgerError(w, http.StatusServiceUnavailable, "dependency_unavailable", "ledger API is not configured")
 			return
 		}
-		if !authorized(r, secrets) {
+		index := credentialIndex(r, secrets)
+		if index < 0 {
 			writeLedgerError(w, http.StatusUnauthorized, "unauthenticated", "valid bearer token required")
 			return
 		}
@@ -241,7 +252,7 @@ func NewAdminHandler(store *SQLBudgetStore, bearerSecrets ...string) http.Handle
 		case path == "/audit" && r.Method == http.MethodGet:
 			listSpendAudit(w, r, store)
 		case strings.HasPrefix(path, "/") && strings.HasSuffix(path, "/reversal") && r.Method == http.MethodPost:
-			appendSpendReversal(w, r, store, strings.TrimSuffix(strings.TrimPrefix(path, "/"), "/reversal"))
+			appendSpendReversal(w, r, store, principals[index], strings.TrimSuffix(strings.TrimPrefix(path, "/"), "/reversal"))
 		default:
 			writeLedgerError(w, http.StatusNotFound, "not_found", "resource not found")
 		}
@@ -284,7 +295,7 @@ func listSpendAudit(w http.ResponseWriter, r *http.Request, store *SQLBudgetStor
 	writeLedgerJSON(w, http.StatusOK, entries)
 }
 
-func appendSpendReversal(w http.ResponseWriter, r *http.Request, store *SQLBudgetStore, entryID string) {
+func appendSpendReversal(w http.ResponseWriter, r *http.Request, store *SQLBudgetStore, actor, entryID string) {
 	var request struct {
 		AmountMicros int64  `json:"amount_micros"`
 		Reason       string `json:"reason"`
@@ -297,7 +308,7 @@ func appendSpendReversal(w http.ResponseWriter, r *http.Request, store *SQLBudge
 	}
 	reversalID, err := store.AppendSpendReversalWithAudit(r.Context(), entryID,
 		domain.Micros(request.AmountMicros), request.Reason,
-		strings.TrimSpace(r.Header.Get("X-Actor")), w.Header().Get("X-Request-ID"))
+		actor, w.Header().Get("X-Request-ID"))
 	switch {
 	case errors.Is(err, ErrSpendEntryNotFound):
 		writeLedgerError(w, http.StatusNotFound, "not_found", "no spend entry with that id")
@@ -310,18 +321,18 @@ func appendSpendReversal(w http.ResponseWriter, r *http.Request, store *SQLBudge
 	}
 }
 
-func authorized(r *http.Request, secrets []string) bool {
+func credentialIndex(r *http.Request, secrets []string) int {
 	authorization := r.Header.Get("Authorization")
 	if !strings.HasPrefix(authorization, "Bearer ") {
-		return false
+		return -1
 	}
 	provided := sha256.Sum256([]byte(strings.TrimPrefix(authorization, "Bearer ")))
-	matched := 0
-	for _, secret := range secrets {
+	matched := -1
+	for i, secret := range secrets {
 		expected := sha256.Sum256([]byte(secret))
-		matched |= subtle.ConstantTimeCompare(provided[:], expected[:])
+		matched = subtle.ConstantTimeSelect(subtle.ConstantTimeCompare(provided[:], expected[:]), i, matched)
 	}
-	return matched == 1
+	return matched
 }
 
 func writeLedgerError(w http.ResponseWriter, status int, code, message string) {

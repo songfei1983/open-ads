@@ -80,7 +80,7 @@ func checkReversalAudit(t *testing.T, s *SQLBudgetStore, e SpendEntry) {
 
 func TestSpendHandlerStorageOutcomes(t *testing.T) {
 	plan := reversalPlan()
-	plan[5] = call("INSERT INTO advertiser_spend_audit").bind(6, "ops").bind(7, "trace")
+	plan[5] = call("INSERT INTO advertiser_spend_audit").bind(6, "service:dsp-admin").bind(7, "trace")
 	const path = "/" + contractDaily + "/reversal"
 	for _, tc := range []struct {
 		suffix string
@@ -110,6 +110,23 @@ func TestSpendHandlerStorageOutcomes(t *testing.T) {
 		NewAdminHandler(contractStore(t, tc.steps...), "test").ServeHTTP(w, req)
 		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.body) || strings.Contains(w.Body.String(), errStorage.Error()) {
 			t.Fatalf("%s: %d %s", tc.suffix, w.Code, w.Body)
+		}
+	}
+}
+
+func TestSpendActorFromCredential(t *testing.T) {
+	for _, tc := range []struct{ admin, want string }{
+		{"", "service:dsp-finance"}, {"admin", "service:dsp-finance"}, {"finance", "service:dsp-shared"},
+	} {
+		plan := reversalPlan()
+		plan[5] = call("INSERT INTO advertiser_spend_audit").bind(6, tc.want)
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/admin/v1/spend-ledger/"+contractDaily+"/reversal", strings.NewReader(`{"amount_micros":25,"reason":"refund"}`))
+		r.Header.Set("Authorization", "Bearer finance")
+		r.Header.Set("X-Actor", "forged")
+		w := httptest.NewRecorder()
+		NewAdminHandler(contractStore(t, plan...), tc.admin, "finance").ServeHTTP(w, r)
+		if w.Code != 201 {
+			t.Fatal(w.Body)
 		}
 	}
 }

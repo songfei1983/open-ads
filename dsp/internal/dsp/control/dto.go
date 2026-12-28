@@ -327,6 +327,7 @@ type QuarantineRecord struct {
 	Status           string `json:"status"`
 	ReceivedAt       string `json:"received_at"`
 	ResolvedAt       string `json:"resolved_at,omitempty"`
+	ResolvedBy       string `json:"resolved_by,omitempty"`
 	ResolutionReason string `json:"resolution_reason,omitempty"`
 }
 

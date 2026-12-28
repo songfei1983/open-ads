@@ -121,7 +121,7 @@ func TestSpendHandlerCompetingReversals(t *testing.T) {
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &audit) != nil || len(audit) != 1 {
 		t.Fatal(w.Body)
 	}
-	if audit[0].Actor != "reviewer" || audit[0].Reverses != entries[0].EntryID || audit[0].AmountMicros != -2000 {
+	if audit[0].Actor != "service:dsp-admin" || audit[0].Reverses != entries[0].EntryID || audit[0].AmountMicros != -2000 {
 		t.Fatal(audit)
 	}
 	cancelled, cancel := context.WithCancel(ctx)
