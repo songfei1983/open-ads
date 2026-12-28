@@ -196,3 +196,47 @@ func checkDraftIsolation(t *testing.T, s *SQLStore, v *valkey.Client, id string)
 		t.Fatal("pause not published", err)
 	}
 }
+
+func TestRefreshKeepsLastValidProjection(t *testing.T) {
+	s, v := publicationStore(t)
+	other, _ := publicationStore(t)
+	snapshot.Reset()
+	t.Cleanup(snapshot.Reset)
+	ctx := t.Context()
+	id := publishPlacementTree(t, s)
+	if _, err := s.PublishPending(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RefreshPublished(ctx); err != nil {
+		t.Fatal(err)
+	}
+	old, version, err := snapshot.Current()
+	if err != nil || old.Publishers[id].Name != "original" || version != readProjection(t, s, v)[:20] {
+		t.Fatal(version, err)
+	}
+	loads := snapshot.Loads()
+	unchanged := func() {
+		t.Helper()
+		if current, v, err := snapshot.Current(); err != nil || current != old || v != version || snapshot.Loads() != loads {
+			t.Fatalf("unexpected replacement: %q %v", v, err)
+		}
+	}
+	if err := other.RefreshPublished(ctx); !errors.Is(err, ErrNoPublishedConfig) {
+		t.Fatal(err)
+	}
+	unchanged()
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := s.RefreshPublished(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	unchanged()
+	// Simulate a partial restore limited to this test tenant.
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM ssp_published_config WHERE tenant_id=? AND aggregate_type=?", s.tenantID, AggregatePublisher); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RefreshPublished(ctx); err == nil || !strings.Contains(err.Error(), "has no publisher") {
+		t.Fatal(err)
+	}
+	unchanged()
+}
