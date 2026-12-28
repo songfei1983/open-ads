@@ -128,3 +128,11 @@ GET /admin/v2/publishers/{publisher}/placements/{placement} 返回名称、状�
 代码候选 `e9d7a98b8ceb5a380f129a5c948fca4cd75e5859`。仅测试装配 newSyntheticConsole，独立 TLS origin，最多 32 名合成人员，限定单项 readonly 本组织授权。测试装配方获得一次性随机票据，POST /session 用 X-Login-Ticket 交换 Secure、HttpOnly、SameSite=Strict、__Host- Cookie 和 X-CSRF-Token。两分钟绝对上限从装配计时，不续期。全部请求严格校验 Host 和 Origin，POST /organization 与 /logout 同时要求会话及绑定的 CSRF 头。服务端以全新请求调用进程内真实 IAM v2 组织详情，忽略浏览器身份头，后端凭据仅驻内存。重建实例丢弃会话。未挂载默认 Console、v1、真实身份或其他业务代理，尚无浏览器 UI、更多角色视图及真实浏览器 E2E。
 
 sh console/session-live.sh 2/2（TLS HTTP + 隔离 MariaDB 13.1 双租户同组织 ID、撤权、伪造头、跨会话 CSRF、单次票据、注销、过期，含 race）。go test -race -count=1 -cover ./console、go vet -tags consolelive ./console、golangci-lint run --build-tags consolelive ./console 通过。初次 lint 的测试复杂度已拆分。make coverage COVERAGE_FLAGS=--check 41/41，Console 304/344。全量集成和 E2E 未复验。
+
+### 02.3e · 媒体主浏览器入口（冻结场景 3 的局部证据）
+
+代码候选 `1414984d77afdc31ab7fd72e26a48c83ecacc579`。newPublisherConsole 仅在隔离 TLS 测试监听器装配，复用 Console 样式与短时会话。独立页面使用一次性票据，服务器预置 SSP 凭据、媒体主及单一广告位。POST /placement 和 /publish 只重建固定 SSP v2 请求，发布仅接收非零版本号。SSP 每次复核授权和栅栏。202 表示待投递。退出或刷新失败清除当前展示，其他角色业务按钮禁用。未挂载生产或 v1。
+
+- sh ssp/scripts/synthetic/browser.sh 通过。Playwright 用本机 Chrome 两个独立上下文并发登录，测试证书限定本次公钥。真实 TLS Console、回环 HTTP SSP、三台独立 MariaDB，Go 两端 race。同媒体与广告位 ID 在两租户分别读取 A、B，直接 URL、跨域业务接口及缺失 CSRF 拒绝，浏览器请求与响应无 Authorization 头。A 发布后读 v2，B 在读后撤权，发布 404、刷新清空并禁用。核查 A 版本、审计回执、投影、待投递事件各按预期，B 无发布变更。初次缺 Playwright 对应 Chromium，改用本机 Chrome。测试辅助函数初次 lint 复杂度问题已拆分。
+- sh ssp/scripts/synthetic/check.sh 2/2，重启与迁移通过，非空回退按预期 1644 保护审计。sh console/session-live.sh 2/2。go test -race -count=1 -cover ./console ./ssp/internal/ssp/control 通过。两包 go vet -tags consolelive,inventorylive,publisherbrowser 和 golangci-lint run --build-tags consolelive,inventorylive,publisherbrowser 通过。make coverage COVERAGE_FLAGS=--check 41/41，Console 355/400，SSP control 1496/1735。
+- 合成页面独立于常规 Console SPA，仍缺其他角色工作台、双租户同名并发发布与归因隔离、实际投递。未复验全量 34 包集成、原 16 和新增 4 个 E2E，不能计作冻结场景通过。
