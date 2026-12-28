@@ -13,12 +13,15 @@ import (
 )
 
 func liveDB(t *testing.T) (*sql.DB, func(string, ...any)) {
-	addr := os.Getenv("RBAC_LIVE_ADDR")
+	return liveDatabase(t, "RBAC_LIVE_ADDR", "iam")
+}
+func liveDatabase(t *testing.T, env, name string) (*sql.DB, func(string, ...any)) {
+	addr := os.Getenv(env)
 	if !strings.HasPrefix(addr, "127.0.0.1:") || os.Getenv("RBAC_LIVE_PASSWORD") == "" {
 		t.Fatal("isolated test database required")
 	}
 	cfg := mysql.NewConfig()
-	cfg.User, cfg.Passwd, cfg.Net, cfg.Addr, cfg.DBName = "probe", os.Getenv("RBAC_LIVE_PASSWORD"), "tcp", addr, "iam"
+	cfg.User, cfg.Passwd, cfg.Net, cfg.Addr, cfg.DBName = "probe", os.Getenv("RBAC_LIVE_PASSWORD"), "tcp", addr, name
 	db, err := sql.Open("mysql", cfg.FormatDSN())
 	if err != nil {
 		t.Fatal(err)

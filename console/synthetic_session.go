@@ -24,6 +24,7 @@ type browserGrant struct {
 }
 
 type syntheticConsole struct {
+	ownerMode         bool
 	dsp               http.Handler
 	host              string
 	iam, inventory    http.Handler
@@ -90,6 +91,13 @@ func (c *syntheticConsole) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 		return
 	}
+	c.routeSession(w, r, g)
+}
+func (c *syntheticConsole) routeSession(w http.ResponseWriter, r *http.Request, g browserGrant) {
+	if c.ownerMode {
+		c.owner(w, r, g)
+		return
+	}
 	if g.campaigns != "" {
 		c.draft(w, r, g)
 		return
@@ -134,7 +142,7 @@ func (c *syntheticConsole) login(w http.ResponseWriter, r *http.Request) {
 	browserSet(w, key, int(time.Until(g.until).Seconds()))
 	if g.role != "" {
 		w.Header().Set("X-Workspace", g.role)
-		if g.role != "finance" {
+		if g.campaigns != "" && g.role != "finance" {
 			w.Header().Set("X-Advertiser-ID", strings.TrimSuffix(strings.TrimPrefix(g.campaigns, "/admin/v2/advertisers/"), "/campaigns"))
 		}
 	}

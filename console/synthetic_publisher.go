@@ -55,7 +55,10 @@ func (c *syntheticConsole) workspacePage(w http.ResponseWriter, r *http.Request)
 	}
 	index := "ui/synthetic/index.html"
 	script := "/publisher.js"
-	if c.dsp != nil {
+	if c.ownerMode {
+		index = "ui/synthetic/owner.html"
+		script = "/owner.js"
+	} else if c.dsp != nil {
 		index = "ui/synthetic/draft.html"
 		script = "/draft.js"
 	}

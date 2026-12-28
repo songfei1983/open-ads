@@ -1,0 +1,14 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>组织管理 · Open Ads</title>
+<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/publisher.css">
+<body class="app"><main>
+<strong>OPEN ADS　 / 　合成环境</strong><h1>组织管理</h1>
+<section id="login"><label for="ticket">一次性登录票据</label>
+<input id="ticket" type="password" autocomplete="off"><button id="enter">登录</button></section>
+<section hidden id="workspace">
+<h2>租户管理员</h2>
+<label for="name">新代理组织名称</label><input id="name" maxlength="128"><button id="create">创建组织</button>
+<label for="org">组织 ID</label><input id="org" maxlength="36">
+<label for="person">合成人员 ID</label><input id="person" maxlength="36"><button id="add">添加成员</button>
+<hr><button id="list">组织列表</button><button id="members">成员列表</button><button id="logout">退出</button>
+<ul id="items"></ul></section><p role="status"></p></main><script src="/owner.js"></script></body></html>
