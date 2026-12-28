@@ -147,12 +147,12 @@ func (s *Store) CurrentPublication(ctx context.Context, providerID, namespace st
 		LIMIT 1`, s.tenant, providerID, namespace)
 	finish()
 	if err != nil {
-		return Publication{}, fmt.Errorf("%w: read publication: %v", ErrStoreUnavailable, err)
+		return Publication{}, unavailable("read publication", err)
 	}
-	defer rows.Close()
+	defer finishResource("close ClickHouse rows", rows.Close)
 	if !rows.Next() {
 		if err := rows.Err(); err != nil {
-			return Publication{}, fmt.Errorf("%w: read publication: %v", ErrStoreUnavailable, err)
+			return Publication{}, unavailable("read publication", err)
 		}
 		return Publication{}, ErrNoPublication
 	}
@@ -173,12 +173,12 @@ func (s *Store) PublicationOf(ctx context.Context, snapshotID string) (Publicati
 		LIMIT 1`, s.tenant, id)
 	finish()
 	if err != nil {
-		return Publication{}, fmt.Errorf("%w: read publication: %v", ErrStoreUnavailable, err)
+		return Publication{}, unavailable("read publication", err)
 	}
-	defer rows.Close()
+	defer finishResource("close ClickHouse rows", rows.Close)
 	if !rows.Next() {
 		if err := rows.Err(); err != nil {
-			return Publication{}, fmt.Errorf("%w: read publication: %v", ErrStoreUnavailable, err)
+			return Publication{}, unavailable("read publication", err)
 		}
 		return Publication{}, ErrNoPublication
 	}
@@ -223,19 +223,19 @@ func (s *Store) Resolve(ctx context.Context, in ResolveInput) (ResolveResult, er
 		LIMIT ?`, s.tenant, publication.ProviderID, publication.Namespace, snapshotID, in.SubjectToken, uint64(in.MaxSegments))
 	finishQuery()
 	if err != nil {
-		return ResolveResult{}, fmt.Errorf("%w: read segments: %v", ErrStoreUnavailable, err)
+		return ResolveResult{}, unavailable("read segments", err)
 	}
-	defer rows.Close()
+	defer finishResource("close ClickHouse rows", rows.Close)
 	segments := []SegmentRef{}
 	for rows.Next() {
 		var segmentID string
 		if err := rows.Scan(&segmentID); err != nil {
-			return ResolveResult{}, fmt.Errorf("%w: scan segment: %v", ErrStoreUnavailable, err)
+			return ResolveResult{}, unavailable("scan segment", err)
 		}
 		segments = append(segments, SegmentRef{ID: segmentID})
 	}
 	if err := rows.Err(); err != nil {
-		return ResolveResult{}, fmt.Errorf("%w: read segments: %v", ErrStoreUnavailable, err)
+		return ResolveResult{}, unavailable("read segments", err)
 	}
 	telemetry.Summary(ctx, attribute.Int("audience.segment_count", len(segments)))
 	telemetry.Payload(ctx, "membership.result", map[string]any{
@@ -258,7 +258,10 @@ func (s *Store) resolvePublication(ctx context.Context, in ResolveInput) (Public
 	args := []any{s.tenant, in.ProviderID, in.Namespace}
 	order := "published_at DESC, snapshot_id DESC"
 	if in.SnapshotID != "" {
-		id, _ := uuid.Parse(in.SnapshotID) // Resolve already validated this input.
+		id, err := uuid.Parse(in.SnapshotID)
+		if err != nil {
+			return Publication{}, fmt.Errorf("parse snapshot ID: %w", err)
+		}
 		selector, args, order = "snapshot_id = ?", []any{s.tenant, id}, "published_at DESC"
 	} else if in.ProviderID == "" {
 		return Publication{}, ErrNoPublication
@@ -269,25 +272,25 @@ func (s *Store) resolvePublication(ctx context.Context, in ResolveInput) (Public
 		 WHERE tenant_id = ? AND `+selector+` ORDER BY `+order+` LIMIT 1`, args...)
 	finish()
 	if err != nil {
-		return Publication{}, fmt.Errorf("%w: read serving identity: %v", ErrStoreUnavailable, err)
+		return Publication{}, unavailable("read serving identity", err)
 	}
-	defer rows.Close()
+	defer finishResource("close ClickHouse rows", rows.Close)
 	if !rows.Next() {
 		if err := rows.Err(); err != nil {
-			return Publication{}, fmt.Errorf("%w: read serving identity: %v", ErrStoreUnavailable, err)
+			return Publication{}, unavailable("read serving identity", err)
 		}
 		return Publication{}, ErrNoPublication
 	}
 	var publication Publication
 	var id uuid.UUID
 	if err := rows.Scan(&publication.ProviderID, &publication.Namespace, &id); err != nil {
-		return Publication{}, fmt.Errorf("%w: scan serving identity: %v", ErrStoreUnavailable, err)
+		return Publication{}, unavailable("scan serving identity", err)
 	}
 	if rows.Next() {
 		return Publication{}, fmt.Errorf("%w: multiple serving identities", ErrStoreUnavailable)
 	}
 	if err := rows.Err(); err != nil {
-		return Publication{}, fmt.Errorf("%w: read serving identity: %v", ErrStoreUnavailable, err)
+		return Publication{}, unavailable("read serving identity", err)
 	}
 	publication.SnapshotID = id.String()
 	return publication, nil
@@ -309,7 +312,7 @@ func scanPublication(row rowScanner) (Publication, error) {
 	var readID uuid.UUID
 	if err := row.Scan(&publication.ProviderID, &publication.Namespace, &readID, &publication.ExpectedRows,
 		&publication.Checksum, &publication.CreatedAt, &publication.PublishedAt); err != nil {
-		return Publication{}, fmt.Errorf("%w: scan publication: %v", ErrStoreUnavailable, err)
+		return Publication{}, unavailable("scan publication", err)
 	}
 	publication.SnapshotID = readID.String()
 	return publication, nil
@@ -347,7 +350,7 @@ func (s *Store) DeleteSnapshot(ctx context.Context, snapshotID string) (uint64, 
 	if err := s.conn.Exec(ctx, `ALTER TABLE dmp_membership_snapshot DELETE
 		WHERE tenant_id = ? AND snapshot_id = ?
 		SETTINGS mutations_sync = 1`, s.tenant, id); err != nil {
-		return 0, fmt.Errorf("%w: delete snapshot rows: %v", ErrStoreUnavailable, err)
+		return 0, unavailable("delete snapshot rows", err)
 	}
 	after, _, err := s.ChecksumOf(ctx, job.SnapshotID)
 	if err != nil {
@@ -382,9 +385,9 @@ func (s *Store) ListCurrentPublications(ctx context.Context) ([]Publication, err
 			WHERE tenant_id = ? GROUP BY provider_id, namespace)
 		ORDER BY published_at DESC`, s.tenant, s.tenant)
 	if err != nil {
-		return nil, fmt.Errorf("%w: list publications: %v", ErrStoreUnavailable, err)
+		return nil, unavailable("list publications", err)
 	}
-	defer rows.Close()
+	defer finishResource("close ClickHouse rows", rows.Close)
 	var publications []Publication
 	for rows.Next() {
 		publication, err := scanPublication(rows)
@@ -394,7 +397,7 @@ func (s *Store) ListCurrentPublications(ctx context.Context) ([]Publication, err
 		publications = append(publications, publication)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("%w: list publications: %v", ErrStoreUnavailable, err)
+		return nil, unavailable("list publications", err)
 	}
 	return publications, nil
 }

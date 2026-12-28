@@ -68,12 +68,17 @@ func claims(t *testing.T, expires time.Time) token.EventClaims {
 
 func serve(t *testing.T, tracker *render.Tracker, audience, eventToken string) (*httptest.ResponseRecorder, map[string]string) {
 	t.Helper()
-	body, _ := json.Marshal(map[string]string{"event_token": eventToken, "event_id": "client-event-1"})
-	request := httptest.NewRequest(http.MethodPost, "/sdk/v1/impressions", strings.NewReader(string(body)))
+	body, err := json.Marshal(map[string]string{"event_token": eventToken, "event_id": "client-event-1"})
+	if err != nil {
+		t.Error(err)
+	}
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/sdk/v1/impressions", strings.NewReader(string(body)))
 	recorder := httptest.NewRecorder()
 	tracker.Handle(recorder, request, audience)
 	response := map[string]string{}
-	_ = json.Unmarshal(recorder.Body.Bytes(), &response)
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Error(err)
+	}
 	return recorder, response
 }
 
@@ -230,17 +235,23 @@ func TestViewRequiresBookedSDKEvent(t *testing.T) {
 	raw := seal(token.AudienceEvent)
 	view := func(tok string, visible any, want int) {
 		t.Helper()
-		body, _ := json.Marshal(map[string]any{"event_token": tok, "visible": visible})
+		body, err := json.Marshal(map[string]any{"event_token": tok, "visible": visible})
+		if err != nil {
+			t.Error(err)
+		}
 		w := httptest.NewRecorder()
-		tracker.HandleView(w, httptest.NewRequest("POST", "/sdk/v1/viewability", strings.NewReader(string(body))))
+		tracker.HandleView(w, httptest.NewRequestWithContext(t.Context(), "POST", "/sdk/v1/viewability", strings.NewReader(string(body))))
 		if w.Code != want {
 			t.Fatalf("got %d, want %d", w.Code, want)
 		}
 	}
 	view(raw, true, 200)
 	book := func() {
-		body, _ := json.Marshal(map[string]any{"event_token": raw, "measure_viewability": true})
-		tracker.Handle(httptest.NewRecorder(), httptest.NewRequest("POST", "/sdk/v1/impressions", strings.NewReader(string(body))), token.AudienceEvent)
+		body, err := json.Marshal(map[string]any{"event_token": raw, "measure_viewability": true})
+		if err != nil {
+			t.Error(err)
+		}
+		tracker.Handle(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), "POST", "/sdk/v1/impressions", strings.NewReader(string(body))), token.AudienceEvent)
 	}
 	book()
 	view(raw, nil, 400)
@@ -265,9 +276,12 @@ func TestMalformedMeasurementOptionCannotRejectImpression(t *testing.T) {
 		t.Fatal(err)
 	}
 	tracker := render.Tracker{Codec: codec, TenantID: tenantID, Store: &fakeLedger{}, Metrics: &observability.Metrics{}}
-	body, _ := json.Marshal(map[string]any{"event_token": raw, "measure_viewability": "true"})
+	body, err := json.Marshal(map[string]any{"event_token": raw, "measure_viewability": "true"})
+	if err != nil {
+		t.Error(err)
+	}
 	w := httptest.NewRecorder()
-	tracker.Handle(w, httptest.NewRequest("POST", "/sdk/v1/impressions", strings.NewReader(string(body))), token.AudienceEvent)
+	tracker.Handle(w, httptest.NewRequestWithContext(t.Context(), "POST", "/sdk/v1/impressions", strings.NewReader(string(body))), token.AudienceEvent)
 	if w.Code != 202 || tracker.Metrics.Views.Finish(raw, true) {
 		t.Fatal("invalid option affected billing or enabled tracking")
 	}

@@ -231,37 +231,12 @@ func (a *ValkeyBudgetAllocator) Reserve(ctx context.Context, id string, demands 
 	ttl := time.Until(expiresAt).Milliseconds()
 	args = append([]string{hex.EncodeToString(fingerprint[:])}, args...)
 	args = append(args, string(payload), strconv.FormatInt(ttl, 10))
-	command := []string{"EVAL", reserveBudgetScript, strconv.Itoa(len(keys))}
+	command := make([]string, 0, 3+len(keys)+len(args))
+	command = append(command, "EVAL", reserveBudgetScript, strconv.Itoa(len(keys)))
 	command = append(command, keys...)
 	command = append(command, args...)
 	result, err := a.client.Do(ctx, command...)
-	if err != nil {
-		if strings.Contains(err.Error(), "BID_DEADLINE_EXCEEDED") {
-			return Reservation{}, fmt.Errorf("Valkey rejected late budget hold: %w", context.DeadlineExceeded)
-		}
-		if strings.Contains(err.Error(), "RESERVATION_CONFLICT") {
-			return Reservation{}, ErrReservationConflict
-		}
-		if strings.Contains(err.Error(), "INSUFFICIENT_BUDGET") {
-			return Reservation{}, ErrInsufficientBudget
-		}
-		return Reservation{}, fmt.Errorf("reserve Valkey budget: %w", err)
-	}
-	serialized, ok := result.(string)
-	if !ok {
-		return Reservation{}, fmt.Errorf("unexpected Valkey reservation response %T", result)
-	}
-	var stored struct {
-		Fingerprint string      `json:"fingerprint"`
-		Reservation Reservation `json:"reservation"`
-	}
-	if err := json.Unmarshal([]byte(serialized), &stored); err != nil {
-		return Reservation{}, fmt.Errorf("decode Valkey reservation: %w", err)
-	}
-	if stored.Fingerprint != hex.EncodeToString(fingerprint[:]) {
-		return Reservation{}, ErrReservationConflict
-	}
-	return stored.Reservation, nil
+	return decodeReservation(result, err, fingerprint)
 }
 
 // Settle atomically records one terminal outcome and releases held risk from all lease scopes.
@@ -281,31 +256,13 @@ func (a *ValkeyBudgetAllocator) Settle(ctx context.Context, reservation Reservat
 		}
 		keys = append(keys, a.leaseKey(demand.ScopeID, leaseID))
 	}
-	command := []string{"EVAL", settleBudgetScript, strconv.Itoa(len(keys))}
+	command := make([]string, 0, 3+len(keys)+4)
+	command = append(command, "EVAL", settleBudgetScript, strconv.Itoa(len(keys)))
 	command = append(command, keys...)
 	fingerprint := reservationFingerprint(demands, reservation.LeaseIDs)
 	command = append(command, string(outcome), strconv.FormatInt(int64(actual), 10), now.UTC().Format(time.RFC3339Nano), hex.EncodeToString(fingerprint[:]))
 	result, err := a.client.Do(ctx, command...)
-	if err != nil {
-		if strings.Contains(err.Error(), "RESERVATION_CONFLICT") {
-			return Reservation{}, ErrReservationConflict
-		}
-		if strings.Contains(err.Error(), "RESERVATION_NOT_FOUND") || strings.Contains(err.Error(), "INVALID_LEASE_STATE") {
-			return Reservation{}, ErrInvalidSettlement
-		}
-		return Reservation{}, fmt.Errorf("settle Valkey budget reservation: %w", err)
-	}
-	serialized, ok := result.(string)
-	if !ok {
-		return Reservation{}, fmt.Errorf("unexpected Valkey settlement response %T", result)
-	}
-	var stored struct {
-		Reservation Reservation `json:"reservation"`
-	}
-	if err := json.Unmarshal([]byte(serialized), &stored); err != nil {
-		return Reservation{}, fmt.Errorf("decode Valkey settlement: %w", err)
-	}
-	return stored.Reservation, nil
+	return decodeSettlement(result, err)
 }
 
 func (a *ValkeyBudgetAllocator) leaseKey(scope, leaseID string) string {
@@ -385,3 +342,64 @@ func (a *ValkeyBudgetAllocator) LoadReservation(ctx context.Context, id string) 
 	}
 	return stored.Reservation, nil
 }
+
+func decodeReservation(result any, err error, fingerprint [32]byte) (Reservation, error) {
+	if err != nil {
+		if strings.Contains(err.Error(), "BID_DEADLINE_EXCEEDED") {
+			return Reservation{}, lateHoldError{}
+		}
+		if strings.Contains(err.Error(), "RESERVATION_CONFLICT") {
+			return Reservation{}, ErrReservationConflict
+		}
+		if strings.Contains(err.Error(), "INSUFFICIENT_BUDGET") {
+			return Reservation{}, ErrInsufficientBudget
+		}
+		return Reservation{}, fmt.Errorf("reserve Valkey budget: %w", err)
+	}
+	serialized, ok := result.(string)
+	if !ok {
+		return Reservation{}, fmt.Errorf("unexpected Valkey reservation response %T", result)
+	}
+	var stored struct {
+		Fingerprint string      `json:"fingerprint"`
+		Reservation Reservation `json:"reservation"`
+	}
+	if err := json.Unmarshal([]byte(serialized), &stored); err != nil {
+		return Reservation{}, fmt.Errorf("decode Valkey reservation: %w", err)
+	}
+	if stored.Fingerprint != hex.EncodeToString(fingerprint[:]) {
+		return Reservation{}, ErrReservationConflict
+	}
+	return stored.Reservation, nil
+}
+
+func decodeSettlement(result any, err error) (Reservation, error) {
+	if err != nil {
+		if strings.Contains(err.Error(), "RESERVATION_CONFLICT") {
+			return Reservation{}, ErrReservationConflict
+		}
+		if strings.Contains(err.Error(), "RESERVATION_NOT_FOUND") || strings.Contains(err.Error(), "INVALID_LEASE_STATE") {
+			return Reservation{}, ErrInvalidSettlement
+		}
+		return Reservation{}, fmt.Errorf("settle Valkey budget reservation: %w", err)
+	}
+	serialized, ok := result.(string)
+	if !ok {
+		return Reservation{}, fmt.Errorf("unexpected Valkey settlement response %T", result)
+	}
+	var stored struct {
+		Reservation Reservation `json:"reservation"`
+	}
+	if err := json.Unmarshal([]byte(serialized), &stored); err != nil {
+		return Reservation{}, fmt.Errorf("decode Valkey settlement: %w", err)
+	}
+	return stored.Reservation, nil
+}
+
+// lateHoldError preserves the reservation deadline message and timeout classification.
+type lateHoldError struct{}
+
+func (lateHoldError) Error() string {
+	return "Valkey rejected late budget hold: " + context.DeadlineExceeded.Error()
+}
+func (lateHoldError) Unwrap() error { return context.DeadlineExceeded }

@@ -137,118 +137,105 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/internal/v1"), "/")
 	parts := strings.Split(path, "/")
 	switch {
-	case path == "snapshots":
-		switch r.Method {
-		case http.MethodGet:
-			if h.requireScope(w, r, authn.ScopeSnapshotsRead) {
-				h.listSnapshots(w, r)
-			}
-		case http.MethodPost:
-			if h.requireScope(w, r, authn.ScopeSnapshotsWrite) {
-				h.withIdempotency("snapshots:create", h.createSnapshot)(w, r)
-			}
-		default:
-			methodNotAllowed(w, r, http.MethodGet, http.MethodPost)
-		}
-	case len(parts) == 2 && parts[0] == "snapshots":
-		switch {
-		case r.Method == http.MethodGet:
-			if h.requireScope(w, r, authn.ScopeSnapshotsRead) {
-				h.getSnapshot(w, r, parts[1])
-			}
-		default:
-			methodNotAllowed(w, r, http.MethodGet)
-		}
-	case len(parts) == 3 && parts[0] == "snapshots" && parts[2] == "rows":
-		if r.Method != http.MethodPost {
-			methodNotAllowed(w, r, http.MethodPost)
-			return
-		}
-		if h.requireScope(w, r, authn.ScopeSnapshotsWrite) {
-			h.appendRows(w, r, parts[1])
-		}
-	case len(parts) == 3 && parts[0] == "snapshots" && parts[2] == "verify":
-		if r.Method != http.MethodPost {
-			methodNotAllowed(w, r, http.MethodPost)
-			return
-		}
-		if h.requireScope(w, r, authn.ScopeSnapshotsWrite) {
-			h.verifySnapshot(w, r, parts[1])
-		}
-	case len(parts) == 3 && parts[0] == "snapshots" && parts[2] == "delete":
-		if r.Method != http.MethodPost {
-			methodNotAllowed(w, r, http.MethodPost)
-			return
-		}
-		if h.requireScope(w, r, authn.ScopeSnapshotsWrite) {
-			h.deleteSnapshot(w, r, parts[1])
-		}
-	case len(parts) == 3 && parts[0] == "snapshots" && parts[2] == "publish":
-		if r.Method != http.MethodPost {
-			methodNotAllowed(w, r, http.MethodPost)
-			return
-		}
-		if h.requireScope(w, r, authn.ScopeSnapshotsWrite) {
-			h.publishSnapshot(w, r, parts[1])
-		}
+	case parts[0] == "snapshots":
+		h.routeSnapshot(w, r, parts)
 	case path == "publications":
-		if r.Method != http.MethodGet {
-			methodNotAllowed(w, r, http.MethodGet)
-			return
-		}
-		if h.requireScope(w, r, authn.ScopeSnapshotsRead) {
+		if h.allow(w, r, http.MethodGet, authn.ScopeSnapshotsRead) {
 			h.listPublications(w, r)
 		}
 	case path == "audiences:resolve":
-		if r.Method != http.MethodPost {
-			methodNotAllowed(w, r, http.MethodPost)
-			return
-		}
-		if h.requireScope(w, r, authn.ScopeAudiencesResolve) {
+		if h.allow(w, r, http.MethodPost, authn.ScopeAudiencesResolve) {
 			h.resolveAudience(w, r)
 		}
 	case path == "identity:revoke":
-		if r.Method != http.MethodPost {
-			methodNotAllowed(w, r, http.MethodPost)
-			return
-		}
-		if h.requireScope(w, r, authn.ScopeIdentityRevoke) {
+		if h.allow(w, r, http.MethodPost, authn.ScopeIdentityRevoke) {
 			h.withIdempotency("identity:revoke", h.revokeIdentity)(w, r)
 		}
-	case len(parts) == 2 && parts[0] == "identity-revocations":
-		if r.Method != http.MethodGet {
-			methodNotAllowed(w, r, http.MethodGet)
-			return
-		}
-		if h.requireScope(w, r, authn.ScopeSnapshotsRead) {
-			h.getRevocation(w, r, parts[1])
-		}
-	case path == "identity-revocations":
-		if r.Method != http.MethodGet {
-			methodNotAllowed(w, r, http.MethodGet)
-			return
-		}
-		if h.requireScope(w, r, authn.ScopeSnapshotsRead) {
-			h.listRevocations(w, r)
-		}
+	case parts[0] == "identity-revocations":
+		h.routeRevocations(w, r, parts)
 	case path == "retention:run":
-		if r.Method != http.MethodPost {
-			methodNotAllowed(w, r, http.MethodPost)
-			return
-		}
-		if h.requireScope(w, r, authn.ScopeRetentionRun) {
+		if h.allow(w, r, http.MethodPost, authn.ScopeRetentionRun) {
 			h.runRetention(w, r)
 		}
 	case path == "retention:policy":
-		if r.Method != http.MethodGet {
-			methodNotAllowed(w, r, http.MethodGet)
-			return
-		}
-		if h.requireScope(w, r, authn.ScopeSnapshotsRead) {
+		if h.allow(w, r, http.MethodGet, authn.ScopeSnapshotsRead) {
 			h.retentionPolicy(w, r)
 		}
 	default:
 		notFound(w, r)
+	}
+}
+
+func (h *handler) routeRevocations(w http.ResponseWriter, r *http.Request, parts []string) {
+	if len(parts) > 2 {
+		notFound(w, r)
+		return
+	}
+	if !h.allow(w, r, http.MethodGet, authn.ScopeSnapshotsRead) {
+		return
+	}
+	if len(parts) == 2 {
+		h.getRevocation(w, r, parts[1])
+		return
+	}
+	h.listRevocations(w, r)
+}
+
+func (h *handler) routeSnapshot(w http.ResponseWriter, r *http.Request, parts []string) {
+	switch len(parts) {
+	case 1:
+		h.serveSnapshots(w, r)
+	case 2:
+		if h.allow(w, r, http.MethodGet, authn.ScopeSnapshotsRead) {
+			h.getSnapshot(w, r, parts[1])
+		}
+	case 3:
+		h.serveSnapshotAction(w, r, parts[1], parts[2])
+	default:
+		notFound(w, r)
+	}
+}
+
+func (h *handler) allow(w http.ResponseWriter, r *http.Request, method string, scope authn.Scope) bool {
+	if r.Method != method {
+		methodNotAllowed(w, r, method)
+		return false
+	}
+	return h.requireScope(w, r, scope)
+}
+
+func (h *handler) serveSnapshots(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		if h.requireScope(w, r, authn.ScopeSnapshotsRead) {
+			h.listSnapshots(w, r)
+		}
+	case http.MethodPost:
+		if h.requireScope(w, r, authn.ScopeSnapshotsWrite) {
+			h.withIdempotency("snapshots:create", h.createSnapshot)(w, r)
+		}
+	default:
+		methodNotAllowed(w, r, http.MethodGet, http.MethodPost)
+	}
+}
+
+func (h *handler) serveSnapshotAction(w http.ResponseWriter, r *http.Request, id, action string) {
+	var handle func(http.ResponseWriter, *http.Request, string)
+	switch action {
+	case "rows":
+		handle = h.appendRows
+	case "verify":
+		handle = h.verifySnapshot
+	case "delete":
+		handle = h.deleteSnapshot
+	case "publish":
+		handle = h.publishSnapshot
+	default:
+		notFound(w, r)
+		return
+	}
+	if h.allow(w, r, http.MethodPost, authn.ScopeSnapshotsWrite) {
+		handle(w, r, id)
 	}
 }
 
@@ -423,7 +410,11 @@ func (h *handler) deleteSnapshot(w http.ResponseWriter, r *http.Request, id stri
 func (h *handler) resolveAudience(w http.ResponseWriter, r *http.Request) {
 	ctx, finishResolve := telemetry.Stage(r.Context(), "business", "dmp.audience.resolve")
 	defer finishResolve()
-	r = r.WithContext(ctx)
+	h.resolveRequest(w, r.WithContext(ctx))
+}
+
+func (h *handler) resolveRequest(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	started := time.Now()
 	var input snapshot.ResolveInput
 	if !decode(w, r, &input) {
@@ -450,45 +441,56 @@ func (h *handler) resolveAudience(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.logger.Enabled(r.Context(), slog.LevelDebug) {
-		ctx, trace := observability.WithResolveTrace(r.Context(), leaseID)
-		r = r.WithContext(ctx)
-		defer trace.Log(ctx, h.logger)
+		traceCtx, trace := observability.WithResolveTrace(ctx, leaseID)
+		r = r.WithContext(traceCtx)
+		defer trace.Log(traceCtx, h.logger)
 	}
-	if h.gate != nil {
-		gateCtx, finishGate := telemetry.Stage(r.Context(), "business", "dmp.resolve.admit")
-		finish := observability.MeasureResolve(gateCtx, observability.ResolveAdmit)
-		admitErr := h.gate.Admit(gateCtx, input.Namespace, input.SubjectToken, leaseID)
-		finish()
-		finishGate()
-		switch err := admitErr; {
-		case err == nil:
-			h.observeGate("admitted")
-		case errors.Is(err, gate.ErrSubjectDenied):
-			// A revoked subject never reaches storage: answer with no audience.
-			h.observeGate("denied")
-			h.observeResolve("denied", 0, started)
-			telemetry.Payload(ctx, "resolve.response", map[string]any{"status": "denied", "segment_count": 0, "segments": []snapshot.SegmentRef{}})
-			writeJSON(w, http.StatusOK, snapshot.ResolveResult{
-				RequestID: input.RequestID, ProviderID: input.ProviderID,
-				Segments: []snapshot.SegmentRef{}, ResolvedAt: time.Now().UTC(),
-			})
-			return
-		default:
-			h.observeGate("unavailable")
-			h.observeResolve("unavailable", 0, started)
-			telemetry.Payload(ctx, "resolve.response", map[string]any{"status": "admission_unavailable"})
-			h.gateUnavailable(w, r, err)
-			return
-		}
+	if !h.admitResolve(r.Context(), w, r, input, leaseID, started) {
+		return
 	}
+	h.resolveAdmitted(r.Context(), w, r, input, leaseID, started)
+}
 
-	resolveCtx, finishSnapshot := telemetry.Stage(r.Context(), "business", "dmp.resolve.snapshot")
+func (h *handler) admitResolve(ctx context.Context, w http.ResponseWriter, r *http.Request, input snapshot.ResolveInput, leaseID string, started time.Time) bool {
+	if h.gate == nil {
+		return true
+	}
+	gateCtx, finishGate := telemetry.Stage(ctx, "business", "dmp.resolve.admit")
+	finish := observability.MeasureResolve(gateCtx, observability.ResolveAdmit)
+	admitErr := h.gate.Admit(gateCtx, input.Namespace, input.SubjectToken, leaseID)
+	finish()
+	finishGate()
+	switch err := admitErr; {
+	case err == nil:
+		h.observeGate("admitted")
+	case errors.Is(err, gate.ErrSubjectDenied):
+		// A revoked subject never reaches storage: answer with no audience.
+		h.observeGate("denied")
+		h.observeResolve("denied", 0, started)
+		telemetry.Payload(ctx, "resolve.response", map[string]any{"status": "denied", "segment_count": 0, "segments": []snapshot.SegmentRef{}})
+		writeJSON(w, http.StatusOK, snapshot.ResolveResult{
+			RequestID: input.RequestID, ProviderID: input.ProviderID,
+			Segments: []snapshot.SegmentRef{}, ResolvedAt: time.Now().UTC(),
+		})
+		return false
+	default:
+		h.observeGate("unavailable")
+		h.observeResolve("unavailable", 0, started)
+		telemetry.Payload(ctx, "resolve.response", map[string]any{"status": "admission_unavailable"})
+		h.gateUnavailable(w, r, err)
+		return false
+	}
+	return true
+}
+
+func (h *handler) resolveAdmitted(ctx context.Context, w http.ResponseWriter, r *http.Request, input snapshot.ResolveInput, leaseID string, started time.Time) {
+	resolveCtx, finishSnapshot := telemetry.Stage(ctx, "business", "dmp.resolve.snapshot")
 	result, resolveErr := h.snapshots.Resolve(resolveCtx, input)
 	finishSnapshot()
 
 	finalizeDenied := false
 	if h.gate != nil {
-		gateCtx, finishGate := telemetry.Stage(r.Context(), "business", "dmp.resolve.finalize")
+		gateCtx, finishGate := telemetry.Stage(ctx, "business", "dmp.resolve.finalize")
 		finish := observability.MeasureResolve(gateCtx, observability.ResolveFinalize)
 		finalizeErr := h.gate.Finalize(gateCtx, input.Namespace, input.SubjectToken, leaseID)
 		finish()
@@ -509,11 +511,15 @@ func (h *handler) resolveAudience(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	h.writeResolveResult(ctx, w, r, result, resolveErr, finalizeDenied, started)
+}
+
+func (h *handler) writeResolveResult(ctx context.Context, w http.ResponseWriter, r *http.Request, result snapshot.ResolveResult, resolveErr error, finalizeDenied bool, started time.Time) {
 	if resolveErr != nil {
 		if errors.Is(resolveErr, snapshot.ErrNoPublication) {
 			h.observeResolve("no_publication", 0, started)
 			telemetry.Payload(ctx, "resolve.response", map[string]any{"status": "no_publication"})
-			writeError(w, observability.RequestIDFromContext(r.Context()), http.StatusServiceUnavailable, "no_published_snapshot", "no published snapshot serves this provider/namespace")
+			writeError(w, observability.RequestIDFromContext(ctx), http.StatusServiceUnavailable, "no_published_snapshot", "no published snapshot serves this provider/namespace")
 			return
 		}
 		h.observeResolve("error", 0, started)
@@ -672,6 +678,10 @@ func (h *handler) revokeIdentity(w http.ResponseWriter, r *http.Request) {
 		registered += count
 	}
 
+	h.persistRevocation(w, r, request, epoch, registered)
+}
+
+func (h *handler) persistRevocation(w http.ResponseWriter, r *http.Request, request revocation.Request, epoch, registered uint64) {
 	requestID := observability.RequestIDFromContext(r.Context())
 	if err := h.revocations.Record(r.Context(), request); err != nil {
 		h.logger.Error("DMP revocation tombstone could not be persisted",
@@ -893,7 +903,9 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(payload)
+	if err := json.NewEncoder(w).Encode(payload); err != nil {
+		slog.Warn("write DMP JSON response", "error", err)
+	}
 }
 
 func writeError(w http.ResponseWriter, requestID string, status int, code, message string) {

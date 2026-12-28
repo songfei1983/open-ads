@@ -38,45 +38,57 @@ func (e *Engine) Notify(ctx context.Context, outcome Outcome) {
 		go func() {
 			defer wg.Done()
 			defer func() { <-semaphore }()
-			request, err := http.NewRequestWithContext(ctx, http.MethodGet, expandNoticeURL(notice.URL, notice), nil)
-			if err != nil {
-				e.observeNotice(false, notice.NoticeID, err)
-				return
-			}
-			request.Header.Set("X-Notice-ID", notice.NoticeID)
-			request.Header.Set("Accept", "application/json")
-			if err := e.signNotice(request, notice.signingSecret); err != nil {
-				e.observeNotice(false, notice.NoticeID, err)
-				return
-			}
-			ok, retry, err := sendNotice(client, request, timeout)
-			if retry && notice.ReplaySafe && notice.NoticeID != "" && ctx.Err() == nil {
-				// Spread simultaneous timeouts using the stable notice digest.
-				delay := time.Duration(25+notice.NoticeID[0]%50) * time.Millisecond
-				select {
-				case <-ctx.Done():
-					e.observeNotice(false, notice.NoticeID, ctx.Err())
-					return
-				case <-time.After(delay):
-				}
-				if ctx.Err() == nil {
-					if e.Metrics != nil {
-						e.Metrics.ObserveNoticeRetry()
-					}
-					if err := e.signNotice(request, notice.signingSecret); err != nil {
-						e.observeNotice(false, notice.NoticeID, err)
-						return
-					}
-					ok, _, err = sendNotice(client, request, timeout)
-					if ok && e.Logger != nil {
-						e.Logger.Info("DSP notice retry delivered", "notice_id", notice.NoticeID)
-					}
-				}
-			}
-			e.observeNotice(ok, notice.NoticeID, err)
+			e.deliverNotice(ctx, client, notice, timeout)
+
 		}()
 	}
 	wg.Wait()
+}
+
+func (e *Engine) deliverNotice(ctx context.Context, client *http.Client, notice Notice, timeout time.Duration) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, expandNoticeURL(notice.URL, notice), nil)
+	if err != nil {
+		e.observeNotice(false, notice.NoticeID, err)
+		return
+	}
+	request.Header.Set("X-Notice-ID", notice.NoticeID)
+	request.Header.Set("Accept", "application/json")
+	if err := e.signNotice(request, notice.signingSecret); err != nil {
+		e.observeNotice(false, notice.NoticeID, err)
+		return
+	}
+	ok, retry, err := sendNotice(client, request, timeout)
+	if retry && notice.ReplaySafe && notice.NoticeID != "" && ctx.Err() == nil {
+		e.retryNotice(ctx, client, request, notice, timeout, ok, err)
+		return
+
+	}
+	e.observeNotice(ok, notice.NoticeID, err)
+}
+
+func (e *Engine) retryNotice(ctx context.Context, client *http.Client, request *http.Request, notice Notice, timeout time.Duration, ok bool, err error) {
+	// Spread simultaneous timeouts using the stable notice digest.
+	delay := time.Duration(25+notice.NoticeID[0]%50) * time.Millisecond
+	select {
+	case <-ctx.Done():
+		e.observeNotice(false, notice.NoticeID, ctx.Err())
+		return
+	case <-time.After(delay):
+	}
+	if ctx.Err() == nil {
+		if e.Metrics != nil {
+			e.Metrics.ObserveNoticeRetry()
+		}
+		if err := e.signNotice(request, notice.signingSecret); err != nil {
+			e.observeNotice(false, notice.NoticeID, err)
+			return
+		}
+		ok, _, err = sendNotice(client, request, timeout)
+		if ok && e.Logger != nil {
+			e.Logger.Info("DSP notice retry delivered", "notice_id", notice.NoticeID)
+		}
+	}
+	e.observeNotice(ok, notice.NoticeID, err)
 }
 
 func (e *Engine) signNotice(request *http.Request, endpointSecret string) error {
@@ -97,7 +109,7 @@ func sendNotice(client *http.Client, request *http.Request, timeout time.Duratio
 	if err != nil {
 		return false, errors.Is(err, context.DeadlineExceeded), err
 	}
-	defer response.Body.Close()
+	defer closeBidBody(response.Body)
 	code := response.StatusCode
 	return code >= 200 && code < 300, code == 500 || code == 502 || code == 503 || code == 504, nil
 }

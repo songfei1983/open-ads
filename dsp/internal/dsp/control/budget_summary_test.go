@@ -18,7 +18,11 @@ func TestGracePeriodBudgetSummary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	db.SetMaxOpenConns(1)
 	tenant := strings.Repeat("a", 32)
 	store, err := NewSQLStore(db, tenant)
@@ -31,7 +35,7 @@ func TestGracePeriodBudgetSummary(t *testing.T) {
 		`INSERT INTO budget_lease SELECT tenant_id,line_item_id,budget_scope,period_start,TRUE,'active',20, UTC_TIMESTAMP() + INTERVAL 1 MINUTE, UTC_TIMESTAMP() + INTERVAL 16 MINUTE FROM budget_account`,
 		`INSERT INTO budget_lease SELECT UNHEX(REPEAT('b',32)),line_item_id,budget_scope,period_start,TRUE,'active',40, UTC_TIMESTAMP() - INTERVAL 1 MINUTE, UTC_TIMESTAMP() + INTERVAL 8 MINUTE FROM budget_account`,
 	} {
-		if _, err := db.Exec(stmt); err != nil {
+		if _, err := db.ExecContext(t.Context(), stmt); err != nil {
 			t.Fatal(err)
 		}
 	}

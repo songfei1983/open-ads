@@ -3,6 +3,7 @@ package snapshot
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -90,12 +91,12 @@ func (s *Store) GetJob(ctx context.Context, snapshotID string) (Job, error) {
 		ORDER BY state_version DESC
 		LIMIT 1`, s.tenant, id)
 	if err != nil {
-		return Job{}, fmt.Errorf("%w: read import job: %v", ErrStoreUnavailable, err)
+		return Job{}, unavailable("read import job", err)
 	}
-	defer rows.Close()
+	defer finishResource("close ClickHouse rows", rows.Close)
 	if !rows.Next() {
 		if err := rows.Err(); err != nil {
-			return Job{}, fmt.Errorf("%w: read import job: %v", ErrStoreUnavailable, err)
+			return Job{}, unavailable("read import job", err)
 		}
 		return Job{}, ErrJobNotFound
 	}
@@ -104,10 +105,10 @@ func (s *Store) GetJob(ctx context.Context, snapshotID string) (Job, error) {
 	if err := rows.Scan(&readID, &job.ProviderID, &job.Namespace, &job.SchemaVersion, &job.SourceVersion,
 		&job.ExpectedRows, &job.ExpectedChecksum, &job.Status, &job.FailureReason, &job.stateVersion,
 		&job.CreatedAt, &job.UpdatedAt); err != nil {
-		return Job{}, fmt.Errorf("%w: scan import job: %v", ErrStoreUnavailable, err)
+		return Job{}, unavailable("scan import job", err)
 	}
 	job.SnapshotID = readID.String()
-	rows.Close()
+	finishResource("close ClickHouse rows", rows.Close)
 	if err := s.fillCounters(ctx, &job); err != nil {
 		return Job{}, err
 	}
@@ -124,9 +125,9 @@ func (s *Store) ListJobs(ctx context.Context) ([]Job, error) {
 		)
 		ORDER BY created_at DESC`, s.tenant, s.tenant)
 	if err != nil {
-		return nil, fmt.Errorf("%w: list import jobs: %v", ErrStoreUnavailable, err)
+		return nil, unavailable("list import jobs", err)
 	}
-	defer rows.Close()
+	defer finishResource("close ClickHouse rows", rows.Close)
 	var jobs []Job
 	for rows.Next() {
 		var job Job
@@ -134,13 +135,13 @@ func (s *Store) ListJobs(ctx context.Context) ([]Job, error) {
 		if err := rows.Scan(&readID, &job.ProviderID, &job.Namespace, &job.SchemaVersion, &job.SourceVersion,
 			&job.ExpectedRows, &job.ExpectedChecksum, &job.Status, &job.FailureReason, &job.stateVersion,
 			&job.CreatedAt, &job.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("%w: scan import job: %v", ErrStoreUnavailable, err)
+			return nil, unavailable("scan import job", err)
 		}
 		job.SnapshotID = readID.String()
 		jobs = append(jobs, job)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("%w: list import jobs: %v", ErrStoreUnavailable, err)
+		return nil, unavailable("list import jobs", err)
 	}
 	for i := range jobs {
 		if err := s.fillCounters(ctx, &jobs[i]); err != nil {
@@ -172,27 +173,10 @@ func (s *Store) AppendRows(ctx context.Context, snapshotID string, rows []Member
 	}
 
 	submitted := uint64(len(rows))
-	seen := make(map[MemberKey]struct{}, len(rows)*2)
-	unique := make([]MemberKey, 0, len(rows)*2)
-	var duplicate uint64
-	for i := range rows {
-		if err := rows[i].Validate(); err != nil {
-			return AppendResult{}, err
-		}
-		for _, segmentID := range rows[i].SegmentIDs {
-			if _, ok := segments[segmentID]; !ok {
-				return AppendResult{}, fmt.Errorf("%w: segment %q is not an active segment of provider %q", ErrInvalidImport, segmentID, job.ProviderID)
-			}
-			key := MemberKey{SubjectToken: rows[i].SubjectToken, SubjectKeyVersion: rows[i].SubjectKeyVersion, SegmentID: segmentID}
-			if _, ok := seen[key]; ok {
-				duplicate++
-				continue
-			}
-			seen[key] = struct{}{}
-			unique = append(unique, key)
-		}
+	unique, duplicate, err := uniqueMemberKeys(rows, segments, job.ProviderID)
+	if err != nil {
+		return AppendResult{}, err
 	}
-
 	existing, err := s.existingKeys(ctx, snapshotID, unique)
 	if err != nil {
 		return AppendResult{}, err
@@ -298,19 +282,19 @@ func (s *Store) Rows(ctx context.Context, snapshotID string) ([]MemberKey, error
 		GROUP BY subject_token, subject_token_key_version, segment_id
 		ORDER BY subject_token ASC, subject_token_key_version ASC, segment_id ASC`, s.tenant, id)
 	if err != nil {
-		return nil, fmt.Errorf("%w: read membership rows: %v", ErrStoreUnavailable, err)
+		return nil, unavailable("read membership rows", err)
 	}
-	defer rows.Close()
+	defer finishResource("close ClickHouse rows", rows.Close)
 	var keys []MemberKey
 	for rows.Next() {
 		var key MemberKey
 		if err := rows.Scan(&key.SubjectToken, &key.SubjectKeyVersion, &key.SegmentID); err != nil {
-			return nil, fmt.Errorf("%w: scan membership row: %v", ErrStoreUnavailable, err)
+			return nil, unavailable("scan membership row", err)
 		}
 		keys = append(keys, key)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("%w: read membership rows: %v", ErrStoreUnavailable, err)
+		return nil, unavailable("read membership rows", err)
 	}
 	return keys, nil
 }
@@ -367,18 +351,18 @@ func (s *Store) existingKeys(ctx context.Context, snapshotID string, keys []Memb
 		WHERE tenant_id = ? AND snapshot_id = ? AND subject_token IN (`+placeholders+`)
 		GROUP BY subject_token, subject_token_key_version, segment_id`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("%w: read existing rows: %v", ErrStoreUnavailable, err)
+		return nil, unavailable("read existing rows", err)
 	}
-	defer rows.Close()
+	defer finishResource("close ClickHouse rows", rows.Close)
 	for rows.Next() {
 		var key MemberKey
 		if err := rows.Scan(&key.SubjectToken, &key.SubjectKeyVersion, &key.SegmentID); err != nil {
-			return nil, fmt.Errorf("%w: scan existing row: %v", ErrStoreUnavailable, err)
+			return nil, unavailable("scan existing row", err)
 		}
 		existing[key] = struct{}{}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("%w: read existing rows: %v", ErrStoreUnavailable, err)
+		return nil, unavailable("read existing rows", err)
 	}
 	return existing, nil
 }
@@ -388,7 +372,7 @@ func (s *Store) insertMembers(ctx context.Context, job Job, keys []MemberKey) er
 		(tenant_id, provider_id, namespace, snapshot_id, snapshot_month, subject_token,
 		 subject_token_key_version, segment_id, ingested_at)`)
 	if err != nil {
-		return fmt.Errorf("%w: prepare membership insert: %v", ErrStoreUnavailable, err)
+		return unavailable("prepare membership insert", err)
 	}
 	now := s.now()
 	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
@@ -396,12 +380,12 @@ func (s *Store) insertMembers(ctx context.Context, job Job, keys []MemberKey) er
 	for _, key := range keys {
 		if err := batch.Append(s.tenant, job.ProviderID, job.Namespace, snapshotID, month,
 			key.SubjectToken, key.SubjectKeyVersion, key.SegmentID, now); err != nil {
-			_ = batch.Abort()
-			return fmt.Errorf("%w: append membership row: %v", ErrStoreUnavailable, err)
+			finishResource("abort ClickHouse batch", batch.Abort)
+			return unavailable("append membership row", err)
 		}
 	}
 	if err := batch.Send(); err != nil {
-		return fmt.Errorf("%w: insert membership rows: %v", ErrStoreUnavailable, err)
+		return unavailable("insert membership rows", err)
 	}
 	return nil
 }
@@ -441,17 +425,17 @@ func (s *Store) fillCounters(ctx context.Context, job *Job) error {
 	rows, err := s.conn.Query(ctx, `SELECT sum(submitted_rows), sum(duplicate_rows)
 		FROM dmp_snapshot_import_batch WHERE tenant_id = ? AND snapshot_id = ?`, s.tenant, snapshotID)
 	if err != nil {
-		return fmt.Errorf("%w: read batch totals: %v", ErrStoreUnavailable, err)
+		return unavailable("read batch totals", err)
 	}
 	if rows.Next() {
 		if err := rows.Scan(&job.SubmittedRows, &job.DuplicateRows); err != nil {
-			rows.Close()
-			return fmt.Errorf("%w: scan batch totals: %v", ErrStoreUnavailable, err)
+			finishResource("close ClickHouse rows", rows.Close)
+			return unavailable("scan batch totals", err)
 		}
 	}
-	rows.Close()
+	finishResource("close ClickHouse rows", rows.Close)
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("%w: read batch totals: %v", ErrStoreUnavailable, err)
+		return unavailable("read batch totals", err)
 	}
 
 	countRows, err := s.conn.Query(ctx, `SELECT count() FROM (
@@ -460,33 +444,33 @@ func (s *Store) fillCounters(ctx context.Context, job *Job) error {
 			WHERE tenant_id = ? AND snapshot_id = ?
 			GROUP BY subject_token, subject_token_key_version, segment_id)`, s.tenant, snapshotID)
 	if err != nil {
-		return fmt.Errorf("%w: count stored rows: %v", ErrStoreUnavailable, err)
+		return unavailable("count stored rows", err)
 	}
 	if countRows.Next() {
 		if err := countRows.Scan(&job.StoredRows); err != nil {
-			countRows.Close()
-			return fmt.Errorf("%w: scan stored rows: %v", ErrStoreUnavailable, err)
+			finishResource("close ClickHouse rows", countRows.Close)
+			return unavailable("scan stored rows", err)
 		}
 	}
-	countRows.Close()
+	finishResource("close ClickHouse rows", countRows.Close)
 	if err := countRows.Err(); err != nil {
-		return fmt.Errorf("%w: count stored rows: %v", ErrStoreUnavailable, err)
+		return unavailable("count stored rows", err)
 	}
 
 	purgeRows, err := s.conn.Query(ctx, `SELECT sum(purged_rows) FROM dmp_snapshot_purge
 		WHERE tenant_id = ? AND snapshot_id = ?`, s.tenant, snapshotID)
 	if err != nil {
-		return fmt.Errorf("%w: count purged rows: %v", ErrStoreUnavailable, err)
+		return unavailable("count purged rows", err)
 	}
 	if purgeRows.Next() {
 		if err := purgeRows.Scan(&job.PurgedRows); err != nil {
-			purgeRows.Close()
-			return fmt.Errorf("%w: scan purged rows: %v", ErrStoreUnavailable, err)
+			finishResource("close ClickHouse rows", purgeRows.Close)
+			return unavailable("scan purged rows", err)
 		}
 	}
-	purgeRows.Close()
+	finishResource("close ClickHouse rows", purgeRows.Close)
 	if err := purgeRows.Err(); err != nil {
-		return fmt.Errorf("%w: count purged rows: %v", ErrStoreUnavailable, err)
+		return unavailable("count purged rows", err)
 	}
 	return nil
 }
@@ -516,14 +500,51 @@ func (s *Store) newUUID() (uuid.UUID, error) {
 func (s *Store) insert(ctx context.Context, table string, columns []string, values []any) error {
 	batch, err := s.conn.PrepareBatch(ctx, "INSERT INTO "+table+" ("+strings.Join(columns, ", ")+")")
 	if err != nil {
-		return fmt.Errorf("%w: prepare %s insert: %v", ErrStoreUnavailable, table, err)
+		return unavailable(fmt.Sprintf("prepare %s insert", table), err)
 	}
 	if err := batch.Append(values...); err != nil {
-		_ = batch.Abort()
-		return fmt.Errorf("%w: append %s row: %v", ErrStoreUnavailable, table, err)
+		finishResource("abort ClickHouse batch", batch.Abort)
+		return unavailable(fmt.Sprintf("append %s row", table), err)
 	}
 	if err := batch.Send(); err != nil {
-		return fmt.Errorf("%w: insert %s row: %v", ErrStoreUnavailable, table, err)
+		return unavailable(fmt.Sprintf("insert %s row", table), err)
 	}
 	return nil
+}
+
+// Keep the backend failure diagnostic while exposing only the service sentinel
+// to callers that classify errors with errors.Is.
+func unavailable(action string, cause error) error {
+	return fmt.Errorf("%w: %s: %s", ErrStoreUnavailable, action, fmt.Sprint(cause))
+}
+
+func finishResource(action string, finish func() error) {
+	if err := finish(); err != nil {
+		slog.Warn(action, "error", err)
+	}
+}
+
+func uniqueMemberKeys(rows []MemberRow, segments map[string]struct{}, providerID string) ([]MemberKey, uint64, error) {
+	seen := make(map[MemberKey]struct{}, len(rows)*2)
+	unique := make([]MemberKey, 0, len(rows)*2)
+	var duplicate uint64
+	for i := range rows {
+		if err := rows[i].Validate(); err != nil {
+			return nil, 0, err
+		}
+		for _, segmentID := range rows[i].SegmentIDs {
+			if _, ok := segments[segmentID]; !ok {
+				return nil, 0, fmt.Errorf("%w: segment %q is not an active segment of provider %q", ErrInvalidImport, segmentID, providerID)
+			}
+			key := MemberKey{SubjectToken: rows[i].SubjectToken, SubjectKeyVersion: rows[i].SubjectKeyVersion, SegmentID: segmentID}
+			if _, ok := seen[key]; ok {
+				duplicate++
+				continue
+			}
+			seen[key] = struct{}{}
+			unique = append(unique, key)
+		}
+	}
+
+	return unique, duplicate, nil
 }

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/go-sql-driver/mysql"
@@ -68,7 +69,7 @@ func (s *SQLStore) listPublishers(ctx context.Context) ([]Publisher, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list publishers: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	items := make([]Publisher, 0)
 	for rows.Next() {
 		var id []byte
@@ -88,7 +89,7 @@ func (s *SQLStore) listProperties(ctx context.Context) ([]Property, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list properties: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	items := make([]Property, 0)
 	for rows.Next() {
 		var id, publisherID []byte
@@ -108,7 +109,7 @@ func (s *SQLStore) listAuctionPolicies(ctx context.Context) ([]AuctionPolicy, er
 	if err != nil {
 		return nil, fmt.Errorf("list auction policies: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	items := make([]AuctionPolicy, 0)
 	for rows.Next() {
 		var id []byte
@@ -129,7 +130,7 @@ func (s *SQLStore) listPlacements(ctx context.Context) ([]Placement, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list placements: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	items := make([]Placement, 0)
 	for rows.Next() {
 		var id, propertyID, policyID []byte
@@ -153,7 +154,7 @@ func (s *SQLStore) listSupplyEndpoints(ctx context.Context) ([]SupplyEndpoint, e
 	if err != nil {
 		return nil, fmt.Errorf("list supply endpoints: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	items := make([]SupplyEndpoint, 0)
 	for rows.Next() {
 		var id, propertyID []byte
@@ -179,7 +180,7 @@ func (s *SQLStore) listDSPEndpoints(ctx context.Context) ([]DSPEndpoint, error) 
 	if err != nil {
 		return nil, fmt.Errorf("list dsp endpoints: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	items := make([]DSPEndpoint, 0)
 	for rows.Next() {
 		var id []byte
@@ -193,7 +194,7 @@ func (s *SQLStore) listDSPEndpoints(ctx context.Context) ([]DSPEndpoint, error) 
 		}
 		item.ID = hex.EncodeToString(id)
 		item.SigningSecretConfigured = signingConfigured != 0
-		_ = json.Unmarshal(callbacks, &item.CallbackHosts)
+		item.CallbackHosts = decodeCallbackHosts(callbacks)
 		if item.CallbackHosts == nil {
 			item.CallbackHosts = []string{}
 		}
@@ -255,18 +256,22 @@ func encodeOrigins(origins []string) []byte {
 	if len(origins) == 0 {
 		return nil
 	}
-	payload, _ := json.Marshal(origins)
+	payload, err := json.Marshal(origins)
+	if err != nil {
+		slog.Error("encode SSP origins failed")
+		return nil
+	}
 	return payload
 }
 
 func decodeID(value string) ([]byte, error) {
 	value = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(value), "-", ""))
 	if err := snapshot.ValidateID(value); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrNotFound, err)
+		return nil, fmt.Errorf("%w: %s", ErrNotFound, err.Error())
 	}
 	id, err := hex.DecodeString(value)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrNotFound, err)
+		return nil, fmt.Errorf("%w: %s", ErrNotFound, err.Error())
 	}
 	return id, nil
 }
@@ -286,4 +291,34 @@ func mapWriteError(err error) error {
 		}
 	}
 	return err
+}
+
+func closeRows(rows *sql.Rows) {
+	if err := rows.Close(); err != nil {
+		slog.Warn("close SSP query rows failed", "error", err)
+	}
+}
+
+func rollback(tx *sql.Tx) {
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		slog.Warn("roll back SSP transaction failed", "error", err)
+	}
+}
+
+// Keep the driver's count for the existing optimistic-lock miss classification.
+func affectedRows(result sql.Result) int64 {
+	n, err := result.RowsAffected()
+	if err != nil {
+		slog.Warn("read SSP affected row count failed", "error", err)
+	}
+	return n
+}
+
+func decodeCallbackHosts(data []byte) []string {
+	var hosts []string
+	if err := json.Unmarshal(data, &hosts); err != nil {
+		// Retain partially decoded entries for compatibility with stored projections.
+		slog.Warn("decode SSP callback hosts failed", "error", err)
+	}
+	return hosts
 }

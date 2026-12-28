@@ -96,7 +96,10 @@ func TestSenderDeliversBurlPayload(t *testing.T) {
 		if r.Method != http.MethodPost {
 			t.Errorf("method = %s, want POST", r.Method)
 		}
-		body, _ := io.ReadAll(r.Body)
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
 		if err := json.Unmarshal(body, &received); err != nil {
 			t.Errorf("decode body: %v", err)
 		}
@@ -314,7 +317,10 @@ func TestSenderSignsBillableCallbacks(t *testing.T) {
 	secret := []byte("0123456789abcdef0123456789abcdef")
 	var valid atomic.Int32
 	sender, _ := senderFixture(t, func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
 		if _, err := requestauth.Verify(r, body, secret, time.Now(), time.Minute); err == nil {
 			valid.Add(1)
 		}

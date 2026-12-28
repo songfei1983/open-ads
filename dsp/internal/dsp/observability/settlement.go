@@ -64,14 +64,15 @@ func (t *SettlementTrace) Mark(stage SettlementStage) {
 	}
 	s.calls.Add(1)
 }
+
 func (m *SettlementMetrics) write(w io.Writer) {
 	for i, outcome := range []string{"loss", "billable"} {
 		for j, name := range stageNames {
 			s := &m[i][j]
 			labels := fmt.Sprintf("{outcome=%q,stage=%q}", outcome, name)
-			fmt.Fprintf(w, "open_ads_dsp_settlement_duration_seconds_count%s %d\n", labels, s.calls.Load())
-			fmt.Fprintf(w, "open_ads_dsp_settlement_duration_seconds_sum%s %.9f\n", labels, float64(s.nanos.Load())/float64(time.Second))
-			fmt.Fprintf(w, "open_ads_dsp_settlement_slow_total%s %d\n", labels, s.slow.Load())
+			writeMetric(w, "open_ads_dsp_settlement_duration_seconds_count%s %d\n", labels, s.calls.Load())
+			writeMetric(w, "open_ads_dsp_settlement_duration_seconds_sum%s %.9f\n", labels, float64(s.nanos.Load())/float64(time.Second))
+			writeMetric(w, "open_ads_dsp_settlement_slow_total%s %d\n", labels, s.slow.Load())
 		}
 	}
 }

@@ -30,7 +30,7 @@ func documentedOperations(t *testing.T) map[string]map[string]bool {
 	if err != nil {
 		t.Fatalf("open the OpenAPI contract: %v", err)
 	}
-	defer file.Close()
+	defer closeTestResource(t, file)
 
 	operations := map[string]map[string]bool{}
 	current := ""
@@ -78,7 +78,7 @@ func TestOpenAPIContractMatchesTheRouter(t *testing.T) {
 				"{revocation_id}", "01a17d00-0000-7000-8000-000000000001",
 				"{id}", "documented-id",
 			).Replace(path)
-			request, err := http.NewRequest(method, ts.URL+concrete, strings.NewReader(`{}`))
+			request, err := http.NewRequestWithContext(t.Context(), method, ts.URL+concrete, strings.NewReader(`{}`))
 			if err != nil {
 				t.Fatalf("%s %s: %v", method, path, err)
 			}
@@ -89,8 +89,13 @@ func TestOpenAPIContractMatchesTheRouter(t *testing.T) {
 				t.Fatalf("%s %s: %v", method, path, err)
 			}
 			body := make([]byte, 4096)
-			read, _ := response.Body.Read(body)
-			response.Body.Close()
+			read, readErr := response.Body.Read(body)
+			if closeErr := response.Body.Close(); closeErr != nil {
+				t.Fatal(closeErr)
+			}
+			if readErr != nil && readErr != io.EOF {
+				t.Fatal(readErr)
+			}
 			payload := string(body[:read])
 
 			if response.StatusCode == http.StatusMethodNotAllowed {

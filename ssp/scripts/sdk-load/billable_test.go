@@ -31,19 +31,7 @@ func TestBillableUsesFreshSDKTokenAndSeparatesWrites(t *testing.T) {
 			calls := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
-				if r.URL.Path == "/sdk/v1/ad-requests" {
-					if r.Header.Get("Origin") != "https://synthetic.test" {
-						t.Error("SDK origin missing")
-					}
-					_, _ = io.WriteString(w, tc.sdkBody)
-					return
-				}
-				var body map[string]string
-				if r.URL.Path != "/sdk/v1/impressions" || json.NewDecoder(r.Body).Decode(&body) != nil || body["event_token"] != "synthetic" {
-					t.Error("impression did not use the SDK token")
-				}
-				w.WriteHeader(tc.impressionStatus)
-				_, _ = io.WriteString(w, tc.impressionBody)
+				respondBillable(t, w, r, tc.sdkBody, tc.impressionBody, tc.impressionStatus)
 			}))
 			defer server.Close()
 			client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -117,42 +105,7 @@ func TestViewabilityAfterAcceptedOnly(t *testing.T) {
 	for _, accepted := range []bool{true, false} {
 		var observations []bool
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/sdk/v1/ad-requests" {
-				io.WriteString(w, `{"status":"filled","ad":{"event_token":"private"}}`)
-				return
-			}
-			var payload struct {
-				Token   string `json:"event_token"`
-				Measure bool   `json:"measure_viewability"`
-				Visible *bool  `json:"visible"`
-			}
-			if json.NewDecoder(r.Body).Decode(&payload) != nil || payload.Token != "private" {
-				t.Error("missing SDK token")
-			}
-			switch r.URL.Path {
-			case "/sdk/v1/impressions":
-				if !payload.Measure {
-					t.Error("opt-in missing")
-				}
-				if !accepted {
-					io.WriteString(w, `{"status":"duplicate"}`)
-					return
-				}
-			case "/sdk/v1/viewability":
-				if payload.Visible == nil {
-					t.Error("missing observation")
-					return
-				}
-				observations = append(observations, *payload.Visible)
-				if len(observations) == 2 {
-					io.WriteString(w, `{"status":"unmatched"}`)
-					return
-				}
-			default:
-				t.Error("unexpected path")
-			}
-			w.WriteHeader(202)
-			io.WriteString(w, `{"status":"accepted"}`)
+			respondView(t, w, r, accepted, &observations)
 		}))
 		client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
@@ -188,5 +141,74 @@ func TestUnconfirmedViewIsNotInverted(t *testing.T) {
 	result := sendViews(client, "token", true)
 	if result.first != "unexpected_response" || result.replay != "skipped_unconfirmed" {
 		t.Fatal(result)
+	}
+}
+
+func respondBillable(t *testing.T, w http.ResponseWriter, r *http.Request, sdkBody, impressionBody string, impressionStatus int) {
+	t.Helper()
+	if r.URL.Path == "/sdk/v1/ad-requests" {
+		if r.Header.Get("Origin") != "https://synthetic.test" {
+			t.Error("SDK origin missing")
+		}
+		if _, err := io.WriteString(w, sdkBody); err != nil {
+			t.Error(err)
+		}
+		return
+	}
+	var body map[string]string
+	if r.URL.Path != "/sdk/v1/impressions" || json.NewDecoder(r.Body).Decode(&body) != nil || body["event_token"] != "synthetic" {
+		t.Error("impression did not use the SDK token")
+	}
+	w.WriteHeader(impressionStatus)
+	if _, err := io.WriteString(w, impressionBody); err != nil {
+		t.Error(err)
+	}
+}
+
+func respondView(t *testing.T, w http.ResponseWriter, r *http.Request, accepted bool, observations *[]bool) {
+	t.Helper()
+	if r.URL.Path == "/sdk/v1/ad-requests" {
+		if _, err := io.WriteString(w, `{"status":"filled","ad":{"event_token":"private"}}`); err != nil {
+			t.Error(err)
+		}
+		return
+	}
+	var payload struct {
+		Token   string `json:"event_token"`
+		Measure bool   `json:"measure_viewability"`
+		Visible *bool  `json:"visible"`
+	}
+	if json.NewDecoder(r.Body).Decode(&payload) != nil || payload.Token != "private" {
+		t.Error("missing SDK token")
+	}
+	switch r.URL.Path {
+	case "/sdk/v1/impressions":
+		if !payload.Measure {
+			t.Error("opt-in missing")
+		}
+		if !accepted {
+			if _, err := io.WriteString(w, `{"status":"duplicate"}`); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+	case "/sdk/v1/viewability":
+		if payload.Visible == nil {
+			t.Error("missing observation")
+			return
+		}
+		*observations = append(*observations, *payload.Visible)
+		if len(*observations) == 2 {
+			if _, err := io.WriteString(w, `{"status":"unmatched"}`); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+	default:
+		t.Error("unexpected path")
+	}
+	w.WriteHeader(202)
+	if _, err := io.WriteString(w, `{"status":"accepted"}`); err != nil {
+		t.Error(err)
 	}
 }

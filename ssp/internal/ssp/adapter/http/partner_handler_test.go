@@ -12,7 +12,7 @@ import (
 func TestPartnerHandlerRouteIsMounted(t *testing.T) {
 	h := newHarness(t, http.StatusOK)
 	recorder := httptest.NewRecorder()
-	h.server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/partner/v1/", nil))
+	h.server.Handler().ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/partner/v1/", nil))
 	if recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), "partner_unavailable") {
 		t.Fatalf("unconfigured partner route: %d %s", recorder.Code, recorder.Body.String())
 	}
@@ -21,7 +21,7 @@ func TestPartnerHandlerRouteIsMounted(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	recorder = httptest.NewRecorder()
-	h.server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/partner/v1/dsp-endpoints/abc/creative-registry", nil))
+	h.server.Handler().ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/partner/v1/dsp-endpoints/abc/creative-registry", nil))
 	if recorder.Code != http.StatusNoContent {
 		t.Fatalf("configured partner route: %d %s", recorder.Code, recorder.Body.String())
 	}

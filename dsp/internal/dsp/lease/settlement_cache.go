@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -49,6 +50,8 @@ func (c settlementCache) settle(ctx context.Context, params SettlementParams, re
 	// Only a committed result may suppress a later database transaction.
 	writeCtx, cancelWrite := context.WithTimeout(ctx, settlementCacheTimeout)
 	defer cancelWrite()
-	_, _ = c.client.Do(writeCtx, "SET", key, want, "EX", settlementCacheTTL)
+	if _, err := c.client.Do(writeCtx, "SET", key, want, "EX", settlementCacheTTL); err != nil {
+		slog.DebugContext(ctx, "could not cache committed settlement", "error", err)
+	}
 	return nil
 }

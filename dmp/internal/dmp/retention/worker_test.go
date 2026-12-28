@@ -3,6 +3,8 @@ package retention_test
 import (
 	"context"
 	"errors"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -36,14 +38,17 @@ func (f *fakeSnapshots) DeleteSnapshot(_ context.Context, snapshotID string) (ui
 }
 
 type fakeRevocations struct {
-	statuses []revocation.Status
-	tokens   map[string][]revocation.Tombstone
-	purged   []string
-	appended []revocation.Status
+	statuses    []revocation.Status
+	tokens      map[string][]revocation.Tombstone
+	purged      []string
+	appended    []revocation.Status
+	purgeErrors map[string]error
+	appendErr   error
+	listErr     error
 }
 
 func (f *fakeRevocations) ListPendingPurges(context.Context, time.Time, int) ([]revocation.Status, error) {
-	return f.statuses, nil
+	return f.statuses, f.listErr
 }
 
 func (f *fakeRevocations) TokensOf(_ context.Context, revocationID string) ([]revocation.Tombstone, error) {
@@ -52,12 +57,15 @@ func (f *fakeRevocations) TokensOf(_ context.Context, revocationID string) ([]re
 
 func (f *fakeRevocations) PurgeSubject(_ context.Context, namespace, token string) (uint64, error) {
 	f.purged = append(f.purged, namespace+"/"+token)
+	if err := f.purgeErrors[token]; err != nil {
+		return 0, err
+	}
 	return 1, nil
 }
 
 func (f *fakeRevocations) AppendStatus(_ context.Context, status revocation.Status) (revocation.Status, error) {
 	f.appended = append(f.appended, status)
-	return status, nil
+	return status, f.appendErr
 }
 
 func newWorker(t *testing.T, snapshots *fakeSnapshots, revocations *fakeRevocations, now time.Time) *retention.Worker {
@@ -215,5 +223,144 @@ func TestRetentionSweepIsSerialisedByLease(t *testing.T) {
 	locker.held = false
 	if _, err := other.RunOnce(context.Background()); err != nil {
 		t.Fatalf("lease handover failed: %v", err)
+	}
+}
+
+func TestRetentionPurgeAccounting(t *testing.T) {
+	now := time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
+	tokens := []revocation.Tombstone{{Namespace: "n", Token: "a"}, {Namespace: "n", Token: "b"}}
+	for _, tc := range []struct {
+		name                    string
+		age                     time.Duration
+		tokens                  []revocation.Tombstone
+		purgeErrors             map[string]error
+		appendErr               error
+		wantFailures            []string
+		wantPending, wantPurged int
+		wantAppends             int
+	}{
+		{name: "at grace cutoff", age: 5 * time.Minute, tokens: tokens, wantPurged: 2, wantAppends: 1},
+		{name: "at SLA cutoff", age: 30 * 24 * time.Hour, tokens: tokens, wantPurged: 2, wantAppends: 1},
+		{
+			name: "missing tokens", age: time.Hour, wantPending: 1,
+			wantFailures: []string{"tokens rev: " + revocation.ErrNotFound.Error()},
+		},
+		{
+			name: "partial purge past SLA", age: 31 * 24 * time.Hour, tokens: tokens,
+			purgeErrors: map[string]error{"a": errors.New("unavailable")}, wantPending: 1,
+			wantFailures: []string{"revocation rev exceeded the physical-delete SLA", "purge rev: unavailable"},
+		},
+		{
+			name: "completion failed", age: time.Hour, tokens: tokens, appendErr: errors.New("unavailable"),
+			wantPending: 1, wantAppends: 1, wantFailures: []string{"status rev: unavailable"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store := &fakeRevocations{
+				statuses:    []revocation.Status{{RevocationID: "rev", PhysicalDeleteStatus: revocation.DeletePending, UpdatedAt: now.Add(-tc.age)}},
+				tokens:      map[string][]revocation.Tombstone{"rev": tc.tokens},
+				purgeErrors: tc.purgeErrors, appendErr: tc.appendErr,
+			}
+			report, err := newWorker(t, &fakeSnapshots{}, store, now).RunOnce(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := retention.Report{
+				StartedAt: now, FinishedAt: now, ExpiredSnapshots: []string{},
+				PendingPurges: tc.wantPending, PurgedSubjects: tc.wantPurged, Failures: tc.wantFailures,
+			}
+			if !reflect.DeepEqual(report, want) {
+				t.Fatalf("report = %+v, want %+v", report, want)
+			}
+			wantAttempts := make([]string, 0, len(tc.tokens))
+			for _, token := range tc.tokens {
+				wantAttempts = append(wantAttempts, token.Namespace+"/"+token.Token)
+			}
+			if !slices.Equal(store.purged, wantAttempts) {
+				t.Fatalf("purge attempts = %v", store.purged)
+			}
+			if len(store.appended) != tc.wantAppends {
+				t.Fatalf("completion attempts = %v", store.appended)
+			}
+		})
+	}
+}
+
+func TestRetentionListFailurePreservesSnapshotProgress(t *testing.T) {
+	now := time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
+	cutoff := now.Add(-90 * 24 * time.Hour)
+	snapshots := &fakeSnapshots{jobs: []snapshot.Job{
+		{SnapshotID: "retired", CreatedAt: cutoff, Status: snapshot.StatusRetired},
+		{SnapshotID: "expired", CreatedAt: cutoff},
+		{SnapshotID: "fresh", CreatedAt: cutoff.Add(time.Nanosecond)},
+	}}
+	locker := &fakeLocker{}
+	worker := newWorker(t, snapshots, &fakeRevocations{listErr: context.DeadlineExceeded}, now).WithLocker(locker, "key")
+	report, err := worker.RunOnce(t.Context())
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("list error = %v", err)
+	}
+	want := retention.Report{StartedAt: now, ExpiredSnapshots: []string{"expired"}, DeletedRows: 2}
+	if !reflect.DeepEqual(report, want) || !reflect.DeepEqual(snapshots.deleted, want.ExpiredSnapshots) || locker.held {
+		t.Fatalf("report = %+v, deleted = %v, lease held = %v", report, snapshots.deleted, locker.held)
+	}
+}
+
+type interruptedSnapshots struct{ *fakeSnapshots }
+
+func (s interruptedSnapshots) ListJobs(ctx context.Context) ([]snapshot.Job, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return s.jobs, nil
+}
+
+func (s interruptedSnapshots) CurrentPublication(context.Context, string, string) (snapshot.Publication, error) {
+	return snapshot.Publication{}, context.DeadlineExceeded
+}
+
+func TestRetentionCutoffRecovery(t *testing.T) {
+	now := time.Now().UTC()
+	cutoff := now.Add(-time.Hour)
+	jobs := &fakeSnapshots{jobs: []snapshot.Job{
+		{SnapshotID: "due", CreatedAt: cutoff},
+		{SnapshotID: "fresh", CreatedAt: cutoff.Add(time.Nanosecond)},
+		{SnapshotID: "retired", CreatedAt: cutoff, Status: snapshot.StatusRetired},
+	}}
+	rev := &fakeRevocations{statuses: []revocation.Status{{RevocationID: "r", UpdatedAt: cutoff, PhysicalDeleteStatus: revocation.DeletePending}},
+		tokens: map[string][]revocation.Tombstone{"r": {{Namespace: "ns", Token: "x"}}}, appendErr: context.DeadlineExceeded}
+	policy := retention.Policy{MembershipRetention: time.Hour, PhysicalDeleteGrace: time.Hour, PhysicalDeleteSLA: time.Hour}
+	w := retention.NewWorker(interruptedSnapshots{jobs}, rev, policy, nil)
+	w.SetClockForTest(func() time.Time { return now })
+	r, err := w.RunOnce(t.Context())
+	if err != nil || len(r.Failures) != 2 || r.PendingPurges != 1 || r.PurgedSubjects != 0 || len(jobs.deleted) != 0 || len(rev.appended) != 1 {
+		t.Fatalf("interrupted: %+v %v", r, err)
+	}
+	rev.appendErr = nil
+	w = retention.NewWorker(jobs, rev, w.Policy(), nil)
+	w.SetClockForTest(func() time.Time { return now })
+	r, err = w.RunOnce(t.Context())
+	if err != nil || len(r.Failures) != 0 || r.PurgedSubjects != 1 || r.PendingPurges != 0 || r.DeletedRows != 2 || !slices.Equal(jobs.deleted, []string{"due"}) {
+		t.Fatalf("snapshot recovery: %+v %v", r, err)
+	}
+	checkPurgeReplay(t, rev)
+}
+
+func checkPurgeReplay(t *testing.T, rev *fakeRevocations) {
+	t.Helper()
+	if !slices.Equal(rev.purged, []string{"ns/x", "ns/x"}) || len(rev.appended) != 2 || rev.appended[1].PhysicalDeleteStatus != revocation.DeleteCompleted {
+		t.Fatalf("purge replay: %+v", rev)
+	}
+}
+
+func TestRetentionCanceledSweep(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	lock := new(fakeLocker)
+	w := retention.NewWorker(interruptedSnapshots{new(fakeSnapshots)}, nil, retention.Policy{}, nil).WithLocker(lock, "key")
+	w.Run(ctx, 0)
+	if lock.held || len(lock.tokens) != 1 {
+		t.Fatalf("lease after cancellation: %+v", lock)
 	}
 }

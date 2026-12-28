@@ -32,7 +32,7 @@ func newStore(t *testing.T) *revocation.Store {
 		t.Fatalf("open clickhouse: %v", err)
 	}
 	store := revocation.NewStore(conn, uuid.New())
-	t.Cleanup(func() { _ = conn.Close() })
+	t.Cleanup(func() { closeTestStore(t, conn.Close) })
 	return store
 }
 
@@ -63,20 +63,7 @@ func TestRevocationTombstonesAndStatus(t *testing.T) {
 		t.Fatalf("record: %v", err)
 	}
 
-	tombstones, err := store.Tombstones(ctx)
-	if err != nil {
-		t.Fatalf("tombstones: %v", err)
-	}
-	var found int
-	for _, tombstone := range tombstones {
-		if tombstone.Token == token && tombstone.Namespace == "publisher-account-v1" {
-			found++
-		}
-	}
-	if found != 2 {
-		t.Fatalf("expected two tombstones, found %d", found)
-	}
-
+	checkTombstones(ctx, t, store, token)
 	status, err := store.AppendStatus(ctx, revocation.Status{
 		RevocationID: id, OnlineStatus: revocation.OnlineDenied,
 		PhysicalDeleteStatus: revocation.DeletePending, CoveredKeyVersions: []uint16{1, 2},
@@ -106,22 +93,8 @@ func TestRevocationTombstonesAndStatus(t *testing.T) {
 		t.Fatalf("completed status should hide previous pending status: %+v, %v", due, err)
 	}
 
-	latest, err := store.LatestStatus(ctx, id)
-	if err != nil {
-		t.Fatalf("latest: %v", err)
-	}
-	if latest.PhysicalDeleteStatus != revocation.DeleteCompleted || latest.StatusVersion != 2 {
-		t.Fatalf("latest status is not the newest: %+v", latest)
-	}
+	checkCompletedStatus(ctx, t, store, id)
 
-	statuses, err := store.ListStatuses(ctx, 10)
-	if err != nil || len(statuses) == 0 {
-		t.Fatalf("list statuses: %v %+v", err, statuses)
-	}
-
-	if _, err := store.LatestStatus(ctx, "01a17d00-0000-7000-8000-0000000000aa"); !errors.Is(err, revocation.ErrNotFound) {
-		t.Fatalf("unknown revocation must be ErrNotFound, got %v", err)
-	}
 }
 
 func TestRevocationRejectsRawIdentity(t *testing.T) {
@@ -148,7 +121,7 @@ func TestRetentionPurgesTombstoneWithoutStatus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open clickhouse: %v", err)
 	}
-	t.Cleanup(func() { _ = conn.Close() })
+	t.Cleanup(func() { closeTestStore(t, conn.Close) })
 	purgeStore := revocation.NewStore(conn, tenant)
 	snapshotID := uuid.New()
 	if err := conn.Exec(ctx, `INSERT INTO dmp_membership_snapshot
@@ -179,6 +152,63 @@ func TestRetentionPurgesTombstoneWithoutStatus(t *testing.T) {
 	if err != nil || report.PurgedSubjects != 1 {
 		t.Fatalf("sweep orphaned tombstone: %+v, %v", report, err)
 	}
+	checkRecoveredStatus(ctx, t, purgeStore, id)
+	report, err = worker.RunOnce(ctx)
+	if err != nil || report.PurgedSubjects != 0 {
+		t.Fatalf("already completed tombstone selected again: %+v, %v", report, err)
+	}
+	if remaining, err := purgeStore.TokenCounts(ctx, "n", token); err != nil || remaining != 0 {
+		t.Fatalf("subject rows survived the purge: %v %d", err, remaining)
+	}
+}
+
+func closeTestStore(t testing.TB, closeStore func() error) {
+	t.Helper()
+	if err := closeStore(); err != nil {
+		t.Errorf("close test store: %v", err)
+	}
+}
+
+func checkTombstones(ctx context.Context, t *testing.T, store *revocation.Store, token string) {
+	t.Helper()
+	tombstones, err := store.Tombstones(ctx)
+	if err != nil {
+		t.Fatalf("tombstones: %v", err)
+	}
+	var found int
+	for _, tombstone := range tombstones {
+		if tombstone.Token == token && tombstone.Namespace == "publisher-account-v1" {
+			found++
+		}
+	}
+	if found != 2 {
+		t.Fatalf("expected two tombstones, found %d", found)
+	}
+
+}
+
+func checkCompletedStatus(ctx context.Context, t *testing.T, store *revocation.Store, id string) {
+	t.Helper()
+	latest, err := store.LatestStatus(ctx, id)
+	if err != nil {
+		t.Fatalf("latest: %v", err)
+	}
+	if latest.PhysicalDeleteStatus != revocation.DeleteCompleted || latest.StatusVersion != 2 {
+		t.Fatalf("latest status is not the newest: %+v", latest)
+	}
+
+	statuses, err := store.ListStatuses(ctx, 10)
+	if err != nil || len(statuses) == 0 {
+		t.Fatalf("list statuses: %v %+v", err, statuses)
+	}
+
+	if _, err := store.LatestStatus(ctx, "01a17d00-0000-7000-8000-0000000000aa"); !errors.Is(err, revocation.ErrNotFound) {
+		t.Fatalf("unknown revocation must be ErrNotFound, got %v", err)
+	}
+}
+
+func checkRecoveredStatus(ctx context.Context, t *testing.T, purgeStore *revocation.Store, id string) {
+	t.Helper()
 	status, err := purgeStore.LatestStatus(ctx, id)
 	if err != nil || status.PhysicalDeleteStatus != revocation.DeleteCompleted ||
 		len(status.CoveredKeyVersions) != 1 || status.CoveredKeyVersions[0] != 1 {
@@ -190,11 +220,5 @@ func TestRetentionPurgesTombstoneWithoutStatus(t *testing.T) {
 	if err != nil || late.PhysicalDeleteStatus != revocation.DeleteCompleted {
 		t.Fatalf("late initial status regressed deletion: %+v, %v", late, err)
 	}
-	report, err = worker.RunOnce(ctx)
-	if err != nil || report.PurgedSubjects != 0 {
-		t.Fatalf("already completed tombstone selected again: %+v, %v", report, err)
-	}
-	if remaining, err := purgeStore.TokenCounts(ctx, "n", token); err != nil || remaining != 0 {
-		t.Fatalf("subject rows survived the purge: %v %d", err, remaining)
-	}
+
 }

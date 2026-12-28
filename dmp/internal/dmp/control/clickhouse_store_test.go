@@ -33,7 +33,11 @@ func newIntegrationStore(t *testing.T) *control.ClickHouseStore {
 		t.Fatalf("open clickhouse: %v", err)
 	}
 	store := control.NewClickHouseStore(conn, uuid.New())
-	t.Cleanup(func() { _ = store.Close() })
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	return store
 }
 
@@ -49,7 +53,11 @@ func newIntegrationConn(t *testing.T) clickhouse.Conn {
 	if err != nil {
 		t.Fatalf("open clickhouse: %v", err)
 	}
-	t.Cleanup(func() { _ = conn.Close() })
+	t.Cleanup(func() {
+		if err := conn.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	return conn
 }
 
@@ -65,6 +73,12 @@ func TestClickHouseStoreVersionedDefinitions(t *testing.T) {
 	ctx := context.Background()
 	meta := control.Mutation{Actor: "integration-test", RequestID: "req-integration-1"}
 
+	checkVersionedCreates(ctx, t, store, meta)
+	checkNamespaceUpdate(ctx, t, store, meta)
+	checkVersionedAudit(ctx, t, store)
+}
+func checkVersionedCreates(ctx context.Context, t *testing.T, store *control.ClickHouseStore, meta control.Mutation) {
+	t.Helper()
 	namespace := control.NamespaceInput{
 		ID: "publisher-account-v1", DisplayName: "Publisher account",
 		HashingAlgorithm: control.HashingAlgorithmHMACSHA256, SubjectKeyVersion: 1, RetentionMonths: 3,
@@ -114,6 +128,9 @@ func TestClickHouseStoreVersionedDefinitions(t *testing.T) {
 		t.Fatalf("unexpected segment: %+v", segment)
 	}
 
+}
+func checkNamespaceUpdate(ctx context.Context, t *testing.T, store *control.ClickHouseStore, meta control.Mutation) {
+	t.Helper()
 	// Optimistic lock: the second update using version 1 must conflict.
 	updated, err := store.UpdateNamespace(ctx, "publisher-account-v1", control.NamespaceInput{
 		Version: 1, DisplayName: "Publisher account v2",
@@ -145,6 +162,9 @@ func TestClickHouseStoreVersionedDefinitions(t *testing.T) {
 		t.Fatalf("list namespaces: %v %+v", err, namespaces)
 	}
 
+}
+func checkVersionedAudit(ctx context.Context, t *testing.T, store *control.ClickHouseStore) {
+	t.Helper()
 	entries, err := store.ListAudit(ctx, control.AuditQuery{ResourceType: "namespace", ResourceID: "publisher-account-v1"})
 	if err != nil {
 		t.Fatalf("list audit: %v", err)
@@ -298,6 +318,10 @@ func TestClickHousePrunesLosingDuplicateVersions(t *testing.T) {
 		t.Fatalf("prune did not delete the losing row: %+v", applied)
 	}
 
+	checkPrunedNamespace(ctx, t, store, maintenance)
+}
+func checkPrunedNamespace(ctx context.Context, t *testing.T, store *control.ClickHouseStore, maintenance control.Maintenance) {
+	t.Helper()
 	after, err := maintenance.FindDuplicateVersions(ctx)
 	if err != nil {
 		t.Fatalf("re-inspect: %v", err)

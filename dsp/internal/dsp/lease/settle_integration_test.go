@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"testing"
 	"time"
@@ -30,7 +31,7 @@ func newIntegrationDB(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatalf("open database: %v", err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
+	t.Cleanup(func() { closeTestResource(t, db) })
 	if err := db.PingContext(context.Background()); err != nil {
 		t.Fatalf("ping database: %v", err)
 	}
@@ -92,7 +93,7 @@ func seedLineItem(t *testing.T, ctx context.Context, db *sql.DB, tenant, adverti
 			`DELETE FROM tenant WHERE tenant_id = UNHEX(?)`,
 		}
 		for _, query := range cleanup {
-			if _, err := db.Exec(query, tenantHex); err != nil {
+			if _, err := db.ExecContext(context.WithoutCancel(ctx), query, tenantHex); err != nil {
 				t.Logf("cleanup %q: %v", query, err)
 			}
 		}
@@ -131,16 +132,7 @@ func TestSettleReservationPersistsBillableSpend(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new budget store: %v", err)
 	}
-	cacheAddr := os.Getenv("DSP_VALKEY_TEST_ADDR")
-	var cache *valkey.Client
-	if cacheAddr != "" {
-		cache = &valkey.Client{Address: cacheAddr, Username: os.Getenv("DSP_VALKEY_TEST_USER"), Password: os.Getenv("DSP_VALKEY_TEST_PASSWORD")}
-		t.Cleanup(func() { _ = cache.Close() })
-		if result, err := cache.Do(t.Context(), "PING"); err != nil || result != "PONG" {
-			t.Fatalf("test Valkey PING = %v, %v", result, err)
-		}
-		store.EnableSettlementCache(cache, "integration-original")
-	}
+	cache := enableTestSettlementCache(t, store)
 	now := time.Now().UTC()
 	if err := store.EnsureAccount(ctx, lineItemID, "daily", now, "USD", 10_000_000); err != nil {
 		t.Fatalf("ensure account: %v", err)
@@ -169,75 +161,11 @@ func TestSettleReservationPersistsBillableSpend(t *testing.T) {
 		t.Fatalf("settle billable reservation: %v", err)
 	}
 
-	assertSpend := func(wantAmount int64, wantEntries int) {
-		t.Helper()
-		var entries int
-		var amount int64
-		var advertiserRead, campaignRead, lineItemRead []byte
-		var entryType string
-		row := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM advertiser_spend_ledger WHERE tenant_id = ?`, tenantBytes)
-		if err := row.Scan(&entries); err != nil {
-			t.Fatalf("count spend ledger: %v", err)
-		}
-		if entries != wantEntries {
-			t.Fatalf("spend ledger entries = %d, want %d", entries, wantEntries)
-		}
-		row = db.QueryRowContext(ctx, `SELECT amount_micros, advertiser_id, campaign_id, line_item_id, entry_type
-			FROM advertiser_spend_ledger WHERE tenant_id = ?`, tenantBytes)
-		if err := row.Scan(&amount, &advertiserRead, &campaignRead, &lineItemRead, &entryType); err != nil {
-			t.Fatalf("read spend ledger: %v", err)
-		}
-		if amount != wantAmount {
-			t.Fatalf("spend amount = %d, want %d", amount, wantAmount)
-		}
-		if entryType != "billable" {
-			t.Fatalf("entry type = %q, want billable", entryType)
-		}
-		if hex.EncodeToString(advertiserRead) != hex.EncodeToString(advertiserBytes) ||
-			hex.EncodeToString(campaignRead) != hex.EncodeToString(campaignBytes) ||
-			hex.EncodeToString(lineItemRead) != hex.EncodeToString(lineItemBytes) {
-			t.Fatalf("spend attribution does not match the seeded line item")
-		}
-		var deliveries, settlements int
-		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dsp_delivery_event WHERE tenant_id = ?`, tenantBytes).Scan(&deliveries); err != nil {
-			t.Fatalf("count delivery events: %v", err)
-		}
-		if deliveries != 1 {
-			t.Fatalf("delivery events = %d, want 1", deliveries)
-		}
-		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM budget_reservation_settlement WHERE tenant_id = ?`, tenantBytes).Scan(&settlements); err != nil {
-			t.Fatalf("count settlements: %v", err)
-		}
-		if settlements != 1 {
-			t.Fatalf("settlements = %d, want 1", settlements)
-		}
-	}
-
-	assertSpend(2500, 1)
+	assertBillableSpend(t, ctx, db, tenantBytes, advertiserBytes, campaignBytes, lineItemBytes, 2500, 1)
 
 	if cache != nil {
 		t.Run("committed receipt serves exact replay without database", func(t *testing.T) {
-			closedDB := newIntegrationDB(t)
-			if err := closedDB.Close(); err != nil {
-				t.Fatal(err)
-			}
-			replay, err := lease.NewSQLBudgetStore(closedDB, tenantID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			replay.EnableSettlementCache(cache, "integration-original")
-			if err := replay.SettleReservation(t.Context(), params); err != nil {
-				t.Fatalf("cached replay: %v", err)
-			}
-			conflict := params
-			conflict.ActualAmount++
-			if err := replay.SettleReservation(t.Context(), conflict); err == nil {
-				t.Fatal("receipt accepted a different amount without a database")
-			}
-			replay.EnableSettlementCache(cache, "integration-after-restore")
-			if err := replay.SettleReservation(t.Context(), params); err == nil {
-				t.Fatal("receipt survived an epoch rotation")
-			}
+			assertCachedReplay(t, cache, tenantID, params)
 		})
 	}
 
@@ -245,20 +173,9 @@ func TestSettleReservationPersistsBillableSpend(t *testing.T) {
 	if err := store.SettleReservation(ctx, params); err != nil {
 		t.Fatalf("replay billable settlement: %v", err)
 	}
-	assertSpend(2500, 1)
+	assertBillableSpend(t, ctx, db, tenantBytes, advertiserBytes, campaignBytes, lineItemBytes, 2500, 1)
 
-	// Spend and the leased hold must both leave the account.
-	var spent, leased int64
-	if err := db.QueryRowContext(ctx, `SELECT spent_micros, leased_micros FROM budget_account
-		WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = 'daily'`, tenantBytes, lineItemBytes).Scan(&spent, &leased); err != nil {
-		t.Fatalf("read budget account: %v", err)
-	}
-	if spent != 2500 {
-		t.Fatalf("spent_micros = %d, want 2500", spent)
-	}
-	if leased != 0 {
-		t.Fatalf("leased_micros = %d, want 0", leased)
-	}
+	assertDailySpend(t, ctx, db, tenantBytes, lineItemBytes)
 }
 
 func TestValkeyLeaseSettlementReplaysAgainstDurableLedger(t *testing.T) {
@@ -385,26 +302,8 @@ func TestSettleReservationRejectsNoticeAfterGrace(t *testing.T) {
 	db := newIntegrationDB(t)
 	ctx := context.Background()
 
-	tenantBytes := randomHex(t, 16)
-	advertiserBytes := randomHex(t, 16)
-	campaignBytes := randomHex(t, 16)
-	lineItemBytes := randomHex(t, 16)
-	seedLineItem(t, ctx, db, tenantBytes, advertiserBytes, campaignBytes, lineItemBytes, "USD")
-
+	store, tenantBytes, _, now, grant := setupDailyLease(t, ctx, db, "grace-test")
 	tenantID := hex.EncodeToString(tenantBytes)
-	lineItemID := hex.EncodeToString(lineItemBytes)
-	store, err := lease.NewSQLBudgetStore(db, tenantID)
-	if err != nil {
-		t.Fatalf("new budget store: %v", err)
-	}
-	now := time.Now().UTC()
-	if err := store.EnsureAccount(ctx, lineItemID, "daily", now, "USD", 10_000_000); err != nil {
-		t.Fatalf("ensure account: %v", err)
-	}
-	grant, err := store.AllocateLease(ctx, lineItemID, "daily", now, "grace-test", 2500, 30*time.Second)
-	if err != nil {
-		t.Fatalf("allocate lease: %v", err)
-	}
 	if _, err := db.ExecContext(ctx, `UPDATE budget_lease SET settlement_grace_until = ?
 		WHERE tenant_id = ? AND lease_id = UNHEX(?)`,
 		now.Add(-time.Minute), tenantBytes, grant.LeaseID); err != nil {
@@ -456,26 +355,8 @@ func TestSettleReservationRequiresEveryScope(t *testing.T) {
 	db := newIntegrationDB(t)
 	ctx := context.Background()
 
-	tenantBytes := randomHex(t, 16)
-	advertiserBytes := randomHex(t, 16)
-	campaignBytes := randomHex(t, 16)
-	lineItemBytes := randomHex(t, 16)
-	seedLineItem(t, ctx, db, tenantBytes, advertiserBytes, campaignBytes, lineItemBytes, "USD")
-
+	store, tenantBytes, lineItemID, now, grant := setupDailyLease(t, ctx, db, "scope-test")
 	tenantID := hex.EncodeToString(tenantBytes)
-	lineItemID := hex.EncodeToString(lineItemBytes)
-	store, err := lease.NewSQLBudgetStore(db, tenantID)
-	if err != nil {
-		t.Fatalf("new budget store: %v", err)
-	}
-	now := time.Now().UTC()
-	if err := store.EnsureAccount(ctx, lineItemID, "daily", now, "USD", 10_000_000); err != nil {
-		t.Fatalf("ensure account: %v", err)
-	}
-	grant, err := store.AllocateLease(ctx, lineItemID, "daily", now, "scope-test", 2500, 30*time.Second)
-	if err != nil {
-		t.Fatalf("allocate lease: %v", err)
-	}
 
 	lifetimeScope := lineItemID + ":lifetime"
 	params := lease.SettlementParams{
@@ -527,26 +408,8 @@ func TestAppendSpendReversalRules(t *testing.T) {
 	db := newIntegrationDB(t)
 	ctx := context.Background()
 
-	tenantBytes := randomHex(t, 16)
-	advertiserBytes := randomHex(t, 16)
-	campaignBytes := randomHex(t, 16)
-	lineItemBytes := randomHex(t, 16)
-	seedLineItem(t, ctx, db, tenantBytes, advertiserBytes, campaignBytes, lineItemBytes, "USD")
-
+	store, tenantBytes, _, now, grant := setupDailyLease(t, ctx, db, "reversal-test")
 	tenantID := hex.EncodeToString(tenantBytes)
-	lineItemID := hex.EncodeToString(lineItemBytes)
-	store, err := lease.NewSQLBudgetStore(db, tenantID)
-	if err != nil {
-		t.Fatalf("new budget store: %v", err)
-	}
-	now := time.Now().UTC()
-	if err := store.EnsureAccount(ctx, lineItemID, "daily", now, "USD", 10_000_000); err != nil {
-		t.Fatalf("ensure account: %v", err)
-	}
-	grant, err := store.AllocateLease(ctx, lineItemID, "daily", now, "reversal-test", 2500, 30*time.Second)
-	if err != nil {
-		t.Fatalf("allocate lease: %v", err)
-	}
 	if err := store.SettleReservation(ctx, lease.SettlementParams{
 		TenantID:       tenantID,
 		ReservationID:  randomUUIDString(t),
@@ -571,27 +434,7 @@ func TestAppendSpendReversalRules(t *testing.T) {
 	}
 	original := entries[0]
 
-	partial, err := store.AppendSpendReversal(ctx, original.EntryID, domain.Micros(1000), "partial refund")
-	if err != nil {
-		t.Fatalf("partial reversal: %v", err)
-	}
-	replay, err := store.AppendSpendReversal(ctx, original.EntryID, domain.Micros(1000), "partial refund")
-	if err != nil {
-		t.Fatalf("replayed reversal: %v", err)
-	}
-	if replay != partial {
-		t.Fatalf("replayed reversal = %s, want %s", replay, partial)
-	}
-	if _, err := store.AppendSpendReversal(ctx, original.EntryID, domain.Micros(2000), "over-refund"); !errors.Is(err, lease.ErrInvalidSettlement) {
-		t.Fatalf("over reversal error = %v, want ErrInvalidSettlement", err)
-	}
-	if _, err := store.AppendSpendReversal(ctx, randomUUIDString(t), domain.Micros(1), "missing"); !errors.Is(err, lease.ErrSpendEntryNotFound) {
-		t.Fatalf("missing entry error = %v, want ErrSpendEntryNotFound", err)
-	}
-
-	if _, err := store.AppendSpendReversal(ctx, original.EntryID, domain.Micros(1500), "final refund"); err != nil {
-		t.Fatalf("final reversal: %v", err)
-	}
+	exerciseSpendReversals(t, ctx, store, original.EntryID)
 	entries, err = store.ListSpendLedger(ctx, 10)
 	if err != nil {
 		t.Fatalf("list spend ledger: %v", err)
@@ -666,19 +509,7 @@ func TestRecordWinNoticeIsIdempotentAndNeverSpends(t *testing.T) {
 		t.Fatalf("win event attribution does not match the seeded line item")
 	}
 
-	var spends, settlements int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM advertiser_spend_ledger WHERE tenant_id = ?`, tenantBytes).Scan(&spends); err != nil {
-		t.Fatalf("count spend ledger: %v", err)
-	}
-	if spends != 0 {
-		t.Fatalf("spend entries = %d, want 0 for a non-billable win", spends)
-	}
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM budget_reservation_settlement WHERE tenant_id = ?`, tenantBytes).Scan(&settlements); err != nil {
-		t.Fatalf("count settlements: %v", err)
-	}
-	if settlements != 0 {
-		t.Fatalf("settlements = %d, want 0 for a non-billable win", settlements)
-	}
+	assertNoWinSpend(t, ctx, db, tenantBytes)
 }
 
 func TestSpendAuditRecordsOperatorAndReason(t *testing.T) {
@@ -747,26 +578,8 @@ func TestSettleReservationQuarantinesLeaseUnderflow(t *testing.T) {
 	db := newIntegrationDB(t)
 	ctx := context.Background()
 
-	tenantBytes := randomHex(t, 16)
-	advertiserBytes := randomHex(t, 16)
-	campaignBytes := randomHex(t, 16)
-	lineItemBytes := randomHex(t, 16)
-	seedLineItem(t, ctx, db, tenantBytes, advertiserBytes, campaignBytes, lineItemBytes, "USD")
-
+	store, tenantBytes, _, now, grant := setupDailyLease(t, ctx, db, "drift-test")
 	tenantID := hex.EncodeToString(tenantBytes)
-	lineItemID := hex.EncodeToString(lineItemBytes)
-	store, err := lease.NewSQLBudgetStore(db, tenantID)
-	if err != nil {
-		t.Fatalf("new budget store: %v", err)
-	}
-	now := time.Now().UTC()
-	if err := store.EnsureAccount(ctx, lineItemID, "daily", now, "USD", 10_000_000); err != nil {
-		t.Fatalf("ensure account: %v", err)
-	}
-	grant, err := store.AllocateLease(ctx, lineItemID, "daily", now, "drift-test", 2500, 30*time.Second)
-	if err != nil {
-		t.Fatalf("allocate lease: %v", err)
-	}
 	// Simulate Valkey/MariaDB drift: the account no longer carries the hold.
 	if _, err := db.ExecContext(ctx, `UPDATE budget_account SET leased_micros = 0
 		WHERE tenant_id = ? AND budget_scope = 'daily'`, tenantBytes); err != nil {
@@ -826,32 +639,7 @@ func TestConcurrentSettlementSharedAccount(t *testing.T) {
 	if err := store.EnsureAccount(ctx, line, "daily", now, "USD", count*2500); err != nil {
 		t.Fatal(err)
 	}
-	var batch []lease.SettlementParams
-	for i := range count {
-		grant, err := store.AllocateLease(ctx, line, "daily", now, "shared", 2500, time.Minute)
-		if err != nil {
-			t.Fatal(err)
-		}
-		p := lease.SettlementParams{
-			TenantID:       id,
-			ReservationID:  randomUUIDString(t),
-			Outcome:        lease.OutcomeBillable,
-			ActualAmount:   2000,
-			Currency:       "USD",
-			SourceEventKey: hex.EncodeToString(randomHex(t, 32)),
-			Demands:        []lease.Demand{{ScopeID: grant.ScopeID, AmountMicros: 2500}},
-			LeaseIDs:       map[string]string{grant.ScopeID: grant.LeaseID},
-			EventID:        randomUUIDString(t),
-			AuctionID:      randomUUIDString(t),
-			BidID:          randomUUIDString(t),
-			ImpID:          "1",
-			OccurredAt:     now,
-		}
-		if i%2 == 0 {
-			p.Outcome, p.ActualAmount = lease.OutcomeLoss, 0
-		}
-		batch = append(batch, p)
-	}
+	batch := sharedAccountBatch(t, ctx, store, id, line, now, count)
 	done := make(chan error, count)
 	start := time.Now()
 	for _, p := range batch {
@@ -906,12 +694,243 @@ func TestConcurrentLossReplayAcrossStores(t *testing.T) {
 	p := lease.SettlementParams{TenantID: id, ReservationID: randomUUIDString(t), Outcome: lease.OutcomeLoss, Currency: "USD",
 		SourceEventKey: "loss:" + randomUUIDString(t), Demands: []lease.Demand{{ScopeID: grant.ScopeID, AmountMicros: 2500}},
 		LeaseIDs: map[string]string{grant.ScopeID: grant.LeaseID}}
+	replayAcrossStores(t, ctx, db, tenant, grant, a, b, p)
+	// The same source event for a different reservation is a collision,
+	// not a replay. Its attempted lease and account updates must roll back.
+	collision := p
+	collision.ReservationID = randomUUIDString(t)
+	if err := b.SettleReservation(ctx, collision); err == nil {
+		t.Fatal("source collision accepted as replay")
+	}
+	var leased, spent, count int64
+	if err := db.QueryRowContext(ctx, `SELECT leased_micros,spent_micros,(SELECT COUNT(*) FROM budget_reservation_settlement WHERE tenant_id=?) FROM budget_account WHERE tenant_id=?`, tenant, tenant).Scan(&leased, &spent, &count); err != nil {
+		t.Fatal(err)
+	}
+	if leased != 2500 || spent != 0 || count != 1 {
+		t.Fatalf("leased=%d spent=%d count=%d", leased, spent, count)
+	}
+}
+
+func closeTestResource(t *testing.T, resource io.Closer) {
+	t.Helper()
+	if err := resource.Close(); err != nil {
+		t.Error(err)
+	}
+}
+
+func rollbackTestTx(t *testing.T, tx *sql.Tx) {
+	t.Helper()
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		t.Error(err)
+	}
+}
+
+func enableTestSettlementCache(t *testing.T, store *lease.SQLBudgetStore) *valkey.Client {
+	t.Helper()
+	cacheAddr := os.Getenv("DSP_VALKEY_TEST_ADDR")
+	var cache *valkey.Client
+	if cacheAddr != "" {
+		cache = &valkey.Client{Address: cacheAddr, Username: os.Getenv("DSP_VALKEY_TEST_USER"), Password: os.Getenv("DSP_VALKEY_TEST_PASSWORD")}
+		t.Cleanup(func() { closeTestResource(t, cache) })
+		if result, err := cache.Do(t.Context(), "PING"); err != nil || result != "PONG" {
+			t.Fatalf("test Valkey PING = %v, %v", result, err)
+		}
+		store.EnableSettlementCache(cache, "integration-original")
+	}
+	return cache
+}
+
+func assertBillableSpend(t *testing.T, ctx context.Context, db *sql.DB, tenantBytes, advertiserBytes, campaignBytes, lineItemBytes []byte, wantAmount int64, wantEntries int) {
+	t.Helper()
+	var entries int
+	var amount int64
+	var advertiserRead, campaignRead, lineItemRead []byte
+	var entryType string
+	row := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM advertiser_spend_ledger WHERE tenant_id = ?`, tenantBytes)
+	if err := row.Scan(&entries); err != nil {
+		t.Fatalf("count spend ledger: %v", err)
+	}
+	if entries != wantEntries {
+		t.Fatalf("spend ledger entries = %d, want %d", entries, wantEntries)
+	}
+	row = db.QueryRowContext(ctx, `SELECT amount_micros, advertiser_id, campaign_id, line_item_id, entry_type
+			FROM advertiser_spend_ledger WHERE tenant_id = ?`, tenantBytes)
+	if err := row.Scan(&amount, &advertiserRead, &campaignRead, &lineItemRead, &entryType); err != nil {
+		t.Fatalf("read spend ledger: %v", err)
+	}
+	if amount != wantAmount {
+		t.Fatalf("spend amount = %d, want %d", amount, wantAmount)
+	}
+	if entryType != "billable" {
+		t.Fatalf("entry type = %q, want billable", entryType)
+	}
+	if hex.EncodeToString(advertiserRead) != hex.EncodeToString(advertiserBytes) ||
+		hex.EncodeToString(campaignRead) != hex.EncodeToString(campaignBytes) ||
+		hex.EncodeToString(lineItemRead) != hex.EncodeToString(lineItemBytes) {
+		t.Fatalf("spend attribution does not match the seeded line item")
+	}
+	var deliveries, settlements int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dsp_delivery_event WHERE tenant_id = ?`, tenantBytes).Scan(&deliveries); err != nil {
+		t.Fatalf("count delivery events: %v", err)
+	}
+	if deliveries != 1 {
+		t.Fatalf("delivery events = %d, want 1", deliveries)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM budget_reservation_settlement WHERE tenant_id = ?`, tenantBytes).Scan(&settlements); err != nil {
+		t.Fatalf("count settlements: %v", err)
+	}
+	if settlements != 1 {
+		t.Fatalf("settlements = %d, want 1", settlements)
+	}
+}
+
+func assertCachedReplay(t *testing.T, cache *valkey.Client, tenantID string, params lease.SettlementParams) {
+	t.Helper()
+	closedDB := newIntegrationDB(t)
+	if err := closedDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	replay, err := lease.NewSQLBudgetStore(closedDB, tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay.EnableSettlementCache(cache, "integration-original")
+	if err := replay.SettleReservation(t.Context(), params); err != nil {
+		t.Fatalf("cached replay: %v", err)
+	}
+	conflict := params
+	conflict.ActualAmount++
+	if err := replay.SettleReservation(t.Context(), conflict); err == nil {
+		t.Fatal("receipt accepted a different amount without a database")
+	}
+	replay.EnableSettlementCache(cache, "integration-after-restore")
+	if err := replay.SettleReservation(t.Context(), params); err == nil {
+		t.Fatal("receipt survived an epoch rotation")
+	}
+}
+
+func assertDailySpend(t *testing.T, ctx context.Context, db *sql.DB, tenantBytes, lineItemBytes []byte) {
+	t.Helper()
+	// Spend and the leased hold must both leave the account.
+	var spent, leased int64
+	if err := db.QueryRowContext(ctx, `SELECT spent_micros, leased_micros FROM budget_account
+		WHERE tenant_id = ? AND line_item_id = ? AND budget_scope = 'daily'`, tenantBytes, lineItemBytes).Scan(&spent, &leased); err != nil {
+		t.Fatalf("read budget account: %v", err)
+	}
+	if spent != 2500 {
+		t.Fatalf("spent_micros = %d, want 2500", spent)
+	}
+	if leased != 0 {
+		t.Fatalf("leased_micros = %d, want 0", leased)
+	}
+}
+
+func setupDailyLease(t *testing.T, ctx context.Context, db *sql.DB, owner string) (*lease.SQLBudgetStore, []byte, string, time.Time, lease.LeaseGrant) {
+	t.Helper()
+	tenantBytes := randomHex(t, 16)
+	advertiserBytes := randomHex(t, 16)
+	campaignBytes := randomHex(t, 16)
+	lineItemBytes := randomHex(t, 16)
+	seedLineItem(t, ctx, db, tenantBytes, advertiserBytes, campaignBytes, lineItemBytes, "USD")
+
+	tenantID := hex.EncodeToString(tenantBytes)
+	lineItemID := hex.EncodeToString(lineItemBytes)
+	store, err := lease.NewSQLBudgetStore(db, tenantID)
+	if err != nil {
+		t.Fatalf("new budget store: %v", err)
+	}
+	now := time.Now().UTC()
+	if err := store.EnsureAccount(ctx, lineItemID, "daily", now, "USD", 10_000_000); err != nil {
+		t.Fatalf("ensure account: %v", err)
+	}
+	grant, err := store.AllocateLease(ctx, lineItemID, "daily", now, owner, 2500, 30*time.Second)
+	if err != nil {
+		t.Fatalf("allocate lease: %v", err)
+	}
+	return store, tenantBytes, lineItemID, now, grant
+}
+
+func exerciseSpendReversals(t *testing.T, ctx context.Context, store *lease.SQLBudgetStore, entryID string) {
+	t.Helper()
+	partial, err := store.AppendSpendReversal(ctx, entryID, domain.Micros(1000), "partial refund")
+	if err != nil {
+		t.Fatalf("partial reversal: %v", err)
+	}
+	replay, err := store.AppendSpendReversal(ctx, entryID, domain.Micros(1000), "partial refund")
+	if err != nil {
+		t.Fatalf("replayed reversal: %v", err)
+	}
+	if replay != partial {
+		t.Fatalf("replayed reversal = %s, want %s", replay, partial)
+	}
+	if _, err := store.AppendSpendReversal(ctx, entryID, domain.Micros(2000), "over-refund"); !errors.Is(err, lease.ErrInvalidSettlement) {
+		t.Fatalf("over reversal error = %v, want ErrInvalidSettlement", err)
+	}
+	if _, err := store.AppendSpendReversal(ctx, randomUUIDString(t), domain.Micros(1), "missing"); !errors.Is(err, lease.ErrSpendEntryNotFound) {
+		t.Fatalf("missing entry error = %v, want ErrSpendEntryNotFound", err)
+	}
+
+	if _, err := store.AppendSpendReversal(ctx, entryID, domain.Micros(1500), "final refund"); err != nil {
+		t.Fatalf("final reversal: %v", err)
+	}
+}
+
+func assertNoWinSpend(t *testing.T, ctx context.Context, db *sql.DB, tenantBytes []byte) {
+	t.Helper()
+	var spends, settlements int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM advertiser_spend_ledger WHERE tenant_id = ?`, tenantBytes).Scan(&spends); err != nil {
+		t.Fatalf("count spend ledger: %v", err)
+	}
+	if spends != 0 {
+		t.Fatalf("spend entries = %d, want 0 for a non-billable win", spends)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM budget_reservation_settlement WHERE tenant_id = ?`, tenantBytes).Scan(&settlements); err != nil {
+		t.Fatalf("count settlements: %v", err)
+	}
+	if settlements != 0 {
+		t.Fatalf("settlements = %d, want 0 for a non-billable win", settlements)
+	}
+}
+
+func sharedAccountBatch(t *testing.T, ctx context.Context, store *lease.SQLBudgetStore, id, line string, now time.Time, count int) []lease.SettlementParams {
+	t.Helper()
+	batch := make([]lease.SettlementParams, 0, count)
+	for i := range count {
+		grant, err := store.AllocateLease(ctx, line, "daily", now, "shared", 2500, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := lease.SettlementParams{
+			TenantID:       id,
+			ReservationID:  randomUUIDString(t),
+			Outcome:        lease.OutcomeBillable,
+			ActualAmount:   2000,
+			Currency:       "USD",
+			SourceEventKey: hex.EncodeToString(randomHex(t, 32)),
+			Demands:        []lease.Demand{{ScopeID: grant.ScopeID, AmountMicros: 2500}},
+			LeaseIDs:       map[string]string{grant.ScopeID: grant.LeaseID},
+			EventID:        randomUUIDString(t),
+			AuctionID:      randomUUIDString(t),
+			BidID:          randomUUIDString(t),
+			ImpID:          "1",
+			OccurredAt:     now,
+		}
+		if i%2 == 0 {
+			p.Outcome, p.ActualAmount = lease.OutcomeLoss, 0
+		}
+		batch = append(batch, p)
+	}
+	return batch
+}
+
+func replayAcrossStores(t *testing.T, ctx context.Context, db *sql.DB, tenant []byte, grant lease.LeaseGrant, a, b *lease.SQLBudgetStore, p lease.SettlementParams) {
+	t.Helper()
 	// Hold the row until both replicas have opened their transactions.
 	blocker, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer blocker.Rollback()
+	defer rollbackTestTx(t, blocker)
 	var held int64
 	if err := blocker.QueryRowContext(ctx, "SELECT held_micros FROM budget_lease WHERE tenant_id=? AND lease_id=UNHEX(?) FOR UPDATE", tenant, grant.LeaseID).Scan(&held); err != nil {
 		t.Fatal(err)
@@ -931,19 +950,5 @@ func TestConcurrentLossReplayAcrossStores(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Error(err)
 		}
-	}
-	// The same source event for a different reservation is a collision,
-	// not a replay. Its attempted lease and account updates must roll back.
-	collision := p
-	collision.ReservationID = randomUUIDString(t)
-	if err := b.SettleReservation(ctx, collision); err == nil {
-		t.Fatal("source collision accepted as replay")
-	}
-	var leased, spent, count int64
-	if err := db.QueryRowContext(ctx, `SELECT leased_micros,spent_micros,(SELECT COUNT(*) FROM budget_reservation_settlement WHERE tenant_id=?) FROM budget_account WHERE tenant_id=?`, tenant, tenant).Scan(&leased, &spent, &count); err != nil {
-		t.Fatal(err)
-	}
-	if leased != 2500 || spent != 0 || count != 1 {
-		t.Fatalf("leased=%d spent=%d count=%d", leased, spent, count)
 	}
 }

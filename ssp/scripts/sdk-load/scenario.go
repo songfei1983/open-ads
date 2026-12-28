@@ -69,7 +69,7 @@ func caseURL(kind string, body json.RawMessage) (string, error) {
 		}
 		if err := json.Unmarshal(body, &notice); err != nil || notice.BidID == "" ||
 			strings.ContainsFunc(notice.BidID, func(r rune) bool {
-				return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-')
+				return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-'
 			}) {
 			return "", errors.New("invalid settlement bid ID")
 		}
@@ -83,57 +83,34 @@ func classifyResponse(kind string, status int, data []byte) string {
 	if kind == "settlement" && status == http.StatusNoContent && len(data) == 0 {
 		return "settled"
 	}
-	if status != http.StatusOK && !((kind == "impression" || kind == "viewability") && status == http.StatusAccepted) {
+	accepted := (kind == "impression" || kind == "viewability") && status == http.StatusAccepted
+	if status != http.StatusOK && !accepted {
 		return "unexpected_response"
 	}
-	var payload struct {
-		Status   string            `json:"status"`
-		SeatBid  []json.RawMessage `json:"seatbid"`
-		NoBid    *int              `json:"nbr"`
-		Segments *[]struct {
-			ID string `json:"id"`
-		} `json:"segments"`
-	}
+	var payload caseResponse
 	if json.Unmarshal(data, &payload) != nil {
 		return "unexpected_response"
 	}
+	return payload.outcome(kind, status)
+}
+
+func (payload caseResponse) outcome(kind string, status int) string {
 	switch kind {
 	case "sdk":
 		if payload.Status == "filled" || payload.Status == "no_fill" {
 			return payload.Status
 		}
-	case "viewability":
-		if (status == http.StatusAccepted && payload.Status == "accepted") || (status == http.StatusOK && payload.Status == "unmatched") {
+	case "impression", "viewability":
+		if status == http.StatusAccepted && payload.Status == "accepted" {
 			return payload.Status
 		}
-	case "impression":
-		if (status == http.StatusAccepted && payload.Status == "accepted") ||
-			(status == http.StatusOK && payload.Status == "duplicate") {
+		if status == http.StatusOK && ((kind == "impression" && payload.Status == "duplicate") || (kind == "viewability" && payload.Status == "unmatched")) {
 			return payload.Status
 		}
 	case "bid":
-		for _, seat := range payload.SeatBid {
-			var bids struct {
-				Bid []struct {
-					ID string `json:"id"`
-				} `json:"bid"`
-			}
-			if json.Unmarshal(seat, &bids) == nil && len(bids.Bid) > 0 && bids.Bid[0].ID != "" {
-				return "bid"
-			}
-		}
-		if payload.NoBid != nil {
-			return "no_bid"
-		}
+		return payload.bidOutcome()
 	case "resolve":
-		if payload.Segments != nil {
-			if len(*payload.Segments) == 0 {
-				return "empty"
-			}
-			if len(*payload.Segments) == 1 && (*payload.Segments)[0].ID == "seg-tech-enthusiasts" {
-				return "segments"
-			}
-		}
+		return payload.resolveOutcome()
 	}
 	return "unexpected_response"
 }
@@ -148,4 +125,42 @@ func loadBaseURL(port string) string {
 		}
 	}
 	return scheme + "://127.0.0.1:" + port
+}
+
+type caseResponse struct {
+	Status   string            `json:"status"`
+	SeatBid  []json.RawMessage `json:"seatbid"`
+	NoBid    *int              `json:"nbr"`
+	Segments *[]struct {
+		ID string `json:"id"`
+	} `json:"segments"`
+}
+
+func (payload caseResponse) bidOutcome() string {
+	for _, seat := range payload.SeatBid {
+		var bids struct {
+			Bid []struct {
+				ID string `json:"id"`
+			} `json:"bid"`
+		}
+		if json.Unmarshal(seat, &bids) == nil && len(bids.Bid) > 0 && bids.Bid[0].ID != "" {
+			return "bid"
+		}
+	}
+	if payload.NoBid != nil {
+		return "no_bid"
+	}
+	return "unexpected_response"
+}
+
+func (payload caseResponse) resolveOutcome() string {
+	if payload.Segments != nil {
+		if len(*payload.Segments) == 0 {
+			return "empty"
+		}
+		if len(*payload.Segments) == 1 && (*payload.Segments)[0].ID == "seg-tech-enthusiasts" {
+			return "segments"
+		}
+	}
+	return "unexpected_response"
 }

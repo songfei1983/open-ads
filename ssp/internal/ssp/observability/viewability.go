@@ -2,7 +2,7 @@ package observability
 
 import (
 	"crypto/sha256"
-	"fmt"
+
 	"io"
 	"sync"
 	"time"
@@ -78,7 +78,7 @@ func (v *Views) write(w io.Writer) {
 	pending := len(v.pending)
 	v.mu.Unlock()
 	for i, label := range []string{"viewable", "below_threshold", "missing", "overflow", "unmatched"} {
-		fmt.Fprintf(w, "open_ads_ssp_viewability_total{outcome=%q} %d\n", label, counts[i])
+		writeMetric(w, "open_ads_ssp_viewability_total{outcome=%q} %d\n", label, counts[i])
 	}
-	fmt.Fprintf(w, "open_ads_ssp_viewability_pending %d\n", pending)
+	writeMetric(w, "open_ads_ssp_viewability_pending %d\n", pending)
 }

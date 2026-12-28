@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -42,7 +43,7 @@ type impressionRequest struct {
 func (t *Tracker) Handle(w http.ResponseWriter, r *http.Request, audience string) {
 	ctx, finish := telemetry.Stage(r.Context(), "business", "ssp.impression.process")
 	defer finish()
-	r = r.WithContext(ctx)
+
 	var auctionID, creativeID, eventID string
 	reason := "unavailable"
 	respond := func(code int, status string) {
@@ -76,26 +77,57 @@ func (t *Tracker) Handle(w http.ResponseWriter, r *http.Request, audience string
 	}
 	auctionID, creativeID = claims.AuctionID, claims.CreativeID
 	reason = "invalid_amount"
+	imp, ok := makeImpression(claims, request.OccurredAt, now)
+	if !ok {
+		respond(http.StatusBadRequest, "rejected")
+		return
+	}
+	reason = "ledger_failed"
+	result, err := t.Store.RecordImpression(ctx, imp)
+	if err != nil {
+		if errors.Is(err, ledger.ErrEntryNotFound) {
+			respond(http.StatusBadRequest, "rejected")
+			return
+		}
+		respond(http.StatusServiceUnavailable, "rejected")
+		return
+	}
+	eventID = result.EventID
+	reason = result.Status
+	t.beginView(audience, request, result.Status)
+	status := http.StatusAccepted
+	if result.Status == "duplicate" {
+		status = http.StatusOK
+	}
+	respond(status, result.Status)
+}
+
+func (t *Tracker) beginView(audience string, request impressionRequest, status string) {
+	if audience == token.AudienceEvent && string(request.Measure) == "true" && status == "accepted" && t.Metrics != nil {
+		t.Metrics.Views.Begin(request.EventToken)
+	}
+
+}
+
+func makeImpression(claims token.EventClaims, occurred string, now time.Time) (ledger.Impression, bool) {
 	amount := claims.BillableMicros
 	if amount <= 0 {
 		computed, err := domain.CalculateBillableFromCPM(domain.Micros(claims.BidCPMMicros), 1)
 		if err != nil || computed <= 0 {
-			respond(http.StatusBadRequest, "rejected")
-			return
+			return ledger.Impression{}, false
 		}
 		amount = int64(computed)
 	}
 	occurredAt := now
-	if request.OccurredAt != "" {
-		if parsed, err := time.Parse(time.RFC3339Nano, request.OccurredAt); err == nil {
+	if occurred != "" {
+		if parsed, err := time.Parse(time.RFC3339Nano, occurred); err == nil {
 			occurredAt = parsed.UTC()
-		} else if parsed, err := time.Parse(time.RFC3339, request.OccurredAt); err == nil {
+		} else if parsed, err := time.Parse(time.RFC3339, occurred); err == nil {
 			occurredAt = parsed.UTC()
 		}
 	}
 
-	reason = "ledger_failed"
-	result, err := t.Store.RecordImpression(r.Context(), ledger.Impression{
+	return ledger.Impression{
 		AuctionID:      claims.AuctionID,
 		BidID:          claims.BidID,
 		ImpID:          claims.ImpID,
@@ -109,25 +141,8 @@ func (t *Tracker) Handle(w http.ResponseWriter, r *http.Request, audience string
 		OccurredAt:     occurredAt,
 		ReservationRef: claims.Reservation,
 		BURLTarget:     claims.BURLTarget,
-	})
-	if err != nil {
-		if errors.Is(err, ledger.ErrEntryNotFound) {
-			respond(http.StatusBadRequest, "rejected")
-			return
-		}
-		respond(http.StatusServiceUnavailable, "rejected")
-		return
-	}
-	eventID = result.EventID
-	reason = result.Status
-	if audience == token.AudienceEvent && string(request.Measure) == "true" && result.Status == "accepted" && t.Metrics != nil {
-		t.Metrics.Views.Begin(request.EventToken)
-	}
-	status := http.StatusAccepted
-	if result.Status == "duplicate" {
-		status = http.StatusOK
-	}
-	respond(status, result.Status)
+	}, true
+
 }
 
 func writeImpression(w http.ResponseWriter, status int, outcome string) {
@@ -135,7 +150,9 @@ func writeImpression(w http.ResponseWriter, status int, outcome string) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Access-Control-Allow-Origin", "null")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"status": outcome})
+	if err := json.NewEncoder(w).Encode(map[string]string{"status": outcome}); err != nil {
+		slog.Debug("write impression response", "error", err)
+	}
 }
 
 // HandleView accepts a single observation. It never calls the ledger.

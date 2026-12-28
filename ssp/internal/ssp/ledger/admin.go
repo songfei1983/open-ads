@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -48,6 +49,10 @@ func (h *adminHandler) serve(w http.ResponseWriter, r *http.Request) {
 		adminError(w, http.StatusUnauthorized, "unauthenticated", "valid bearer token required")
 		return
 	}
+	h.route(w, r)
+}
+
+func (h *adminHandler) route(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/admin/v1/")
 	switch {
 	case path == "billable-outbox" && r.Method == http.MethodGet:
@@ -264,5 +269,7 @@ func adminJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(payload)
+	if err := json.NewEncoder(w).Encode(payload); err != nil {
+		slog.Debug("write ledger response", "error", err)
+	}
 }

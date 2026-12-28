@@ -6,7 +6,10 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"html"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -56,7 +59,7 @@ func (r *Renderer) Render(w http.ResponseWriter, req *http.Request, rawToken str
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+
 		"'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors "+frameAncestors)
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(renderShell(claims, rawToken, nonce)))
+	writeRenderBody(w, []byte(renderShell(claims, rawToken, nonce)))
 	telemetry.Payload(ctx, "render.result", map[string]any{
 		"auction_id": claims.AuctionID, "creative_id": claims.CreativeID, "status": "served",
 		"width": claims.Width, "height": claims.Height,
@@ -79,7 +82,7 @@ func (r *Renderer) Asset(w http.ResponseWriter, req *http.Request, rawToken stri
 	}
 	payload, err := r.Store.Read(claims.AssetRef, claims.AssetSHA256)
 	if err != nil {
-		if err == ErrAssetTampered {
+		if errors.Is(err, ErrAssetTampered) {
 			telemetry.Payload(ctx, "asset.result", map[string]any{"status": "asset_mismatch", "creative_id": claims.CreativeID})
 			r.observe("tampered")
 			writeRenderError(w, http.StatusServiceUnavailable, "asset_tampered_detected")
@@ -105,7 +108,7 @@ func (r *Renderer) Asset(w http.ResponseWriter, req *http.Request, rawToken stri
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox; base-uri 'none'; form-action 'none'")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(payload)
+	writeRenderBody(w, payload)
 	r.observe("served")
 	telemetry.Payload(ctx, "asset.result", map[string]any{
 		"auction_id": claims.AuctionID, "creative_id": claims.CreativeID,
@@ -218,14 +221,23 @@ func normalizeMIME(value string) (string, bool) {
 }
 
 func jsonString(value string) string {
-	escaped := strings.ReplaceAll(value, "\\", "\\\\")
-	escaped = strings.ReplaceAll(escaped, "\"", "\\\"")
-	return "\"" + escaped + "\""
+	// JSON encoding also escapes HTML delimiters in inline script data.
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return `""`
+	}
+	return string(encoded)
 }
 
 func writeRenderError(w http.ResponseWriter, status int, code string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_, _ = w.Write([]byte(`{"code":"` + code + `"}`))
+	writeRenderBody(w, []byte(`{"code":"`+code+`"}`))
+}
+
+func writeRenderBody(w http.ResponseWriter, body []byte) {
+	if _, err := w.Write(body); err != nil {
+		slog.Debug("write render response", "error", err)
+	}
 }

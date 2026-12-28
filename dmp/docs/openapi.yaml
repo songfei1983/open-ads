@@ -41,8 +41,9 @@ components:
       in: header
       required: false
       description: |
-        可选。同一 key + 同一路由 + 相同请求体重复提交时，返回首次成功响应并带 `Idempotency-Replayed: true`；
-        同一 key 配不同请求体返回 `409 idempotency_key_reuse`；只记录 2xx 响应，失败可重试。
+        可选。创建快照和登记撤回时，在同一租户、同一路由下，同一 key 配相同请求体字节可重放已保存的 2xx 状态码和正文，
+        并带 `Idempotency-Replayed: true`。成功记录至少保留 7 天。同一 key 配不同请求体返回 `409 idempotency_key_reuse`。
+        收到 `503 idempotency_unavailable` 时业务操作可能已生效，重试前请核对结果。并发首次提交仍可能重复执行。
       schema:
         type: string
         maxLength: 128
@@ -581,6 +582,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: 幂等存储不可用。若保存响应失败，快照作业可能已创建。
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /internal/v1/snapshots/{snapshot_id}:
     get:
       tags: [internal]
@@ -782,7 +788,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "503":
-          description: deny gate 或撤回存储不可用，请重试
+          description: deny gate、撤回存储或幂等存储不可用。撤回可能已生效，请先核对状态。
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

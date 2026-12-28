@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -219,7 +220,11 @@ func (h *handler) uploadAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.MultipartForm != nil {
-		defer r.MultipartForm.RemoveAll()
+		defer func() {
+			if err := r.MultipartForm.RemoveAll(); err != nil {
+				slog.Warn("remove DSP upload files", "error", err)
+			}
+		}()
 	}
 	if r.MultipartForm == nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "multipart asset upload is invalid")
@@ -245,7 +250,7 @@ func (h *handler) uploadAsset(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "uploaded file is unavailable")
 		return
 	}
-	defer file.Close()
+	defer closeResource(file)
 	expectedHash := ""
 	if values := r.MultipartForm.Value["expected_sha256"]; len(values) == 1 {
 		expectedHash = values[0]
@@ -356,16 +361,7 @@ func (h *handler) writeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, domain.ErrInvalidUUID):
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "resource id is invalid")
 	default:
-		var mysqlError *mysql.MySQLError
-		if errors.As(err, &mysqlError) && mysqlError.Number == 1062 {
-			writeAPIError(w, http.StatusConflict, "resource_conflict", "resource already exists")
-			return
-		}
-		if errors.As(err, &mysqlError) && mysqlError.Number == 1452 {
-			writeAPIError(w, http.StatusUnprocessableEntity, "invalid_reference", "referenced resource does not exist")
-			return
-		}
-		writeAPIError(w, http.StatusInternalServerError, "internal_error", "request could not be completed")
+		writeStorageError(w, err)
 	}
 }
 
@@ -401,7 +397,7 @@ func writeAPIError(w http.ResponseWriter, status int, code, message string) {
 func writeJSON(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(data)
+	reportWriteError(json.NewEncoder(w).Encode(data))
 }
 
 type creativeRegistryPayload struct {
@@ -428,59 +424,12 @@ func (h *handler) syncCreativeRegistry(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusServiceUnavailable, "ssp_sync_unconfigured", "SSP creative registry sync is not configured")
 		return
 	}
-	// D-01 replaces this operator supplied target with mTLS endpoint identity.
-	// In the sandbox the SSP endpoint id may be passed per sync request.
-	targetEndpoint := h.sspSync.EndpointID
-	if r.Body != nil {
-		var request struct {
-			DSPEndpointID string `json:"dsp_endpoint_id"`
-		}
-		_ = json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&request)
-		if request.DSPEndpointID != "" {
-			targetEndpoint = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(request.DSPEndpointID), "-", ""))
-		}
-	}
+	targetEndpoint := h.syncEndpoint(r)
 	if targetEndpoint == "" {
 		writeAPIError(w, http.StatusUnprocessableEntity, "ssp_endpoint_required", "an SSP DSP endpoint id is required for sync")
 		return
 	}
-	creatives, err := h.store.ListPublishedCreatives(r.Context())
-	if err != nil {
-		h.writeError(w, err)
-		return
-	}
-	payload := creativeRegistryPayload{Creatives: make([]creativeRegistryEntry, 0, len(creatives))}
-	for _, creative := range creatives {
-		payload.Creatives = append(payload.Creatives, creativeRegistryEntry{
-			CreativeID: creative.ID, AssetRef: creative.AssetRef, AssetSHA256: creative.AssetSHA256,
-			Width: creative.Width, Height: creative.Height, MIMEType: creative.MIMEType,
-			LandingURLHost: creative.LandingURLHost, LandingURL: creative.LandingURL,
-			Status: "active", Version: creative.Version,
-		})
-	}
-	videos, err := h.store.VideoCreatives(r.Context())
-	if err != nil {
-		h.writeError(w, err)
-		return
-	}
-	tenant := hex.EncodeToString(h.store.tenantID)
-	for _, video := range videos {
-		if video.LineItemID == "" {
-			continue
-		}
-		meta, err := video.Metadata(tenant)
-		if err != nil {
-			h.writeError(w, err)
-			return
-		}
-		u, _ := url.Parse(meta.LandingURL)
-		payload.Creatives = append(payload.Creatives, creativeRegistryEntry{
-			CreativeID: video.ID, AssetRef: meta.AssetRef, AssetSHA256: meta.Hash,
-			Width: meta.Width, Height: meta.Height, MIMEType: meta.MIMEType,
-			LandingURLHost: u.Hostname(), LandingURL: meta.LandingURL, Status: "active", Version: 1,
-		})
-	}
-	body, err := json.Marshal(payload)
+	body, err := h.registryBody(r.Context())
 	if err != nil {
 		h.writeError(w, err)
 		return
@@ -504,12 +453,84 @@ func (h *handler) syncCreativeRegistry(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadGateway, "ssp_sync_failed", "SSP creative registry sync failed")
 		return
 	}
-	defer response.Body.Close()
+	defer closeResource(response.Body)
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		writeAPIError(w, http.StatusBadGateway, "ssp_sync_rejected", "SSP rejected the creative registry sync")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, io.LimitReader(response.Body, 1<<20))
+	_, err = io.Copy(w, io.LimitReader(response.Body, 1<<20))
+	reportWriteError(err)
+}
+
+func writeStorageError(w http.ResponseWriter, err error) {
+	var mysqlError *mysql.MySQLError
+	if errors.As(err, &mysqlError) && mysqlError.Number == 1062 {
+		writeAPIError(w, http.StatusConflict, "resource_conflict", "resource already exists")
+		return
+	}
+	if errors.As(err, &mysqlError) && mysqlError.Number == 1452 {
+		writeAPIError(w, http.StatusUnprocessableEntity, "invalid_reference", "referenced resource does not exist")
+		return
+	}
+	writeAPIError(w, http.StatusInternalServerError, "internal_error", "request could not be completed")
+}
+
+func (h *handler) syncEndpoint(r *http.Request) string {
+	// D-01 replaces this operator supplied target with mTLS endpoint identity.
+	// In the sandbox the SSP endpoint id may be passed per sync request.
+	targetEndpoint := h.sspSync.EndpointID
+	if r.Body != nil {
+		var request struct {
+			DSPEndpointID string `json:"dsp_endpoint_id"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&request); err != nil && request.DSPEndpointID == "" {
+			return targetEndpoint
+		}
+		if request.DSPEndpointID != "" {
+			targetEndpoint = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(request.DSPEndpointID), "-", ""))
+		}
+	}
+	return targetEndpoint
+}
+
+func (h *handler) registryBody(ctx context.Context) ([]byte, error) {
+	creatives, err := h.store.ListPublishedCreatives(ctx)
+	if err != nil {
+		return nil, err
+	}
+	payload := creativeRegistryPayload{Creatives: make([]creativeRegistryEntry, 0, len(creatives))}
+	for _, creative := range creatives {
+		payload.Creatives = append(payload.Creatives, creativeRegistryEntry{
+			CreativeID: creative.ID, AssetRef: creative.AssetRef, AssetSHA256: creative.AssetSHA256,
+			Width: creative.Width, Height: creative.Height, MIMEType: creative.MIMEType,
+			LandingURLHost: creative.LandingURLHost, LandingURL: creative.LandingURL,
+			Status: "active", Version: creative.Version,
+		})
+	}
+	videos, err := h.store.VideoCreatives(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tenant := hex.EncodeToString(h.store.tenantID)
+	for _, video := range videos {
+		if video.LineItemID == "" {
+			continue
+		}
+		meta, err := video.Metadata(tenant)
+		if err != nil {
+			return nil, err
+		}
+		u, err := url.Parse(meta.LandingURL)
+		if err != nil {
+			return nil, err
+		}
+		payload.Creatives = append(payload.Creatives, creativeRegistryEntry{
+			CreativeID: video.ID, AssetRef: meta.AssetRef, AssetSHA256: meta.Hash,
+			Width: meta.Width, Height: meta.Height, MIMEType: meta.MIMEType,
+			LandingURLHost: u.Hostname(), LandingURL: meta.LandingURL, Status: "active", Version: 1,
+		})
+	}
+	return json.Marshal(payload)
 }

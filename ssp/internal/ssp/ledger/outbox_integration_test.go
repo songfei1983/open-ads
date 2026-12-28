@@ -27,8 +27,13 @@ func TestConcurrentSendersDeliverEachEventOnce(t *testing.T) {
 		var body struct {
 			EventID string `json:"event_id"`
 		}
-		payload, _ := io.ReadAll(r.Body)
-		_ = json.Unmarshal(payload, &body)
+		payload, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		if err := json.Unmarshal(payload, &body); err != nil {
+			t.Error(err)
+		}
 		mu.Lock()
 		delivered[body.EventID]++
 		mu.Unlock()
@@ -47,6 +52,21 @@ func TestConcurrentSendersDeliverEachEventOnce(t *testing.T) {
 		}
 	}
 
+	runConcurrentSenders(t, store, server)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(delivered) != events {
+		t.Fatalf("delivered %d distinct events, want %d", len(delivered), events)
+	}
+	for eventID, count := range delivered {
+		if count != 1 {
+			t.Fatalf("event %s delivered %d times, want 1", eventID, count)
+		}
+	}
+}
+
+func runConcurrentSenders(t *testing.T, store *ledger.Store, server *httptest.Server) {
+	t.Helper()
 	newSender := func() *ledger.Sender {
 		return &ledger.Sender{
 			Store:  store,
@@ -75,16 +95,5 @@ func TestConcurrentSendersDeliverEachEventOnce(t *testing.T) {
 	close(errs)
 	for err := range errs {
 		t.Fatalf("sender failed: %v", err)
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(delivered) != events {
-		t.Fatalf("delivered %d distinct events, want %d", len(delivered), events)
-	}
-	for eventID, count := range delivered {
-		if count != 1 {
-			t.Fatalf("event %s delivered %d times, want 1", eventID, count)
-		}
 	}
 }

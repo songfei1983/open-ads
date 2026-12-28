@@ -42,7 +42,7 @@ func BenchmarkResolveConnectionCapacity(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	b.Cleanup(func() { _ = conn.Close() })
+	b.Cleanup(func() { closeTestStore(b, conn.Close) })
 	for _, variant := range []struct {
 		capacity int
 		store    *snapshot.Store

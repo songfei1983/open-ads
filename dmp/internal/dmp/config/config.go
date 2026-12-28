@@ -62,6 +62,39 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	cfg, err := loadNumbers()
+	if err != nil {
+		return nil, err
+	}
+	identities, err := loadIdentities(workloadTLS)
+	if err != nil {
+		return nil, err
+	}
+	cfg.MTLSIdentities = identities
+	cfg.TLS = workloadTLS
+	cfg.RevocationJournalDir = os.Getenv("DMP_REVOCATION_JOURNAL_DIR")
+	cfg.ServiceName = getEnv("SERVICE_NAME", "open-ads-dmp")
+	cfg.Environment = getEnv("ENVIRONMENT", "development")
+	cfg.ConfigVersion = getEnv("CONFIG_VERSION", "dev")
+	cfg.ClickHouseAddr = getEnv("CLICKHOUSE_ADDR", "127.0.0.1:9000")
+	cfg.ClickHouseUser = getEnv("CLICKHOUSE_USER", "dmp_user")
+	cfg.ClickHousePassword = getEnv("CLICKHOUSE_PASSWORD", "dmp_clickhouse_password")
+	cfg.ClickHouseDatabase = getEnv("CLICKHOUSE_DATABASE", "dmp")
+	cfg.ValkeyAddr = getEnv("VALKEY_ADDR", "127.0.0.1:6379")
+	cfg.ValkeyUser = getEnv("DMP_VALKEY_USER", "dmp")
+	cfg.ValkeyPassword = getEnv("DMP_VALKEY_PASSWORD", "dmp_valkey_password")
+	cfg.AdminToken = strings.TrimSpace(getEnv("DMP_ADMIN_TOKEN", ""))
+	cfg.AdminTenantID = strings.TrimSpace(getEnv("DMP_ADMIN_TENANT_ID", ""))
+	cfg.AdminActor = getEnv("DMP_ADMIN_ACTOR", "dmp-admin")
+	cfg.InternalToken = strings.TrimSpace(getEnv("DMP_INTERNAL_TOKEN", ""))
+	cfg.LogLevel = getEnv("LOG_LEVEL", "INFO")
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+func loadNumbers() (*Config, error) {
 	port, err := getEnvInt("DMP_PORT", 8082)
 	if err != nil {
 		return nil, err
@@ -90,6 +123,18 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	return &Config{
+		Port:                    port,
+		RequestTimeout:          time.Duration(requestTimeout) * time.Millisecond,
+		MembershipRetentionDays: retentionDays,
+		EventRetentionDays:      eventRetentionDays,
+		PhysicalDeleteGraceMins: graceMins,
+		PhysicalDeleteSLADays:   slaDays,
+		RetentionInterval:       time.Duration(retentionIntervalMins) * time.Minute,
+	}, nil
+}
+
+func loadIdentities(workloadTLS *securehttp.Config) (map[string]authn.Identity, error) {
 	var identities map[string]authn.Identity
 	if workloadTLS != nil {
 		if err := json.Unmarshal([]byte(os.Getenv("DMP_MTLS_IDENTITIES")), &identities); err != nil || len(identities) == 0 {
@@ -102,82 +147,64 @@ func Load() (*Config, error) {
 			}
 		}
 	}
-	cfg := &Config{
-		MTLSIdentities:          identities,
-		RevocationJournalDir:    os.Getenv("DMP_REVOCATION_JOURNAL_DIR"),
-		TLS:                     workloadTLS,
-		ServiceName:             getEnv("SERVICE_NAME", "open-ads-dmp"),
-		Environment:             getEnv("ENVIRONMENT", "development"),
-		ConfigVersion:           getEnv("CONFIG_VERSION", "dev"),
-		Port:                    port,
-		ClickHouseAddr:          getEnv("CLICKHOUSE_ADDR", "127.0.0.1:9000"),
-		ClickHouseUser:          getEnv("CLICKHOUSE_USER", "dmp_user"),
-		ClickHousePassword:      getEnv("CLICKHOUSE_PASSWORD", "dmp_clickhouse_password"),
-		ClickHouseDatabase:      getEnv("CLICKHOUSE_DATABASE", "dmp"),
-		ValkeyAddr:              getEnv("VALKEY_ADDR", "127.0.0.1:6379"),
-		ValkeyUser:              getEnv("DMP_VALKEY_USER", "dmp"),
-		ValkeyPassword:          getEnv("DMP_VALKEY_PASSWORD", "dmp_valkey_password"),
-		RequestTimeout:          time.Duration(requestTimeout) * time.Millisecond,
-		AdminToken:              strings.TrimSpace(getEnv("DMP_ADMIN_TOKEN", "")),
-		AdminTenantID:           strings.TrimSpace(getEnv("DMP_ADMIN_TENANT_ID", "")),
-		AdminActor:              getEnv("DMP_ADMIN_ACTOR", "dmp-admin"),
-		InternalToken:           strings.TrimSpace(getEnv("DMP_INTERNAL_TOKEN", "")),
-		MembershipRetentionDays: retentionDays,
-		EventRetentionDays:      eventRetentionDays,
-		PhysicalDeleteGraceMins: graceMins,
-		PhysicalDeleteSLADays:   slaDays,
-		RetentionInterval:       time.Duration(retentionIntervalMins) * time.Minute,
-		LogLevel:                getEnv("LOG_LEVEL", "INFO"),
-	}
+	return identities, nil
+}
+
+func (cfg *Config) validate() error {
 	if !validLogLevel(cfg.LogLevel) {
-		return nil, fmt.Errorf("invalid log level: %q", cfg.LogLevel)
+		return fmt.Errorf("invalid log level: %q", cfg.LogLevel)
 	}
 
 	if cfg.Port <= 0 || cfg.Port > 65535 {
-		return nil, fmt.Errorf("invalid port: %d", cfg.Port)
+		return fmt.Errorf("invalid port: %d", cfg.Port)
 	}
 	if cfg.RequestTimeout <= 0 {
-		return nil, fmt.Errorf("request timeout must be positive")
+		return fmt.Errorf("request timeout must be positive")
 	}
 	if (cfg.AdminToken == "") != (cfg.AdminTenantID == "") {
-		return nil, fmt.Errorf("DMP_ADMIN_TOKEN and DMP_ADMIN_TENANT_ID must be configured together")
+		return fmt.Errorf("DMP_ADMIN_TOKEN and DMP_ADMIN_TENANT_ID must be configured together")
 	}
 	if cfg.AdminToken != "" && len(cfg.AdminToken) < 32 {
-		return nil, fmt.Errorf("DMP_ADMIN_TOKEN must be at least 32 characters")
+		return fmt.Errorf("DMP_ADMIN_TOKEN must be at least 32 characters")
 	}
 	if cfg.AdminTenantID != "" {
 		if err := domain.ValidateUUID32(strings.ReplaceAll(cfg.AdminTenantID, "-", "")); err != nil {
-			return nil, fmt.Errorf("invalid DMP_ADMIN_TENANT_ID: %w", err)
+			return fmt.Errorf("invalid DMP_ADMIN_TENANT_ID: %w", err)
 		}
 	}
 	if cfg.AdminActor == "" {
-		return nil, fmt.Errorf("DMP_ADMIN_ACTOR must not be empty")
+		return fmt.Errorf("DMP_ADMIN_ACTOR must not be empty")
 	}
 	if cfg.InternalToken != "" && len(cfg.InternalToken) < 32 {
-		return nil, fmt.Errorf("DMP_INTERNAL_TOKEN must be at least 32 characters")
+		return fmt.Errorf("DMP_INTERNAL_TOKEN must be at least 32 characters")
 	}
+	return cfg.validateRetentionAndProfile()
+}
+
+func (cfg *Config) validateRetentionAndProfile() error {
 	// Approved ceilings: identity mappings at most 3 months, events at most
 	// 12 months, physical deletion within 30 days of the trigger.
 	if cfg.MembershipRetentionDays < 1 || cfg.MembershipRetentionDays > 92 {
-		return nil, fmt.Errorf("DMP_MEMBERSHIP_RETENTION_DAYS must be between 1 and 92")
+		return fmt.Errorf("DMP_MEMBERSHIP_RETENTION_DAYS must be between 1 and 92")
 	}
 	if cfg.EventRetentionDays < 1 || cfg.EventRetentionDays > 365 {
-		return nil, fmt.Errorf("DMP_EVENT_RETENTION_DAYS must be between 1 and 365")
+		return fmt.Errorf("DMP_EVENT_RETENTION_DAYS must be between 1 and 365")
 	}
 	if cfg.PhysicalDeleteSLADays < 1 || cfg.PhysicalDeleteSLADays > 30 {
-		return nil, fmt.Errorf("DMP_PHYSICAL_DELETE_SLA_DAYS must be between 1 and 30")
+		return fmt.Errorf("DMP_PHYSICAL_DELETE_SLA_DAYS must be between 1 and 30")
 	}
 	if cfg.PhysicalDeleteGraceMins < 0 {
-		return nil, fmt.Errorf("DMP_PHYSICAL_DELETE_GRACE_MINUTES must not be negative")
+		return fmt.Errorf("DMP_PHYSICAL_DELETE_GRACE_MINUTES must not be negative")
 	}
 	if cfg.RetentionInterval < time.Minute {
-		return nil, fmt.Errorf("DMP_RETENTION_INTERVAL_MINUTES must be at least 1")
+		return fmt.Errorf("DMP_RETENTION_INTERVAL_MINUTES must be at least 1")
 	}
 
 	if os.Getenv("OPENADS_DEPLOYMENT_PROFILE") == "shared" && (cfg.RevocationJournalDir == "" || cfg.AdminToken == "" || cfg.InternalToken == "") {
-		return nil, fmt.Errorf("shared profile requires independent revocation journal and configured tenant services")
+		return fmt.Errorf("shared profile requires independent revocation journal and configured tenant services")
 	}
-	return cfg, nil
+	return nil
+
 }
 
 func validLogLevel(level string) bool {

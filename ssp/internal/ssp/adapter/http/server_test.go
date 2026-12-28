@@ -41,6 +41,7 @@ type harness struct {
 	ts       *httptest.Server
 	dsp      *httptest.Server
 	dmpCalls *atomic.Int32
+	bidCalls *atomic.Int32
 	asset    []byte
 	digest   string
 	cfg      *config.Config
@@ -71,7 +72,9 @@ func newBidHarness(t *testing.T, dmpStatus int, price float64, mint bool) *harne
 			w.WriteHeader(dmpStatus)
 			return
 		}
-		_, _ = w.Write([]byte(`{"segments":[{"id":"seg-golf","name":"Golf"}]}`))
+		if _, err := w.Write([]byte(`{"segments":[{"id":"seg-golf","name":"Golf"}]}`)); err != nil {
+			t.Error(err)
+		}
 	}))
 	t.Cleanup(dmpServer.Close)
 
@@ -80,13 +83,26 @@ func newBidHarness(t *testing.T, dmpStatus int, price float64, mint bool) *harne
 		LandingURLHost: "publisher.test", LandingURL: "https://publisher.test/landing",
 		Status: snapshot.StatusActive, Version: 1}
 
+	var bids atomic.Int32
+	dsp := startBidServer(t, creative, price, notices, &bids)
+	activateTestManifest(t, dsp.URL, creative)
+	h := startTestSSP(t, root, mint, dsp, dmpServer, &dmpCalls, notices, asset, digest)
+	h.bidCalls = &bids
+	return h
+}
+func startBidServer(t *testing.T, creative snapshot.Creative, price float64, notices chan<- string, bids *atomic.Int32) *httptest.Server {
+	t.Helper()
 	dsp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/openrtb2/bid":
+		switch r.URL.Path {
+		case "/openrtb2/bid":
+			bids.Add(1)
 			var request struct {
 				ID string `json:"id"`
 			}
-			_ = json.NewDecoder(r.Body).Decode(&request)
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				t.Error(err)
+				return
+			}
 			response := map[string]any{
 				"id": request.ID, "cur": "USD",
 				"seatbid": []any{map[string]any{"bid": []any{map[string]any{
@@ -99,7 +115,9 @@ func newBidHarness(t *testing.T, dmpStatus int, price float64, mint bool) *harne
 				}}}},
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(response)
+			if err := json.NewEncoder(w).Encode(response); err != nil {
+				t.Error(err)
+			}
 		default:
 			if r.Header.Get("X-Notice-ID") != "" {
 				notices <- r.RequestURI
@@ -109,6 +127,10 @@ func newBidHarness(t *testing.T, dmpStatus int, price float64, mint bool) *harne
 	}))
 	t.Cleanup(dsp.Close)
 
+	return dsp
+}
+func activateTestManifest(t *testing.T, dspURL string, creative snapshot.Creative) {
+	t.Helper()
 	manifest := &snapshot.Manifest{
 		Version: snapshot.FormatVersion(3),
 		Publishers: map[string]snapshot.Publisher{
@@ -132,7 +154,7 @@ func newBidHarness(t *testing.T, dmpStatus int, price float64, mint bool) *harne
 				RateLimitPerSecond: 100, Status: snapshot.StatusActive, Version: 1},
 		},
 		DSPEndpoints: map[string]snapshot.DSPEndpoint{
-			testDSP: {ID: testDSP, Name: "DSP", BidURL: dsp.URL + "/openrtb2/bid", OpenRTBProfile: "openrtb2.6",
+			testDSP: {ID: testDSP, Name: "DSP", BidURL: dspURL + "/openrtb2/bid", OpenRTBProfile: "openrtb2.6",
 				CallbackHosts: []string{"127.0.0.1"}, Priority: 1, TimeoutMS: 100, Status: snapshot.StatusActive, Version: 1,
 				CreativeWhitelist: map[string]snapshot.Creative{testCreative: creative}},
 		},
@@ -142,6 +164,9 @@ func newBidHarness(t *testing.T, dmpStatus int, price float64, mint bool) *harne
 	}
 	t.Cleanup(snapshot.Reset)
 
+}
+func startTestSSP(t *testing.T, root string, mint bool, dsp, dmpServer *httptest.Server, dmpCalls *atomic.Int32, notices chan string, asset []byte, digest string) *harness {
+	t.Helper()
 	cfg := &config.Config{
 		ServiceName: "test-ssp", Port: 8080, AdminTenantID: testTenant,
 		AuctionTimeout: 150 * time.Millisecond, DMPTimeout: 50 * time.Millisecond, DSPTimeout: 50 * time.Millisecond,
@@ -167,7 +192,7 @@ func newBidHarness(t *testing.T, dmpStatus int, price float64, mint bool) *harne
 	srv.SetReady(true)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
-	return &harness{notices: notices, server: srv, ts: ts, dsp: dsp, dmpCalls: &dmpCalls, asset: asset, digest: digest, cfg: cfg}
+	return &harness{notices: notices, server: srv, ts: ts, dsp: dsp, dmpCalls: dmpCalls, asset: asset, digest: digest, cfg: cfg}
 }
 
 func sha256Hex(payload []byte) string {
@@ -179,14 +204,14 @@ func TestSDKFilledRendersSSPHostedCreative(t *testing.T) {
 	h := newHarness(t, http.StatusOK)
 	body := `{"request_id":"018f7a3b2c9d7e1fa3b4c5d6e7f89009","placement_id":"` + testPlacement +
 		`","slot":{"id":"leaderboard","width":728,"height":90},"page":{"origin":"https://publisher.test","path":"/demo"},"consent":{"source":"test-fixture","value":"publisher-pseudonym"}}`
-	request, _ := http.NewRequest(http.MethodPost, h.ts.URL+"/sdk/v1/ad-requests", strings.NewReader(body))
+	request := testRequest(t, http.MethodPost, h.ts.URL+"/sdk/v1/ad-requests", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Origin", "https://publisher.test")
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer closeTestResource(t, response.Body)
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200, got %d", response.StatusCode)
 	}
@@ -215,12 +240,16 @@ func TestSDKFilledRendersSSPHostedCreative(t *testing.T) {
 	if h.dmpCalls.Load() != 1 {
 		t.Fatalf("expected one DMP lookup, got %d", h.dmpCalls.Load())
 	}
-	shellResponse, err := http.Get(ad.Ad.RenderURL)
+	checkRenderedAsset(t, h, ad.Ad.RenderURL)
+}
+func checkRenderedAsset(t *testing.T, h *harness, renderURL string) {
+	t.Helper()
+	shellResponse, err := testGet(t, renderURL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer shellResponse.Body.Close()
-	shellBytes, _ := io.ReadAll(shellResponse.Body)
+	defer closeTestResource(t, shellResponse.Body)
+	shellBytes := readTestBody(t, shellResponse.Body)
 	shell := string(shellBytes)
 	if shellResponse.StatusCode != http.StatusOK || !strings.Contains(shellResponse.Header.Get("Content-Security-Policy"), "frame-ancestors https://publisher.test") {
 		t.Fatalf("unexpected shell: %d %v", shellResponse.StatusCode, shellResponse.Header)
@@ -234,12 +263,12 @@ func TestSDKFilledRendersSSPHostedCreative(t *testing.T) {
 	if end := strings.IndexByte(assetPath, '"'); end >= 0 {
 		assetPath = assetPath[:end]
 	}
-	assetResponse, err := http.Get(h.ts.URL + assetPath)
+	assetResponse, err := testGet(t, h.ts.URL+assetPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer assetResponse.Body.Close()
-	assetBytes, _ := io.ReadAll(assetResponse.Body)
+	defer closeTestResource(t, assetResponse.Body)
+	assetBytes := readTestBody(t, assetResponse.Body)
 	if assetResponse.StatusCode != http.StatusOK || string(assetBytes) != string(h.asset) {
 		t.Fatalf("unexpected asset: %d %q", assetResponse.StatusCode, assetBytes)
 	}
@@ -251,17 +280,19 @@ func TestSDKFilledRendersSSPHostedCreative(t *testing.T) {
 func TestSDKFailsClosedWhenDMPUnavailable(t *testing.T) {
 	h := newHarness(t, http.StatusServiceUnavailable)
 	body := `{"placement_id":"` + testPlacement + `","slot":{"width":728,"height":90},"page":{"origin":"https://publisher.test","path":"/demo"},"consent":{"value":"publisher-pseudonym"}}`
-	request, _ := http.NewRequest(http.MethodPost, h.ts.URL+"/sdk/v1/ad-requests", strings.NewReader(body))
+	request := testRequest(t, http.MethodPost, h.ts.URL+"/sdk/v1/ad-requests", strings.NewReader(body))
 	request.Header.Set("Origin", "https://publisher.test")
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer closeTestResource(t, response.Body)
 	var result struct {
 		Status string `json:"status"`
 	}
-	_ = json.NewDecoder(response.Body).Decode(&result)
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
 	if response.StatusCode != http.StatusOK || result.Status != "no_fill" {
 		t.Fatalf("expected fail-closed no_fill, got %d %+v", response.StatusCode, result)
 	}
@@ -270,13 +301,13 @@ func TestSDKFailsClosedWhenDMPUnavailable(t *testing.T) {
 func TestSDKRejectsUnknownOriginBeforeAuction(t *testing.T) {
 	h := newHarness(t, http.StatusOK)
 	body := `{"placement_id":"` + testPlacement + `","slot":{"width":728,"height":90},"page":{"origin":"https://publisher.test","path":"/demo"}}`
-	request, _ := http.NewRequest(http.MethodPost, h.ts.URL+"/sdk/v1/ad-requests", strings.NewReader(body))
+	request := testRequest(t, http.MethodPost, h.ts.URL+"/sdk/v1/ad-requests", strings.NewReader(body))
 	request.Header.Set("Origin", "https://evil.test")
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer closeTestResource(t, response.Body)
 	if response.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected 403, got %d", response.StatusCode)
 	}
@@ -288,14 +319,14 @@ func TestSDKRejectsUnknownOriginBeforeAuction(t *testing.T) {
 func TestSupplyIngressAuthenticatesAndAuctions(t *testing.T) {
 	h := newHarness(t, http.StatusOK)
 	body := `{"id":"rtb-request-1","imp":[{"id":"1","tagid":"` + testPlacement + `","banner":{"w":728,"h":90}}],"site":{"domain":"publisher.test","page":"https://publisher.test/demo"},"tmax":120,"cur":["USD"]}`
-	request, _ := http.NewRequest(http.MethodPost, h.ts.URL+"/openrtb2/auction", strings.NewReader(body))
+	request := testRequest(t, http.MethodPost, h.ts.URL+"/openrtb2/auction", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-Supply-Key", supplySecret)
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer closeTestResource(t, response.Body)
 	var bidResponse struct {
 		ID      string `json:"id"`
 		SeatBid []struct {
@@ -317,25 +348,25 @@ func TestSupplyIngressAuthenticatesAndAuctions(t *testing.T) {
 		t.Fatalf("unexpected bid: %+v", bid)
 	}
 
-	unauthorized, _ := http.NewRequest(http.MethodPost, h.ts.URL+"/openrtb2/auction", strings.NewReader(body))
+	unauthorized := testRequest(t, http.MethodPost, h.ts.URL+"/openrtb2/auction", strings.NewReader(body))
 	unauthorized.Header.Set("X-Supply-Key", "wrong-secret-value-0123456789")
 	unauthorizedResponse, err := http.DefaultClient.Do(unauthorized)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer unauthorizedResponse.Body.Close()
+	defer closeTestResource(t, unauthorizedResponse.Body)
 	if unauthorizedResponse.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected 401, got %d", unauthorizedResponse.StatusCode)
 	}
 
 	mismatchBody := `{"id":"rtb-2","imp":[{"id":"1","tagid":"` + testPlacement + `","banner":{"w":728,"h":90}}],"site":{"domain":"evil.test"}}`
-	mismatch, _ := http.NewRequest(http.MethodPost, h.ts.URL+"/openrtb2/auction", strings.NewReader(mismatchBody))
+	mismatch := testRequest(t, http.MethodPost, h.ts.URL+"/openrtb2/auction", strings.NewReader(mismatchBody))
 	mismatch.Header.Set("X-Supply-Key", supplySecret)
 	mismatchResponse, err := http.DefaultClient.Do(mismatch)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer mismatchResponse.Body.Close()
+	defer closeTestResource(t, mismatchResponse.Body)
 	if mismatchResponse.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected supply mismatch 403, got %d", mismatchResponse.StatusCode)
 	}
@@ -349,28 +380,28 @@ func TestProbesAndMissingConfiguration(t *testing.T) {
 	srv := adapterHTTP.NewServer(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
-	health, err := http.Get(ts.URL + "/healthz")
+	health, err := testGet(t, ts.URL+"/healthz")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer health.Body.Close()
+	defer closeTestResource(t, health.Body)
 	if health.StatusCode != http.StatusOK {
 		t.Fatalf("expected healthz 200, got %d", health.StatusCode)
 	}
-	ready, err := http.Get(ts.URL + "/readyz")
+	ready, err := testGet(t, ts.URL+"/readyz")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ready.Body.Close()
+	defer closeTestResource(t, ready.Body)
 	if ready.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("expected not-ready without a manifest, got %d", ready.StatusCode)
 	}
-	request, _ := http.NewRequest(http.MethodPost, ts.URL+"/sdk/v1/ad-requests", strings.NewReader(`{"placement_id":"x","slot":{"width":1,"height":1}}`))
+	request := testRequest(t, http.MethodPost, ts.URL+"/sdk/v1/ad-requests", strings.NewReader(`{"placement_id":"x","slot":{"width":1,"height":1}}`))
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer closeTestResource(t, response.Body)
 	if response.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 without configuration, got %d", response.StatusCode)
 	}
@@ -393,7 +424,7 @@ func TestAuctionOutcomeNotice(t *testing.T) {
 		} {
 			t.Run(strings.TrimPrefix(input.path, "/")+"/"+tc.name, func(t *testing.T) {
 				h := newBidHarness(t, http.StatusOK, tc.price, tc.mint)
-				req, err := http.NewRequest(http.MethodPost, h.ts.URL+input.path, strings.NewReader(input.body))
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, h.ts.URL+input.path, strings.NewReader(input.body))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -404,23 +435,8 @@ func TestAuctionOutcomeNotice(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer resp.Body.Close()
-				var body struct {
-					Status  string
-					Nbr     int
-					SeatBid []json.RawMessage
-				}
-				if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-					t.Fatal(err)
-				}
-				filled := tc.want == "/win"
-				ok := body.Status == "filled" && filled || body.Status == "no_fill" && !filled
-				if input.path == "/openrtb2/auction" {
-					ok = len(body.SeatBid) == 1 && filled || body.Nbr == 2 && !filled
-				}
-				if resp.StatusCode != 200 || !ok {
-					t.Fatalf("unexpected response %d %+v", resp.StatusCode, body)
-				}
+				defer closeTestResource(t, resp.Body)
+				checkBidOutcome(t, resp, input.path, tc.want == "/win")
 				select {
 				case got := <-h.notices:
 					if got != tc.want {
@@ -431,5 +447,55 @@ func TestAuctionOutcomeNotice(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func checkBidOutcome(t *testing.T, resp *http.Response, path string, filled bool) {
+	t.Helper()
+	var body struct {
+		Status  string
+		Nbr     int
+		SeatBid []json.RawMessage
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+
+	ok := body.Status == "filled" && filled || body.Status == "no_fill" && !filled
+	if path == "/openrtb2/auction" {
+		ok = len(body.SeatBid) == 1 && filled || body.Nbr == 2 && !filled
+	}
+	if resp.StatusCode != 200 || !ok {
+		t.Fatalf("unexpected response %d %+v", resp.StatusCode, body)
+	}
+}
+
+func testRequest(t *testing.T, method, url string, body io.Reader) *http.Request {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, url, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return req
+}
+
+func testGet(t *testing.T, url string) (*http.Response, error) {
+	t.Helper()
+	return http.DefaultClient.Do(testRequest(t, http.MethodGet, url, nil))
+}
+
+func readTestBody(t *testing.T, body io.Reader) []byte {
+	t.Helper()
+	data, err := io.ReadAll(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func closeTestResource(t *testing.T, c io.Closer) {
+	t.Helper()
+	if err := c.Close(); err != nil {
+		t.Error(err)
 	}
 }

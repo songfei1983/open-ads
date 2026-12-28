@@ -36,7 +36,7 @@ func TestStaticFilesCannotEscapeWebRoot(t *testing.T) {
 	} {
 		t.Run(target, func(t *testing.T) {
 			response := httptest.NewRecorder()
-			handler.ServeHTTP(response, httptest.NewRequest("GET", target, nil))
+			handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), "GET", target, nil))
 			if response.Code == 200 || strings.Contains(response.Body.String(), "private-outside-marker") {
 				t.Fatalf("web root escaped: status=%d body=%q", response.Code, response.Body.String())
 			}
@@ -45,7 +45,7 @@ func TestStaticFilesCannotEscapeWebRoot(t *testing.T) {
 	for _, target := range []string{"/", "/app.js"} {
 		t.Run(target, func(t *testing.T) {
 			response := httptest.NewRecorder()
-			handler.ServeHTTP(response, httptest.NewRequest("GET", target, nil))
+			handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), "GET", target, nil))
 			if response.Code != 200 || !strings.Contains(response.Body.String(), "public") {
 				t.Fatalf("normal asset unavailable: status=%d", response.Code)
 			}
@@ -70,7 +70,7 @@ func TestRuntimeSnapshotIsConfinedAndReplaceable(t *testing.T) {
 	handler := NewServer(web)
 	read := func(path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", path, nil))
 		return w
 	}
 	if r := read("/local-performance.json"); r.Code != 404 || strings.Contains(r.Body.String(), "private") {

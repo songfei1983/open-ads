@@ -72,6 +72,60 @@ type Config struct {
 
 // Load loads configuration from environment variables with sensible defaults.
 func Load() (*Config, error) {
+	cfg, err := loadTypedSettings()
+	if err != nil {
+		return nil, err
+	}
+	// DSP_VALKEY_ADDR is the canonical key; VALKEY_ADDR is a legacy fallback.
+	valkeyAddr := os.Getenv("DSP_VALKEY_ADDR")
+	if strings.TrimSpace(valkeyAddr) == "" {
+		valkeyAddr = getEnv("VALKEY_ADDR", "127.0.0.1:6379")
+	}
+	leaseKeyVersion := getEnv("DSP_LEASE_KEY_VERSION", "v1")
+	leaseTokenKey := strings.ToLower(strings.TrimSpace(os.Getenv("DSP_LEASE_TOKEN_KEY")))
+	if leaseTokenKey != "" {
+		if _, err := hex.DecodeString(leaseTokenKey); err != nil || len(leaseTokenKey) != 64 {
+			return nil, fmt.Errorf("DSP_LEASE_TOKEN_KEY must be 64 hex characters (32 bytes)")
+		}
+	}
+	cfg.ServiceName = getEnv("SERVICE_NAME", "open-ads-dsp")
+	cfg.Environment = getEnv("ENVIRONMENT", "development")
+	cfg.ConfigVersion = getEnv("CONFIG_VERSION", "dev")
+	cfg.DBHost = getEnv("DSP_DB_HOST", "127.0.0.1")
+	cfg.DBUser = getEnv("DSP_DB_USER", "dsp_user")
+	cfg.DBPassword = getEnv("DSP_DB_PASSWORD", "dsp_pass")
+	cfg.DBName = getEnv("DSP_DB_NAME", "dsp_db")
+	cfg.ShadowPath = os.Getenv("DSP_SHADOW_MODEL")
+	cfg.ShadowDigest = os.Getenv("DSP_SHADOW_SHA256")
+	cfg.AudienceKey = getEnv("OPENADS_AUDIENCE_KEY", "")
+	cfg.AdminTenantID = getEnv("DSP_ADMIN_TENANT_ID", "")
+	cfg.AdminToken = getEnv("DSP_ADMIN_TOKEN", "")
+	cfg.FinanceToken = getEnv("DSP_FINANCE_TOKEN", "")
+	cfg.AssetStoreRoot = getEnv("OPENADS_ASSET_STORE_ROOT", "/var/openads/assets/dsp-write")
+	cfg.ValkeyAddr = valkeyAddr
+	cfg.ValkeyUser = getEnv("DSP_VALKEY_USER", "dsp")
+	cfg.ValkeyPassword = getEnv("DSP_VALKEY_PASSWORD", "dsp_valkey_password")
+	cfg.BaseNoticeURL = strings.TrimRight(getEnv("DSP_BASE_NOTICE_URL", fmt.Sprintf("http://127.0.0.1:%d", cfg.Port)), "/")
+	cfg.SSPInternalURL = strings.TrimRight(getEnv("SSP_INTERNAL_URL", ""), "/")
+	cfg.SSPInternalToken = getEnv("SSP_INTERNAL_TOKEN", "")
+	cfg.SSPEndpointID = strings.ToLower(strings.ReplaceAll(getEnv("SSP_DSP_ENDPOINT_ID", ""), "-", ""))
+	cfg.LeaseKeyVersion = leaseKeyVersion
+	cfg.LeaseTokenKey = leaseTokenKey
+	cfg.SettlementCacheEpoch = strings.TrimSpace(getEnv("DSP_SETTLEMENT_CACHE_EPOCH", ""))
+	cfg.LogLevel = getEnv("LOG_LEVEL", "INFO")
+	if err := cfg.validateService(); err != nil {
+		return nil, err
+	}
+	if err := cfg.validateAdmin(); err != nil {
+		return nil, err
+	}
+	if err := cfg.validatePeers(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+func loadTypedSettings() (*Config, error) {
 	workloadTLS, err := securehttp.Load(true)
 	if err != nil {
 		return nil, err
@@ -115,101 +169,74 @@ func Load() (*Config, error) {
 	if inboundSignatureTTL < 1 || inboundSignatureTTL > 3600 {
 		return nil, fmt.Errorf("DSP_INBOUND_SIGNATURE_TTL_SECONDS must be between 1 and 3600")
 	}
-	// DSP_VALKEY_ADDR is the canonical key; VALKEY_ADDR is a legacy fallback.
-	valkeyAddr := os.Getenv("DSP_VALKEY_ADDR")
-	if strings.TrimSpace(valkeyAddr) == "" {
-		valkeyAddr = getEnv("VALKEY_ADDR", "127.0.0.1:6379")
-	}
-	leaseKeyVersion := getEnv("DSP_LEASE_KEY_VERSION", "v1")
-	leaseTokenKey := strings.ToLower(strings.TrimSpace(os.Getenv("DSP_LEASE_TOKEN_KEY")))
-	if leaseTokenKey != "" {
-		if _, err := hex.DecodeString(leaseTokenKey); err != nil || len(leaseTokenKey) != 64 {
-			return nil, fmt.Errorf("DSP_LEASE_TOKEN_KEY must be 64 hex characters (32 bytes)")
-		}
-	}
-	cfg := &Config{
-		TLS:                  workloadTLS,
-		ServiceName:          getEnv("SERVICE_NAME", "open-ads-dsp"),
-		Environment:          getEnv("ENVIRONMENT", "development"),
-		ConfigVersion:        getEnv("CONFIG_VERSION", "dev"),
-		Port:                 port,
-		DBHost:               getEnv("DSP_DB_HOST", "127.0.0.1"),
-		DBPort:               dbPort,
-		DBUser:               getEnv("DSP_DB_USER", "dsp_user"),
-		DBPassword:           getEnv("DSP_DB_PASSWORD", "dsp_pass"),
-		DBName:               getEnv("DSP_DB_NAME", "dsp_db"),
-		BudgetFallback:       fallback,
-		ShadowPath:           os.Getenv("DSP_SHADOW_MODEL"),
-		ShadowDigest:         os.Getenv("DSP_SHADOW_SHA256"),
-		AudienceKey:          getEnv("OPENADS_AUDIENCE_KEY", ""),
-		AdminTenantID:        getEnv("DSP_ADMIN_TENANT_ID", ""),
-		AdminToken:           getEnv("DSP_ADMIN_TOKEN", ""),
-		FinanceToken:         getEnv("DSP_FINANCE_TOKEN", ""),
-		ConfigPublisher:      configPublisher,
-		AssetStoreRoot:       getEnv("OPENADS_ASSET_STORE_ROOT", "/var/openads/assets/dsp-write"),
-		ValkeyAddr:           valkeyAddr,
-		ValkeyUser:           getEnv("DSP_VALKEY_USER", "dsp"),
-		ValkeyPassword:       getEnv("DSP_VALKEY_PASSWORD", "dsp_valkey_password"),
-		ValkeyTLS:            valkeyTLS,
-		CreativeWhitelist:    creativeWhitelist,
-		BaseNoticeURL:        strings.TrimRight(getEnv("DSP_BASE_NOTICE_URL", fmt.Sprintf("http://127.0.0.1:%d", port)), "/"),
-		SSPInternalURL:       strings.TrimRight(getEnv("SSP_INTERNAL_URL", ""), "/"),
-		SSPInternalToken:     getEnv("SSP_INTERNAL_TOKEN", ""),
-		SSPEndpointID:        strings.ToLower(strings.ReplaceAll(getEnv("SSP_DSP_ENDPOINT_ID", ""), "-", "")),
-		LeaseKeyVersion:      leaseKeyVersion,
-		LeaseTokenKey:        leaseTokenKey,
-		SettlementCacheEpoch: strings.TrimSpace(getEnv("DSP_SETTLEMENT_CACHE_EPOCH", "")),
-		BidTimeout:           time.Duration(bidTimeout) * time.Millisecond,
-		InboundSeats:         inboundSeats,
-		InboundSignatureTTL:  time.Duration(inboundSignatureTTL) * time.Second,
-		LogLevel:             getEnv("LOG_LEVEL", "INFO"),
-	}
+	return &Config{
+		TLS:                 workloadTLS,
+		Port:                port,
+		DBPort:              dbPort,
+		BudgetFallback:      fallback,
+		ConfigPublisher:     configPublisher,
+		ValkeyTLS:           valkeyTLS,
+		CreativeWhitelist:   creativeWhitelist,
+		BidTimeout:          time.Duration(bidTimeout) * time.Millisecond,
+		InboundSeats:        inboundSeats,
+		InboundSignatureTTL: time.Duration(inboundSignatureTTL) * time.Second,
+	}, nil
+}
+
+func (cfg *Config) validateService() error {
 	if !validLogLevel(cfg.LogLevel) {
-		return nil, fmt.Errorf("invalid log level: %q", cfg.LogLevel)
+		return fmt.Errorf("invalid log level: %q", cfg.LogLevel)
 	}
 
 	if cfg.Port <= 0 || cfg.Port > 65535 {
-		return nil, fmt.Errorf("invalid port: %d", cfg.Port)
+		return fmt.Errorf("invalid port: %d", cfg.Port)
 	}
 	if cfg.DBPort <= 0 || cfg.DBPort > 65535 {
-		return nil, fmt.Errorf("invalid database port: %d", cfg.DBPort)
+		return fmt.Errorf("invalid database port: %d", cfg.DBPort)
 	}
 	if cfg.BidTimeout <= 0 {
-		return nil, fmt.Errorf("bid timeout must be positive")
+		return fmt.Errorf("bid timeout must be positive")
 	}
 	if cfg.Environment == "production" && len(cfg.InboundSeats) == 0 {
-		return nil, fmt.Errorf("DSP_INBOUND_SEATS is required when ENVIRONMENT=production")
+		return fmt.Errorf("DSP_INBOUND_SEATS is required when ENVIRONMENT=production")
 	}
-	adminEnabled := cfg.AdminToken != ""
+	return nil
+}
+
+func (cfg *Config) validateAdmin() error {
 	if cfg.AudienceKey != "" && (len(cfg.AudienceKey) < 32 || cfg.AdminTenantID == "") {
-		return nil, fmt.Errorf("OPENADS_AUDIENCE_KEY requires tenant and at least 32 bytes")
+		return fmt.Errorf("OPENADS_AUDIENCE_KEY requires tenant and at least 32 bytes")
 	}
 	if cfg.AdminTenantID != "" {
 		if err := domain.ValidateUUID32(strings.ToLower(strings.ReplaceAll(cfg.AdminTenantID, "-", ""))); err != nil {
-			return nil, fmt.Errorf("invalid DSP_ADMIN_TENANT_ID: %w", err)
+			return fmt.Errorf("invalid DSP_ADMIN_TENANT_ID: %w", err)
 		}
 	}
 	if cfg.AdminToken != "" && (cfg.AdminTenantID == "" || len(cfg.AdminToken) < 32) {
-		return nil, fmt.Errorf("DSP_ADMIN_TOKEN requires DSP_ADMIN_TENANT_ID and must be at least 32 characters")
+		return fmt.Errorf("DSP_ADMIN_TOKEN requires DSP_ADMIN_TENANT_ID and must be at least 32 characters")
 	}
+	return nil
+}
+
+func (cfg *Config) validatePeers() error {
 	if cfg.SSPInternalURL != "" {
 		if cfg.SSPInternalToken == "" {
-			return nil, fmt.Errorf("SSP_INTERNAL_URL requires SSP_INTERNAL_TOKEN")
+			return fmt.Errorf("SSP_INTERNAL_URL requires SSP_INTERNAL_TOKEN")
 		}
 		if cfg.SSPEndpointID != "" {
 			if err := domain.ValidateUUID32(cfg.SSPEndpointID); err != nil {
-				return nil, fmt.Errorf("invalid SSP_DSP_ENDPOINT_ID: %w", err)
+				return fmt.Errorf("invalid SSP_DSP_ENDPOINT_ID: %w", err)
 			}
 		}
 	}
-	if (adminEnabled || cfg.ConfigPublisher) && cfg.AdminTenantID == "" {
-		return nil, fmt.Errorf("DSP_ADMIN_TENANT_ID is required when enabling admin API or config publisher")
+	if (cfg.AdminToken != "" || cfg.ConfigPublisher) && cfg.AdminTenantID == "" {
+		return fmt.Errorf("DSP_ADMIN_TENANT_ID is required when enabling admin API or config publisher")
 	}
 
 	if cfg.TLS != nil && ((cfg.SSPInternalURL != "" && !strings.HasPrefix(cfg.SSPInternalURL, "https://")) || (cfg.BaseNoticeURL != "" && !strings.HasPrefix(cfg.BaseNoticeURL, "https://"))) {
-		return nil, fmt.Errorf("workload TLS requires HTTPS peer URLs")
+		return fmt.Errorf("workload TLS requires HTTPS peer URLs")
 	}
-	return cfg, nil
+	return nil
 }
 
 func parseCreativeWhitelist(raw string) ([]domain.WhiteListEntry, error) {
@@ -228,15 +255,8 @@ func parseCreativeWhitelist(raw string) ([]domain.WhiteListEntry, error) {
 		if len(host) > 253 || strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") {
 			return nil, fmt.Errorf("invalid DSP_CREATIVE_WHITELIST hostname %q", host)
 		}
-		for _, label := range strings.Split(host, ".") {
-			if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-				return nil, fmt.Errorf("invalid DSP_CREATIVE_WHITELIST hostname %q", host)
-			}
-			for _, character := range label {
-				if (character < 'a' || character > 'z') && (character < '0' || character > '9') && character != '-' {
-					return nil, fmt.Errorf("invalid DSP_CREATIVE_WHITELIST hostname %q", host)
-				}
-			}
+		if err := validateHostLabels(host); err != nil {
+			return nil, err
 		}
 		if mime != "image/png" && mime != "image/jpeg" && mime != "image/webp" {
 			return nil, fmt.Errorf("unsupported DSP_CREATIVE_WHITELIST media type %q", mime)
@@ -283,4 +303,18 @@ func getEnvInt(key string, defaultVal int) (int, error) {
 		return i, nil
 	}
 	return defaultVal, nil
+}
+
+func validateHostLabels(host string) error {
+	for _, label := range strings.Split(host, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return fmt.Errorf("invalid DSP_CREATIVE_WHITELIST hostname %q", host)
+		}
+		for _, character := range label {
+			if (character < 'a' || character > 'z') && (character < '0' || character > '9') && character != '-' {
+				return fmt.Errorf("invalid DSP_CREATIVE_WHITELIST hostname %q", host)
+			}
+		}
+	}
+	return nil
 }

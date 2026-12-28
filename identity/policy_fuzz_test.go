@@ -35,13 +35,18 @@ func FuzzPolicyValidate(f *testing.F) {
 			}
 			return
 		}
-		kind, ok := identity.KindOf(err)
-		if !errors.Is(err, identity.ErrInvalidToken) || !ok || kind != identity.Classify(input) {
-			t.Fatalf("rejection lost its typed error or classification: %v", err)
-		}
-		raw := kind == identity.KindEmail || kind == identity.KindPhone || kind == identity.KindUUID || kind == identity.KindDeviceID || kind == identity.KindEmpty
-		if errors.Is(err, identity.ErrRawIdentity) != raw {
-			t.Fatal("raw identity rejection lost its privacy classification")
-		}
+		checkRejection(t, input, err)
 	})
+}
+
+func checkRejection(t *testing.T, input string, err error) {
+	t.Helper()
+	kind, ok := identity.KindOf(err)
+	if !errors.Is(err, identity.ErrInvalidToken) || !ok || kind != identity.Classify(input) {
+		t.Fatalf("rejection lost its typed error or classification: %v", err)
+	}
+	raw := kind == identity.KindEmail || kind == identity.KindPhone || kind == identity.KindUUID || kind == identity.KindDeviceID || kind == identity.KindEmpty
+	if errors.Is(err, identity.ErrRawIdentity) != raw {
+		t.Fatal("raw identity rejection lost its privacy classification")
+	}
 }

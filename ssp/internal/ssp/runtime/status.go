@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strconv"
 	"time"
@@ -25,6 +26,8 @@ type Heartbeat struct {
 	HeartbeatUnix   int64  `json:"heartbeat_unix"`
 }
 
+type command func(context.Context, ...string) (any, error)
+
 // Writer records heartbeats in the tenant-scoped Valkey keyspace.
 type Writer struct {
 	Client *valkey.Client
@@ -36,20 +39,26 @@ func (w *Writer) Report(ctx context.Context, heartbeat Heartbeat) error {
 	if w.Client == nil || w.Tenant == "" || heartbeat.InstanceID == "" {
 		return fmt.Errorf("runtime heartbeat is not configured")
 	}
+	return w.report(ctx, heartbeat, w.Client.Do)
+}
+
+func (w *Writer) report(ctx context.Context, heartbeat Heartbeat, do command) error {
 	payload, err := json.Marshal(heartbeat)
 	if err != nil {
 		return err
 	}
 	key := w.key(heartbeat.InstanceID)
-	if _, err := w.Client.Do(ctx, "SET", key, string(payload), "EX", strconv.Itoa(int(heartbeatTTL.Seconds()))); err != nil {
+	if _, err := do(ctx, "SET", key, string(payload), "EX", strconv.Itoa(int(heartbeatTTL.Seconds()))); err != nil {
 		return fmt.Errorf("write SSP heartbeat: %w", err)
 	}
 	index := "ssp:runtime-index:{" + w.Tenant + "}"
-	if _, err := w.Client.Do(ctx, "ZADD", index, strconv.FormatInt(heartbeat.HeartbeatUnix, 10), heartbeat.InstanceID); err != nil {
+	if _, err := do(ctx, "ZADD", index, strconv.FormatInt(heartbeat.HeartbeatUnix, 10), heartbeat.InstanceID); err != nil {
 		return fmt.Errorf("index SSP heartbeat: %w", err)
 	}
 	cutoff := strconv.FormatInt(time.Now().UTC().Add(-2*heartbeatTTL).Unix(), 10)
-	_, _ = w.Client.Do(ctx, "ZREMRANGEBYSCORE", index, "-inf", cutoff)
+	if _, err := do(ctx, "ZREMRANGEBYSCORE", index, "-inf", cutoff); err != nil {
+		slog.DebugContext(ctx, "prune SSP runtime index", "error", err)
+	}
 	return nil
 }
 
@@ -69,8 +78,12 @@ func (r *Reader) Instances(ctx context.Context) ([]control.RuntimeInstance, erro
 	if r.Client == nil || r.Tenant == "" {
 		return nil, fmt.Errorf("runtime status is not configured")
 	}
+	return r.instances(ctx, r.Client.Do)
+}
+
+func (r *Reader) instances(ctx context.Context, do command) ([]control.RuntimeInstance, error) {
 	index := "ssp:runtime-index:{" + r.Tenant + "}"
-	raw, err := r.Client.Do(ctx, "ZRANGEBYSCORE", index, "-inf", "+inf")
+	raw, err := do(ctx, "ZRANGEBYSCORE", index, "-inf", "+inf")
 	if err != nil {
 		return nil, fmt.Errorf("list SSP instance index: %w", err)
 	}
@@ -92,12 +105,16 @@ func (r *Reader) Instances(ctx context.Context) ([]control.RuntimeInstance, erro
 		return []control.RuntimeInstance{}, nil
 	}
 	args := append([]string{"MGET"}, keys...)
-	values, err := r.Client.Do(ctx, args...)
+	values, err := do(ctx, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read SSP instance heartbeats: %w", err)
 	}
 	rows, _ := values.([]any)
-	now := time.Now().UTC()
+	instances := decodeInstances(instanceIDs, rows, time.Now().UTC())
+	return instances, nil
+}
+
+func decodeInstances(instanceIDs []string, rows []any, now time.Time) []control.RuntimeInstance {
 	instances := make([]control.RuntimeInstance, 0, len(instanceIDs))
 	for i, id := range instanceIDs {
 		instance := control.RuntimeInstance{InstanceID: id, Stale: true}
@@ -116,7 +133,7 @@ func (r *Reader) Instances(ctx context.Context) ([]control.RuntimeInstance, erro
 		instances = append(instances, instance)
 	}
 	sort.Slice(instances, func(i, j int) bool { return instances[i].InstanceID < instances[j].InstanceID })
-	return instances, nil
+	return instances
 }
 
 func (r *Reader) key(instanceID string) string {

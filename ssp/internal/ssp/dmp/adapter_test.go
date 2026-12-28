@@ -1,7 +1,9 @@
 package dmp_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -28,13 +30,19 @@ func TestSubjectTokenIsNamespacedHMAC(t *testing.T) {
 	if len(first) != 64 || strings.Contains(first, "pseudonym") {
 		t.Fatalf("unexpected token: %s", first)
 	}
-	second, _ := adapter.SubjectToken("publisher-pseudonym")
+	second, err := adapter.SubjectToken("publisher-pseudonym")
+	if err != nil {
+		t.Error(err)
+	}
 	if first != second {
 		t.Fatal("expected stable HMAC")
 	}
 	other := newAdapter("http://127.0.0.1", []byte(strings.Repeat("k", 32)))
 	other.Namespace = "other-namespace"
-	third, _ := other.SubjectToken("publisher-pseudonym")
+	third, err := other.SubjectToken("publisher-pseudonym")
+	if err != nil {
+		t.Error(err)
+	}
 	if third == first {
 		t.Fatal("namespace must be part of the token derivation")
 	}
@@ -43,8 +51,12 @@ func TestSubjectTokenIsNamespacedHMAC(t *testing.T) {
 func TestResolveSendsOnlyHMACToken(t *testing.T) {
 	var received map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewDecoder(r.Body).Decode(&received)
-		_, _ = w.Write([]byte(`{"request_id":"018f7a3b2c9d7e1fa3b4c5d6e7f89070","segments":[{"id":"seg-1","name":"Golf"}]}`))
+		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
+			t.Error(err)
+		}
+		if _, err := w.Write([]byte(`{"request_id":"018f7a3b2c9d7e1fa3b4c5d6e7f89070","segments":[{"id":"seg-1","name":"Golf"}]}`)); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer server.Close()
 	adapter := newAdapter(server.URL, []byte(strings.Repeat("k", 32)))
@@ -75,7 +87,9 @@ func TestResolveFailsClosed(t *testing.T) {
 	}
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(50 * time.Millisecond)
-		_, _ = w.Write([]byte(`{"segments":[]}`))
+		if _, err := w.Write([]byte(`{"segments":[]}`)); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer slow.Close()
 	adapter = newAdapter(slow.URL, []byte(strings.Repeat("k", 32)))
@@ -102,10 +116,14 @@ func TestResolveConsumesChunkedTLSResponse(t *testing.T) {
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(200)
 		w.(http.Flusher).Flush()
-		fmt.Fprint(w, `{"segments":[{"id":"seg-1"}]}`)
+		if _, err := fmt.Fprint(w, `{"segments":[{"id":"seg-1"}]}`); err != nil {
+			t.Error(err)
+		}
 		w.(http.Flusher).Flush()
 		time.Sleep(time.Millisecond)
-		fmt.Fprint(w, "\n")
+		if _, err := fmt.Fprint(w, "\n"); err != nil {
+			t.Error(err)
+		}
 	}))
 	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
 		if state == http.StateNew {
@@ -134,12 +152,39 @@ func TestResolveRejectsTrailingAndOversizedResponse(t *testing.T) {
 		{name: "oversized whitespace", body: `{"segments":[]}` + strings.Repeat(" ", 1<<20)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, tc.body) }))
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if _, err := fmt.Fprint(w, tc.body); err != nil {
+					t.Error(err)
+				}
+			}))
 			defer server.Close()
 			adapter := newAdapter(server.URL, []byte(strings.Repeat("k", 32)))
 			if _, err := adapter.Resolve(t.Context(), "request", "pseudonym", 10); err == nil {
 				t.Fatal("invalid DMP response accepted")
 			}
 		})
+	}
+}
+
+func TestResolveCanceledOrInvalidTarget(t *testing.T) {
+	var calls atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
+	defer s.Close()
+	a := newAdapter(s.URL, []byte(strings.Repeat("k", 31)))
+	if token, err := a.SubjectToken("user"); err == nil || token != "" {
+		t.Fatal("short key issued a token")
+	}
+	a.HMACKey = append(a.HMACKey, 'k')
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if segments, err := a.Resolve(ctx, "req", "user", 1); !errors.Is(err, dmp.ErrUnavailable) || segments != nil {
+		t.Fatalf("canceled: %v %v", segments, err)
+	}
+	a.BaseURL = "http://%zz"
+	if segments, err := a.Resolve(t.Context(), "req", "user", 1); !errors.Is(err, dmp.ErrUnavailable) || segments != nil {
+		t.Fatalf("invalid URL: %v %v", segments, err)
+	}
+	if calls.Load() != 0 {
+		t.Fatal("unexpected identity lookup")
 	}
 }

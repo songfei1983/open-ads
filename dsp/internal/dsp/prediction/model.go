@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"math"
 	"os"
 )
@@ -27,7 +28,7 @@ func validID(id string) bool {
 		return false
 	}
 	for _, c := range id {
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return false
 		}
 	}
@@ -65,7 +66,7 @@ func Load(data []byte, digest string, allowSynthetic bool) (*Model, error) {
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
-	if d.Decode(&doc) != nil || d.Decode(new(any)) != io.EOF || !(doc.Schema == 1 && doc.Tenant == "" || doc.Schema == 2 && validID(doc.Tenant)) || doc.Feature != "placement_hex" || doc.Synthetic == nil || (*doc.Synthetic && !allowSynthetic) || len(doc.Models) != 2 {
+	if d.Decode(&doc) != nil || d.Decode(new(any)) != io.EOF || !validModelTenant(doc.Schema, doc.Tenant) || doc.Feature != "placement_hex" || doc.Synthetic == nil || (*doc.Synthetic && !allowSynthetic) || len(doc.Models) != 2 {
 		return nil, invalid
 	}
 	m := &Model{doc.Models["ctr"], doc.Models["cvr"], doc.Tenant}
@@ -105,7 +106,11 @@ func OpenShadow(path, digest, tenant string, development bool) (*Model, error) {
 	if err != nil {
 		return nil, errors.New("open failed")
 	}
-	defer f.Close()
+	defer func() {
+		if err := f.Close(); err != nil {
+			slog.Debug("close shadow artifact", "error", err)
+		}
+	}()
 	data, err := io.ReadAll(io.LimitReader(f, (16<<20)+1))
 	if err != nil {
 		return nil, errors.New("read failed")
@@ -122,3 +127,7 @@ func OpenShadow(path, digest, tenant string, development bool) (*Model, error) {
 
 // Cold reports whether either task used its global prior.
 func (m *Model) Cold(id string) bool { return m.ctr.Weights[id] == nil || m.cvr.Weights[id] == nil }
+
+func validModelTenant(schema int, tenant string) bool {
+	return schema == 1 && tenant == "" || schema == 2 && validID(tenant)
+}

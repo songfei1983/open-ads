@@ -84,7 +84,6 @@ func (s *Sender) drain(ctx context.Context) (sent, claimed int, err error) {
 	}
 	items, err := s.Store.ClaimDue(ctx, s.now(), noticeBatchSize, noticeClaimLease)
 	if err != nil || len(items) == 0 {
-		s.observeStats(ctx)
 		return 0, 0, err
 	}
 
@@ -111,27 +110,40 @@ func (s *Sender) drain(ctx context.Context) (sent, claimed int, err error) {
 		})
 	}
 	workers.Wait()
-	s.observeStats(ctx)
 	return int(completed.Load()), len(items), nil
 }
 
-func (s *Sender) observeStats(ctx context.Context) {
-	if s.Metrics == nil || s.Store == nil {
-		return
-	}
-	stats, err := s.Store.Stats(ctx)
-	if err != nil {
-		return
-	}
-	oldest := time.Duration(0)
-	if stats.Oldest.Valid {
-		oldest = s.now().Sub(stats.Oldest.Time)
-		if oldest < 0 {
-			oldest = 0
+// Wait after each query so a slow scan cannot trigger back-to-back scans.
+func (s *Sender) refreshStats(ctx context.Context) {
+	for ctx.Err() == nil {
+		started := time.Now()
+		query, cancel := context.WithTimeout(ctx, 10*time.Second)
+		stats, err := s.Store.Stats(query)
+		if err == nil {
+			err = query.Err()
+		}
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			s.Metrics.ObserveNoticeStatsError()
+			if s.Logger != nil {
+				s.Logger.Warn("notice outbox stats failed", "error_class", errorClass(err, 0))
+			}
+		} else {
+			var oldest time.Duration
+			if stats.Oldest.Valid {
+				oldest = s.now().Sub(stats.Oldest.Time)
+			}
+			s.Metrics.SetNoticeStats(stats.Pending, stats.Failed, oldest, started)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(10 * time.Second):
 		}
 	}
-	s.Metrics.SetNoticeOutboxBacklog(stats.Pending, oldest)
-	s.Metrics.SetNoticeOutboxFailed(stats.Failed)
 }
 
 func (s *Sender) deliver(ctx context.Context, item Item) bool {
@@ -154,6 +166,10 @@ func (s *Sender) deliver(ctx context.Context, item Item) bool {
 	if s.Metrics != nil {
 		s.Metrics.ObserveNotice(false)
 	}
+	return s.handleFailure(ctx, item, status, sendErr)
+}
+
+func (s *Sender) handleFailure(ctx context.Context, item Item, status int, sendErr error) bool {
 	class := errorClass(sendErr, status)
 	retryable := sendErr != nil || status == http.StatusTooManyRequests || status >= 500
 	if !retryable {
@@ -189,7 +205,8 @@ func (s *Sender) logWarn(message, noticeID string, attrs ...any) {
 	if s.Logger == nil {
 		return
 	}
-	args := []any{"notice_id", noticeID}
+	args := make([]any, 0, 2+len(attrs))
+	args = append(args, "notice_id", noticeID)
 	args = append(args, attrs...)
 	s.Logger.Warn(message, args...)
 }
@@ -199,6 +216,11 @@ func (s *Sender) logWarn(message, noticeID string, attrs ...any) {
 func (s *Sender) Run(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = time.Second
+	}
+	var background sync.WaitGroup
+	if s.Metrics != nil && s.Store != nil {
+		background.Go(func() { s.refreshStats(ctx) })
+		defer background.Wait()
 	}
 	delay := interval
 	for ctx.Err() == nil {
@@ -210,7 +232,6 @@ func (s *Sender) Run(ctx context.Context, interval time.Duration) {
 			delay = min(interval, 25*time.Millisecond)
 			continue
 		}
-		s.observeStats(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -253,8 +274,15 @@ func (s *Sender) send(ctx context.Context, item Item) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer response.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4<<10))
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			slog.DebugContext(ctx, "close callback response", "status", response.StatusCode)
+		}
+	}()
+	// Delivery is determined by HTTP status. A failed drain only affects reuse.
+	if _, err := io.Copy(io.Discard, io.LimitReader(response.Body, 4<<10)); err != nil {
+		slog.DebugContext(ctx, "drain callback response", "status", response.StatusCode)
+	}
 	return response.StatusCode, nil
 }
 

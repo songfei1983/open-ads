@@ -82,30 +82,7 @@ func TestFixtureDecisionerTargeting(t *testing.T) {
 
 func TestFixtureDecisionerWithBudgetReservation(t *testing.T) {
 	const version = "fixture-budget-test-v1"
-	manifest := &snapshot.Manifest{
-		Version: version,
-		Campaigns: map[string]domain.Campaign{
-			"campaign-1": {ID: "campaign-1", Active: true, LineItemIDs: []string{"line-1"}},
-		},
-		LineItems: map[string]domain.LineItem{
-			"line-1": {
-				ID: "line-1", CampaignID: "campaign-1", Active: true,
-				CreativeIDs: []string{"creative-1"}, SiteDomain: "example.com",
-				SitePage: "https://example.com/news", BannerWidth: 300, BannerHeight: 250,
-				BidCPMMicros: 2_500_000, Currency: "USD",
-			},
-		},
-		Creatives: map[string]domain.Creative{
-			"creative-1": {
-				ID: "creative-1", Active: true,
-				AssetMeta: domain.AssetMeta{MIMEType: "image/png", SizeKB: 20, Hash: "aaaa000000000000000000000000000000000000000000000000000000000000", Host: "assets.example.com", AssetRef: "as:00000000000000000000000000000001:aaaa000000000000000000000000000000000000000000000000000000000000", Width: 300, Height: 250, LandingURL: "https://assets.example.com/landing"},
-			},
-		},
-	}
-	if err := snapshot.Register(manifest); err != nil {
-		t.Fatalf("register manifest: %v", err)
-	}
-
+	registerBudgetManifest(t, version)
 	allocator := lease.NewBudgetAllocator()
 	now := time.Now().UTC()
 	// Install budget for daily and lifetime scopes
@@ -137,6 +114,39 @@ func TestFixtureDecisionerWithBudgetReservation(t *testing.T) {
 		Currencies: []string{"USD"},
 	}
 
+	verifyFundedBid(t, decisioner, req, codec, now)
+	verifyDepletedBid(t, decisioner, req)
+	verifyBudgetScopes(t, decisioner, req, now)
+	t.Run("concurrent daily exhaustion", func(t *testing.T) {
+		verifyConcurrentExhaustion(t, decisioner, req, now)
+	})
+}
+
+func TestAudience(t *testing.T) {
+	item := domain.LineItem{IncludeSegments: []string{"readers", "writers"}, ExcludeSegments: []string{"blocked"}}
+	for _, tc := range []struct {
+		ids  []string
+		want bool
+	}{{nil, false}, {[]string{"writers"}, true}, {[]string{"other"}, false}, {[]string{"readers", "blocked"}, false}} {
+		segments := map[string]bool{}
+		for _, id := range tc.ids {
+			segments[id] = true
+		}
+		if matchesAudience(item, segments) != tc.want {
+			t.Fatal(tc)
+		}
+	}
+	item.IncludeSegments = nil
+	if matchesAudience(item, nil) || !matchesAudience(item, map[string]bool{"readers": true}) {
+		t.Fatal("exclusion-only audience mismatch")
+	}
+	if !matchesAudience(domain.LineItem{}, nil) {
+		t.Fatal("anonymous contextual ad blocked")
+	}
+}
+
+func verifyFundedBid(t *testing.T, decisioner FixtureDecisioner, req Request, codec *lease.TokenCodec, now time.Time) {
+	t.Helper()
 	// 1. With sufficient budget -> valid bid response
 	resp, err := decisioner.Decide(t.Context(), req)
 	if err != nil {
@@ -163,10 +173,13 @@ func TestFixtureDecisionerWithBudgetReservation(t *testing.T) {
 	if claims.ReservationID != resp.ReservationID || claims.BidID != resp.BidID || claims.ReservedMicros != 2500 {
 		t.Fatalf("claims mismatch: %+v", claims)
 	}
+}
 
+func verifyDepletedBid(t *testing.T, decisioner FixtureDecisioner, req Request) {
+	t.Helper()
 	// 2. Deplete budget until insufficient -> fail-closed no-bid
 	// Available was 5000 - 2500 = 2500. One more reservation will leave 0.
-	_, err = decisioner.Decide(t.Context(), req)
+	_, err := decisioner.Decide(t.Context(), req)
 	if err != nil {
 		t.Fatalf("second Decide() error = %v", err)
 	}
@@ -182,7 +195,10 @@ func TestFixtureDecisionerWithBudgetReservation(t *testing.T) {
 	if !resp3.Candidate {
 		t.Fatal("expected candidate to still be recognized even when budget unavailable")
 	}
+}
 
+func verifyBudgetScopes(t *testing.T, decisioner FixtureDecisioner, req Request, now time.Time) {
+	t.Helper()
 	for _, tc := range []struct {
 		name            string
 		daily, lifetime int64
@@ -220,53 +236,59 @@ func TestFixtureDecisionerWithBudgetReservation(t *testing.T) {
 			}
 		})
 	}
-	t.Run("concurrent daily exhaustion", func(t *testing.T) {
-		budget := lease.NewBudgetAllocator()
-		for scope, amount := range map[string]domain.Micros{"daily": 2500, "lifetime": 250_000} {
-			if err := budget.InstallLease("line-1:"+scope, "lease-"+scope, amount, now.Add(time.Hour)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		bidder := decisioner
-		bidder.Reserver = budget
-		var bids atomic.Int32
-		var workers sync.WaitGroup
-		for range 32 {
-			workers.Go(func() {
-				response, err := bidder.Decide(t.Context(), req)
-				if err != nil {
-					t.Error(err)
-				} else if !response.NoBid {
-					bids.Add(1)
-				}
-			})
-		}
-		workers.Wait()
-		if bids.Load() != 1 || budget.Available("line-1:lifetime", now) != 247_500 {
-			t.Fatalf("bids=%d, lifetime=%d", bids.Load(), budget.Available("line-1:lifetime", now))
-		}
-	})
 }
 
-func TestAudience(t *testing.T) {
-	item := domain.LineItem{IncludeSegments: []string{"readers", "writers"}, ExcludeSegments: []string{"blocked"}}
-	for _, tc := range []struct {
-		ids  []string
-		want bool
-	}{{nil, false}, {[]string{"writers"}, true}, {[]string{"other"}, false}, {[]string{"readers", "blocked"}, false}} {
-		segments := map[string]bool{}
-		for _, id := range tc.ids {
-			segments[id] = true
-		}
-		if matchesAudience(item, segments) != tc.want {
-			t.Fatal(tc)
+func registerBudgetManifest(t *testing.T, version string) {
+	t.Helper()
+	manifest := &snapshot.Manifest{
+		Version: version,
+		Campaigns: map[string]domain.Campaign{
+			"campaign-1": {ID: "campaign-1", Active: true, LineItemIDs: []string{"line-1"}},
+		},
+		LineItems: map[string]domain.LineItem{
+			"line-1": {
+				ID: "line-1", CampaignID: "campaign-1", Active: true,
+				CreativeIDs: []string{"creative-1"}, SiteDomain: "example.com",
+				SitePage: "https://example.com/news", BannerWidth: 300, BannerHeight: 250,
+				BidCPMMicros: 2_500_000, Currency: "USD",
+			},
+		},
+		Creatives: map[string]domain.Creative{
+			"creative-1": {
+				ID: "creative-1", Active: true,
+				AssetMeta: domain.AssetMeta{MIMEType: "image/png", SizeKB: 20, Hash: "aaaa000000000000000000000000000000000000000000000000000000000000", Host: "assets.example.com", AssetRef: "as:00000000000000000000000000000001:aaaa000000000000000000000000000000000000000000000000000000000000", Width: 300, Height: 250, LandingURL: "https://assets.example.com/landing"},
+			},
+		},
+	}
+	if err := snapshot.Register(manifest); err != nil {
+		t.Fatalf("register manifest: %v", err)
+	}
+}
+
+func verifyConcurrentExhaustion(t *testing.T, decisioner FixtureDecisioner, req Request, now time.Time) {
+	t.Helper()
+	budget := lease.NewBudgetAllocator()
+	for scope, amount := range map[string]domain.Micros{"daily": 2500, "lifetime": 250_000} {
+		if err := budget.InstallLease("line-1:"+scope, "lease-"+scope, amount, now.Add(time.Hour)); err != nil {
+			t.Fatal(err)
 		}
 	}
-	item.IncludeSegments = nil
-	if matchesAudience(item, nil) || !matchesAudience(item, map[string]bool{"readers": true}) {
-		t.Fatal("exclusion-only audience mismatch")
+	bidder := decisioner
+	bidder.Reserver = budget
+	var bids atomic.Int32
+	var workers sync.WaitGroup
+	for range 32 {
+		workers.Go(func() {
+			response, err := bidder.Decide(t.Context(), req)
+			if err != nil {
+				t.Error(err)
+			} else if !response.NoBid {
+				bids.Add(1)
+			}
+		})
 	}
-	if !matchesAudience(domain.LineItem{}, nil) {
-		t.Fatal("anonymous contextual ad blocked")
+	workers.Wait()
+	if bids.Load() != 1 || budget.Available("line-1:lifetime", now) != 247_500 {
+		t.Fatalf("bids=%d, lifetime=%d", bids.Load(), budget.Available("line-1:lifetime", now))
 	}
 }

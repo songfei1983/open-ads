@@ -54,32 +54,40 @@ var definitionTables = []definitionTable{
 func (s *ClickHouseStore) FindDuplicateVersions(ctx context.Context) ([]DuplicateVersion, error) {
 	var duplicates []DuplicateVersion
 	for _, table := range definitionTables {
-		sql := fmt.Sprintf(`SELECT %s, version, count() AS rows, min(revision_id) AS keeper
+		var err error
+		duplicates, err = s.appendDuplicateVersions(ctx, table, duplicates)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return duplicates, nil
+}
+
+func (s *ClickHouseStore) appendDuplicateVersions(ctx context.Context, table definitionTable, duplicates []DuplicateVersion) ([]DuplicateVersion, error) {
+	sql := fmt.Sprintf(`SELECT %s, version, count() AS rows, min(revision_id) AS keeper
 			FROM %s WHERE tenant_id = ? GROUP BY %s, version HAVING rows > 1
 			ORDER BY %s, version`, table.idColumn, table.name, table.idColumn, table.idColumn)
-		rows, err := s.conn.Query(ctx, sql, s.tenantID)
-		if err != nil {
-			return nil, fmt.Errorf("%w: inspect %s: %v", ErrStoreUnavailable, table.name, err)
-		}
-		for rows.Next() {
-			var (
-				duplicate DuplicateVersion
-				keeper    uuid.UUID
-			)
-			if err := rows.Scan(&duplicate.ResourceID, &duplicate.Version, &duplicate.Rows, &keeper); err != nil {
-				rows.Close()
-				return nil, fmt.Errorf("%w: scan %s duplicates: %v", ErrStoreUnavailable, table.name, err)
-			}
-			duplicate.ResourceType = resourceTypeOf(table.name)
-			duplicate.Keeper = keeper.String()
-			duplicates = append(duplicates, duplicate)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("%w: inspect %s: %v", ErrStoreUnavailable, table.name, err)
-		}
-		rows.Close()
+	rows, err := s.conn.Query(ctx, sql, s.tenantID)
+	if err != nil {
+		return nil, storeFailure(fmt.Sprintf("inspect %s", table.name), err)
 	}
+	defer closeDefinitionRows(rows)
+	for rows.Next() {
+		var (
+			duplicate DuplicateVersion
+			keeper    uuid.UUID
+		)
+		if err := rows.Scan(&duplicate.ResourceID, &duplicate.Version, &duplicate.Rows, &keeper); err != nil {
+			return nil, storeFailure(fmt.Sprintf("scan %s duplicates", table.name), err)
+		}
+		duplicate.ResourceType = resourceTypeOf(table.name)
+		duplicate.Keeper = keeper.String()
+		duplicates = append(duplicates, duplicate)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, storeFailure(fmt.Sprintf("inspect %s", table.name), err)
+	}
+
 	return duplicates, nil
 }
 
@@ -105,13 +113,13 @@ func (s *ClickHouseStore) PruneDuplicateVersions(ctx context.Context, dryRun boo
 		}
 		keeper, err := uuid.Parse(duplicate.Keeper)
 		if err != nil {
-			return report, fmt.Errorf("parse keeper revision id %q: %v", duplicate.Keeper, err)
+			return report, fmt.Errorf("parse keeper revision id %q: %w", duplicate.Keeper, err)
 		}
 		// mutations_sync waits for the delete so the caller sees a repaired store.
 		sql := fmt.Sprintf(`ALTER TABLE %s DELETE WHERE tenant_id = ? AND %s = ? AND version = ? AND revision_id != ? SETTINGS mutations_sync = 1`,
 			table.name, table.idColumn)
 		if err := s.conn.Exec(ctx, sql, s.tenantID, duplicate.ResourceID, duplicate.Version, keeper); err != nil {
-			return report, fmt.Errorf("%w: prune %s %q v%d: %v", ErrStoreUnavailable, table.name, duplicate.ResourceID, duplicate.Version, err)
+			return report, storeFailure(fmt.Sprintf("prune %s %q v%d", table.name, duplicate.ResourceID, duplicate.Version), err)
 		}
 		report.MutationsFired++
 		report.DeletedRows += duplicate.Rows - 1

@@ -4,21 +4,32 @@ package main
 
 import (
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 )
 
 func TestBundledUI(t *testing.T) {
-	h := NewServer("web")
+	dir := t.TempDir()
+	for _, name := range []string{"local-performance.json", "app.js", "console.js", "ssp-live.js", "styles.css"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := NewServer(dir)
 	get := func(path string, code int) *httptest.ResponseRecorder {
 		t.Helper()
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", path, nil))
 		if w.Code != code {
 			t.Fatalf("%s: got %d, want %d", path, w.Code, code)
 		}
 		return w
+	}
+	if body := get("/local-performance.json", 200).Body.String(); body != "{}" {
+		t.Fatalf("unexpected performance data %q", body)
 	}
 	index := get("/ui/", 200).Body.String()
 	if !strings.Contains(index, "id=\"root\"") || get("/ui/overview", 200).Body.String() != index {
@@ -34,6 +45,11 @@ func TestBundledUI(t *testing.T) {
 	if portal.Body.String() != index || !strings.Contains(portal.Header().Get("Content-Security-Policy"), "frame-src https:") || strings.Contains(get("/ui/", 200).Header().Get("Content-Security-Policy"), "frame-src") {
 		t.Fatal("sandbox policy must be specific to the portal")
 	}
+	checkBundledRoutes(t, get, index)
+}
+
+func checkBundledRoutes(t *testing.T, get func(string, int) *httptest.ResponseRecorder, index string) {
+	t.Helper()
 	assets := regexp.MustCompile(`/ui/assets/[^"]+\.(js|css)`).FindAllString(index, -1)
 	if len(assets) < 2 {
 		t.Fatal("missing assets")

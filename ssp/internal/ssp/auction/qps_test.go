@@ -31,7 +31,7 @@ func TestPerEndpointQPSLimitSkipsBidderWithoutCountingAsError(t *testing.T) {
 	}
 
 	recorder := httptest.NewRecorder()
-	metrics.Handler(recorder, httptest.NewRequest("GET", "/metrics", nil))
+	metrics.Handler(recorder, httptest.NewRequestWithContext(t.Context(), "GET", "/metrics", nil))
 	body := recorder.Body.String()
 	for _, expected := range []string{
 		"open_ads_ssp_dsp_qps_limited_total 1\n",

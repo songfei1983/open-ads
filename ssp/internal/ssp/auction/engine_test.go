@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -88,7 +89,9 @@ func bidder(t *testing.T, price float64, mutate func(map[string]any)) (*httptest
 			mutate(response)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(response)
+		if err := json.NewEncoder(w).Encode(response); err != nil {
+			t.Error(err)
+		}
 	}))
 	t.Cleanup(server.Close)
 	return server, &calls
@@ -105,6 +108,60 @@ func request() auction.Request {
 		Currency: "USD", FloorCPMMicros: 1_000_000, TMax: 150 * time.Millisecond}
 }
 
+func TestRunRejectsBeforeDispatch(t *testing.T) {
+	bad := request()
+	bad.Device = json.RawMessage("{")
+	active := manifestFor(endpoint("one", 1, "https://one.test"))
+	for _, tc := range []struct {
+		name     string
+		manifest *snapshot.Manifest
+		req      auction.Request
+		reason   string
+	}{
+		{"nil snapshot", nil, request(), "no_snapshot"},
+		{"zero placement", active, auction.Request{}, "placement_not_active"},
+		{"no endpoints", manifestFor(), request(), "no_dsp_endpoints"},
+		{"encoding failure", active, bad, "request_encode_failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := engine()
+			e.Client = &http.Client{Transport: noticeTransport(func(r *http.Request) (*http.Response, error) {
+				t.Errorf("unexpected request to %s", r.URL)
+				return nil, context.Canceled
+			})}
+			got := e.Run(t.Context(), tc.manifest, tc.req)
+			want := auction.Outcome{AuctionID: tc.req.AuctionID, Rejections: []string{tc.reason}}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("got %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestRunCancelsConcurrentBidders(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	e := engine()
+	var started, finished atomic.Int32
+	e.Client = &http.Client{Transport: noticeTransport(func(r *http.Request) (*http.Response, error) {
+		if started.Add(1) == 2 {
+			cancel()
+		}
+		<-r.Context().Done()
+		finished.Add(1)
+		return nil, r.Context().Err()
+	})}
+	first, second := endpoint("one", 1, "https://one.test"), endpoint("two", 2, "https://two.test")
+	first.TimeoutMS, second.TimeoutMS = 0, 0
+	req := request()
+	req.TMax = 3 * time.Second
+	got := e.Run(ctx, manifestFor(first, second), req)
+	want := auction.Outcome{AuctionID: req.AuctionID, Rejections: []string{"dsp_error", "dsp_error"}}
+	if finished.Load() != 2 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("completed %d requests, got %+v, want %+v", finished.Load(), got, want)
+	}
+}
+
 func TestHighestPriceWinsAndLoserIsNotified(t *testing.T) {
 	low, _ := bidder(t, 1.5, nil)
 	high, _ := bidder(t, 2.5, nil)
@@ -114,17 +171,13 @@ func TestHighestPriceWinsAndLoserIsNotified(t *testing.T) {
 	if !outcome.Filled || outcome.Winner.CPMMicros != 2_500_000 {
 		t.Fatalf("unexpected outcome: %+v", outcome)
 	}
-	losses := 0
-	for _, notice := range outcome.Notices {
-		if !notice.ReplaySafe {
-			t.Fatal("missing replay capability")
-		}
-		if notice.Reason == auction.LossHigherBid {
-			losses++
-		}
+	if len(outcome.Losers) != 1 || len(outcome.Notices) != 2 {
+		t.Fatalf("expected one loss and one win: %+v", outcome)
 	}
-	if losses != 1 {
-		t.Fatalf("expected one losing bidder notice, got %v", outcome.Notices)
+	loss, win := outcome.Notices[0], outcome.Notices[1]
+	if !loss.ReplaySafe || loss.Reason != auction.LossHigherBid || loss.EndpointID != outcome.Losers[0].EndpointID ||
+		!win.ReplaySafe || win.Reason != 0 || win.EndpointID != outcome.Winner.EndpointID {
+		t.Fatalf("expected replay-safe loss before win: %+v", outcome.Notices)
 	}
 }
 
@@ -142,7 +195,9 @@ func TestPriorityAndHashBreakPriceTies(t *testing.T) {
 func TestSlowBidderDoesNotDelayWinner(t *testing.T) {
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(120 * time.Millisecond)
-		_, _ = w.Write([]byte(`{"id":"auction-1","nbr":2}`))
+		if _, err := w.Write([]byte(`{"id":"auction-1","nbr":2}`)); err != nil {
+			t.Error(err)
+		}
 	}))
 	defer slow.Close()
 	fast, _ := bidder(t, 2.0, nil)
@@ -331,10 +386,52 @@ func TestRejectWinnerPreservesOtherLosses(t *testing.T) {
 			if len(o.Notices) != 2 {
 				t.Fatalf("unexpected notices: %+v", o.Notices)
 			}
-			n := o.Notices[1]
-			if n.Reason != auction.LossExchangeFilter || n.URL != lossURL || n.NoticeID == "" || n.NoticeID == "win" || !n.ReplaySafe || n.PriceMicros != 2500000 {
-				t.Fatalf("invalid loss: %+v", n)
-			}
+			checkWinnerLoss(t, o.Notices[1], lossURL)
+
 		}
+	}
+}
+
+func checkWinnerLoss(t *testing.T, n auction.Notice, lossURL string) {
+	t.Helper()
+	if n.Reason != auction.LossExchangeFilter || n.URL != lossURL || n.NoticeID == "" || n.NoticeID == "win" || !n.ReplaySafe || n.PriceMicros != 2500000 {
+		t.Fatalf("invalid loss: %+v", n)
+	}
+}
+
+func TestRejectedBidLossContract(t *testing.T) {
+	for _, tc := range []struct {
+		field  string
+		value  any
+		reason string
+	}{
+		{"impid", "2", "invalid_response"},
+		{"price", -1, "invalid_response"},
+		{"id", "", "invalid_response"},
+		{"reservation_ref", "", "invalid_response"},
+		{"w", 729, "creative_not_whitelisted"},
+		{"asset_ref", "other", "creative_not_whitelisted"},
+		{"asset_height_px", 91, "creative_not_whitelisted"},
+		{"landing_url", "https://other.test", "creative_not_whitelisted"},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			server, _ := bidder(t, 2, func(response map[string]any) {
+				seat := response["seatbid"].([]any)[0].(map[string]any)
+				bid := seat["bid"].([]any)[0].(map[string]any)
+				ext := bid["ext"].(map[string]any)
+				target := bid
+				switch tc.field {
+				case "reservation_ref":
+					target = ext
+				case "asset_ref", "asset_height_px", "landing_url":
+					target = ext["openads"].(map[string]any)
+				}
+				target[tc.field] = tc.value
+			})
+			got := engine().Run(t.Context(), manifestFor(endpoint("one", 1, server.URL)), request())
+			if got.Filled || !contains(got.Rejections, tc.reason) || len(got.Notices) != 1 || got.Notices[0].Reason != auction.LossExchangeFilter || got.Notices[0].ReplaySafe != (tc.field != "reservation_ref") {
+				t.Fatalf("unexpected rejection: %+v", got)
+			}
+		})
 	}
 }

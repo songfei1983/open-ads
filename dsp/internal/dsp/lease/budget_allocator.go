@@ -164,16 +164,8 @@ func (a *BudgetAllocator) Settle(id string, outcome Outcome, actual domain.Micro
 		}
 		return Reservation{}, fmt.Errorf("%w: %q", ErrReservationConflict, id)
 	}
-	for _, demand := range reservation.Demands {
-		lease, ok := a.leases[demand.ScopeID]
-		if !ok || lease.id != reservation.LeaseIDs[demand.ScopeID] || lease.heldMicros < demand.AmountMicros {
-			return Reservation{}, fmt.Errorf("%w: lease state changed for scope %q", ErrInvalidSettlement, demand.ScopeID)
-		}
-	}
-	for _, demand := range reservation.Demands {
-		lease := a.leases[demand.ScopeID]
-		lease.heldMicros -= demand.AmountMicros
-		a.leases[demand.ScopeID] = lease
+	if err := a.releaseHoldsLocked(reservation); err != nil {
+		return Reservation{}, err
 	}
 	reservation.Outcome = outcome
 	reservation.ActualMicros = actual
@@ -226,4 +218,19 @@ func cloneReservation(reservation Reservation) Reservation {
 		reservation.LeaseIDs[scope] = leaseID
 	}
 	return reservation
+}
+
+func (a *BudgetAllocator) releaseHoldsLocked(reservation Reservation) error {
+	for _, demand := range reservation.Demands {
+		lease, ok := a.leases[demand.ScopeID]
+		if !ok || lease.id != reservation.LeaseIDs[demand.ScopeID] || lease.heldMicros < demand.AmountMicros {
+			return fmt.Errorf("%w: lease state changed for scope %q", ErrInvalidSettlement, demand.ScopeID)
+		}
+	}
+	for _, demand := range reservation.Demands {
+		lease := a.leases[demand.ScopeID]
+		lease.heldMicros -= demand.AmountMicros
+		a.leases[demand.ScopeID] = lease
+	}
+	return nil
 }

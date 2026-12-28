@@ -73,7 +73,7 @@ func TestAudienceThroughBidRoute(t *testing.T) {
 		{member, true, "audience"}, {member, false, "context"}, {member + `,{"id":"blocked"}`, true, "context"}, {"", true, "context"},
 	} {
 		body := fmt.Sprintf(`{"id":"req-%d","cur":["USD"],"imp":[{"id":"1","tagid":"00000000000000000000000000000001","banner":{"w":728,"h":90}}],"user":{"data":[{"id":"openads-dmp","segment":[%s]}]}}`, i, tc.segments)
-		req := httptest.NewRequest("POST", "/openrtb2/bid", strings.NewReader(body))
+		req := httptest.NewRequestWithContext(t.Context(), "POST", "/openrtb2/bid", strings.NewReader(body))
 		if tc.signed {
 			req.Header.Set(audience.Header, audience.Sign(cfg.AudienceKey, cfg.AdminTenantID, []byte(body), time.Now()))
 		}

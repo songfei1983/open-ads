@@ -149,10 +149,13 @@ type viewSample struct {
 
 func sendViews(client *http.Client, token string, visible bool) *viewSample {
 	send := func(value bool) string {
-		body, _ := json.Marshal(struct {
+		body, err := json.Marshal(struct {
 			Token   string `json:"event_token"`
 			Visible bool   `json:"visible"`
 		}{token, value})
+		if err != nil {
+			return "request_error"
+		}
 		return probeCase(client, "viewability", loadCase{Body: body}, "").outcome
 	}
 	started := time.Now()

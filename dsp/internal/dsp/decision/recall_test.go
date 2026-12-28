@@ -63,18 +63,7 @@ func TestRecallMatchesScan(t *testing.T) {
 		for _, host := range []string{"site7.test", "missing.test", ""} {
 			for _, size := range []domain.BannerSize{{Width: 300, Height: 250}, {Width: 728, Height: 90}} {
 				for _, seg := range []map[string]bool{nil, {"a": true, "b": true}, {"a": true, "c": true}} {
-					var got []string
-					for candidate := range snapshot.Recall(m.Version, host, size, seg) {
-						item := candidate.Item
-						if matchesTargeting(item, host, "", size.Width, size.Height) && matchesAudience(item, seg) {
-							got = append(got, item.ID)
-						}
-						item.CreativeIDs[0] = "changed"
-					}
-					want := scan(m, host, size, seg)
-					if !slices.Equal(got, want) {
-						t.Fatalf("%d %s %v %v: got %d want %d", n, host, size, seg, len(got), len(want))
-					}
+					assertRecallMatchesScan(t, m, host, size, seg)
 				}
 			}
 		}
@@ -98,17 +87,9 @@ func (r *countingReserver) ReserveForBid(ctx context.Context, id string, demands
 	}
 	return r.BudgetAllocator.ReserveForBid(ctx, id, demands, now)
 }
+
 func TestFallbackOnlyOnCertainFailure(t *testing.T) {
-	m := inventory(3, "fallback")
-	for id, item := range m.LineItems {
-		item.SiteDomains = nil
-		item.IncludeSegments = nil
-		item.ExcludeSegments = nil
-		m.LineItems[id] = item
-	}
-	if err := snapshot.Register(m); err != nil {
-		t.Fatal(err)
-	}
+	m := registerFallbackInventory(t)
 	r := &countingReserver{BudgetAllocator: lease.NewBudgetAllocator()}
 	for _, scope := range []string{"daily", "lifetime"} {
 		if err := r.InstallLease("line-00001:"+scope, scope, 2000, time.Now().Add(time.Hour)); err != nil {
@@ -117,7 +98,7 @@ func TestFallbackOnlyOnCertainFailure(t *testing.T) {
 	}
 	f := FixtureDecisioner{ManifestVersion: m.Version, Reserver: r, Whitelist: []domain.WhiteListEntry{{Host: "assets.example.com", MIME: "image/png"}}}
 	req := Request{ID: "a", Currencies: []string{"USD"}, ImpressionCount: 1, BannerWidth: 300, BannerHeight: 250}
-	if got, _ := f.Decide(t.Context(), req); !got.NoBid || r.attempts != 1 {
+	if got, err := f.Decide(t.Context(), req); err != nil || !got.NoBid || r.attempts != 1 {
 		t.Fatal("default changed")
 	}
 	f.BudgetFallback = true
@@ -130,7 +111,7 @@ func TestFallbackOnlyOnCertainFailure(t *testing.T) {
 	if err != nil || got.NoBid || got.CandidateLineItemID != "line-00001" || r.attempts != 4 {
 		t.Fatalf("unexpected fallback: %+v %v", got, err)
 	}
-	if again, _ := f.Decide(t.Context(), req); !again.NoBid || r.attempts != 6 {
+	if again, err := f.Decide(t.Context(), req); err != nil || !again.NoBid || r.attempts != 6 {
 		t.Fatal("overspent or retried more than once")
 	}
 }
@@ -157,4 +138,35 @@ func BenchmarkRecall(b *testing.B) {
 			}
 		})
 	}
+}
+
+func assertRecallMatchesScan(t *testing.T, m *snapshot.Manifest, host string, size domain.BannerSize, seg map[string]bool) {
+	t.Helper()
+	var got []string
+	for candidate := range snapshot.Recall(m.Version, host, size, seg) {
+		item := candidate.Item
+		if matchesTargeting(item, host, "", size.Width, size.Height) && matchesAudience(item, seg) {
+			got = append(got, item.ID)
+		}
+		item.CreativeIDs[0] = "changed"
+	}
+	want := scan(m, host, size, seg)
+	if !slices.Equal(got, want) {
+		t.Fatalf("%d %s %v %v: got %d want %d", len(m.LineItems), host, size, seg, len(got), len(want))
+	}
+}
+
+func registerFallbackInventory(t *testing.T) *snapshot.Manifest {
+	t.Helper()
+	m := inventory(3, "fallback")
+	for id, item := range m.LineItems {
+		item.SiteDomains = nil
+		item.IncludeSegments = nil
+		item.ExcludeSegments = nil
+		m.LineItems[id] = item
+	}
+	if err := snapshot.Register(m); err != nil {
+		t.Fatal(err)
+	}
+	return m
 }

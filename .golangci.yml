@@ -1,0 +1,46 @@
+version: "2"
+
+run:
+  tests: true
+  relative-path-mode: gomod
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - contextcheck
+    - dupl
+    - errcheck
+    - errorlint
+    - funlen
+    - gocognit
+    - gocritic
+    - gocyclo
+    - govet
+    - ineffassign
+    - nestif
+    - noctx
+    - prealloc
+    - sqlclosecheck
+    - staticcheck
+    - unused
+  settings:
+    errcheck:
+      check-blank: true
+    funlen:
+      # The review threshold is based on lines, not statement count.
+      lines: 60
+      statements: -1
+      ignore-comments: false
+    gocognit:
+      min-complexity: 30
+    gocyclo:
+      min-complexity: 15
+  exclusions:
+    generated: disable
+
+issues:
+  # Keep the full inventory, including different rules on the same line.
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  uniq-by-line: false

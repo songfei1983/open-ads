@@ -16,7 +16,7 @@ const signedSupplyBody = `{"id":"rtb-signed-1","imp":[{"id":"1","tagid":"` + tes
 
 func signedSupplyRequest(t *testing.T, h *harness, body string) *http.Request {
 	t.Helper()
-	request, err := http.NewRequest(http.MethodPost, h.ts.URL+"/openrtb2/auction", strings.NewReader(body))
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, h.ts.URL+"/openrtb2/auction", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,57 +33,35 @@ func TestSupplyRequestsRequireFreshSignature(t *testing.T) {
 	h.cfg.RequireSupplySignature = true
 	h.cfg.RequestSignatureTTL = 5 * time.Minute
 
-	unsigned, _ := http.NewRequest(http.MethodPost, h.ts.URL+"/openrtb2/auction", strings.NewReader(signedSupplyBody))
+	unsigned := testRequest(t, http.MethodPost, h.ts.URL+"/openrtb2/auction", strings.NewReader(signedSupplyBody))
 	unsigned.Header.Set("Content-Type", "application/json")
 	unsigned.Header.Set("X-Supply-Key", supplySecret)
-	response, err := http.DefaultClient.Do(unsigned)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, _ := io.ReadAll(response.Body)
-	response.Body.Close()
-	if response.StatusCode != http.StatusUnauthorized || !strings.Contains(string(body), "signature_required") {
-		t.Fatalf("unsigned request: %d %s", response.StatusCode, body)
-	}
+	checkSupplySignature(t, unsigned, http.StatusUnauthorized, "signature_required")
 
 	signed := signedSupplyRequest(t, h, signedSupplyBody)
-	response, err = http.DefaultClient.Do(signed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		t.Fatalf("signed request: expected 200, got %d", response.StatusCode)
-	}
+	checkSupplySignature(t, signed, http.StatusOK, "")
 
-	replay, _ := http.NewRequest(http.MethodPost, h.ts.URL+"/openrtb2/auction", strings.NewReader(signedSupplyBody))
-	for key, values := range signed.Header {
-		for _, value := range values {
-			replay.Header.Add(key, value)
-		}
-	}
-	response, err = http.DefaultClient.Do(replay)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, _ = io.ReadAll(response.Body)
-	response.Body.Close()
-	if response.StatusCode != http.StatusUnauthorized || !strings.Contains(string(body), "signature_replayed") {
-		t.Fatalf("replayed request: %d %s", response.StatusCode, body)
-	}
+	replay := testRequest(t, http.MethodPost, h.ts.URL+"/openrtb2/auction", strings.NewReader(signedSupplyBody))
+	replay.Header = signed.Header.Clone()
+	checkSupplySignature(t, replay, http.StatusUnauthorized, "signature_replayed")
 
 	tampered := signedSupplyRequest(t, h, signedSupplyBody)
 	tamperedBody := strings.Replace(signedSupplyBody, `"tmax":120`, `"tmax":121`, 1)
 	tampered.Body = io.NopCloser(strings.NewReader(tamperedBody))
-	response, err = http.DefaultClient.Do(tampered)
+	checkSupplySignature(t, tampered, http.StatusUnauthorized, "invalid_signature")
+}
+func checkSupplySignature(t *testing.T, req *http.Request, status int, code string) {
+	t.Helper()
+	response, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, _ = io.ReadAll(response.Body)
-	response.Body.Close()
-	if response.StatusCode != http.StatusUnauthorized || !strings.Contains(string(body), "invalid_signature") {
-		t.Fatalf("tampered request: %d %s", response.StatusCode, body)
+	defer closeTestResource(t, response.Body)
+	body := readTestBody(t, response.Body)
+	if response.StatusCode != status || !strings.Contains(string(body), code) {
+		t.Fatalf("expected status %d and %q, got %d %s", status, code, response.StatusCode, body)
 	}
+
 }
 
 func TestPublicBaseURLControlsMintedRenderURL(t *testing.T) {
@@ -94,8 +72,8 @@ func TestPublicBaseURLControlsMintedRenderURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
-	payload, _ := io.ReadAll(response.Body)
+	defer closeTestResource(t, response.Body)
+	payload := readTestBody(t, response.Body)
 	if response.StatusCode != http.StatusOK || !strings.Contains(string(payload), `https://edge.ssp.example.test/render/v1/`) {
 		t.Fatalf("public origin not used: %d %s", response.StatusCode, payload)
 	}
@@ -119,8 +97,10 @@ func TestSupplySourceIPAllowlist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, _ := io.ReadAll(response.Body)
-	response.Body.Close()
+	body := readTestBody(t, response.Body)
+	if err := response.Body.Close(); err != nil {
+		t.Error(err)
+	}
 	if response.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "source_ip_not_allowed") {
 		t.Fatalf("blocked source: %d %s", response.StatusCode, body)
 	}
@@ -129,7 +109,9 @@ func TestSupplySourceIPAllowlist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response.Body.Close()
+	if err := response.Body.Close(); err != nil {
+		t.Error(err)
+	}
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("allowed source: expected 200, got %d", response.StatusCode)
 	}
@@ -155,8 +137,10 @@ func TestSupplySignatureReplayUsesSharedNonceStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, _ := io.ReadAll(response.Body)
-	response.Body.Close()
+	body := readTestBody(t, response.Body)
+	if err := response.Body.Close(); err != nil {
+		t.Error(err)
+	}
 	if response.StatusCode != http.StatusUnauthorized || !strings.Contains(string(body), "signature_replayed") {
 		t.Fatalf("shared nonce rejection: %d %s", response.StatusCode, body)
 	}

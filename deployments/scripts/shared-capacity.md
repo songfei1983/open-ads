@@ -82,3 +82,17 @@ python3 -B deployments/scripts/viewability_summary.py "$RUN/capacity-report.json
 已有 MariaDB 先用支持 DELIMITER 的 MariaDB 客户端在 dsp_db 执行 `dsp/migrations/000009_runtime_settlement.up.sql`。迁移账号需能创建存储过程，DSP 运行账号需具备该过程的 EXECUTE 和原有表权限。新建共享沙箱自动加载。旧库若缺少过程，实例检测到错误 1305 会停用快速路径直至重启。升级后重启 DSP，验证符合条件的双范围请求有 runtime_pair 增量。降级先回退 DSP，再执行对应 down.sql。
 
 按 outcome 和 stage 查看 `open_ads_dsp_settlement_duration_seconds_sum`、`open_ads_dsp_settlement_duration_seconds_count` 与 `open_ads_dsp_settlement_slow_total`。均值为同一窗口的耗时增量除以调用增量，slow 表示单阶段 ≥25 ms。queue 是获取数据库连接前的租约排队，connection 为获取连接。runtime_pair 合并租约锁定、租约更新、账户更新与回执写入；原路径的 lease_lock、lease_write、account_write、receipt 按范围计数。二者均包含网络往返，不能直接当作数据库内部锁等待。提交单独计为 commit。用 viewability_summary.py 导出聚合结果，比较时核对窗口时长及过程命中情况。
+
+### DSP 熔断与 Valkey 分段
+
+按同一窗口计算 metrics_after 与 metrics_before 的差值。SSP 的 `open_ads_ssp_dsp_circuit_open_skips_total` 每跳过一个已熔断的端点加一，已包含在原有 dsp_calls_total 中。一次拍卖可能跳过两个端点，也可能由另一个端点填充。跳过次数不能等同于 No Fill 数或熔断状态切换次数。
+
+DSP 的 `open_ads_dsp_valkey_duration_seconds_{sum,count,bucket}`、`open_ads_dsp_valkey_failures_total` 和 `open_ads_dsp_valkey_timeouts_total` 按 stage 汇总运行时共享客户端的所有命令。wait 统计空闲连接未命中后等待冷连接许可的耗时，connect 统计调用方等待建连与认证的耗时，write 和 read 分别覆盖命令写入、响应读取与解码。连接复用时可跳过前两段。read 包含网络、服务端与本地调度时间。超时包含在失败中，调用前已经取消的请求可能没有分段记录。报告不保留 bucket，阶段均值用 sum 增量除以非零 count 增量。
+
+### SSP 通知稳态与排空
+
+双 DSP 每次完整竞价产生两条通知。按现有计费队列的 5 秒年龄上限，通知积压上限取 5 × 2 × 目标 QPS，即 300 QPS 下 3,000 条、100 QPS 下 1,000 条。每次采样按租户和状态索引查库，pending 与 sending 合计及最老创建年龄均不得超限，failed 必须为零。包括发送中的租约，避免将领取误判成交付。原计费门槛和通知 HTTP 失败检查继续生效。
+
+预热后和计量后同时等待计费与通知排空，共用原有 60 秒期限。基线、终点均要求通知待发和终态失败为零。strict 还要求 delivered 库存增量等于目标请求数的两倍。local-dev 可出现单端缺席，保留原有可用性条件。只有边界快照统计 delivered，负载中不累计扫描已交付历史。
+
+Sender.Run 启动后立即刷新，查询限时 10 秒，每次完成后再等 10 秒。旧库统计曾耗时近 6 秒，保留约 4 秒余量。刷新失败保留上次成功快照。open_ads_ssp_notice_outbox_stats_age_seconds 从成功查询开始计时，首次成功前为 -1。采样和结束时要求年龄在 0 到 30 秒之间（两次查询时间加一次间隔），独立实例的 open_ads_ssp_notice_outbox_stats_errors_total 必须为零。队列指标表示上次采样状态，停流后的排空以库内实数为准。

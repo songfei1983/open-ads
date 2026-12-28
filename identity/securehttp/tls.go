@@ -43,26 +43,12 @@ func Load(server bool) (*Config, error) {
 	}
 	cfg := &Config{client: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, Certificates: []tls.Certificate{cert}}}
 	if server {
-		allowed := map[string]bool{}
-		for raw := range strings.SplitSeq(peers, ",") {
-			value := strings.TrimSpace(raw)
-			uri, err := url.Parse(value)
-			if err != nil || uri.Scheme != "spiffe" || uri.Host == "" || uri.Path == "" || uri.RawQuery != "" || uri.Fragment != "" || uri.User != nil {
-				return nil, fmt.Errorf("exact SPIFFE peer URIs are required")
-			}
-			allowed[value] = true
+		allowed, err := allowedPeers(peers)
+		if err != nil {
+			return nil, err
 		}
 		cfg.server = &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, ClientCAs: roots, ClientAuth: tls.RequireAndVerifyClientCert,
-			VerifyConnection: func(state tls.ConnectionState) error {
-				if len(state.VerifiedChains) == 0 || len(state.VerifiedChains[0]) == 0 {
-					return fmt.Errorf("verified workload chain required")
-				}
-				leaf := state.VerifiedChains[0][0]
-				if len(leaf.URIs) != 1 || !allowed[leaf.URIs[0].String()] {
-					return fmt.Errorf("workload peer is not allowed")
-				}
-				return nil
-			}}
+			VerifyConnection: verifyPeer(allowed)}
 	}
 	return cfg, nil
 }
@@ -115,5 +101,31 @@ func (t httpsTransport) RoundTrip(request *http.Request) (*http.Response, error)
 func (t httpsTransport) CloseIdleConnections() {
 	if transport, ok := t.RoundTripper.(interface{ CloseIdleConnections() }); ok {
 		transport.CloseIdleConnections()
+	}
+}
+
+func allowedPeers(peers string) (map[string]bool, error) {
+	allowed := map[string]bool{}
+	for raw := range strings.SplitSeq(peers, ",") {
+		value := strings.TrimSpace(raw)
+		uri, err := url.Parse(value)
+		if err != nil || uri.Scheme != "spiffe" || uri.Host == "" || uri.Path == "" || uri.RawQuery != "" || uri.Fragment != "" || uri.User != nil {
+			return nil, fmt.Errorf("exact SPIFFE peer URIs are required")
+		}
+		allowed[value] = true
+	}
+	return allowed, nil
+}
+
+func verifyPeer(allowed map[string]bool) func(tls.ConnectionState) error {
+	return func(state tls.ConnectionState) error {
+		if len(state.VerifiedChains) == 0 || len(state.VerifiedChains[0]) == 0 {
+			return fmt.Errorf("verified workload chain required")
+		}
+		leaf := state.VerifiedChains[0][0]
+		if len(leaf.URIs) != 1 || !allowed[leaf.URIs[0].String()] {
+			return fmt.Errorf("workload peer is not allowed")
+		}
+		return nil
 	}
 }

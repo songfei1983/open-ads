@@ -69,45 +69,14 @@ func Recall(version, host string, size domain.BannerSize, segments map[string]bo
 			return
 		}
 		idx := m.index
-		lists := [][]int{idx.domains[""]}
-		count := len(idx.domains[""])
-		if host != "" {
-			lists = append(lists, idx.domains[host])
-			count += len(idx.domains[host])
-		}
-
-		wildcard := idx.sizes[domain.BannerSize{}]
-		if n := len(wildcard) + len(idx.sizes[size]); n < count {
-			lists = [][]int{wildcard, idx.sizes[size]}
-			count = n
-		}
-		n := len(idx.segments[""])
-		for seg := range segments {
-			n += len(idx.segments[seg])
-		}
-		if n < count {
-			lists = [][]int{idx.segments[""]}
-			for seg := range segments {
-				if set := idx.segments[seg]; len(set) > 0 {
-					lists = append(lists, set)
-				}
-			}
-		}
+		// Domain and size unions need at most two lists. Larger segment
+		// unions grow on demand without modifying the shared index.
+		var scratch [2][]int
+		lists := idx.postings(scratch[:0], host, size, segments)
 		for {
-			rank := len(idx.ids)
-			for _, list := range lists {
-				if len(list) > 0 && list[0] < rank {
-					rank = list[0]
-				}
-			}
+			rank := nextRank(lists, len(idx.ids))
 			if rank == len(idx.ids) {
 				return
-			}
-			for i, list := range lists {
-				for len(list) > 0 && list[0] == rank {
-					list = list[1:]
-				}
-				lists[i] = list
 			}
 			item := cloneLine(m.LineItems[idx.ids[rank]])
 			campaign := m.Campaigns[item.CampaignID]
@@ -122,4 +91,51 @@ func Recall(version, host string, size domain.BannerSize, segments map[string]bo
 			}
 		}
 	}
+}
+
+func (idx *recallIndex) postings(lists [][]int, host string, size domain.BannerSize, segments map[string]bool) [][]int {
+	lists = append(lists, idx.domains[""])
+	count := len(idx.domains[""])
+	if host != "" {
+		lists = append(lists, idx.domains[host])
+		count += len(idx.domains[host])
+	}
+
+	wildcard := idx.sizes[domain.BannerSize{}]
+	if n := len(wildcard) + len(idx.sizes[size]); n < count {
+		lists = append(lists[:0], wildcard, idx.sizes[size])
+		count = n
+	}
+	n := len(idx.segments[""])
+	for seg := range segments {
+		n += len(idx.segments[seg])
+	}
+	if n < count {
+		lists = append(lists[:0], idx.segments[""])
+		for seg := range segments {
+			if set := idx.segments[seg]; len(set) > 0 {
+				lists = append(lists, set)
+			}
+		}
+	}
+	return lists
+}
+
+func nextRank(lists [][]int, end int) int {
+	rank := end
+	for _, list := range lists {
+		if len(list) > 0 && list[0] < rank {
+			rank = list[0]
+		}
+	}
+	if rank == end {
+		return end
+	}
+	for i, list := range lists {
+		for len(list) > 0 && list[0] == rank {
+			list = list[1:]
+		}
+		lists[i] = list
+	}
+	return rank
 }

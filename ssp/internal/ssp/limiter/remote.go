@@ -65,8 +65,7 @@ func (l *Limiter) AllowContext(ctx context.Context, key string, rate int) bool {
 	if caller != nil {
 		reply, err := caller.Do(ctx, "EVAL", sharedBucketScript, "1", "ssp:rate:"+key, strconv.Itoa(rate))
 		if err == nil {
-			switch value := reply.(type) {
-			case int64:
+			if value, ok := reply.(int64); ok {
 				return value == 1
 			}
 		}

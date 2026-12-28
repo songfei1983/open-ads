@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -58,7 +59,7 @@ func (s *SQLBudgetStore) ListSpendAudit(ctx context.Context, limit int) ([]Spend
 	if err != nil {
 		return nil, fmt.Errorf("list spend audit: %w", err)
 	}
-	defer rows.Close()
+	defer func() { reportRowsError(rows.Close()) }()
 
 	entries := []SpendAuditEntry{}
 	for rows.Next() {
@@ -94,7 +95,7 @@ func (s *SQLBudgetStore) ListSpendLedger(ctx context.Context, limit int) ([]Spen
 	if err != nil {
 		return nil, fmt.Errorf("list advertiser spend ledger: %w", err)
 	}
-	defer rows.Close()
+	defer func() { reportRowsError(rows.Close()) }()
 
 	entries := []SpendEntry{}
 	for rows.Next() {
@@ -141,31 +142,11 @@ func (s *SQLBudgetStore) AppendSpendReversalWithAudit(ctx context.Context, entry
 	if err != nil {
 		return "", fmt.Errorf("begin spend reversal transaction: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx)
 
-	var entryType, currency string
-	var original int64
-	var occurredAt time.Time
-	err = tx.QueryRowContext(ctx, `SELECT entry_type, amount_micros, currency, occurred_at
-		FROM advertiser_spend_ledger WHERE tenant_id = ? AND entry_id = ? FOR UPDATE`,
-		s.tenantID, originalBytes).Scan(&entryType, &original, &currency, &occurredAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrSpendEntryNotFound
-	}
+	occurredAt, err := s.lockReversibleSpend(ctx, tx, originalBytes, amount)
 	if err != nil {
-		return "", fmt.Errorf("lock spend entry: %w", err)
-	}
-	if entryType != "billable" {
-		return "", fmt.Errorf("%w: only billable entries can be reversed", ErrInvalidSettlement)
-	}
-
-	var reversed int64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(-amount_micros), 0) FROM advertiser_spend_ledger
-		WHERE tenant_id = ? AND reverses_entry_id = ?`, s.tenantID, originalBytes).Scan(&reversed); err != nil {
-		return "", fmt.Errorf("sum existing spend reversals: %w", err)
-	}
-	if reversed+int64(amount) > original {
-		return "", fmt.Errorf("%w: cumulative reversal exceeds the original amount", ErrInvalidSettlement)
+		return "", err
 	}
 
 	idempotency := spendReversalKey(originalBytes, int64(amount), reason)
@@ -186,7 +167,10 @@ func (s *SQLBudgetStore) AppendSpendReversalWithAudit(ctx context.Context, entry
 	if err != nil {
 		return "", fmt.Errorf("create spend reversal id: %w", err)
 	}
-	entryBytes, _ := hex.DecodeString(entryUUID)
+	entryBytes, err := hex.DecodeString(entryUUID)
+	if err != nil {
+		return "", fmt.Errorf("decode spend reversal id: %w", err)
+	}
 	now := time.Now().UTC()
 	_, err = tx.ExecContext(ctx, `INSERT INTO advertiser_spend_ledger
 		(tenant_id, entry_id, idempotency_key, source_event_id, advertiser_id, campaign_id, line_item_id,
@@ -199,23 +183,8 @@ func (s *SQLBudgetStore) AppendSpendReversalWithAudit(ctx context.Context, entry
 	if err != nil {
 		return "", fmt.Errorf("insert spend reversal: %w", err)
 	}
-	auditID, err := domain.NewUUIDv7()
-	if err != nil {
-		return "", fmt.Errorf("create spend audit id: %w", err)
-	}
-	auditBytes, _ := hex.DecodeString(auditID)
-	if strings.TrimSpace(actor) == "" {
-		actor = "finance-operator"
-	}
-	var requestValue any
-	if strings.TrimSpace(requestID) != "" {
-		requestValue = requestID
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO advertiser_spend_audit
-		(tenant_id, audit_id, entry_id, reverses_entry_id, action, amount_micros, reason, actor, request_id, recorded_at)
-		VALUES (?, ?, ?, ?, 'reversal', ?, ?, ?, ?, ?)`,
-		s.tenantID, auditBytes, entryBytes, originalBytes, -int64(amount), reason, actor, requestValue, now); err != nil {
-		return "", fmt.Errorf("insert spend reversal audit: %w", err)
+	if err := s.recordReversalAudit(ctx, tx, entryBytes, originalBytes, amount, reason, actor, requestID, now); err != nil {
+		return "", err
 	}
 	if err := tx.Commit(); err != nil {
 		return "", fmt.Errorf("commit spend reversal: %w", err)
@@ -367,5 +336,60 @@ func writeLedgerJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(payload)
+	if err := json.NewEncoder(w).Encode(payload); err != nil {
+		slog.Warn("write DSP ledger response", "error", err)
+	}
+}
+
+func (s *SQLBudgetStore) lockReversibleSpend(ctx context.Context, tx *sql.Tx, originalBytes []byte, amount domain.Micros) (time.Time, error) {
+	var entryType, currency string
+	var original int64
+	var occurredAt time.Time
+	err := tx.QueryRowContext(ctx, `SELECT entry_type, amount_micros, currency, occurred_at
+		FROM advertiser_spend_ledger WHERE tenant_id = ? AND entry_id = ? FOR UPDATE`,
+		s.tenantID, originalBytes).Scan(&entryType, &original, &currency, &occurredAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, ErrSpendEntryNotFound
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("lock spend entry: %w", err)
+	}
+	if entryType != "billable" {
+		return time.Time{}, fmt.Errorf("%w: only billable entries can be reversed", ErrInvalidSettlement)
+	}
+
+	var reversed int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(-amount_micros), 0) FROM advertiser_spend_ledger
+		WHERE tenant_id = ? AND reverses_entry_id = ?`, s.tenantID, originalBytes).Scan(&reversed); err != nil {
+		return time.Time{}, fmt.Errorf("sum existing spend reversals: %w", err)
+	}
+	if reversed+int64(amount) > original {
+		return time.Time{}, fmt.Errorf("%w: cumulative reversal exceeds the original amount", ErrInvalidSettlement)
+	}
+	return occurredAt, nil
+}
+
+func (s *SQLBudgetStore) recordReversalAudit(ctx context.Context, tx *sql.Tx, entryBytes, originalBytes []byte, amount domain.Micros, reason, actor, requestID string, now time.Time) error {
+	auditID, err := domain.NewUUIDv7()
+	if err != nil {
+		return fmt.Errorf("create spend audit id: %w", err)
+	}
+	auditBytes, err := hex.DecodeString(auditID)
+	if err != nil {
+		return fmt.Errorf("decode spend audit id: %w", err)
+	}
+	if strings.TrimSpace(actor) == "" {
+		actor = "finance-operator"
+	}
+	var requestValue any
+	if strings.TrimSpace(requestID) != "" {
+		requestValue = requestID
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO advertiser_spend_audit
+		(tenant_id, audit_id, entry_id, reverses_entry_id, action, amount_micros, reason, actor, request_id, recorded_at)
+		VALUES (?, ?, ?, ?, 'reversal', ?, ?, ?, ?, ?)`,
+		s.tenantID, auditBytes, entryBytes, originalBytes, -int64(amount), reason, actor, requestValue, now); err != nil {
+		return fmt.Errorf("insert spend reversal audit: %w", err)
+	}
+	return nil
 }

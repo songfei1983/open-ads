@@ -153,53 +153,12 @@ func Validate(m *Manifest) error {
 	}
 
 	linked := make(map[string]bool, len(m.LineItems))
-	campaignIDs := sortedKeys(m.Campaigns)
-	for _, campaignID := range campaignIDs {
-		campaign := m.Campaigns[campaignID]
-		if campaign.ID == "" || campaign.ID != campaignID {
-			return fmt.Errorf("campaign key %q does not match its ID", campaignID)
-		}
-		seen := make(map[string]struct{}, len(campaign.LineItemIDs))
-		for _, lineItemID := range campaign.LineItemIDs {
-			if _, duplicate := seen[lineItemID]; duplicate {
-				return fmt.Errorf("campaign %q references line item %q more than once", campaignID, lineItemID)
-			}
-			seen[lineItemID] = struct{}{}
-			linked[lineItemID] = true
-			lineItem, ok := m.LineItems[lineItemID]
-			if !ok || lineItem.CampaignID != campaignID {
-				return fmt.Errorf("campaign %q references invalid line item %q", campaignID, lineItemID)
-			}
-		}
+	if err := validateCampaigns(m, linked); err != nil {
+		return err
 	}
-
 	for _, lineItemID := range sortedKeys(m.LineItems) {
-		lineItem := m.LineItems[lineItemID]
-		if lineItem.ID == "" || lineItem.ID != lineItemID {
-			return fmt.Errorf("line item key %q does not match its ID", lineItemID)
-		}
-		seenScopes := make(map[string]bool, len(lineItem.BudgetScopes))
-		if len(lineItem.BudgetScopes) != 0 && len(lineItem.BudgetScopes) != 2 {
-			return fmt.Errorf("line item %q requires daily and lifetime budget scopes", lineItemID)
-		}
-		for _, scope := range lineItem.BudgetScopes {
-			if (scope != "daily" && scope != "lifetime") || seenScopes[scope] {
-				return fmt.Errorf("line item %q has an invalid or repeated budget scope %q", lineItemID, scope)
-			}
-			seenScopes[scope] = true
-		}
-		if !linked[lineItemID] {
-			return fmt.Errorf("line item %q is not linked from campaign %q", lineItemID, lineItem.CampaignID)
-		}
-		seen := make(map[string]struct{}, len(lineItem.CreativeIDs))
-		for _, creativeID := range lineItem.CreativeIDs {
-			if _, duplicate := seen[creativeID]; duplicate {
-				return fmt.Errorf("line item %q references creative %q more than once", lineItemID, creativeID)
-			}
-			seen[creativeID] = struct{}{}
-			if _, ok := m.Creatives[creativeID]; !ok {
-				return fmt.Errorf("line item %q references missing creative %q", lineItemID, creativeID)
-			}
+		if err := validateLine(m, lineItemID, linked); err != nil {
+			return err
 		}
 	}
 
@@ -273,4 +232,59 @@ func cloneLine(lineItem domain.LineItem) domain.LineItem {
 	lineItem.StartsAt = cloneTime(lineItem.StartsAt)
 	lineItem.EndsAt = cloneTime(lineItem.EndsAt)
 	return lineItem
+}
+
+func validateCampaigns(m *Manifest, linked map[string]bool) error {
+	campaignIDs := sortedKeys(m.Campaigns)
+	for _, campaignID := range campaignIDs {
+		campaign := m.Campaigns[campaignID]
+		if campaign.ID == "" || campaign.ID != campaignID {
+			return fmt.Errorf("campaign key %q does not match its ID", campaignID)
+		}
+		seen := make(map[string]struct{}, len(campaign.LineItemIDs))
+		for _, lineItemID := range campaign.LineItemIDs {
+			if _, duplicate := seen[lineItemID]; duplicate {
+				return fmt.Errorf("campaign %q references line item %q more than once", campaignID, lineItemID)
+			}
+			seen[lineItemID] = struct{}{}
+			linked[lineItemID] = true
+			lineItem, ok := m.LineItems[lineItemID]
+			if !ok || lineItem.CampaignID != campaignID {
+				return fmt.Errorf("campaign %q references invalid line item %q", campaignID, lineItemID)
+			}
+		}
+	}
+
+	return nil
+}
+
+func validateLine(m *Manifest, lineItemID string, linked map[string]bool) error {
+	lineItem := m.LineItems[lineItemID]
+	if lineItem.ID == "" || lineItem.ID != lineItemID {
+		return fmt.Errorf("line item key %q does not match its ID", lineItemID)
+	}
+	seenScopes := make(map[string]bool, len(lineItem.BudgetScopes))
+	if len(lineItem.BudgetScopes) != 0 && len(lineItem.BudgetScopes) != 2 {
+		return fmt.Errorf("line item %q requires daily and lifetime budget scopes", lineItemID)
+	}
+	for _, scope := range lineItem.BudgetScopes {
+		if (scope != "daily" && scope != "lifetime") || seenScopes[scope] {
+			return fmt.Errorf("line item %q has an invalid or repeated budget scope %q", lineItemID, scope)
+		}
+		seenScopes[scope] = true
+	}
+	if !linked[lineItemID] {
+		return fmt.Errorf("line item %q is not linked from campaign %q", lineItemID, lineItem.CampaignID)
+	}
+	seen := make(map[string]struct{}, len(lineItem.CreativeIDs))
+	for _, creativeID := range lineItem.CreativeIDs {
+		if _, duplicate := seen[creativeID]; duplicate {
+			return fmt.Errorf("line item %q references creative %q more than once", lineItemID, creativeID)
+		}
+		seen[creativeID] = struct{}{}
+		if _, ok := m.Creatives[creativeID]; !ok {
+			return fmt.Errorf("line item %q references missing creative %q", lineItemID, creativeID)
+		}
+	}
+	return nil
 }

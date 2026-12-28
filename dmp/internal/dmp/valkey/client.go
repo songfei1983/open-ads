@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"github.com/songfei1983/open-ads/identity/telemetry"
 	"io"
+	"log/slog"
 	"net"
 	"strconv"
 	"strings"
@@ -61,17 +62,9 @@ func (c *Client) Do(ctx context.Context, args ...string) (any, error) {
 	}
 	reader := bufio.NewReader(conn)
 	if !reused && (c.Password != "" || c.Username != "") {
-		auth := []string{"AUTH", c.Username, c.Password}
-		if c.Username == "" {
-			auth = []string{"AUTH", c.Password}
-		}
-		if err := writeCommand(conn, auth); err != nil {
+		if err := c.authenticate(conn, reader); err != nil {
 			c.discard(conn)
 			return nil, err
-		}
-		if _, err := readValue(reader); err != nil {
-			c.discard(conn)
-			return nil, fmt.Errorf("authenticate to valkey: %w", err)
 		}
 	}
 	if err := writeCommand(conn, args); err != nil {
@@ -124,7 +117,7 @@ func (c *Client) release(conn net.Conn) {
 	c.mu.Lock()
 	if c.closed || len(c.idle) >= maxIdleConnections {
 		c.mu.Unlock()
-		_ = conn.Close()
+		c.discard(conn)
 		return
 	}
 	c.idle = append(c.idle, conn)
@@ -132,18 +125,21 @@ func (c *Client) release(conn net.Conn) {
 }
 
 func (c *Client) discard(conn net.Conn) {
-	_ = conn.Close()
+	if err := conn.Close(); err != nil {
+		slog.Debug("close Valkey connection", "error", err)
+	}
 }
 
 // Close drops every idle connection.
 func (c *Client) Close() error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.closed = true
-	for _, conn := range c.idle {
-		_ = conn.Close()
-	}
+	idle := c.idle
 	c.idle = nil
+	c.mu.Unlock()
+	for _, conn := range idle {
+		c.discard(conn)
+	}
 	return nil
 }
 
@@ -183,21 +179,7 @@ func readValue(r *bufio.Reader) (any, error) {
 	case ':':
 		return strconv.ParseInt(line, 10, 64)
 	case '$':
-		size, err := strconv.Atoi(line)
-		if err != nil {
-			return nil, fmt.Errorf("invalid valkey bulk length: %w", err)
-		}
-		if size < 0 {
-			return nil, nil
-		}
-		if size > 64<<20 {
-			return nil, errors.New("valkey response exceeds size limit")
-		}
-		data := make([]byte, size+2)
-		if _, err := io.ReadFull(r, data); err != nil {
-			return nil, fmt.Errorf("read valkey bulk response: %w", err)
-		}
-		return string(data[:size]), nil
+		return readBulk(r, line)
 	case '*':
 		size, err := strconv.Atoi(line)
 		if err != nil || size < 0 || size > 1<<16 {
@@ -214,4 +196,38 @@ func readValue(r *bufio.Reader) (any, error) {
 	default:
 		return nil, fmt.Errorf("unexpected valkey response prefix %q", prefix)
 	}
+}
+
+func (c *Client) authenticate(conn net.Conn, reader *bufio.Reader) error {
+	auth := []string{"AUTH", c.Username, c.Password}
+	if c.Username == "" {
+		auth = []string{"AUTH", c.Password}
+	}
+	if err := writeCommand(conn, auth); err != nil {
+
+		return err
+	}
+	if _, err := readValue(reader); err != nil {
+
+		return fmt.Errorf("authenticate to valkey: %w", err)
+	}
+	return nil
+}
+
+func readBulk(r *bufio.Reader, line string) (any, error) {
+	size, err := strconv.Atoi(line)
+	if err != nil {
+		return nil, fmt.Errorf("invalid valkey bulk length: %w", err)
+	}
+	if size < 0 {
+		return nil, nil
+	}
+	if size > 64<<20 {
+		return nil, errors.New("valkey response exceeds size limit")
+	}
+	data := make([]byte, size+2)
+	if _, err := io.ReadFull(r, data); err != nil {
+		return nil, fmt.Errorf("read valkey bulk response: %w", err)
+	}
+	return string(data[:size]), nil
 }

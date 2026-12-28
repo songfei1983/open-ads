@@ -39,7 +39,7 @@ func (s *SQLStore) listVAST(ctx context.Context) ([]VASTCreative, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { reportRowsError(rows.Close()) }()
 	result := []VASTCreative{}
 	for rows.Next() {
 		var c VASTCreative
@@ -225,7 +225,8 @@ func (h *handler) getVASTDocument(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/xml; charset=utf-8")
-		_, _ = w.Write(b)
+		_, err = w.Write(b)
+		reportWriteError(err)
 		return
 	}
 	writeAPIError(w, 404, "not_found", "VAST creative not found")
@@ -238,7 +239,7 @@ func (s *SQLStore) VideoCreatives(ctx context.Context) ([]domain.VideoCreative, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { reportRowsError(rows.Close()) }()
 	result := []domain.VideoCreative{}
 	for rows.Next() {
 		var payload []byte

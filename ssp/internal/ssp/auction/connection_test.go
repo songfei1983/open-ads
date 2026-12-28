@@ -3,6 +3,7 @@ package auction
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -120,10 +121,14 @@ func TestBidderConsumesChunkedBodyAndReusesTLSConnection(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(200)
 		w.(http.Flusher).Flush()
-		fmt.Fprint(w, `{"id":"request","seatbid":[]}`)
+		if _, err := fmt.Fprint(w, `{"id":"request","seatbid":[]}`); err != nil {
+			t.Error(err)
+		}
 		w.(http.Flusher).Flush()
 		time.Sleep(time.Millisecond)
-		fmt.Fprint(w, "\n")
+		if _, err := fmt.Fprint(w, "\n"); err != nil {
+			t.Error(err)
+		}
 	}))
 	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
 		if state == http.StateNew {
@@ -152,7 +157,11 @@ func TestBidderRejectsTrailingDocumentsAndOversizedBodies(t *testing.T) {
 		{name: "oversized whitespace", body: `{"id":"request"}` + strings.Repeat(" ", maxBidResponseBytes)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, tc.body) }))
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if _, err := fmt.Fprint(w, tc.body); err != nil {
+					t.Error(err)
+				}
+			}))
 			defer server.Close()
 			engine := &Engine{Client: server.Client()}
 			defer engine.Client.CloseIdleConnections()
@@ -171,5 +180,16 @@ func TestBidderSkipsUnusableParentBudget(t *testing.T) {
 	result := engine.callBidder(ctx, snapshot.DSPEndpoint{BidURL: "https://dsp.test/bid", TimeoutMS: 50}, []byte(`{}`), Request{}, time.Now().Add(time.Second))
 	if result.outcome != "timeout" {
 		t.Fatalf("unexpected late request: %s", result.outcome)
+	}
+}
+
+func TestExpiredParentPreventsBidDispatch(t *testing.T) {
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("dispatched after deadline") }))
+	defer server.Close()
+	got := (&Engine{}).callBidder(ctx, snapshot.DSPEndpoint{BidURL: server.URL}, nil, Request{}, time.Now().Add(time.Second))
+	if got.outcome != "timeout" || !errors.Is(got.err, context.DeadlineExceeded) {
+		t.Fatalf("expired bid: %+v", got)
 	}
 }

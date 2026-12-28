@@ -56,7 +56,7 @@ func TestShadowIsolation(t *testing.T) {
 			}
 			body := fmt.Sprintf(`{"id":%q,"imp":[{"id":"slot","tagid":%s}]}`, id, raw)
 			rec := httptest.NewRecorder()
-			s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/openrtb2/bid", strings.NewReader(body)))
+			s.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "POST", "/openrtb2/bid", strings.NewReader(body)))
 			if rec.Code != 200 || (i != 3 && !strings.Contains(rec.Body.String(), `"reservation_id":"reserved"`)) {
 				t.Fatal(rec.Body.String())
 			}
@@ -66,24 +66,7 @@ func TestShadowIsolation(t *testing.T) {
 				t.Fatal("bid changed", tc, i)
 			}
 		}
-		if s.decisioner.(*countedBid).calls != 5 {
-			t.Fatal("unexpected decision count")
-		}
-		rec := httptest.NewRecorder()
-		s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
-		out := rec.Body.String()
-		if !strings.Contains(out, `shadow_info{state="`+tc.state+`"`) || strings.Contains(out, tenant) {
-			t.Fatal(tc)
-		}
-		if tc.state == "active" {
-			for _, want := range []string{shadowDigest, "shadow_scored_total 2", "shadow_cold_total 1", "shadow_invalid_tag_total 2", "shadow_pctr_total 0.125085679", "shadow_pcvr_total 0.159521700"} {
-				if !strings.Contains(out, want) {
-					t.Error(want)
-				}
-			}
-		} else if !strings.Contains(out, "shadow_scored_total 0") {
-			t.Fatal(tc)
-		}
+		checkShadowMetrics(t, s, tc.state)
 	}
 }
 
@@ -102,11 +85,33 @@ func BenchmarkShadowBid(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				rec := httptest.NewRecorder()
-				s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/openrtb2/bid", strings.NewReader(body)))
+				s.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(b.Context(), "POST", "/openrtb2/bid", strings.NewReader(body)))
 				if rec.Code != 200 {
 					b.Fatal(rec.Code)
 				}
 			}
 		})
+	}
+}
+
+func checkShadowMetrics(t *testing.T, s *Server, state string) {
+	t.Helper()
+	if s.decisioner.(*countedBid).calls != 5 {
+		t.Fatal("unexpected decision count")
+	}
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", "/metrics", nil))
+	out := rec.Body.String()
+	if !strings.Contains(out, `shadow_info{state="`+state+`"`) || strings.Contains(out, tenant) {
+		t.Fatal(state)
+	}
+	if state == "active" {
+		for _, want := range []string{shadowDigest, "shadow_scored_total 2", "shadow_cold_total 1", "shadow_invalid_tag_total 2", "shadow_pctr_total 0.125085679", "shadow_pcvr_total 0.159521700"} {
+			if !strings.Contains(out, want) {
+				t.Error(want)
+			}
+		}
+	} else if !strings.Contains(out, "shadow_scored_total 0") {
+		t.Fatal(state)
 	}
 }

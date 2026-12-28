@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/songfei1983/open-ads/identity"
@@ -152,7 +153,7 @@ func (s *Store) recordAt(ctx context.Context, request Request, receivedAt time.T
 	batch, err := s.conn.PrepareBatch(ctx, `INSERT INTO dmp_identity_revocation
 		(tenant_id, namespace, subject_token, subject_token_key_version, revocation_id, effective_at, received_at, reason_code)`)
 	if err != nil {
-		return fmt.Errorf("%w: prepare tombstone insert: %v", ErrStoreUnavailable, err)
+		return unavailable("prepare tombstone insert", err)
 	}
 	revocationID, err := uuid.Parse(request.RevocationID)
 	if err != nil {
@@ -165,12 +166,12 @@ func (s *Store) recordAt(ctx context.Context, request Request, receivedAt time.T
 	for _, token := range request.Tokens {
 		if err := batch.Append(s.tenant, request.Namespace, token.Token, token.KeyVersion, revocationID,
 			effectiveAt, receivedAt, request.ReasonCode); err != nil {
-			_ = batch.Abort()
-			return fmt.Errorf("%w: append tombstone: %v", ErrStoreUnavailable, err)
+			finishResource("abort ClickHouse batch", batch.Abort)
+			return unavailable("append tombstone", err)
 		}
 	}
 	if err := batch.Send(); err != nil {
-		return fmt.Errorf("%w: insert tombstones: %v", ErrStoreUnavailable, err)
+		return unavailable("insert tombstones", err)
 	}
 	return nil
 }
@@ -206,16 +207,16 @@ func (s *Store) AppendStatus(ctx context.Context, status Status) (Status, error)
 		(tenant_id, revocation_id, status_version, online_status, physical_delete_status,
 		 covered_key_versions, gate_epoch, drained_lookup_count, updated_at)`)
 	if err != nil {
-		return Status{}, fmt.Errorf("%w: prepare status insert: %v", ErrStoreUnavailable, err)
+		return Status{}, unavailable("prepare status insert", err)
 	}
 	if err := batch.Append(s.tenant, revocationID, status.StatusVersion, status.OnlineStatus,
 		status.PhysicalDeleteStatus, status.CoveredKeyVersions, status.GateEpoch,
 		status.DrainedLookupCount, status.UpdatedAt); err != nil {
-		_ = batch.Abort()
-		return Status{}, fmt.Errorf("%w: append status: %v", ErrStoreUnavailable, err)
+		finishResource("abort ClickHouse batch", batch.Abort)
+		return Status{}, unavailable("append status", err)
 	}
 	if err := batch.Send(); err != nil {
-		return Status{}, fmt.Errorf("%w: insert status: %v", ErrStoreUnavailable, err)
+		return Status{}, unavailable("insert status", err)
 	}
 	return status, nil
 }
@@ -233,12 +234,12 @@ func (s *Store) LatestStatus(ctx context.Context, revocationID string) (Status, 
 		ORDER BY status_version DESC, (physical_delete_status = 'completed') DESC, updated_at DESC
 		LIMIT 1`, s.tenant, id)
 	if err != nil {
-		return Status{}, fmt.Errorf("%w: read status: %v", ErrStoreUnavailable, err)
+		return Status{}, unavailable("read status", err)
 	}
-	defer rows.Close()
+	defer finishResource("close ClickHouse rows", rows.Close)
 	if !rows.Next() {
 		if err := rows.Err(); err != nil {
-			return Status{}, fmt.Errorf("%w: read status: %v", ErrStoreUnavailable, err)
+			return Status{}, unavailable("read status", err)
 		}
 		return Status{}, ErrNotFound
 	}
@@ -246,7 +247,7 @@ func (s *Store) LatestStatus(ctx context.Context, revocationID string) (Status, 
 	var readID uuid.UUID
 	if err := rows.Scan(&readID, &status.StatusVersion, &status.OnlineStatus, &status.PhysicalDeleteStatus,
 		&status.CoveredKeyVersions, &status.GateEpoch, &status.DrainedLookupCount, &status.UpdatedAt); err != nil {
-		return Status{}, fmt.Errorf("%w: scan status: %v", ErrStoreUnavailable, err)
+		return Status{}, unavailable("scan status", err)
 	}
 	status.RevocationID = readID.String()
 	return status, nil
@@ -303,22 +304,22 @@ func (s *Store) ListPendingPurges(ctx context.Context, cutoff time.Time, limit i
 func (s *Store) listStatuses(ctx context.Context, query string, args ...any) ([]Status, error) {
 	rows, err := s.conn.Query(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("%w: list statuses: %v", ErrStoreUnavailable, err)
+		return nil, unavailable("list statuses", err)
 	}
-	defer rows.Close()
+	defer finishResource("close ClickHouse rows", rows.Close)
 	var statuses []Status
 	for rows.Next() {
 		var status Status
 		var readID uuid.UUID
 		if err := rows.Scan(&readID, &status.StatusVersion, &status.OnlineStatus, &status.PhysicalDeleteStatus,
 			&status.CoveredKeyVersions, &status.GateEpoch, &status.DrainedLookupCount, &status.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("%w: scan status: %v", ErrStoreUnavailable, err)
+			return nil, unavailable("scan status", err)
 		}
 		status.RevocationID = readID.String()
 		statuses = append(statuses, status)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("%w: list statuses: %v", ErrStoreUnavailable, err)
+		return nil, unavailable("list statuses", err)
 	}
 	return statuses, nil
 }
@@ -332,19 +333,19 @@ func (s *Store) Tombstones(ctx context.Context) ([]Tombstone, error) {
 		GROUP BY namespace, subject_token, subject_token_key_version
 		ORDER BY namespace ASC, subject_token ASC`, s.tenant)
 	if err != nil {
-		return nil, fmt.Errorf("%w: read tombstones: %v", ErrStoreUnavailable, err)
+		return nil, unavailable("read tombstones", err)
 	}
-	defer rows.Close()
+	defer finishResource("close ClickHouse rows", rows.Close)
 	var tombstones []Tombstone
 	for rows.Next() {
 		var tombstone Tombstone
 		if err := rows.Scan(&tombstone.Namespace, &tombstone.Token, &tombstone.KeyVersion, &tombstone.ReasonCode); err != nil {
-			return nil, fmt.Errorf("%w: scan tombstone: %v", ErrStoreUnavailable, err)
+			return nil, unavailable("scan tombstone", err)
 		}
 		tombstones = append(tombstones, tombstone)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("%w: read tombstones: %v", ErrStoreUnavailable, err)
+		return nil, unavailable("read tombstones", err)
 	}
 	return tombstones, nil
 }
@@ -373,19 +374,19 @@ func (s *Store) TokensOf(ctx context.Context, revocationID string) ([]Tombstone,
 		WHERE tenant_id = ? AND revocation_id = ?
 		GROUP BY namespace, subject_token, subject_token_key_version`, s.tenant, id)
 	if err != nil {
-		return nil, fmt.Errorf("%w: read revocation tokens: %v", ErrStoreUnavailable, err)
+		return nil, unavailable("read revocation tokens", err)
 	}
-	defer rows.Close()
+	defer finishResource("close ClickHouse rows", rows.Close)
 	var tombstones []Tombstone
 	for rows.Next() {
 		var tombstone Tombstone
 		if err := rows.Scan(&tombstone.Namespace, &tombstone.Token, &tombstone.KeyVersion, &tombstone.ReasonCode); err != nil {
-			return nil, fmt.Errorf("%w: scan revocation token: %v", ErrStoreUnavailable, err)
+			return nil, unavailable("scan revocation token", err)
 		}
 		tombstones = append(tombstones, tombstone)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("%w: read revocation tokens: %v", ErrStoreUnavailable, err)
+		return nil, unavailable("read revocation tokens", err)
 	}
 	return tombstones, nil
 }
@@ -421,7 +422,7 @@ func (s *Store) PurgeSubject(ctx context.Context, namespace, token string) (uint
 		 SETTINGS mutations_sync = 1`,
 	} {
 		if err := s.conn.Exec(ctx, statement, s.tenant, namespace, token); err != nil {
-			return 0, fmt.Errorf("%w: purge subject rows: %v", ErrStoreUnavailable, err)
+			return 0, unavailable("purge subject rows", err)
 		}
 	}
 	remaining, err := s.TokenCounts(ctx, namespace, token)
@@ -451,20 +452,20 @@ func (s *Store) membershipCounts(ctx context.Context, namespace, token string) (
 		WHERE tenant_id = ? AND namespace = ? AND subject_token = ?
 		GROUP BY snapshot_id`, s.tenant, namespace, token)
 	if err != nil {
-		return nil, fmt.Errorf("%w: count subject memberships: %v", ErrStoreUnavailable, err)
+		return nil, unavailable("count subject memberships", err)
 	}
-	defer rows.Close()
+	defer finishResource("close ClickHouse rows", rows.Close)
 	counts := make(map[uuid.UUID]uint64)
 	for rows.Next() {
 		var snapshotID uuid.UUID
 		var count uint64
 		if err := rows.Scan(&snapshotID, &count); err != nil {
-			return nil, fmt.Errorf("%w: scan subject membership count: %v", ErrStoreUnavailable, err)
+			return nil, unavailable("scan subject membership count", err)
 		}
 		counts[snapshotID] = count
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("%w: count subject memberships: %v", ErrStoreUnavailable, err)
+		return nil, unavailable("count subject memberships", err)
 	}
 	return counts, nil
 }
@@ -473,17 +474,17 @@ func (s *Store) recordPurge(ctx context.Context, namespace, token string, perSna
 	batch, err := s.conn.PrepareBatch(ctx, `INSERT INTO dmp_snapshot_purge
 		(tenant_id, snapshot_id, namespace, subject_token, purged_rows, reason_code, purged_at)`)
 	if err != nil {
-		return fmt.Errorf("%w: prepare purge record: %v", ErrStoreUnavailable, err)
+		return unavailable("prepare purge record", err)
 	}
 	now := s.now()
 	for snapshotID, count := range perSnapshot {
 		if err := batch.Append(s.tenant, snapshotID, namespace, token, count, "revocation_purge", now); err != nil {
-			_ = batch.Abort()
-			return fmt.Errorf("%w: append purge record: %v", ErrStoreUnavailable, err)
+			finishResource("abort ClickHouse batch", batch.Abort)
+			return unavailable("append purge record", err)
 		}
 	}
 	if err := batch.Send(); err != nil {
-		return fmt.Errorf("%w: insert purge records: %v", ErrStoreUnavailable, err)
+		return unavailable("insert purge records", err)
 	}
 	return nil
 }
@@ -491,16 +492,28 @@ func (s *Store) recordPurge(ctx context.Context, namespace, token string, perSna
 func (s *Store) count(ctx context.Context, query, namespace, token string, destination *uint64) error {
 	rows, err := s.conn.Query(ctx, query, s.tenant, namespace, token)
 	if err != nil {
-		return fmt.Errorf("%w: count subject rows: %v", ErrStoreUnavailable, err)
+		return unavailable("count subject rows", err)
 	}
-	defer rows.Close()
+	defer finishResource("close ClickHouse rows", rows.Close)
 	if rows.Next() {
 		if err := rows.Scan(destination); err != nil {
-			return fmt.Errorf("%w: scan subject row count: %v", ErrStoreUnavailable, err)
+			return unavailable("scan subject row count", err)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("%w: count subject rows: %v", ErrStoreUnavailable, err)
+		return unavailable("count subject rows", err)
 	}
 	return nil
+}
+
+// Keep the backend failure diagnostic while exposing only the service sentinel
+// to callers that classify errors with errors.Is.
+func unavailable(action string, cause error) error {
+	return fmt.Errorf("%w: %s: %s", ErrStoreUnavailable, action, fmt.Sprint(cause))
+}
+
+func finishResource(action string, finish func() error) {
+	if err := finish(); err != nil {
+		slog.Warn(action, "error", err)
+	}
 }

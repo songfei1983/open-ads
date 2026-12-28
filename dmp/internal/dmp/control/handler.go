@@ -76,6 +76,9 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.serveDefinition(w, r, path)
+}
+func (h *handler) serveDefinition(w http.ResponseWriter, r *http.Request, path string) {
 	parts := strings.Split(path, "/")
 	if path == "" || parts[0] == "" || len(parts) > 2 || (len(parts) == 2 && parts[1] == "") {
 		h.notFound(w, r)
@@ -387,7 +390,7 @@ func (h *handler) mutation(r *http.Request) Mutation {
 
 func (h *handler) reject(w http.ResponseWriter, r *http.Request, action, resourceType, resourceID string, err error) {
 	if !errors.Is(err, ErrInvalidDefinition) {
-		err = fmt.Errorf("%w: %s", ErrInvalidDefinition, err)
+		err = fmt.Errorf("%w: %s", ErrInvalidDefinition, err.Error())
 	}
 	if auditErr := h.store.RecordRejected(r.Context(), h.mutation(r), action, resourceType, resourceID, err.Error()); auditErr != nil {
 		// A refusal that cannot be audited must not be reported as a validation
@@ -462,7 +465,9 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(payload)
+	if err := json.NewEncoder(w).Encode(payload); err != nil {
+		slog.Warn("write DMP JSON response", "error", err)
+	}
 }
 
 func writeError(w http.ResponseWriter, requestID string, status int, code, message string) {

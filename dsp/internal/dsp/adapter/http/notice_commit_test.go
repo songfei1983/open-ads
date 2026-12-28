@@ -3,6 +3,7 @@ package http_test
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
@@ -10,6 +11,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	adapterHTTP "github.com/songfei1983/open-ads/dsp/internal/dsp/adapter/http"
+	"github.com/songfei1983/open-ads/dsp/internal/dsp/config"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/decision"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/domain"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/lease"
@@ -71,7 +74,7 @@ func TestSignedNoticeOverlappingRetry(t *testing.T) {
 				result := make(chan int, 2)
 				run := func() {
 					w := httptest.NewRecorder()
-					srv.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/rtb/v1/"+kind+"/bid?ref="+ref, nil))
+					srv.Handler().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "/rtb/v1/"+kind+"/bid?ref="+ref, nil))
 					result <- w.Code
 				}
 				go run()
@@ -119,14 +122,35 @@ func (b *lateBid) Settle(id string, outcome lease.Outcome, actual domain.Micros,
 }
 
 func TestCanceledDecisionCannotPublishReservedBid(t *testing.T) {
-	srv := newTestServer()
+	checkCanceledDecision(t, newTestServer())
+}
+
+const shadowTenant = "00000000000000000000000000000001"
+
+func TestCanceledDecisionSkipsShadow(t *testing.T) {
+	srv := adapterHTTP.NewServer(&config.Config{
+		ShadowPath:    "../../prediction/testdata/tenant.json",
+		ShadowDigest:  "ad579c58801272cfb3264276b9681fdd0b96575484a94dfd7a92f1eaab777638",
+		AdminTenantID: shadowTenant, Environment: "development", BidTimeout: time.Second,
+	}, slog.Default())
+	srv.SetReady(true)
+	checkCanceledDecision(t, srv)
+	metrics := httptest.NewRecorder()
+	srv.Metrics().Handler(metrics, nil)
+	if !strings.Contains(metrics.Body.String(), `shadow_info{state="active"`) || !strings.Contains(metrics.Body.String(), "shadow_scored_total 0\n") {
+		t.Fatal("scored canceled bid")
+	}
+}
+
+func checkCanceledDecision(t *testing.T, srv *adapterHTTP.Server) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	bid := &lateBid{cancel: cancel}
 	srv.SetDecisioner(bid)
 	srv.SetReserver(bid)
 	w := httptest.NewRecorder()
-	req := httptest.NewRequestWithContext(ctx, "POST", "/openrtb2/bid", strings.NewReader(`{"id":"a","imp":[{"id":"1"}]}`))
+	req := httptest.NewRequestWithContext(ctx, "POST", "/openrtb2/bid", strings.NewReader(`{"id":"a","imp":[{"id":"1","tagid":"`+shadowTenant+`"}]}`))
 	srv.Handler().ServeHTTP(w, req)
 	if bid.releases != 1 || strings.Contains(w.Body.String(), "seatbid") || !strings.Contains(w.Body.String(), `"nbr":2`) {
 		t.Fatalf("releases=%d body=%s", bid.releases, w.Body.String())

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/valkey"
@@ -29,33 +30,14 @@ func (s *SQLStore) PublishPending(ctx context.Context, client *valkey.Client) (b
 	if err != nil {
 		return false, fmt.Errorf("begin DSP outbox publish: %w", err)
 	}
-	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT event_id FROM dsp_config_outbox
-		WHERE tenant_id = ? AND published_at IS NULL AND (next_attempt_at IS NULL OR next_attempt_at <= UTC_TIMESTAMP(6))
-		ORDER BY created_at LIMIT 64 FOR UPDATE SKIP LOCKED`, s.tenantID)
+	defer rollbackTx(tx)
+	eventIDs, err := s.claimOutbox(ctx, tx)
 	if err != nil {
-		return false, fmt.Errorf("claim DSP config outbox: %w", err)
-	}
-	var eventIDs [][]byte
-	for rows.Next() {
-		var eventID []byte
-		if err := rows.Scan(&eventID); err != nil {
-			rows.Close()
-			return false, fmt.Errorf("scan DSP config outbox: %w", err)
-		}
-		eventIDs = append(eventIDs, append([]byte(nil), eventID...))
-	}
-	rowErr := rows.Err()
-	closeErr := rows.Close()
-	if rowErr != nil {
-		return false, fmt.Errorf("iterate DSP config outbox: %w", rowErr)
-	}
-	if closeErr != nil {
-		return false, fmt.Errorf("close DSP config outbox rows: %w", closeErr)
+		return false, err
 	}
 	manifest, err := s.loadPublishedManifest(ctx, tx)
 	if err != nil {
-		_ = tx.Rollback()
+		rollbackTx(tx)
 		s.recordPublishFailure(ctx, eventIDs)
 		return false, err
 	}
@@ -78,12 +60,12 @@ func (s *SQLStore) PublishPending(ctx context.Context, client *valkey.Client) (b
 	key := "dsp:manifest:{" + tenant + "}"
 	result, err := client.Do(ctx, "EVAL", publishManifestScript, "1", key, manifest.Version, string(payload))
 	if err != nil {
-		_ = tx.Rollback()
+		rollbackTx(tx)
 		s.recordPublishFailure(ctx, eventIDs)
 		return false, fmt.Errorf("publish DSP manifest to Valkey: %w", err)
 	}
 	if _, ok := result.(int64); !ok {
-		_ = tx.Rollback()
+		rollbackTx(tx)
 		s.recordPublishFailure(ctx, eventIDs)
 		return false, fmt.Errorf("unexpected Valkey manifest publish response %T", result)
 	}
@@ -107,11 +89,40 @@ func (s *SQLStore) PublishPending(ctx context.Context, client *valkey.Client) (b
 
 func (s *SQLStore) recordPublishFailure(ctx context.Context, eventIDs [][]byte) {
 	for _, eventID := range eventIDs {
-		_, _ = s.db.ExecContext(ctx, `UPDATE dsp_config_outbox
+		if _, err := s.db.ExecContext(ctx, `UPDATE dsp_config_outbox
 			SET last_failed_at = ?,
 			last_error_sanitized = 'valkey_publish_failed',
 			next_attempt_at = DATE_ADD(UTC_TIMESTAMP(6), INTERVAL LEAST(300, POW(2, LEAST(failed_attempts + 1, 8))) SECOND),
 			failed_attempts = LEAST(65535, failed_attempts + 1)
-			WHERE tenant_id = ? AND event_id = ? AND published_at IS NULL`, time.Now().UTC(), s.tenantID, eventID)
+			WHERE tenant_id = ? AND event_id = ? AND published_at IS NULL`, time.Now().UTC(), s.tenantID, eventID); err != nil {
+			slog.WarnContext(ctx, "record DSP outbox failure", "error", err)
+		}
 	}
+}
+
+func (s *SQLStore) claimOutbox(ctx context.Context, tx *sql.Tx) (eventIDs [][]byte, err error) {
+	rows, err := tx.QueryContext(ctx, `SELECT event_id FROM dsp_config_outbox
+		WHERE tenant_id = ? AND published_at IS NULL AND (next_attempt_at IS NULL OR next_attempt_at <= UTC_TIMESTAMP(6))
+		ORDER BY created_at LIMIT 64 FOR UPDATE SKIP LOCKED`, s.tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("claim DSP config outbox: %w", err)
+	}
+	defer func() {
+		if closeErr := rows.Close(); closeErr != nil && err == nil {
+			eventIDs = nil
+			err = fmt.Errorf("close DSP config outbox rows: %w", closeErr)
+		}
+	}()
+	for rows.Next() {
+		var eventID []byte
+		if err := rows.Scan(&eventID); err != nil {
+			return nil, fmt.Errorf("scan DSP config outbox: %w", err)
+		}
+		eventIDs = append(eventIDs, append([]byte(nil), eventID...))
+	}
+	if rowErr := rows.Err(); rowErr != nil {
+		return nil, fmt.Errorf("iterate DSP config outbox: %w", rowErr)
+	}
+
+	return eventIDs, nil
 }

@@ -31,18 +31,11 @@ func (s *SQLStore) ReviewCreative(ctx context.Context, endpointID, creativeID st
 	if err != nil {
 		return CreativeReviewResult{}, fmt.Errorf("begin creative review: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollback(tx)
 
-	var currentVersion, publishedVersion uint64
-	if err := tx.QueryRowContext(ctx, `SELECT version, published_version FROM dsp_endpoint
-		WHERE tenant_id = ? AND dsp_endpoint_id = ? FOR UPDATE`, s.tenantID, endpointBytes).
-		Scan(&currentVersion, &publishedVersion); errors.Is(err, sql.ErrNoRows) {
-		return CreativeReviewResult{}, ErrNotFound
-	} else if err != nil {
-		return CreativeReviewResult{}, fmt.Errorf("lock dsp endpoint for review: %w", err)
-	}
-	if publishedVersion == 0 {
-		return CreativeReviewResult{}, ErrRegistryNotReady
+	currentVersion, err := s.lockRegistryEndpoint(ctx, tx, endpointBytes, "lock dsp endpoint for review")
+	if err != nil {
+		return CreativeReviewResult{}, err
 	}
 
 	var existing int
@@ -68,19 +61,7 @@ func (s *SQLStore) ReviewCreative(ctx context.Context, endpointID, creativeID st
 	}
 
 	newVersion := currentVersion + 1
-	if _, err := tx.ExecContext(ctx, `UPDATE dsp_endpoint SET version = ?, published_version = ?,
-		updated_at = UTC_TIMESTAMP(6) WHERE tenant_id = ? AND dsp_endpoint_id = ?`,
-		newVersion, newVersion, s.tenantID, endpointBytes); err != nil {
-		return CreativeReviewResult{}, mapWriteError(err)
-	}
-	payload, err := s.buildPublishedPayload(ctx, tx, AggregateDSPEndpoint, endpointBytes, newVersion)
-	if err != nil {
-		return CreativeReviewResult{}, err
-	}
-	if err := s.writePublishedConfig(ctx, tx, AggregateDSPEndpoint, endpointBytes, newVersion, payload); err != nil {
-		return CreativeReviewResult{}, err
-	}
-	if err := s.writeOutbox(ctx, tx, AggregateDSPEndpoint, endpointBytes, newVersion); err != nil {
+	if err := s.republishEndpoint(ctx, tx, endpointBytes, newVersion); err != nil {
 		return CreativeReviewResult{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -125,7 +106,7 @@ func (s *SQLStore) ListCreativeReviews(ctx context.Context, endpointID, creative
 	if err != nil {
 		return CreativeReviewHistoryResponse{}, fmt.Errorf("list creative reviews: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows)
 	response := CreativeReviewHistoryResponse{DSPEndpointID: endpointID, Reviews: []CreativeReviewEvent{}}
 	for rows.Next() {
 		var event CreativeReviewEvent

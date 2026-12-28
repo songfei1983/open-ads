@@ -63,23 +63,29 @@ func TestNoticeRetryContract(t *testing.T) {
 			if calls != tc.calls {
 				t.Fatalf("got %d attempts", calls)
 			}
-			w := httptest.NewRecorder()
-			m.Handler(w, nil)
-			sent, failed, retries := "0", "1", "0"
-			if strings.Contains(output.String(), "ref=token") || strings.Contains(output.String(), "DSP notice retry delivered") != tc.success {
-				t.Fatalf("unexpected retry log: %s", output.String())
-			}
-			if tc.success {
-				sent, failed = "1", "0"
-			}
-			if tc.calls == 2 {
-				retries = "1"
-			}
-			for _, metric := range []string{"notices_sent_total " + sent, "notices_failed_total " + failed, "notice_retries_total " + retries} {
-				if !strings.Contains(w.Body.String(), "open_ads_ssp_"+metric+"\n") {
-					t.Errorf("missing %s", metric)
-				}
-			}
+			checkNoticeMetrics(t, m, output.String(), tc.success, tc.calls)
+
 		})
+	}
+}
+
+func checkNoticeMetrics(t *testing.T, m *observability.Metrics, output string, success bool, calls int) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	m.Handler(w, nil)
+	sent, failed, retries := "0", "1", "0"
+	if strings.Contains(output, "ref=token") || strings.Contains(output, "DSP notice retry delivered") != success {
+		t.Fatalf("unexpected retry log: %s", output)
+	}
+	if success {
+		sent, failed = "1", "0"
+	}
+	if calls == 2 {
+		retries = "1"
+	}
+	for _, metric := range []string{"notices_sent_total " + sent, "notices_failed_total " + failed, "notice_retries_total " + retries} {
+		if !strings.Contains(w.Body.String(), "open_ads_ssp_"+metric+"\n") {
+			t.Errorf("missing %s", metric)
+		}
 	}
 }

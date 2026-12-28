@@ -125,6 +125,28 @@ def local_load_checks(load, target):
     }
 
 
+def notice_checks(report, qps):
+    samples = report['samples']
+    base, final = report['baseline'], report['final']
+    metrics = [s['metrics']['ssp'] for s in samples] + [report['metrics_after']['ssp']]
+    errors = 'open_ads_ssp_notice_outbox_stats_errors_total'
+    age = 'open_ads_ssp_notice_outbox_stats_age_seconds'
+    drained = all(d.get('notice_pending') == d.get('notice_failed') == 0 for d in (base, final))
+    reconciled = True
+    if report.get('acceptance_profile','strict') == 'strict':
+        reconciled = 'notice_delivered' in final and 'notice_delivered' in base and (
+            final['notice_delivered'] - base['notice_delivered'] == 2*qps*report['duration_seconds'])
+    return {
+        'steady_notices': bool(samples) and all(
+            0 <= d.get('notice_pending', -1) <= 10*qps and 0 <= d.get('notice_oldest', -1) <= 5
+            and d.get('notice_failed') == 0 for d in (s['database'] for s in samples)),
+        'durable_notice_count': reconciled,
+        'notices_drained': drained and report['drain_seconds'] <= 60,
+        'notice_stats_fresh': all(isinstance(m.get(age), (int,float)) and 0 <= m[age] <= 30
+                                  and m.get(errors) == 0 for m in metrics),
+    }
+
+
 def checks(report, amount):
     profile = report.get('acceptance_profile','strict')
     # Reports predating capacity scopes were all measured at 300 QPS.
@@ -134,6 +156,7 @@ def checks(report, amount):
     base = dict(report, metrics_before={'8080': report['metrics_before']['ssp']},
                 metrics_after={'8080': report['metrics_after']['ssp']})
     result = soak.check_result(base, target, amount)
+    result.update(notice_checks(report, qps))
     samples = report['samples']
     elapsed = [s['elapsed_seconds'] for s in samples]
     minutes = load['billable']['minutes']
@@ -307,15 +330,29 @@ def measure(root, revision, fixture, sender, environment, containers, metrics, s
 
     def snapshot(full=False):
         database = SimpleNamespace(sql=lambda query: sql(query, timeout=60 if full else 8))
-        return soak.database_snapshot(database, fixture, '00000000000000000000000000000001', full=full)
+        tenant = '00000000000000000000000000000001'
+        state = soak.database_snapshot(database, fixture, tenant, full=full)
+        # Keep load-time reads on active status ranges. Count delivered only at boundaries.
+        statuses = "'pending','sending','failed'" + (",'delivered'" if full else "")
+        notices = json.loads(database.sql(f"""SELECT JSON_OBJECT(
+            'notice_pending', COALESCE(SUM(status IN ('pending','sending')),0),
+            'notice_failed', COALESCE(SUM(status='failed'),0),
+            'notice_delivered', COALESCE(SUM(status='delivered'),0),
+            'notice_oldest', COALESCE(TIMESTAMPDIFF(MICROSECOND,
+                MIN(IF(status IN ('pending','sending'),created_at,NULL)),UTC_TIMESTAMP(6))/1000000,0))
+            FROM ssp_db.ssp_notice_outbox FORCE INDEX (idx_notice_outbox_due)
+            WHERE tenant_id=UNHEX('{tenant}') AND status IN ({statuses});"""))
+        state.update({k:v for k,v in notices.items() if k.startswith('notice_')})
+        return state
 
     def drain(final=False):
         started = time.monotonic()
         while True:
             state = snapshot()
-            if final and (state['pending'] == 0 or time.monotonic() - started >= 60):
+            empty = state['pending'] == state['notice_pending'] == 0
+            if final and (empty or time.monotonic() - started >= 60):
                 return time.monotonic() - started
-            if state['pending'] == 0:
+            if empty:
                 require(state['quarantined'] == 0)
                 return time.monotonic() - started
             require(time.monotonic() - started < 60)

@@ -71,12 +71,14 @@ class SharedCapacityTests(unittest.TestCase):
 
     def report(self, duration=20, qps=300):
         target = qps * duration
-        state = {'budget_errors': 0, 'underflow': 0, 'pending': 0, 'oldest_pending_seconds': 0,
+        state = {'notice_pending':0, 'notice_oldest':0, 'notice_failed':0, 'notice_delivered':0, 'budget_errors': 0, 'underflow': 0, 'pending': 0, 'oldest_pending_seconds': 0,
                  'quarantined': 0, 'budget_spent_errors': 0, 'payable_count': 0, 'payable_micros': 0,
                  'spend_count': 0, 'spend_micros': 0, 'db_status': {k: '0' for k in (
                      'THREADS_CONNECTED', 'THREADS_RUNNING', 'INNODB_ROW_LOCK_WAITS', 'INNODB_ROW_LOCK_TIME')}}
         metrics = {role: {**{key: 1 for key in capacity.RUNTIME_KEYS}, 'open_ads_http_errors_total': 0,
                          'open_ads_dsp_decision_duration_seconds_count': 0, 'open_ads_dsp_decision_errors_total': 0,'open_ads_dsp_decision_timeouts_total':0,
+                         'open_ads_ssp_notice_outbox_stats_age_seconds':1,
+                         'open_ads_ssp_notice_outbox_stats_errors_total':0,
                          'open_ads_ssp_dsp_calls_total': 0, 'open_ads_ssp_dsp_errors_total': 0,
                          'open_ads_ssp_dsp_timeouts_total': 0,'open_ads_ssp_notices_failed_total':0,
                          **{'open_ads_dsp_db_'+key:0 for key in capacity.POOL_KEYS}} for role in capacity.APPLICATIONS}
@@ -94,7 +96,7 @@ class SharedCapacityTests(unittest.TestCase):
                    for i in range((duration+59)//60)]
         return {'passed': True, 'revision': 'a'*40, 'notice_routing':'per-instance', 'duration_seconds': duration, 'warmup_seconds': 120 if duration in (600, 1800) else 5,
                 'amount_micros': 4200, 'baseline': state,
-                'final': state | {'payable_count': target, 'spend_count': target, 'payable_micros': target*4200, 'spend_micros': target*4200},
+                'final': state | {'notice_delivered':2*target,'payable_count': target, 'spend_count': target, 'payable_micros': target*4200, 'spend_micros': target*4200},
                 'samples': [{'elapsed_seconds': t, 'database': copy.deepcopy(state), 'metrics': metrics,
                              'database_disk': {'total_bytes':64*1024**3,'available_bytes':10*1024**3},
                              'containers': copy.deepcopy(resources), 'loader': {'rss_bytes': 100, 'cpu_percent': 1}} for t in range(0, duration, 10)],
@@ -131,6 +133,26 @@ class SharedCapacityTests(unittest.TestCase):
             m['stage_transport_errors']={'sdk':{'timeout':failures}} if timeout and failures else {}
         report['final'].update(payable_count=accepted,spend_count=accepted,payable_micros=accepted*4200,spend_micros=accepted*4200)
         return report
+
+    def test_notice_steady_and_drain(self):
+        for key, value in [('notice_pending',3001),('notice_oldest',5.01),('notice_failed',1)]:
+            report = self.report()
+            report['samples'][1]['database'][key] = value
+            self.assertFalse(capacity.checks(report,4200)['steady_notices'])
+        for key in ('notice_pending','notice_failed'):
+            report = self.report()
+            report['final'][key] += 1
+            self.assertFalse(capacity.checks(report,4200)['notices_drained'])
+        report = self.report()
+        report['final']['notice_delivered'] -= 1
+        checks = capacity.checks(report,4200)
+        self.assertTrue(checks['notices_drained'])
+        self.assertFalse(checks['durable_notice_count'])
+        for age in (-1,31,None):
+            report = self.report()
+            metrics = report['samples'][0]['metrics']['ssp']
+            metrics['open_ads_ssp_notice_outbox_stats_age_seconds'] = age
+            self.assertFalse(capacity.checks(report,4200)['notice_stats_fresh'])
 
     def test_local_100_qps_failure_budget_and_minute_boundaries(self):
         for count, spread, expected in [(180,True,True), (181,True,False), (60,False,True), (61,False,False)]:

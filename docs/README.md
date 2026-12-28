@@ -1,6 +1,6 @@
 # Open Ads 文档与图解
 
-[项目首页](../README.md) · [开发指南](guides/local-development.md) · [故障排查](guides/delivery-troubleshooting.md) · [历史归档](plan/README.md)
+[项目首页](../README.md) · [开发指南](guides/local-development.md) · [故障排查](guides/delivery-troubleshooting.md) · [Go 质量检查](guides/code-quality.md) · [Go 周期性重构](guides/go-refactoring.md) · [历史归档](plan/README.md)
 
 从一次广告请求开始。媒体提供广告位，SSP 组织拍卖，DSP 在预算允许时出价。DMP 只在允许使用受众时参与解析。广告在浏览器展示后，曝光凭据把供给侧应付与广告主消耗关联起来。
 

@@ -18,12 +18,12 @@ func (s *Server) handleBrowserTrace(w http.ResponseWriter, r *http.Request) {
 		Status int     `json:"status"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	defer r.Body.Close()
+	defer closeRequestBody(r.Body)
 	if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	if !telemetry.RecordBrowserSpan(data.Parent, data.Start, data.End, data.Status) {
+	if !telemetry.RecordBrowserSpanContext(r.Context(), data.Parent, data.Start, data.End, data.Status) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -46,13 +46,14 @@ func (s *Server) handleSDK(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
-	if r.URL.Path == "/sdk/v1/openads-video.js" {
-		_, _ = w.Write(videoSource)
-		return
+	source := sdkSource
+	switch r.URL.Path {
+	case "/sdk/v1/openads-video.js":
+		source = videoSource
+	case "/sdk/v1/openads-tag.js":
+		source = tagSource
 	}
-	if r.URL.Path == "/sdk/v1/openads-tag.js" {
-		_, _ = w.Write(tagSource)
-		return
+	if _, err := w.Write(source); err != nil {
+		s.logger.DebugContext(r.Context(), "SSP SDK write failed", "error", err)
 	}
-	_, _ = w.Write(sdkSource)
 }

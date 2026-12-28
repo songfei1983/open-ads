@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/png"
 	"io"
@@ -24,7 +25,7 @@ const partnerSecret = "partner-signing-secret-0123456789abcdef"
 
 func partnerSignedRequest(t *testing.T, method, target string, body []byte, secret string, timestamp int64, nonce string) *http.Request {
 	t.Helper()
-	request := httptest.NewRequest(method, target, bytes.NewReader(body))
+	request := httptest.NewRequestWithContext(t.Context(), method, target, bytes.NewReader(body))
 	if len(body) > 0 {
 		request.Header.Set("Content-Type", "application/json")
 	}
@@ -72,7 +73,7 @@ func TestPartnerCreativeUploadRequiresSignatureAndPreventsReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload := imageBuffer.Bytes()
-	unsigned := httptest.NewRequest(http.MethodPost, target, bytes.NewReader(payload))
+	unsigned := httptest.NewRequestWithContext(t.Context(), http.MethodPost, target, bytes.NewReader(payload))
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, unsigned)
 	if recorder.Code != http.StatusUnauthorized || !strings.Contains(recorder.Body.String(), "signature_required") {
@@ -255,4 +256,85 @@ func TestPartnerHandlerEnforcesEndpointQPSLimit(t *testing.T) {
 	if len(limiter.keys) != 2 || limiter.keys[0] != "partner-api:"+endpointID || limiter.rates[0] != 3 {
 		t.Fatalf("partner limiter calls = keys %v rates %v", limiter.keys, limiter.rates)
 	}
+}
+
+type failedCreativeStore struct {
+	ManagementStore
+	err error
+}
+
+func (s failedCreativeStore) Upload(string, []byte) (render.UploadResult, error) {
+	return render.UploadResult{}, s.err
+}
+func (s failedCreativeStore) ListCreativeWhitelist(context.Context, string) (CreativeWhitelistResponse, error) {
+	return CreativeWhitelistResponse{}, s.err
+}
+func (s failedCreativeStore) UpsertCreativeRegistry(context.Context, string, []CreativeRegistration) (int, error) {
+	return 0, s.err
+}
+
+func TestCreativeFailureResponses(t *testing.T) {
+	id := strings.Repeat("d", 32)
+	base := "/partner/v1/dsp-endpoints/" + id
+	signed := func(h http.Handler, method, resource, body string, want int) {
+		t.Helper()
+		r := partnerSignedRequest(t, method, base+resource, []byte(body), partnerSecret, time.Now().Unix(), "partner-contract-"+method)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want || strings.Contains(w.Body.String(), "private detail") {
+			t.Fatalf("%s: %d %s", resource, w.Code, w.Body.String())
+		}
+	}
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{
+		{render.ErrUploadTooLarge, 413}, {render.ErrUploadUnsupported, 415}, {render.ErrUploadInvalid, 422}, {render.ErrAssetTampered, 409}, {io.ErrUnexpectedEOF, 500},
+	} {
+		uploader := failedCreativeStore{err: tc.err}
+		admin := NewAdminHandler(nil, testToken, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), WithCreativeAssetUploader(uploader, id))
+		if w := uploadRequest(t, admin, testToken, []byte("asset")); w.Code != tc.want {
+			t.Error(tc.err, w.Code)
+		}
+		signed(partnerTestHandler(nil, uploader, id, map[string]bool{}), "POST", "/creative-assets", "asset", tc.want)
+	}
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{
+		{ErrVersionConflict, 409}, {ErrNotFound, 404}, {ErrInvalidReference, 422}, {ErrRegistryNotReady, 422}, {invalidField("width", "invalid"), 422}, {errors.New("private detail"), 500},
+	} {
+		h := partnerTestHandler(failedCreativeStore{err: tc.err}, nil, id, map[string]bool{})
+		signed(h, "GET", "/creative-registry", "", tc.want)
+		signed(h, "POST", "/creative-registry", `{"creatives":[]}`, tc.want)
+	}
+	for _, body := range []string{"{} {}", `{"unexpected":true}`} {
+		signed(partnerTestHandler(nil, nil, id, map[string]bool{}), "POST", "/creative-registry", body, 400)
+	}
+	signed(partnerTestHandler(nil, nil, id, map[string]bool{}), "POST", "/creative-assets", "asset", 503)
+}
+
+func TestPartnerRequestBoundaries(t *testing.T) {
+	base := "/partner/v1/dsp-endpoints/" + strings.Repeat("a", 32)
+	path := base + "/creative-registry"
+	h := NewPartnerHandler(PartnerHandlerConfig{})
+	controlRequest(t, h, "", "GET", base+"/creative-assets", nil, 405)
+	controlRequest(t, h, "", "DELETE", path, nil, 405)
+	controlRequest(t, h, "", "GET", base+"/unknown", nil, 404)
+	controlRequest(t, h, "", "GET", "/partner/v1/dsp-endpoints/invalid/creative-registry", nil, 404)
+	controlRequest(t, h, "", "GET", path, nil, 503)
+	large := strings.Repeat("x", 1<<20+1)
+	controlRequest(t, h, "", "POST", path, large, 413)
+	req := httptest.NewRequestWithContext(t.Context(), "POST", path, strings.NewReader(large))
+	req.ContentLength = -1
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != 413 {
+		t.Error(w.Code)
+	}
+	cfg := PartnerHandlerConfig{LookupSecret: func(string) (string, bool) { return "", true }}
+	controlRequest(t, NewPartnerHandler(cfg), "", "GET", path, nil, 403)
+	cfg.LookupSecret = func(string) (string, bool) { return partnerSecret, true }
+	cfg.LookupEndpoint = func(string) (snapshot.DSPEndpoint, bool) { return snapshot.DSPEndpoint{}, false }
+	controlRequest(t, NewPartnerHandler(cfg), "", "GET", path, nil, 404)
 }

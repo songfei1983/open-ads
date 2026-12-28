@@ -400,6 +400,10 @@ func ValidatePlacementInput(input *PlacementInput, creating bool) error {
 	if len(input.Currency) != 3 {
 		return invalidField("currency", "must be a three letter code")
 	}
+	return validatePlacementPolicy(input, creating)
+}
+
+func validatePlacementPolicy(input *PlacementInput, creating bool) error {
 	if input.PrivacyPolicy == "" {
 		input.PrivacyPolicy = "consent_required"
 	}
@@ -480,29 +484,13 @@ func ValidateDSPEndpointInput(input *DSPEndpointInput, creating bool) error {
 	if input.OpenRTBProfile != "openrtb2.6" {
 		return &apiError{status: 422, code: CodeUnsupportedProfile, message: "only openrtb2.6 is supported"}
 	}
-	hosts := make([]string, 0, len(input.CallbackHosts))
-	seen := make(map[string]struct{}, len(input.CallbackHosts))
-	for _, host := range input.CallbackHosts {
-		normalized := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
-		if normalized == "" || strings.ContainsAny(normalized, "/:") {
-			return invalidField("callback_hosts", "must contain bare host names")
-		}
-		if _, exists := seen[normalized]; exists {
-			continue
-		}
-		seen[normalized] = struct{}{}
-		hosts = append(hosts, normalized)
-	}
-	if input.Status == "" {
-		input.Status = snapshot.StatusActive
-	}
-	if err := validateStatus(input.Status); err != nil {
+	if err := normalizeBidderHosts(input); err != nil {
 		return err
 	}
-	if input.Status == snapshot.StatusActive && len(hosts) == 0 {
-		return invalidField("callback_hosts", "is required for an active endpoint")
-	}
-	input.CallbackHosts = hosts
+	return validateBidderLimits(input, creating)
+}
+
+func validateBidderLimits(input *DSPEndpointInput, creating bool) error {
 	if input.TimeoutMS == 0 {
 		input.TimeoutMS = 50
 	}
@@ -526,6 +514,10 @@ func ValidateDSPEndpointInput(input *DSPEndpointInput, creating bool) error {
 	if input.Priority < 0 {
 		return invalidField("priority", "must not be negative")
 	}
+	return validateBidderSigning(input, creating)
+}
+
+func validateBidderSigning(input *DSPEndpointInput, creating bool) error {
 	if input.SigningSecret != "" && input.ClearSigningSecret {
 		return invalidField("signing_secret", "cannot be supplied together with clear_signing_secret")
 	}
@@ -559,6 +551,10 @@ func ValidateCreativeRegistration(entry *CreativeRegistration) error {
 		return &apiError{status: 422, code: CodeUnsupportedCreative, message: "mime_type is not supported"}
 	}
 	entry.MIMEType = mime
+	return validateCreativeLanding(entry)
+}
+
+func validateCreativeLanding(entry *CreativeRegistration) error {
 	landing, err := url.Parse(strings.TrimSpace(entry.LandingURL))
 	if err != nil || landing.Host == "" || (landing.Scheme != "http" && landing.Scheme != "https") {
 		return &apiError{status: 422, code: CodeUnsupportedCreative, message: "landing_url must be an absolute http(s) URL"}
@@ -630,4 +626,31 @@ func (e *apiError) Error() string { return fmt.Sprintf("%s: %s", e.code, e.messa
 
 func invalidField(field, message string) error {
 	return &apiError{status: 422, code: CodeBusinessRule, message: field + " " + message}
+}
+
+func normalizeBidderHosts(input *DSPEndpointInput) error {
+	hosts := make([]string, 0, len(input.CallbackHosts))
+	seen := make(map[string]struct{}, len(input.CallbackHosts))
+	for _, host := range input.CallbackHosts {
+		normalized := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+		if normalized == "" || strings.ContainsAny(normalized, "/:") {
+			return invalidField("callback_hosts", "must contain bare host names")
+		}
+		if _, exists := seen[normalized]; exists {
+			continue
+		}
+		seen[normalized] = struct{}{}
+		hosts = append(hosts, normalized)
+	}
+	if input.Status == "" {
+		input.Status = snapshot.StatusActive
+	}
+	if err := validateStatus(input.Status); err != nil {
+		return err
+	}
+	if input.Status == snapshot.StatusActive && len(hosts) == 0 {
+		return invalidField("callback_hosts", "is required for an active endpoint")
+	}
+	input.CallbackHosts = hosts
+	return nil
 }
