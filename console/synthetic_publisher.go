@@ -38,10 +38,10 @@ func newPublisherConsole(host string, ssp http.Handler, seats []publisherSeat) (
 		keys[i] = rand.Text()
 		c.tickets[keys[i]] = browserGrant{bearer: s.Bearer, until: s.Expires, placement: fmt.Sprintf("/admin/v2/publishers/%x/placements/%x", s.Publisher, s.Placement)}
 	}
-	return http.HandlerFunc(c.publisherPage), keys, nil
+	return http.HandlerFunc(c.workspacePage), keys, nil
 }
 
-func (c *syntheticConsole) publisherPage(w http.ResponseWriter, r *http.Request) {
+func (c *syntheticConsole) workspacePage(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "GET" {
 		c.ServeHTTP(w, r)
 		return
@@ -53,7 +53,13 @@ func (c *syntheticConsole) publisherPage(w http.ResponseWriter, r *http.Request)
 		w.WriteHeader(403)
 		return
 	}
-	file, ok := map[string]string{"/": "ui/synthetic/index.html", "/publisher.js": "ui/synthetic/publisher.js", "/publisher.css": "ui/synthetic/publisher.css", "/style.css": "ui/src/style.css"}[r.URL.Path]
+	index := "ui/synthetic/index.html"
+	script := "/publisher.js"
+	if c.dsp != nil {
+		index = "ui/synthetic/draft.html"
+		script = "/draft.js"
+	}
+	file, ok := map[string]string{"/": index, script: "ui/synthetic" + script, "/publisher.css": "ui/synthetic/publisher.css", "/style.css": "ui/src/style.css"}[r.URL.Path]
 	if !ok {
 		w.WriteHeader(404)
 		return

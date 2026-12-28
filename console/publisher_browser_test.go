@@ -1,4 +1,4 @@
-//go:build consolelive && publisherbrowser
+//go:build consolelive && (publisherbrowser || draftbrowser)
 
 package main
 
@@ -46,11 +46,14 @@ func TestPublisherBrowser(t *testing.T) {
 	srv.Config.Handler = h
 	srv.StartTLS()
 	pin := sha256.Sum256(srv.Certificate().RawSubjectPublicKeyInfo)
-	exerciseBrowser(t, srv.URL, tickets, base64.StdEncoding.EncodeToString(pin[:]))
+	exerciseBrowser(t, "scripts/publisher-browser.mjs", []string{srv.URL, tickets[0], tickets[1], base64.StdEncoding.EncodeToString(pin[:])}, func() {
+		_, run := liveDB(t)
+		tenant := rbac.ID{15: 2}
+		run("UPDATE role_binding SET revoked_at=NOW() WHERE tenant_id=?", tenant[:])
+	})
 }
-func exerciseBrowser(t *testing.T, origin string, tickets []string, pin string) {
-	_, run := liveDB(t)
-	cmd := exec.CommandContext(t.Context(), "node", "scripts/publisher-browser.mjs")
+func exerciseBrowser(t *testing.T, script string, payload []string, revoke func()) {
+	cmd := exec.CommandContext(t.Context(), "node", script)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "TMPDIR=" + os.Getenv("TMPDIR")}
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
@@ -65,15 +68,14 @@ func exerciseBrowser(t *testing.T, origin string, tickets []string, pin string) 
 		t.Fatal(err)
 	}
 	send := json.NewEncoder(in)
-	if err := send.Encode([]string{origin, tickets[0], tickets[1], pin}); err != nil {
+	if err := send.Encode(payload); err != nil {
 		t.Fatal(err)
 	}
 	scanner := bufio.NewScanner(out)
 	if !scanner.Scan() || scanner.Text() != "revoke" {
 		t.Fatal("browser did not reach publish")
 	}
-	tenant := rbac.ID{15: 2}
-	run("UPDATE role_binding SET revoked_at=NOW() WHERE tenant_id=?", tenant[:])
+	revoke()
 	if err := send.Encode(true); err != nil {
 		t.Fatal(err)
 	}

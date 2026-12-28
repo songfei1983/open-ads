@@ -17,12 +17,14 @@ import (
 const browserCookie = "__Host-openads-synthetic"
 
 type browserGrant struct {
+	campaigns, role            string
 	bearer, organization, csrf string
 	until                      time.Time
 	placement                  string
 }
 
 type syntheticConsole struct {
+	dsp               http.Handler
 	host              string
 	iam, inventory    http.Handler
 	mu                sync.Mutex
@@ -88,6 +90,10 @@ func (c *syntheticConsole) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 		return
 	}
+	if g.campaigns != "" {
+		c.draft(w, r, g)
+		return
+	}
 	if g.placement != "" {
 		c.placement(w, r, g)
 		return
@@ -126,6 +132,12 @@ func (c *syntheticConsole) login(w http.ResponseWriter, r *http.Request) {
 	c.sessions[key] = g
 	c.mu.Unlock()
 	browserSet(w, key, int(time.Until(g.until).Seconds()))
+	if g.role != "" {
+		w.Header().Set("X-Workspace", g.role)
+		if g.role != "finance" {
+			w.Header().Set("X-Advertiser-ID", strings.TrimSuffix(strings.TrimPrefix(g.campaigns, "/admin/v2/advertisers/"), "/campaigns"))
+		}
+	}
 	w.Header().Set("X-CSRF-Token", g.csrf)
 	w.WriteHeader(204)
 }
