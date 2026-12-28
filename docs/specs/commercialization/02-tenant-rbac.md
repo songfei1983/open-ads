@@ -122,3 +122,9 @@ GET /admin/v2/publishers/{publisher}/placements/{placement} 返回名称、状�
 
 - sh dmp/scripts/synthetic/check.sh 在独立 MariaDB 13.1、ClickHouse 26.9 空库迁移，真实 HTTP + race 2/2。同 ID 不同版本、伪造租户头无效、仅 B 存在、更新后立即可见、绑定撤销、旧纪元、缺少放行记录、移表故障与恢复、容器及服务重启。无新表，回退移除独立处理器。
 - go test -race -count=1 -cover ./identity/rbac ./dmp/internal/dmp/control 通过。相同两包 go vet -tags segmentlive 与 golangci-lint run --build-tags segmentlive 通过。初次 lint 三处错误处理已修复。make migration-check 通过。sh identity/rbac/live.sh 31/31，728/802。make coverage COVERAGE_FLAGS=--check 核心 41/41，RBAC 693/802，DMP control 666/732。全量 34 包集成和 16+4 E2E 留待最终候选。
+
+### 02.3d · Console 合成会话与本组织读取
+
+代码候选 。仅测试装配 newSyntheticConsole，独立 TLS origin，最多 32 名合成人员，限定单项 readonly 本组织授权。测试装配方获得一次性随机票据，POST /session 用 X-Login-Ticket 交换 Secure、HttpOnly、SameSite=Strict、__Host- Cookie 和 X-CSRF-Token。两分钟绝对上限从装配计时，不续期。全部请求严格校验 Host 和 Origin，POST /organization 与 /logout 同时要求会话及绑定的 CSRF 头。服务端以全新请求调用进程内真实 IAM v2 组织详情，忽略浏览器身份头，后端凭据仅驻内存。重建实例丢弃会话。未挂载默认 Console、v1、真实身份或其他业务代理，尚无浏览器 UI、更多角色视图及真实浏览器 E2E。
+
+sh console/session-live.sh 2/2（TLS HTTP + 隔离 MariaDB 13.1 双租户同组织 ID、撤权、伪造头、跨会话 CSRF、单次票据、注销、过期，含 race）。go test -race -count=1 -cover ./console、go vet -tags consolelive ./console、golangci-lint run --build-tags consolelive ./console 通过。初次 lint 的测试复杂度已拆分。make coverage COVERAGE_FLAGS=--check 41/41，Console 304/344。全量集成和 E2E 未复验。
