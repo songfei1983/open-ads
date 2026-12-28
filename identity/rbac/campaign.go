@@ -37,6 +37,14 @@ func (a *CampaignAccess) Upload(ctx context.Context, token string, advertiser ID
 	return a.withGrant(ctx, token, "advertiser", "demand", advertiser, "creative.upload", use)
 }
 
+// Publication isolates creative review and campaign publication from draft operations.
+func (a *CampaignAccess) Publication(ctx context.Context, token string, advertiser ID, action string, use func(context.Context, *sql.Tx, Principal) error) error {
+	if action != "creative.review" && action != "campaign.publish" {
+		return ErrHidden
+	}
+	return a.withGrant(ctx, token, "advertiser", "demand", advertiser, action, use)
+}
+
 // Inventory accepts only the publisher's own inventory permissions.
 func (a *CampaignAccess) Inventory(ctx context.Context, token string, publisher ID, action string, use func(context.Context, *sql.Tx, Principal) error) error {
 	if action != "inventory.read" && action != "inventory.publish" {
