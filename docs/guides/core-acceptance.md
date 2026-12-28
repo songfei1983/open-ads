@@ -115,3 +115,10 @@
 - 用真实 MariaDB 和 Valkey 核对草稿不影响线上出价、跨租户读取被隔离、发送失败保留待发事件、重试后清单与数据库一致。同步白名单时只读取已发布载荷，核对目标、服务鉴权、版本和上游拒绝响应。驱动回包不能证明锁、事务持久性、SQL 过滤或 Valkey 脚本效果。
 - GetStatus 对清单版本和待发数分别查询，任一查询失败会将对应字段置零并返回 nil 错误。监控可能把故障误判为未发布或没有积压。替换时对照独立查询和投递结果，不能仅凭该接口判定成功。本轮保留接口契约。
 - 配置独立 DSP_MARIADB_TEST_DSN 和 DSP_VALKEY_TEST_ADDR、DSP_VALKEY_TEST_USER、DSP_VALKEY_TEST_PASSWORD，运行 `go test -race -tags integration -count=1 -v ./dsp/internal/dsp/control`。检查 TestCampaignPublishLockCancellationAndReplay、TestPublishedProjectionSurvivesStaleDraft、TestPublishedProjectionTenantBoundary、TestQuarantineResolutionIsTenantScoped 和 TestPublishedVideoSurvivesDraftEdit 均执行，再按固定口径运行两项门禁。
+
+## SSP 管理发布与存储替换验收
+
+- 通过 NewSQLStore 绑定单租户连接。默认运行 `go test -race ./ssp/internal/ssp/control`。六类资源均要核对新建草稿版本 1、发布版本 0、生成 ID 与回读 ID 一致。插入后回读失败仍可能已写入。更新零行后按同租户查询区分旧版本、不可见和查询故障。核对 Supply 凭据摘要、DSP 签名配置标志、回调域名和来源列表。
+- Publish 先锁资源。请求版本非零时须匹配，零表示使用锁定时的版本。检查上级发布版本、Supply 协议及凭据长度、DSP 回调白名单。保留暂停状态，资源版本和发布版本一起递增，写投影和 outbox 后提交。提交报错不返回版本，实际结果须查库。登记和审核先锁端点，未发布端点拒绝登记。审核状态、审核记录、端点版本、白名单投影和事件应同事务提交。
+- 用独立 SSP_MARIADB_TEST_DSN 和 SSP_VALKEY_TEST_ADDR、SSP_VALKEY_TEST_USER、SSP_VALKEY_TEST_PASSWORD 运行 `go test -race -tags integration -count=1 -v ./ssp/internal/ssp/control`。确认 TestPublisherLockTenantAndRepublish、TestPublishPlacementRecovery、TestRefreshKeepsLastValidProjection 均通过且没有跳过。另一租户读不到发布商，更新与发布返回 ErrNotFound。锁等待取消后待发列表为空，数据库与 Valkey 保留原清单。解锁后版本 2 发布为 3，再传 2 返回 ErrVersionConflict，只出现一条待发事件。投递后无事件再次同步，Valkey 原始内容不变。
+- 对照清单版本缺行时回退为 1、投影损坏时继续使用上次有效清单、投递失败后回滚并登记失败、手动重试后版本和摘要一致。驱动测试只能验证调用和回包。更换存储时需另验真实锁、租户过滤、提交持久性、Valkey 脚本及提交成功后确认丢失的恢复行为。继续按固定口径运行双门禁。
