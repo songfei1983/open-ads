@@ -307,30 +307,66 @@ func (s *Store) AppendPayableReversal(ctx context.Context, reversal Reversal) (s
 	return s.applyReversal(ctx, tx, reversal, originalBytes, amount, policyVersion, occurredAt)
 }
 
+// reversalHistory reads one tenant's history while the original entry is locked.
+type reversalHistory interface {
+	lookup(context.Context, [32]byte) (id []byte, found bool, err error)
+	reversedMicros(context.Context) (int64, error)
+}
+
+type lockedReversalHistory struct {
+	tx               *sql.Tx
+	tenant, original []byte
+}
+
+func (h lockedReversalHistory) lookup(ctx context.Context, key [32]byte) ([]byte, bool, error) {
+	var existing []byte
+	err := h.tx.QueryRowContext(ctx, `SELECT entry_id FROM publisher_payable_ledger
+ WHERE tenant_id = ? AND idempotency_key = ?`, h.tenant, key[:]).Scan(&existing)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	return existing, err == nil, err
+}
+
+func (h lockedReversalHistory) reversedMicros(ctx context.Context) (int64, error) {
+	var reversed int64
+	err := h.tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(-amount_micros), 0) FROM publisher_payable_ledger
+ WHERE tenant_id = ? AND reverses_entry_id = ?`, h.tenant, h.original).Scan(&reversed)
+	return reversed, err
+}
+
+// A replay consumes no additional balance, even after the last refund.
+func checkReversal(ctx context.Context, h reversalHistory, key [32]byte, amount, requested int64) ([]byte, bool, error) {
+	existing, found, err := h.lookup(ctx, key)
+	if err != nil {
+		return nil, false, fmt.Errorf("check replayed reversal: %w", err)
+	}
+	if found {
+		return existing, true, nil
+	}
+	reversed, err := h.reversedMicros(ctx)
+	if err != nil {
+		return nil, false, fmt.Errorf("sum existing reversals: %w", err)
+	}
+	if reversed < 0 || reversed > amount || requested > amount-reversed {
+		return nil, false, fmt.Errorf("%w: cumulative reversal exceeds the original amount", ErrReversalRejected)
+	}
+	return nil, false, nil
+}
+
 func (s *Store) applyReversal(ctx context.Context, tx *sql.Tx, reversal Reversal, originalBytes []byte,
 	amount int64, policyVersion uint64, occurredAt time.Time) (string, error) {
-	// A replay consumes no additional balance, even after the last refund.
+	history := lockedReversalHistory{tx, s.tenant, originalBytes}
 	idempotency := reversalKey(originalBytes, int64(reversal.AmountMicros), reversal.Reason)
-	var existing []byte
-	err := tx.QueryRowContext(ctx, `SELECT entry_id FROM publisher_payable_ledger
-		WHERE tenant_id = ? AND idempotency_key = ?`, s.tenant, idempotency[:]).Scan(&existing)
-	if err == nil {
+	existing, replay, err := checkReversal(ctx, history, idempotency, amount, int64(reversal.AmountMicros))
+	if err != nil {
+		return "", err
+	}
+	if replay {
 		if commitErr := tx.Commit(); commitErr != nil {
 			return "", fmt.Errorf("commit replayed reversal: %w", commitErr)
 		}
 		return hex.EncodeToString(existing), nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("check replayed reversal: %w", err)
-	}
-
-	var reversed int64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(-amount_micros), 0) FROM publisher_payable_ledger
-		WHERE tenant_id = ? AND reverses_entry_id = ?`, s.tenant, originalBytes).Scan(&reversed); err != nil {
-		return "", fmt.Errorf("sum existing reversals: %w", err)
-	}
-	if reversed < 0 || reversed > amount || int64(reversal.AmountMicros) > amount-reversed {
-		return "", fmt.Errorf("%w: cumulative reversal exceeds the original amount", ErrReversalRejected)
 	}
 
 	entryID, err := domain.NewUUIDv7()
