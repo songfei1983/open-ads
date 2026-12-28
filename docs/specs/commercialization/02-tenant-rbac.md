@@ -92,3 +92,18 @@ SSP/DSP 的 SQLStore/预算构造时绑定 tenant，DMP 有租户作用域，P12
 **候选复验**。make migration-check、python3 identity/migrations/check.py、identity 下 go vet -tags 'rbaclive fencecheck' ./rbac、golangci-lint run --build-tags rbaclive,fencecheck ./rbac、go test -race -count=1 -cover ./rbac 通过。make coverage COVERAGE_FLAGS=--check 41/41，identity/rbac 637/738（86.31%）。sh identity/rbac/live.sh 含真实数据库、接口与单测共 28/28，672/738（91.06%），必测缺失或跳过即失败。sh identity/rbac/fence-live.sh 独立三库 4/4，包括软撤销同步失败与恢复。初轮变量声明、上下文 lint、延迟审计复制请求 ID 导致漏写、旧测试混计拒绝与成功事件均已修复复验。Mac 临时目录 $TMPDIR/spec022-final.dr1Izaws、$TMPDIR/rbac-live.SWtodKgY、$TMPDIR/open-ads-cover-tftpwlij。此次未重跑原 34 包真实集成及 16+4 真实 E2E，新增真实库包单独执行，不抵扣原门禁。
 
 **02.3 接入前提（仅设计）**。由受信服务适配器为每个租户显式装配现有 Store 和目标主库，实例缓存仅复用连接与不可变配置，禁止缓存授权结果。请求和异步任务各自核验 live membership 与 epoch，目标写事务在 WithWrite 内以租户限定谓词执行。接入前证明全部写入口和下属业务资源纳入冻结，异常租户停止接流。Console 仅走服务端会话和 CSRF，v1 继续隔离。不接通真实 OIDC、供应商、用户数据、支付或生产实例。02.3 和 02.4 尚未验收。
+
+### 02.3a · DSP 暂停草稿入口，部分本地验收
+
+基线 d9bd390，授权适配 1bfb539，实测候选 `c91b932c8e9c4a90b7b2b0f598eafa9af8507571`。仅启用合成 DSP 控制面的一条业务路径。02.3 仍未完成。
+
+**装配与请求**。在专用隔离库和独立监听器中显式构造 control.NewSyntheticCampaignHandler。可信配置最多 32 个租户、每租户 128 个广告主。注册表复制 ID，按租户构建已有 NewSQLStore，共用注入的连接池。身份组织与 DSP advertiser 必须由装配方事先核对同租户同 ID。独立凭据绑定合成人员与成员，授权上限不代替实时校验。不能与 v1、旧写入者或后台发布进程共用合成库。当前生产二进制不挂载。回退先停用和排空该监听器，保留业务表、纪元、审计和回执。
+
+- POST /admin/v2/advertisers/{advertiser}/campaigns 要求 Bearer、32 位小写十六进制 Idempotency-Key 以及 starts_at、可选 ends_at（RFC3339，微秒精度）。仅创建 paused 草稿。GET 同路径追加 /{campaign} 只读当前广告主有合成回执的版本 1 暂停草稿。路径 ID 为 32 位小写十六进制。没有集合列表、修改、发布、素材、预算、v1 或其他写入口。
+- 每次请求在 demand 栅栏事务中校验可信 epoch、放行记录、有效主体和成员、组织、实际角色与指定广告主。DSP 再核对注册范围、租户与广告主状态，使用同一事务和现有 CreateCampaign 共用的插入逻辑。回执以租户、广告主、真实主体、请求键隔离；相同内容重试返回同一 ID，异内容 409。提交未知 503，按相同键和内容回查。没有跨库原子承诺。启用前须由可信操作员配置双目标行并 Recover。
+
+**同候选证据**。根目录执行 `sh dsp/scripts/synthetic/check.sh`，临时三个 MariaDB 13.1、随机回环端口、真实 HTTP 与 Go 驱动。应用 DSP 现有 up 迁移和旧 Sandbox 种子，另加两个目标栅栏及独立回执迁移。TestDraftLive、TestDraftRestart 均通过 race。验证 A/B 同主体、成员、广告主及相同 campaign ID 对应不同日期，跨租户详情拒绝，伪造头不生效，撤销、纪元过期、审计触发器失败回滚、重启幂等、旧租户行未变、outbox 为零。空回执库 up/down/up 成功，有数据 down 按预期返回 1644。首轮错误方法对已匹配详情路径实际返回 405，已修正并另测真实发布路径 404。上下文传递和预分配 lint 问题已修复。
+
+`go test -race -count=1 -cover ./identity/rbac ./dsp/internal/dsp/control`、同两包 go vet -tags draftlive 与 golangci-lint run --build-tags draftlive、make migration-check 通过。make coverage COVERAGE_FLAGS=--check 默认 41/41；DSP control 1318/1498，identity/rbac 659/765。sh identity/rbac/live.sh 29/29、694/765。临时证据 $TMPDIR/spec023.HoIAHUpo、$TMPDIR/rbac-live.pc8QZ10n、$TMPDIR/open-ads-cover-5kcu8wz7。未新增核心包。原 34 包全量集成、16+4 真实 E2E 待最终复验。
+
+**隔离边界**。supply 只验证目标纪元，未运行 SSP 业务。代码核对 SSP control.NewSQLStore 和 DMP control.NewClickHouseStore 已绑定租户；DSP UploadAsset 向文件库传租户、PublishPending 使用租户 manifest 键，但这些写入没有经过本入口的冻结协议。SSP/DMP、ClickHouse、Valkey、对象文件、快照、任务、报表及 Console 均未接线或验收。不得据此开放其他业务路径或迁移真实租户。
