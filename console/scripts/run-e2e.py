@@ -144,13 +144,13 @@ def verify_conflict(sql, token):
     assert request_json(resolve, {'reason': reason}, token)['status'] == 'resolved'
     resolved, = request_json(queue, token=token)
     assert resolved == pending | {'status': 'resolved', 'resolved_at': resolved['resolved_at'],
-                                  'resolution_reason': reason}
+                                  'resolution_reason': reason, 'resolution_principal': 'service:dsp-admin'}
     assert resolved['resolved_at']
     request_json(resolve, {'reason': 'replay'}, token)
     request_json(callback, notice, expected=204)
     assert request_json(queue, token=token) == [resolved]
     assert check_books(sql, 6) == books
-    return {k: resolved[k] for k in ('reason_code', 'status', 'received_at', 'resolved_at', 'resolution_reason')}
+    return {k: resolved[k] for k in ('reason_code', 'status', 'received_at', 'resolved_at', 'resolution_reason', 'resolution_principal')}
 
 
 def verify_reversals(tokens, booking):
@@ -190,6 +190,8 @@ def verify_reversals(tokens, booking):
             assert rows[0]['amount_micros'] == -2000
             if route.startswith('/audit'):
                 assert rows[0]['action'] == 'reversal' and rows[0]['reason'] == adjustment['reason']
+                if service == 'dsp':
+                    assert rows[0]['actor'] == 'service:dsp-finance'
 
 
 def verify_tenant_boundary(namespace, first_token, second_token):
