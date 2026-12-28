@@ -828,15 +828,18 @@ func (s *SQLStore) ResolveQuarantine(ctx context.Context, id, reason string) err
 
 func (s *SQLStore) GetStatus(ctx context.Context, loadedSnapshot string) (ConfigStatus, error) {
 	var manifestVersion uint64
-	if err := s.db.QueryRowContext(ctx, `SELECT manifest_version FROM dsp_config_manifest_clock WHERE tenant_id = ?`,
-		s.tenantID).Scan(&manifestVersion); err != nil {
-		manifestVersion = 0
+	clockErr := s.db.QueryRowContext(ctx, `SELECT manifest_version FROM dsp_config_manifest_clock WHERE tenant_id = ?`,
+		s.tenantID).Scan(&manifestVersion)
+	// The clock is created lazily on first publication.
+	if errors.Is(clockErr, sql.ErrNoRows) {
+		clockErr = nil
 	}
 
 	var pendingCount int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dsp_config_outbox WHERE tenant_id = ? AND published_at IS NULL`,
-		s.tenantID).Scan(&pendingCount); err != nil {
-		pendingCount = 0
+	queueErr := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dsp_config_outbox WHERE tenant_id = ? AND published_at IS NULL`,
+		s.tenantID).Scan(&pendingCount)
+	if err := errors.Join(clockErr, queueErr); err != nil {
+		return ConfigStatus{}, fmt.Errorf("read config status: %w", err)
 	}
 
 	return ConfigStatus{
