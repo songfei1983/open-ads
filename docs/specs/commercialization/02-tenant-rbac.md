@@ -125,6 +125,6 @@ GET /admin/v2/publishers/{publisher}/placements/{placement} 返回名称、状�
 
 ### 02.3d · Console 合成会话与本组织读取
 
-代码候选 。仅测试装配 newSyntheticConsole，独立 TLS origin，最多 32 名合成人员，限定单项 readonly 本组织授权。测试装配方获得一次性随机票据，POST /session 用 X-Login-Ticket 交换 Secure、HttpOnly、SameSite=Strict、__Host- Cookie 和 X-CSRF-Token。两分钟绝对上限从装配计时，不续期。全部请求严格校验 Host 和 Origin，POST /organization 与 /logout 同时要求会话及绑定的 CSRF 头。服务端以全新请求调用进程内真实 IAM v2 组织详情，忽略浏览器身份头，后端凭据仅驻内存。重建实例丢弃会话。未挂载默认 Console、v1、真实身份或其他业务代理，尚无浏览器 UI、更多角色视图及真实浏览器 E2E。
+代码候选 `e9d7a98b8ceb5a380f129a5c948fca4cd75e5859`。仅测试装配 newSyntheticConsole，独立 TLS origin，最多 32 名合成人员，限定单项 readonly 本组织授权。测试装配方获得一次性随机票据，POST /session 用 X-Login-Ticket 交换 Secure、HttpOnly、SameSite=Strict、__Host- Cookie 和 X-CSRF-Token。两分钟绝对上限从装配计时，不续期。全部请求严格校验 Host 和 Origin，POST /organization 与 /logout 同时要求会话及绑定的 CSRF 头。服务端以全新请求调用进程内真实 IAM v2 组织详情，忽略浏览器身份头，后端凭据仅驻内存。重建实例丢弃会话。未挂载默认 Console、v1、真实身份或其他业务代理，尚无浏览器 UI、更多角色视图及真实浏览器 E2E。
 
 sh console/session-live.sh 2/2（TLS HTTP + 隔离 MariaDB 13.1 双租户同组织 ID、撤权、伪造头、跨会话 CSRF、单次票据、注销、过期，含 race）。go test -race -count=1 -cover ./console、go vet -tags consolelive ./console、golangci-lint run --build-tags consolelive ./console 通过。初次 lint 的测试复杂度已拆分。make coverage COVERAGE_FLAGS=--check 41/41，Console 304/344。全量集成和 E2E 未复验。
