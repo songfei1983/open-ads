@@ -2,6 +2,7 @@ package rbac
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -28,9 +29,10 @@ type resolved Principal
 func (p resolved) Resolve(context.Context) (Principal, error) { return Principal(p), nil }
 
 type synthetic struct {
-	fence    *Fence
-	repo     SQLRepository
-	sessions map[[32]byte]Session
+	cursorKey [32]byte
+	fence     *Fence
+	repo      SQLRepository
+	sessions  map[[32]byte]Session
 }
 
 // NewSyntheticHandler is opt-in and deliberately not mounted by any binary.
@@ -46,6 +48,7 @@ func (f *Fence) NewFencedHandler(credentials map[string]Session) (http.Handler, 
 
 func newHandler(db *sql.DB, credentials map[string]Session, f *Fence) (http.Handler, error) {
 	h := synthetic{repo: SQLRepository{DB: db}, sessions: make(map[[32]byte]Session), fence: f}
+	rand.Read(h.cursorKey[:])
 	for token, s := range credentials {
 		if len(token) < 32 || strings.ContainsAny(token, " \t\r\n") || !s.Subject.valid() {
 			return nil, ErrUnauthenticated
@@ -54,20 +57,32 @@ func newHandler(db *sql.DB, credentials map[string]Session, f *Fence) (http.Hand
 		h.sessions[sha256.Sum256([]byte(token))] = s
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /admin/v2/organizations/{id}", h.get)
-	mux.HandleFunc("DELETE /admin/v2/role-bindings/{id}", h.get)
+	for _, resource := range []string{"organizations", "memberships", "role-bindings"} {
+		mux.HandleFunc("GET /admin/v2/"+resource, h.route(resource))
+		mux.HandleFunc("GET /admin/v2/"+resource+"/{id}", h.route(resource))
+	}
+	mux.HandleFunc("DELETE /admin/v2/role-bindings/{id}", h.route("role-bindings"))
 	return mux, nil
 }
 
-func (h synthetic) get(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "application/json")
-	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	session, found := h.sessions[sha256.Sum256([]byte(token))]
-	if !ok || len(r.Header.Values("Authorization")) != 1 || !found || !time.Now().Before(session.Expires) {
-		writeFailure(w, 401, "unauthenticated")
-		return
+func (h synthetic) route(resource string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json")
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		session, found := h.sessions[sha256.Sum256([]byte(token))]
+		if !ok || len(r.Header.Values("Authorization")) != 1 || !found || !time.Now().Before(session.Expires) {
+			writeFailure(w, 401, "unauthenticated")
+			return
+		}
+		if r.Method != http.MethodDelete && (resource != "organizations" || r.PathValue("id") == "") {
+			h.catalog(w, r, session, resource)
+			return
+		}
+		h.detail(w, r, session)
 	}
+}
+func (h synthetic) detail(w http.ResponseWriter, r *http.Request, session Session) {
 	if r.URL.RawQuery != "" {
 		writeFailure(w, 400, "bad_request")
 		return
