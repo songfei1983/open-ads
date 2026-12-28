@@ -124,6 +124,7 @@ func TestSpendHandlerCompetingReversals(t *testing.T) {
 	if audit[0].Actor != "service:dsp-admin" || audit[0].Reverses != entries[0].EntryID || audit[0].AmountMicros != -2000 {
 		t.Fatal(audit)
 	}
+	checkKeyedReversal(t, h, path)
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
 	for _, route := range []string{"", "/audit"} {
@@ -221,5 +222,36 @@ func TestValkeyOperationsFailClosed(t *testing.T) {
 	}
 	if got, loadErr := a.LoadReservation(ctx, "id"); loadErr == nil || got.ID != "" {
 		t.Fatal("cancelled lookup returned a reservation")
+	}
+}
+
+func checkKeyedReversal(t *testing.T, h http.Handler, path string) {
+	t.Helper()
+	ctx := t.Context()
+	submit := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(ctx, "POST", "/admin/v1/spend-ledger"+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer secret")
+		req.Header.Set("Idempotency-Key", "refund-1")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+	results := make(chan *httptest.ResponseRecorder, 2)
+	for range 2 {
+		go func() { results <- submit(`{"amount_micros":500,"reason":"balance"}`) }()
+	}
+	a, b := <-results, <-results
+	if a.Code != 201 || b.Code != 201 || a.Body.String() != b.Body.String() {
+		t.Fatal(a, b)
+	}
+	for _, body := range []string{`{"amount_micros":499,"reason":"balance"}`, `{"amount_micros":500,"reason":"Balance"}`} {
+		if w := submit(body); w.Code != 409 {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
+	w := spendCall(ctx, h, "GET", "/audit", "", "Bearer secret")
+	var rows []lease.SpendAuditEntry
+	if json.Unmarshal(w.Body.Bytes(), &rows) != nil || len(rows) != 2 || rows[0].AmountMicros+rows[1].AmountMicros != -2500 {
+		t.Fatal(w.Body)
 	}
 }

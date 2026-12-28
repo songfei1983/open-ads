@@ -11,7 +11,7 @@ import (
 
 func reversalPlan() []dbCall {
 	return []dbCall{call("BEGIN"), call("FOR UPDATE", "billable", int64(100), "EUR", contractDay),
-		call("SUM(-amount_micros)", int64(75)), call("SELECT entry_id FROM"),
+		call("SELECT l.entry_id"), call("SUM(-amount_micros)", int64(75)),
 		call("INSERT INTO advertiser_spend_ledger").bind(3, int64(-25)).bind(5, contractDay),
 		call("INSERT INTO advertiser_spend_audit").bind(4, int64(-25)).bind(5, "refund").bind(6, "finance-operator").bind(7, nil), call("COMMIT")}
 }
@@ -22,7 +22,7 @@ func TestReversalAmountAndAudit(t *testing.T) {
 		_, err := s.AppendSpendReversal(t.Context(), contractDaily, 25, "refund")
 		return err
 	}
-	verifyFailures(t, plan, run)
+	verifyFailures(t, plan, run, plan[2])
 	if err := run(contractStore(t, plan...)); err != nil {
 		t.Fatal(err)
 	}
@@ -32,19 +32,19 @@ func TestReversalAmountAndAudit(t *testing.T) {
 	}{
 		{[]dbCall{call("FOR UPDATE")}, ErrSpendEntryNotFound},
 		{[]dbCall{call("FOR UPDATE", "reversal", int64(-25), "EUR", contractDay)}, ErrInvalidSettlement},
-		{[]dbCall{plan[1], call("SUM(-amount_micros)", int64(76))}, ErrInvalidSettlement},
+		{[]dbCall{plan[1], plan[2], call("SUM(-amount_micros)", int64(76))}, ErrInvalidSettlement},
 	} {
 		steps := append([]dbCall{call("BEGIN")}, tc.steps...)
 		if err := run(contractStore(t, append(steps, call("ROLLBACK"))...)); !errors.Is(err, tc.want) {
 			t.Fatal(err)
 		}
 	}
-	replay := []dbCall{plan[0], plan[1], call("SUM(-amount_micros)", int64(25)), call("SELECT entry_id FROM", []byte{0xab}), plan[6]}
+	replay := []dbCall{plan[0], plan[1], call("SELECT l.entry_id", []byte{0xab}, int64(-25), "refund"), plan[6]}
 	id, err := contractStore(t, replay...).AppendSpendReversal(t.Context(), contractDaily, 25, "refund")
 	if id != "ab" || err != nil {
 		t.Fatalf("%s %v", id, err)
 	}
-	replay[4] = plan[6].fail(errStorage)
+	replay[3] = plan[6].fail(errStorage)
 	if err := run(contractStore(t, replay...)); !errors.Is(err, errStorage) {
 		t.Fatal(err)
 	}
@@ -128,5 +128,27 @@ func TestSpendActorFromCredential(t *testing.T) {
 		if w.Code != 201 {
 			t.Fatal(w.Body)
 		}
+	}
+}
+
+func TestReversalCommitConfirmation(t *testing.T) {
+	plan := reversalPlan()
+	plan[6] = plan[6].fail(errStorage)
+	read := call("SELECT l.entry_id", []byte{0xab}, int64(-25), "refund")
+	run := func(steps ...dbCall) (string, error) {
+		return contractStore(t, steps...).reverseSpend(t.Context(), contractDaily, 25, "refund", "finance-operator", "", "key")
+	}
+	id, err := run(append(plan, read)...)
+	if id != "ab" || err != nil {
+		t.Fatal(id, err)
+	}
+	if _, err = run(append(plan, read.fail(errStorage))...); !errors.Is(err, errStorage) {
+		t.Fatal(err)
+	}
+	if _, err = run(plan[0], plan[1], call("SELECT l.entry_id", []byte{0xab}, int64(-25), nil), call("ROLLBACK")); err == nil || errors.Is(err, errReversalConflict) {
+		t.Fatal(err)
+	}
+	if _, err = run(plan[0], plan[1], plan[2], call("SUM(-amount_micros)", int64(1<<63-1)), call("ROLLBACK")); !errors.Is(err, ErrInvalidSettlement) {
+		t.Fatal(err)
 	}
 }
