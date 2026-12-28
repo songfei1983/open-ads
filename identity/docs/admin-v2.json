@@ -658,7 +658,7 @@
             "$ref": "#/components/responses/Error"
           },
           "409": {
-            "$ref": "#/components/responses/Error"
+            "description": "Duplicate initiator or conflict. No second vote."
           },
           "503": {
             "$ref": "#/components/responses/Error"
@@ -668,9 +668,13 @@
           },
           "428": {
             "$ref": "#/components/responses/Error"
+          },
+          "202": {
+            "description": "Pending independent confirmation"
           }
         },
-        "summary": "Revoke without deleting history"
+        "summary": "Request or independently confirm revocation of a synthetic non-admin grant",
+        "description": "The first live human tenant admin gets 202. A different live admin repeats the same target and strong If-Match within five minutes and the same epoch to commit. Self-confirmation is rejected. No client actor or tenant."
       }
     }
   },

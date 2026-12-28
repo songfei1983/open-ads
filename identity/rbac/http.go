@@ -45,6 +45,7 @@ func NewSyntheticHandler(db *sql.DB, credentials map[string]Session) (http.Handl
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /admin/v2/organizations/{id}", h.get)
+	mux.HandleFunc("DELETE /admin/v2/role-bindings/{id}", h.get)
 	return mux, nil
 }
 
@@ -64,6 +65,10 @@ func (h synthetic) get(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil || id.String() != r.PathValue("id") {
 		writeFailure(w, 404, "not_found")
+		return
+	}
+	if r.Method == http.MethodDelete {
+		h.vote(w, r, session, ID(id))
 		return
 	}
 	row, err := h.read(r.Context(), session, ID(id))

@@ -109,3 +109,80 @@ func liveDB(t *testing.T) (*sql.DB, func(string, ...any)) {
 	}
 	return db, run
 }
+
+func TestLiveRevocation(t *testing.T) {
+	db, run := liveDB(t)
+	p := sessionForTest().Subject
+	p.Tenant = ID{20}
+	run("INSERT INTO tenant VALUES (?,2)", p.Tenant[:])
+	run("INSERT INTO organization(tenant_id,id,name,kind) VALUES (?,?,'A','publisher')", p.Tenant[:], p.Organization[:])
+	credentials := map[string]Session{}
+	keys := []string{uuid.NewString(), uuid.NewString(), uuid.NewString()}
+	for i, key := range keys {
+		p.Actor, p.Membership = ID{byte(i + 1)}, ID{byte(i + 1)}
+		run("INSERT INTO principal(tenant_id,id,kind) VALUES (?,?,'human')", p.Tenant[:], p.Actor[:])
+		run("INSERT INTO membership(tenant_id,id,principal_id,organization_id) VALUES (?,?,?,?)", p.Tenant[:], p.Membership[:], p.Actor[:], p.Organization[:])
+		grant := Binding{"tenant_admin", "tenant", p.Tenant}
+		if i == 2 {
+			grant = Binding{"readonly", "organization", p.Organization}
+		}
+		run("INSERT INTO role_binding(tenant_id,id,membership_id,role_name,scope_type,scope_id) VALUES (?,?,?,?,?,?)", p.Tenant[:], p.Actor[:], p.Membership[:], grant.Role, grant.Scope, grant.Target[:])
+		credentials[key] = Session{Subject: p, Grants: []Binding{grant}, Expires: sessionForTest().Expires}
+	}
+	h, err := NewSyntheticHandler(db, credentials)
+	if err != nil {
+		t.Fatal(err)
+	}
+	submit := func(i int, version string) int {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), "DELETE", "/admin/v2/role-bindings/"+uuid.UUID(p.Actor).String(), nil)
+		req.Header.Set("Authorization", "Bearer "+keys[i])
+		req.Header.Set("X-Actor", "forged")
+		req.Header.Set("If-Match", version)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w.Code
+	}
+	vote := func(i int, version string, want int) {
+		if code := submit(i, version); code != want {
+			t.Fatalf("vote status %d want %d", code, want)
+		}
+	}
+	vote(2, "\"1\"", 404)
+	vote(0, "\"2\"", 412)
+	vote(0, "\"1\"", 202)
+	vote(0, "\"1\"", 409)
+	run("UPDATE membership SET revoked_at=NOW() WHERE tenant_id=? AND id=?", p.Tenant[:], IDBytes(1))
+	vote(1, "\"1\"", 404)
+	run("UPDATE membership SET revoked_at=NULL WHERE tenant_id=? AND id=?", p.Tenant[:], IDBytes(1))
+	run("CREATE TRIGGER deny_audit BEFORE INSERT ON audit_event FOR EACH ROW SIGNAL SQLSTATE '45000'")
+	vote(1, "\"1\"", 503)
+	run("DROP TRIGGER deny_audit")
+	verifyRevocation(t, db, p, 2, 1)
+	raceConfirm(t, submit)
+	verifyRevocation(t, db, p, 3, 2)
+	vote(1, "\"1\"", 404)
+}
+
+func verifyRevocation(t *testing.T, db *sql.DB, p Principal, epoch, version int) {
+	t.Helper()
+	var gotEpoch, gotVersion, count int
+	err := db.QueryRowContext(t.Context(), `SELECT t.epoch,b.version,(SELECT count(DISTINCT a.actor_id) FROM audit_event a
+ WHERE a.tenant_id=t.tenant_id AND a.resource_id=b.id AND a.actor_id IN (?,?))
+ FROM tenant t JOIN role_binding b ON b.tenant_id=t.tenant_id WHERE t.tenant_id=? AND b.id=?`, IDBytes(1), IDBytes(2), p.Tenant[:], p.Actor[:]).Scan(&gotEpoch, &gotVersion, &count)
+	if err != nil || gotEpoch != epoch || gotVersion != version || count != version {
+		t.Fatalf("state %v %d %d %d", err, gotEpoch, gotVersion, count)
+	}
+}
+func IDBytes(n byte) []byte { id := ID{n}; return id[:] }
+
+func raceConfirm(t *testing.T, submit func(int, string) int) {
+	results := make(chan int, 2)
+	for range 2 {
+		go func() { results <- submit(1, "\"1\"") }()
+	}
+	a, b := <-results, <-results
+	if min(a, b) != 204 || max(a, b) != 404 {
+		t.Fatalf("concurrent confirmation %d %d", a, b)
+	}
+}

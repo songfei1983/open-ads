@@ -16,4 +16,5 @@ done
 RBAC_LIVE_ADDR=$(docker port "$id" 3306/tcp)
 export RBAC_LIVE_ADDR
 docker exec -i "$id" sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -uprobe iam' <../migrations/000001_rbac.up.sql
+docker exec -i "$id" sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -uprobe iam' <../migrations/000002_revocation.up.sql
 go test -race -tags rbaclive -count=1 -v -cover .
