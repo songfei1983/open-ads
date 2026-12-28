@@ -1,6 +1,94 @@
 # 核心验收阶段记录（2026-12-27）
 
-基线 fe81353，最新候选 2dba9b6，历史明细表截至 edded2c。参见[固定清单和复测命令](../guides/core-acceptance.md)。Go 1.27.5。下表保留首轮基线，按各包原始语句数计算，变化列单位为百分点。默认与集成分开统计。
+基线 fe81353，最新候选 57ff271，历史明细表截至 edded2c。参见[固定清单和复测命令](../guides/core-acceptance.md)。Go 1.27.5。下表保留首轮基线，按各包原始语句数计算，变化列单位为百分点。默认与集成分开统计。
+
+## 核心门禁收口（2026-12-28，c5d2cd8 → 57ff271）
+
+两套固定清单首次同时通过逐包 85% 硬门槛。基线达标包数按文末首轮表的起始列回算。全量含非核心代码，百分点按表中展示值相减。
+
+| 口径 | fe81353 | 上轮 | 本轮 | 较基线 |
+|---|---:|---:|---:|---:|
+| 五模块默认 | 40.65%，4/40 | 79.20%，39/40 | 12015/14739（81.52%），40/40 | +40.87 个百分点 |
+| 三服务集成 | 53.56%，3/34 | 82.99%，34/34 | 11707/14042（83.37%），34/34 | +29.81 个百分点 |
+
+- `make coverage COVERAGE_FLAGS=--check` 与 `make coverage-integration COVERAGE_FLAGS=--check` 均退出 0。后者使用独立 MariaDB、Valkey、ClickHouse，43 包、608 项顶层测试通过 race，零跳过。DMP control 默认 303 → 646/691（93.49%），超过最低 588 条 58 条。集成 603 → 654/691（94.65%）。未改 SSP，noticeoutbox 默认少 1 条、集成多 1 条，ledger 集成多 2 条。
+- [DMP 管理面替换验收](../guides/core-acceptance.md#dmp-管理面存储替换验收)沿用连接注入。默认轮检查三类资源、不可变引用、租户参数、竞争回读、审计、预取消后恢复及清理部分失败。真实库另通过版本追加、两个租户同名定义、更新中断与重试、取消、未完成意图配对和重复版本清理。结果写入失败时定义可能已生效，仍须读回核对。未模拟服务端成功后丢失确认。
+- 五模块 `make lint`、各模块 `go vet ./...` 和 `make test`（race）通过。DMP control 另过 integration 标签 lint、vet。Console 的 run-ui-tests.py 通过替代 API 浏览器 88 项、Vitest 37 项及 Node 16 项，单独计数。
+- 严格 E2E（57ff271，--check-scenarios）从 696b036 的 6/16 达到 16/16，13 项必测无缺失。真实浏览器 3/3，零跳过、失败或不稳定项。场景 11 并发 8 次填充 3 次，日和生命周期账户支出从 12600 到 25200 micros，租出和 SQL 租约冻结均从 12600 到 0，生命周期无超支。场景 16 原金额 4200 重放 204，改为 4199 两次均 409，仅一条隔离。未授权处置 401，管理员处置后保留原因和时间，重复处置未覆盖，双方各 6 笔账不变。隔离记录无独立操作者字段。
+- 本轮只增测试和文档。生产逻辑、分母、鉴权、资金规则、并发及 25 ms 期限不变。未改热点，未重复 10 分钟压测。30 分钟压测留独立机。单轮场景不能排除历史冷启动预占超时。共享 nonce 存储故障策略、DSP 全额冲正重放顺序和 GetStatus 查询错误语义仍须独立决策。替换 MariaDB 行锁、Valkey Lua、ClickHouse 分步追加或本地快照文件时仍需真实依赖复验。
+- 本机临时证据在 /private/tmp/oa28final 的 default、integration、lint、vet-*、race、ui 和 e2e/summary.json。集成 oa28final（10.239.81.0/24）和 E2E openads-i10-oa28final（10.239.82.0/24）使用普通独立卷，已核对本轮容器、网络和卷无残留。
+
+<details>
+<summary>本轮逐包数据（命中语句 / 全部语句）</summary>
+
+| 范围 | 默认 | 真实集成 |
+|---|---:|---:|
+| total | 12015/14739 81.52% | 11707/14042 83.37% |
+| module:console | 224/261 85.82% | — |
+| module:dmp | 2779/3268 85.04% | 2840/3268 86.90% |
+| module:dsp | 4171/5138 81.18% | 4294/5138 83.57% |
+| module:identity | 335/436 76.83% | — |
+| module:ssp | 4506/5636 79.95% | 4573/5636 81.14% |
+| console | 224/261 85.82% | — |
+| dmp/internal/dmp/adapter/http | 158/181 87.29% | 158/181 87.29% |
+| dmp/internal/dmp/authn | 46/48 95.83% | 46/48 95.83% |
+| dmp/internal/dmp/control | 646/691 93.49% | 654/691 94.65% |
+| dmp/internal/dmp/domain | 28/30 93.33% | 28/30 93.33% |
+| dmp/internal/dmp/gate | 123/130 94.62% | 128/130 98.46% |
+| dmp/internal/dmp/internalapi | 465/536 86.75% | 481/536 89.74% |
+| dmp/internal/dmp/retention | 108/115 93.91% | 112/115 97.39% |
+| dmp/internal/dmp/revocation | 422/482 87.55% | 422/482 87.55% |
+| dmp/internal/dmp/snapshot | 459/524 87.60% | 479/524 91.41% |
+| dmp/internal/dmp/valkey | 112/126 88.89% | 120/126 95.24% |
+| dsp/internal/dsp/adapter/http | 407/476 85.50% | 407/476 85.50% |
+| dsp/internal/dsp/assets | 248/291 85.22% | 248/291 85.22% |
+| dsp/internal/dsp/control | 1218/1380 88.26% | 1263/1380 91.52% |
+| dsp/internal/dsp/conversion | 63/69 91.30% | 67/69 97.10% |
+| dsp/internal/dsp/decision | 220/251 87.65% | 220/251 87.65% |
+| dsp/internal/dsp/domain | 68/70 97.14% | 68/70 97.14% |
+| dsp/internal/dsp/lease | 1093/1241 88.07% | 1154/1241 92.99% |
+| dsp/internal/dsp/prediction | 52/56 92.86% | 52/56 92.86% |
+| dsp/internal/dsp/snapshot | 202/220 91.82% | 202/220 91.82% |
+| dsp/internal/dsp/valkey | 182/201 90.55% | 182/201 90.55% |
+| identity | 43/47 91.49% | — |
+| identity/audience | 15/15 100.00% | — |
+| identity/requestauth | 40/41 97.56% | — |
+| identity/securehttp | 56/65 86.15% | — |
+| identity/vast | 12/14 85.71% | — |
+| ssp/internal/ssp/adapter/http | 495/576 85.94% | 495/576 85.94% |
+| ssp/internal/ssp/auction | 418/489 85.48% | 418/489 85.48% |
+| ssp/internal/ssp/control | 1431/1645 86.99% | 1469/1645 89.30% |
+| ssp/internal/ssp/dmp | 51/58 87.93% | 51/58 87.93% |
+| ssp/internal/ssp/domain | 51/56 91.07% | 51/56 91.07% |
+| ssp/internal/ssp/ledger | 593/667 88.91% | 613/667 91.90% |
+| ssp/internal/ssp/limiter | 43/44 97.73% | 43/44 97.73% |
+| ssp/internal/ssp/netguard | 30/35 85.71% | 30/35 85.71% |
+| ssp/internal/ssp/noticeoutbox | 216/252 85.71% | 225/252 89.29% |
+| ssp/internal/ssp/render | 261/306 85.29% | 261/306 85.29% |
+| ssp/internal/ssp/runtime | 60/61 98.36% | 60/61 98.36% |
+| ssp/internal/ssp/snapshot | 243/264 92.05% | 243/264 92.05% |
+| ssp/internal/ssp/token | 52/57 91.23% | 52/57 91.23% |
+| ssp/internal/ssp/valkey | 90/94 95.74% | 90/94 95.74% |
+
+其他计入总量的包如下。
+
+| 范围 | 默认 | 真实集成 |
+|---|---:|---:|
+| dmp/cmd/dmp | 0/137 0.00% | 0/137 0.00% |
+| dmp/internal/dmp/config | 78/104 75.00% | 78/104 75.00% |
+| dmp/internal/dmp/observability | 134/164 81.71% | 134/164 81.71% |
+| dsp/cmd/bid-sim | 0/24 0.00% | 0/24 0.00% |
+| dsp/cmd/dsp | 4/328 1.22% | 17/328 5.18% |
+| dsp/internal/dsp/config | 162/223 72.65% | 162/223 72.65% |
+| dsp/internal/dsp/observability | 134/180 74.44% | 134/180 74.44% |
+| dsp/internal/dsp/simulation | 118/128 92.19% | 118/128 92.19% |
+| identity/telemetry | 169/254 66.54% | — |
+| ssp/cmd/ssp | 0/237 0.00% | 0/237 0.00% |
+| ssp/internal/ssp/config | 151/223 67.71% | 151/223 67.71% |
+| ssp/internal/ssp/observability | 137/217 63.13% | 137/217 63.13% |
+| ssp/scripts/sdk-load | 184/355 51.83% | 184/355 51.83% |
+
+</details>
 
 ## SSP control（2026-12-28，44a5e63 → 2dba9b6）
 
@@ -9,7 +97,7 @@
 - [SSP 管理发布与存储替换验收](../guides/core-acceptance.md#ssp-管理发布与存储替换验收)沿用 NewSQLStore，覆盖六类资源的租户绑定、更新冲突、发布引用、投影与事件写入故障、素材审核重发及刷新恢复。真实 MariaDB 行锁下取消后无待发事件，另一租户无法更新或发布。解锁后发布商从版本 2 推进到 3，再传 2 冲突。Valkey 与库中清单一致，无事件再次同步未改变原始内容。提交错误仅模拟驱动报错，未验证提交成功后丢失确认。
 - 仅改测试及文档，生产逻辑、固定分母及中间件不变。未重跑严格 E2E（最近一次 16/16）、定向性能及长压测。oa28ssp 使用普通独立卷及 10.239.80.0/24，已核对容器、卷、网络无残留。
 
-### 默认门禁剩余缺口
+### 当时的默认门禁缺口（已收口）
 
 | 包 | 命中 | 达到 85% 尚差 | 后续切入点 |
 |---|---:|---:|---|
