@@ -29,6 +29,7 @@ require (
 )
 
 require (
+	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/songfei1983/open-ads/identity v0.0.0
 	go.opentelemetry.io/otel v1.47.0
