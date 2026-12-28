@@ -54,9 +54,12 @@ func inventorySQL(t *testing.T, db *sql.DB, q string, args ...any) {
 const slotPath = "/admin/v2/publishers/"
 
 func probeInventory(t *testing.T) *inventoryProbe {
+	return probeWithCredentials(t, parentID, policyID)
+}
+func probeWithCredentials(t *testing.T, first, second string) *inventoryProbe {
 	p := &inventoryProbe{iam: inventoryDB(t, "RBAC_LIVE_ADDR", "iam"), supply: inventoryDB(t, "RBAC_SUPPLY_ADDR", "ssp_db"), demand: inventoryDB(t, "RBAC_DEMAND_ADDR", "dsp_db"), a: rbac.ID{15: 1}, b: rbac.ID{15: 2}}
 	sessions := map[string]rbac.Session{}
-	for key, id := range map[string]rbac.ID{parentID: p.a, policyID: p.b} {
+	for key, id := range map[string]rbac.ID{first: p.a, second: p.b} {
 		subject := rbac.Principal{Tenant: id, Actor: rbac.ID{4}, Membership: rbac.ID{5}, Organization: rbac.ID(parentKey), Kind: "publisher", Epoch: 1}
 		sessions[key] = rbac.Session{Subject: subject, Expires: time.Now().Add(time.Minute), Grants: []rbac.Binding{{Role: "publisher_operator", Scope: "publisher", Target: subject.Organization}}}
 	}

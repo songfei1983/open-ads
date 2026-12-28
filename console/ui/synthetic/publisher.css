@@ -1,0 +1,5 @@
+body{margin:0}main{max-width:660px;margin:auto;padding:10vh 5vw}
+strong,[role=status]{color:var(--mint)}section{padding:24px;background:var(--panel);border:1px solid var(--line);border-radius:var(--panel-radius)}
+input,button{padding:10px;border-radius:8px;margin:4px;color:inherit;background:var(--bg);border:1px solid var(--control)}
+label{display:block}hr{border:0;border-top:1px solid var(--line);margin-top:24px}
+#publish:enabled,#enter{background:var(--mint);color:var(--bg)}button:disabled{color:var(--muted);cursor:not-allowed}

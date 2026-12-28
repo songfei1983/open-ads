@@ -19,11 +19,12 @@ const browserCookie = "__Host-openads-synthetic"
 type browserGrant struct {
 	bearer, organization, csrf string
 	until                      time.Time
+	placement                  string
 }
 
 type syntheticConsole struct {
 	host              string
-	iam               http.Handler
+	iam, inventory    http.Handler
 	mu                sync.Mutex
 	tickets, sessions map[string]browserGrant
 }
@@ -85,6 +86,10 @@ func (c *syntheticConsole) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/logout" {
 		browserSet(w, "", -1)
 		w.WriteHeader(204)
+		return
+	}
+	if g.placement != "" {
+		c.placement(w, r, g)
 		return
 	}
 	if r.URL.Path != "/organization" {
