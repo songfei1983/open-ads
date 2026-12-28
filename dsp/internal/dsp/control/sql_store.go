@@ -208,6 +208,14 @@ func (s *SQLStore) ListCampaigns(ctx context.Context) ([]Campaign, error) {
 }
 
 func (s *SQLStore) CreateCampaign(ctx context.Context, item Campaign) (Campaign, error) {
+	return s.insertCampaign(ctx, s.db, item)
+}
+
+type campaignExecutor interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func (s *SQLStore) insertCampaign(ctx context.Context, executor campaignExecutor, item Campaign) (Campaign, error) {
 	if err := item.Validate(); err != nil {
 		return Campaign{}, err
 	}
@@ -219,7 +227,7 @@ func (s *SQLStore) CreateCampaign(ctx context.Context, item Campaign) (Campaign,
 	if err != nil {
 		return Campaign{}, invalid("advertiser_id", "must be a 32-character lowercase UUID")
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO campaign
+	_, err = executor.ExecContext(ctx, `INSERT INTO campaign
 		(tenant_id, campaign_id, advertiser_id, status, starts_at, ends_at, version, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, 1, ?)`, s.tenantID, id, advertiserID, item.Status, item.StartsAt.UTC(), nullableTime(item.EndsAt), time.Now().UTC())
 	if err != nil {

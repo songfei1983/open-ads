@@ -1,6 +1,7 @@
 package rbac
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"testing"
@@ -25,7 +26,7 @@ func TestCampaignScope(t *testing.T) {
 	check := func(token string, id ID, action string, want error) {
 		t.Helper()
 		called := false
-		err := access.Do(t.Context(), token, id, action, func(_ *sql.Tx, got Principal) error {
+		err := access.Do(t.Context(), token, id, action, func(_ context.Context, _ *sql.Tx, got Principal) error {
 			called = true
 			if got.Tenant != p.Tenant || got.Actor != p.Actor {
 				t.Fatal("identity mismatch")

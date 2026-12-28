@@ -25,7 +25,7 @@ func (f *Fence) NewCampaignAccess(credentials map[string]Session) (*CampaignAcce
 
 // Do checks a session ceiling and the live grant while the demand target
 // holds its epoch lock. Callers must use only tx and scope DML to p.Tenant.
-func (a *CampaignAccess) Do(ctx context.Context, token string, advertiser ID, action string, use func(*sql.Tx, Principal) error) error {
+func (a *CampaignAccess) Do(ctx context.Context, token string, advertiser ID, action string, use func(context.Context, *sql.Tx, Principal) error) error {
 	session, ok := a.sessions[sha256.Sum256([]byte(token))]
 	if !ok || !time.Now().Before(session.Expires) {
 		return ErrUnauthenticated
@@ -45,7 +45,7 @@ func (a *CampaignAccess) Do(ctx context.Context, token string, advertiser ID, ac
 			if !time.Now().Before(session.Expires) {
 				return ErrUnauthenticated
 			}
-			return use(tx, p)
+			return use(ctx, tx, p)
 		})
 	}
 	return ErrHidden
