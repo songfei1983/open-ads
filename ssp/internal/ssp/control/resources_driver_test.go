@@ -40,33 +40,11 @@ func checkDraft[I, R any](t *testing.T, spec draftSQL, input I,
 	t.Run(spec.table, func(t *testing.T) {
 		s, m := driverStore(t)
 		ctx := t.Context()
-		var invalid I
-		var api *apiError
-		if _, err := create(s, ctx, invalid); !errors.As(err, &api) {
-			t.Fatalf("invalid draft: %v", err)
-		}
-		if _, err := update(s, ctx, resourceID, invalid); !errors.As(err, &api) {
-			t.Fatalf("invalid change: %v", err)
-		}
-		if _, err := update(s, ctx, "bad", input); err == nil {
-			t.Fatal("accepted malformed ID")
-		}
-		key := new(insertedKey)
-		args := append([]driver.Value{tenantKey, key}, spec.insert...)
-		insert := "INSERT INTO " + spec.table + " .*'draft', 1, 0"
-		m.ExpectExec(insert).WithArgs(args...).WillReturnError(errDriver)
-		if _, err := create(s, ctx, input); !errors.Is(err, errDriver) {
-			t.Fatal(err)
-		}
-		args[1] = new(insertedKey)
-		m.ExpectExec(insert).WithArgs(args...).WillReturnResult(sqlmock.NewResult(1, 1))
+		checkInsert(t, s, m, spec, input, create, update)
 		read := "FROM " + spec.table + " WHERE tenant_id = "
-		m.ExpectQuery(read).WithArgs(tenantKey, args[1]).WillReturnError(errDriver)
-		if _, err := create(s, ctx, input); !errors.Is(err, errDriver) {
-			t.Fatalf("insert readback: %v", err)
-		}
 		change := "UPDATE " + spec.table + " SET .* WHERE tenant_id = .* AND version = "
-		bindings := append(spec.update, tenantKey, resourceKey, 2)
+		bindings := append([]driver.Value{}, spec.update...)
+		bindings = append(bindings, tenantKey, resourceKey, 2)
 		m.ExpectExec(change).WithArgs(bindings...).WillReturnError(errDriver)
 		if _, err := update(s, ctx, resourceID, input); !errors.Is(err, errDriver) {
 			t.Fatal(err)
@@ -74,10 +52,10 @@ func checkDraft[I, R any](t *testing.T, spec draftSQL, input I,
 		for _, failure := range []error{ErrVersionConflict, ErrNotFound, errDriver} {
 			m.ExpectExec(change).WithArgs(bindings...).WillReturnResult(sqlmock.NewResult(0, 0))
 			q := m.ExpectQuery("SELECT 1 "+read).WithArgs(tenantKey, resourceKey)
-			switch failure {
-			case ErrVersionConflict:
+			switch {
+			case errors.Is(failure, ErrVersionConflict):
 				q.WillReturnRows(dataRow(1))
-			case ErrNotFound:
+			case errors.Is(failure, ErrNotFound):
 				q.WillReturnRows(sqlmock.NewRows([]string{"one"}))
 			default:
 				q.WillReturnError(failure)
@@ -130,14 +108,14 @@ func TestResourceStorage(t *testing.T) {
 		AuctionPolicy{ID: resourceID, Name: "first", At: 1, TieBreaker: tie, FloorEnforcement: "strict", CurrencyPolicy: "exact_match", Status: "active", Version: 3, PublishedVersion: 1})
 	origins := []byte(`["https://site.test"]`)
 	slot := values{parentKey, policyKey, "slot", "banner", 320, 50, 200, "USD", "consent_required", origins}
-	checkDraft(t, draftSQL{"placement", slot, append(slot, "active"), values{resourceKey, parentKey, policyKey, "slot", "banner", 320, 50, 200, "USD", "consent_required", origins, "active", 3, 1}},
+	checkDraft(t, draftSQL{"placement", slot, append(append(values{}, slot...), "active"), values{resourceKey, parentKey, policyKey, "slot", "banner", 320, 50, 200, "USD", "consent_required", origins, "active", 3, 1}},
 		PlacementInput{PropertyID: parentID, AuctionPolicyID: policyID, Name: "slot", Width: 320, Height: 50, FloorCPMMicros: 200, Currency: "usd", AllowedOrigins: []string{"https://site.test"}, Version: 2}, (*SQLStore).CreatePlacement, (*SQLStore).UpdatePlacement, (*SQLStore).ListPlacements,
 		Placement{ID: resourceID, PropertyID: parentID, AuctionPolicyID: policyID, Name: "slot", MediaType: "banner", Width: 320, Height: 50, FloorCPMMicros: 200, Currency: "USD", PrivacyPolicy: "consent_required", AllowedOrigins: []string{"https://site.test"}, Status: "active", Version: 3, PublishedVersion: 1})
 	secret := strings.Repeat("x", 32)
 	hash := sha256.Sum256([]byte(secret))
 	const profile = "openrtb2.6"
 	supply := values{parentKey, "supply", profile, hash[:], origins, 8}
-	checkDraft(t, draftSQL{"supply_endpoint", supply, append(supply, "active"), values{resourceKey, parentKey, "supply", profile, hash[:], origins, 8, "active", 3, 1}},
+	checkDraft(t, draftSQL{"supply_endpoint", supply, append(append(values{}, supply...), "active"), values{resourceKey, parentKey, "supply", profile, hash[:], origins, 8, "active", 3, 1}},
 		SupplyEndpointInput{PropertyID: parentID, Name: "supply", Credential: secret, AllowedOrigins: []string{"https://site.test"}, RateLimitPerSecond: 8, Version: 2}, (*SQLStore).CreateSupplyEndpoint, (*SQLStore).UpdateSupplyEndpoint, (*SQLStore).ListSupplyEndpoints,
 		SupplyEndpoint{ID: resourceID, PropertyID: parentID, Name: "supply", ProtocolVersion: profile, CredentialConfigured: true, AllowedOrigins: []string{"https://site.test"}, RateLimitPerSecond: 8, Status: "active", Version: 3, PublishedVersion: 1})
 	const url = "https://bid.test/bid"
@@ -145,4 +123,35 @@ func TestResourceStorage(t *testing.T) {
 	checkDraft(t, draftSQL{"dsp_endpoint", values{"bid", url, profile, hosts, []byte(secret), 1, 25, 10, 3, cidrs}, values{"bid", url, profile, hosts, 1, 25, 10, 3, cidrs, "active", []byte(secret)}, values{resourceKey, "bid", url, profile, hosts, 1, 1, 25, 10, 3, cidrs, "active", 3, 1}},
 		DSPEndpointInput{Name: "bid", BidURL: url, CallbackHosts: []string{"bid.test"}, SigningSecret: secret, Priority: 1, TimeoutMS: 25, QPSLimit: 10, PartnerQPSLimit: 3, PartnerAllowedCIDRs: []string{"192.0.2.0/24"}, Status: "active", Version: 2}, (*SQLStore).CreateDSPEndpoint, (*SQLStore).UpdateDSPEndpoint, (*SQLStore).ListDSPEndpoints,
 		DSPEndpoint{ID: resourceID, Name: "bid", BidURL: url, OpenRTBProfile: profile, CallbackHosts: []string{"bid.test"}, SigningSecretConfigured: true, Priority: 1, TimeoutMS: 25, QPSLimit: 10, PartnerQPSLimit: 3, PartnerAllowedCIDRs: []string{"192.0.2.0/24"}, Status: "active", Version: 3, PublishedVersion: 1})
+}
+
+func checkInsert[I, R any](t *testing.T, s *SQLStore, m sqlmock.Sqlmock, spec draftSQL, input I, create func(*SQLStore, context.Context, I) (R, error), update func(*SQLStore, context.Context, string, I) (R, error)) {
+	t.Helper()
+	ctx := t.Context()
+	var invalid I
+	var api *apiError
+	if _, err := create(s, ctx, invalid); !errors.As(err, &api) {
+		t.Fatalf("invalid draft: %v", err)
+	}
+	if _, err := update(s, ctx, resourceID, invalid); !errors.As(err, &api) {
+		t.Fatalf("invalid change: %v", err)
+	}
+	if _, err := update(s, ctx, "bad", input); err == nil {
+		t.Fatal("accepted malformed ID")
+	}
+	key := new(insertedKey)
+	args := append([]driver.Value{tenantKey, key}, spec.insert...)
+	insert := "INSERT INTO " + spec.table + " .*'draft', 1, 0"
+	m.ExpectExec(insert).WithArgs(args...).WillReturnError(errDriver)
+	if _, err := create(s, ctx, input); !errors.Is(err, errDriver) {
+		t.Fatal(err)
+	}
+	args[1] = new(insertedKey)
+	m.ExpectExec(insert).WithArgs(args...).WillReturnResult(sqlmock.NewResult(1, 1))
+	read := "FROM " + spec.table + " WHERE tenant_id = "
+	m.ExpectQuery(read).WithArgs(tenantKey, args[1]).WillReturnError(errDriver)
+	if _, err := create(s, ctx, input); !errors.Is(err, errDriver) {
+		t.Fatalf("insert readback: %v", err)
+	}
+
 }

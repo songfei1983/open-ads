@@ -50,64 +50,14 @@ func TestRefreshDriverRecovery(t *testing.T) {
 		}
 	}
 	clock().WillReturnRows(dataRow(9))
-	projectionQuery(m).WillReturnRows(publisherRows("next"))
-	if err := s.RefreshPublished(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if got, version, err := snapshot.Current(); err != nil || got.Publishers[resourceID].Name != "next" || version != PublishConfigVersion(9) || snapshot.Loads() != loads+1 {
-		t.Fatal(version, err)
-	}
+	checkRestoredProjection(t, s, m, loads)
 }
 
 func TestPendingPublicationFailures(t *testing.T) {
 	for _, step := range []string{"claim", "scan", "iterate", "clock", "init", "advance", "empty", "commit", "corrupt", "send"} {
 		t.Run(step, func(t *testing.T) {
 			s, m := driverStore(t)
-			m.ExpectBegin()
-			claim := m.ExpectQuery("SELECT event_id FROM ssp_config_outbox WHERE tenant_id = .* LIMIT 64 FOR UPDATE SKIP LOCKED").WithArgs(tenantKey)
-			switch step {
-			case "claim":
-				claim.WillReturnError(errDriver)
-			case "scan":
-				claim.WillReturnRows(dataRow(resourceKey, 1))
-			case "iterate":
-				claim.WillReturnRows(dataRow(resourceKey).RowError(0, errDriver))
-			default:
-				empty := step == "empty" || step == "commit" || step == "init"
-				if empty {
-					claim.WillReturnRows(sqlmock.NewRows([]string{"event_id"}))
-				} else {
-					claim.WillReturnRows(dataRow(resourceKey))
-				}
-				clock := m.ExpectQuery("SELECT manifest_version FROM ssp_config_manifest WHERE tenant_id = .* FOR UPDATE").WithArgs(tenantKey)
-				if step == "clock" {
-					clock.WillReturnError(errDriver)
-					break
-				}
-				if empty {
-					clock.WillReturnRows(sqlmock.NewRows([]string{"version"}))
-					initVersion := m.ExpectExec("INSERT INTO ssp_config_manifest").WithArgs(tenantKey, 1)
-					if step == "init" {
-						initVersion.WillReturnError(errDriver)
-						break
-					}
-					initVersion.WillReturnResult(sqlmock.NewResult(0, 1))
-					projectionQuery(m).WillReturnRows(sqlmock.NewRows([]string{"empty"}))
-				} else {
-					clock.WillReturnRows(dataRow(4))
-					advance := m.ExpectExec("UPDATE ssp_config_manifest SET manifest_version").WithArgs(5, tenantKey)
-					if step == "advance" {
-						advance.WillReturnError(errDriver)
-						break
-					}
-					advance.WillReturnResult(sqlmock.NewResult(0, 1))
-					if step == "corrupt" {
-						projectionQuery(m).WillReturnRows(dataRow("publisher", resourceKey, 2, "{"))
-					} else {
-						projectionQuery(m).WillReturnRows(publisherRows("live"))
-					}
-				}
-			}
+			expectPending(m, step)
 			switch step {
 			case "empty":
 				m.ExpectCommit()
@@ -161,4 +111,65 @@ func TestListAndRetryFailedPublication(t *testing.T) {
 			t.Fatal(n, err)
 		}
 	}
+}
+
+func expectPending(m sqlmock.Sqlmock, step string) {
+	m.ExpectBegin()
+	claim := m.ExpectQuery("SELECT event_id FROM ssp_config_outbox WHERE tenant_id = .* LIMIT 64 FOR UPDATE SKIP LOCKED").WithArgs(tenantKey)
+	switch step {
+	case "claim":
+		claim.WillReturnError(errDriver)
+	case "scan":
+		claim.WillReturnRows(dataRow(resourceKey, 1))
+	case "iterate":
+		claim.WillReturnRows(dataRow(resourceKey).RowError(0, errDriver))
+	default:
+		empty := step == "empty" || step == "commit" || step == "init"
+		if empty {
+			claim.WillReturnRows(sqlmock.NewRows([]string{"event_id"}))
+		} else {
+			claim.WillReturnRows(dataRow(resourceKey))
+		}
+		clock := m.ExpectQuery("SELECT manifest_version FROM ssp_config_manifest WHERE tenant_id = .* FOR UPDATE").WithArgs(tenantKey)
+		if step == "clock" {
+			clock.WillReturnError(errDriver)
+			break
+		}
+		if empty {
+			clock.WillReturnRows(sqlmock.NewRows([]string{"version"}))
+			initVersion := m.ExpectExec("INSERT INTO ssp_config_manifest").WithArgs(tenantKey, 1)
+			if step == "init" {
+				initVersion.WillReturnError(errDriver)
+				return
+			}
+			initVersion.WillReturnResult(sqlmock.NewResult(0, 1))
+			projectionQuery(m).WillReturnRows(sqlmock.NewRows([]string{"empty"}))
+			return
+		}
+		clock.WillReturnRows(dataRow(4))
+		advance := m.ExpectExec("UPDATE ssp_config_manifest SET manifest_version").WithArgs(5, tenantKey)
+		if step == "advance" {
+			advance.WillReturnError(errDriver)
+			break
+		}
+		advance.WillReturnResult(sqlmock.NewResult(0, 1))
+		if step == "corrupt" {
+			projectionQuery(m).WillReturnRows(dataRow("publisher", resourceKey, 2, "{"))
+		} else {
+			projectionQuery(m).WillReturnRows(publisherRows("live"))
+		}
+	}
+
+}
+
+func checkRestoredProjection(t *testing.T, s *SQLStore, m sqlmock.Sqlmock, loads uint64) {
+	t.Helper()
+	projectionQuery(m).WillReturnRows(publisherRows("next"))
+	if err := s.RefreshPublished(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got, version, err := snapshot.Current(); err != nil || got.Publishers[resourceID].Name != "next" || version != PublishConfigVersion(9) || snapshot.Loads() != loads+1 {
+		t.Fatal(version, err)
+	}
+
 }

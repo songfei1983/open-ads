@@ -240,3 +240,90 @@ func TestRefreshKeepsLastValidProjection(t *testing.T) {
 	}
 	unchanged()
 }
+
+func TestPublisherLockTenantAndRepublish(t *testing.T) {
+	s, v := publicationStore(t)
+	other, _ := publicationStore(t)
+	ctx := t.Context()
+	id := publishPlacementTree(t, s)
+	if ok, err := s.PublishPending(ctx, v); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	before := readProjection(t, s, v)
+	checkForeignPublisher(t, other, id)
+
+	checkLockedPublisher(t, s, id)
+	if pending, err := s.ListOutbox(ctx, "pending", 10); err != nil || len(pending) != 0 {
+		t.Fatal(pending, err)
+	}
+	if readProjection(t, s, v) != before {
+		t.Fatal("projection changed during rejected publish")
+	}
+	checkPublisherReplay(t, s, v, id, before)
+}
+
+func checkPublisherReplay(t *testing.T, s *SQLStore, v *valkey.Client, id, before string) {
+	t.Helper()
+	ctx := t.Context()
+	if version, err := s.Publish(ctx, AggregatePublisher, id, 2); err != nil || version != PublishConfigVersion(3) {
+		t.Fatal(version, err)
+	}
+	if _, err := s.Publish(ctx, AggregatePublisher, id, 2); !errors.Is(err, ErrVersionConflict) {
+		t.Fatal(err)
+	}
+	if pending, err := s.ListOutbox(ctx, "pending", 10); err != nil || len(pending) != 1 || pending[0].AggregateID != id || pending[0].AggregateVersion != 3 {
+		t.Fatal(pending, err)
+	}
+	if ok, err := s.PublishPending(ctx, v); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	after := readProjection(t, s, v)
+	if after[:20] <= before[:20] {
+		t.Fatal("manifest did not advance")
+	}
+	if ok, err := s.PublishPending(ctx, v); err != nil || !ok || readProjection(t, s, v) != after {
+		t.Fatal("reconciliation changed published envelope", err)
+	}
+
+}
+
+func checkLockedPublisher(t *testing.T, s *SQLStore, id string) {
+	t.Helper()
+	ctx := t.Context()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollback(tx)
+	var version uint64
+	if err := tx.QueryRowContext(ctx, "SELECT version FROM publisher WHERE tenant_id=? AND publisher_id=UNHEX(?) FOR UPDATE", s.tenantID, id).Scan(&version); err != nil || version != 2 {
+		t.Fatal(version, err)
+	}
+	wait, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer cancel()
+	if _, err := s.Publish(wait, AggregatePublisher, id, 2); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+
+}
+
+func checkForeignPublisher(t *testing.T, other *SQLStore, id string) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := other.Publish(ctx, AggregatePublisher, id, 2); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := other.UpdatePublisher(ctx, id, PublisherInput{Name: "foreign", Version: 2}); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+	if items, err := other.ListPublishers(ctx); err != nil || len(items) != 0 {
+		t.Fatal(items, err)
+	}
+	if pending, err := other.ListOutbox(ctx, "pending", 10); err != nil || len(pending) != 0 {
+		t.Fatal(pending, err)
+	}
+
+}

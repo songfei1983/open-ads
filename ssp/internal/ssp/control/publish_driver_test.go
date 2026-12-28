@@ -84,49 +84,7 @@ func TestPublishDriverBoundaries(t *testing.T) {
 	for _, step := range []string{"missing", "lock", "stale", "update", "zero", "read", "projection", "event", "commit", "success"} {
 		t.Run(step, func(t *testing.T) {
 			s, m := driverStore(t)
-			lock := expectLock(m, "publisher")
-			want := errDriver
-			switch step {
-			case "missing":
-				lock.WillReturnRows(sqlmock.NewRows([]string{"version", "status"}))
-				want = ErrNotFound
-			case "lock":
-				lock.WillReturnError(errDriver)
-			case "stale":
-				lock.WillReturnRows(dataRow(3, "active"))
-				want = ErrVersionConflict
-			default:
-				lock.WillReturnRows(dataRow(2, "paused"))
-				update := m.ExpectExec("UPDATE publisher SET status").WithArgs("paused", 3, 3, tenantKey, resourceKey)
-				if step == "update" {
-					update.WillReturnError(errDriver)
-					break
-				}
-				if step == "zero" {
-					update.WillReturnResult(sqlmock.NewResult(0, 0))
-					want = ErrNotFound
-					break
-				}
-				update.WillReturnResult(sqlmock.NewResult(0, 1))
-				read := m.ExpectQuery("SELECT name, status FROM publisher").WithArgs(tenantKey, resourceKey)
-				if step == "read" {
-					read.WillReturnError(errDriver)
-					break
-				}
-				read.WillReturnRows(dataRow("site", "paused"))
-				projection := expectProjection(m, "publisher", projectionFields{"name": "site"})
-				if step == "projection" {
-					projection.WillReturnError(errDriver)
-					break
-				}
-				projection.WillReturnResult(sqlmock.NewResult(0, 1))
-				event := expectEvent(m, "publisher")
-				if step == "event" {
-					event.WillReturnError(errDriver)
-					break
-				}
-				event.WillReturnResult(sqlmock.NewResult(0, 1))
-			}
+			want := expectPublisherWrites(m, step)
 			switch step {
 			case "commit":
 				m.ExpectCommit().WillReturnError(errDriver)
@@ -164,19 +122,7 @@ func TestPublishDependencies(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				s, m := driverStore(t)
-				expectLock(m, tc.kind).WillReturnRows(dataRow(2, "paused"))
-				if tc.source != nil {
-					m.ExpectQuery("FROM "+tc.kind+" WHERE tenant_id").WithArgs(tenantKey, resourceKey).WillReturnRows(dataRow(tc.source...))
-				}
-				switch tc.kind {
-				case "property":
-					m.ExpectQuery("SELECT published_version FROM publisher").WithArgs(tenantKey, parentKey).WillReturnRows(dataRow(1))
-				case "supply_endpoint", "placement":
-					m.ExpectQuery("SELECT published_version FROM property").WithArgs(tenantKey, parentKey).WillReturnRows(dataRow(1))
-					if tc.kind == "placement" {
-						m.ExpectQuery("SELECT published_version FROM auction_policy").WithArgs(tenantKey, policyKey).WillReturnRows(dataRow(4))
-					}
-				}
+				expectReferences(m, tc.kind, tc.source)
 				m.ExpectExec("UPDATE "+tc.kind+" SET status").WithArgs("paused", 3, 3, tenantKey, resourceKey).WillReturnResult(sqlmock.NewResult(0, 1))
 				read := m.ExpectQuery("FROM "+tc.kind+" WHERE tenant_id").WithArgs(tenantKey, resourceKey)
 				if fail {
@@ -234,4 +180,68 @@ func TestPublishRejectsBeforeUpdate(t *testing.T) {
 			}
 		})
 	}
+}
+
+func expectReferences(m sqlmock.Sqlmock, kind string, source []driver.Value) {
+	expectLock(m, kind).WillReturnRows(dataRow(2, "paused"))
+	if source != nil {
+		m.ExpectQuery("FROM "+kind+" WHERE tenant_id").WithArgs(tenantKey, resourceKey).WillReturnRows(dataRow(source...))
+	}
+	switch kind {
+	case "property":
+		m.ExpectQuery("SELECT published_version FROM publisher").WithArgs(tenantKey, parentKey).WillReturnRows(dataRow(1))
+	case "supply_endpoint", "placement":
+		m.ExpectQuery("SELECT published_version FROM property").WithArgs(tenantKey, parentKey).WillReturnRows(dataRow(1))
+		if kind == "placement" {
+			m.ExpectQuery("SELECT published_version FROM auction_policy").WithArgs(tenantKey, policyKey).WillReturnRows(dataRow(4))
+		}
+	}
+
+}
+
+func expectPublisherWrites(m sqlmock.Sqlmock, step string) error {
+	lock := expectLock(m, "publisher")
+	want := errDriver
+	switch step {
+	case "missing":
+		lock.WillReturnRows(sqlmock.NewRows([]string{"version", "status"}))
+		want = ErrNotFound
+	case "lock":
+		lock.WillReturnError(errDriver)
+	case "stale":
+		lock.WillReturnRows(dataRow(3, "active"))
+		want = ErrVersionConflict
+	default:
+		lock.WillReturnRows(dataRow(2, "paused"))
+		update := m.ExpectExec("UPDATE publisher SET status").WithArgs("paused", 3, 3, tenantKey, resourceKey)
+		if step == "update" {
+			update.WillReturnError(errDriver)
+			break
+		}
+		if step == "zero" {
+			update.WillReturnResult(sqlmock.NewResult(0, 0))
+			want = ErrNotFound
+			break
+		}
+		update.WillReturnResult(sqlmock.NewResult(0, 1))
+		read := m.ExpectQuery("SELECT name, status FROM publisher").WithArgs(tenantKey, resourceKey)
+		if step == "read" {
+			read.WillReturnError(errDriver)
+			break
+		}
+		read.WillReturnRows(dataRow("site", "paused"))
+		projection := expectProjection(m, "publisher", projectionFields{"name": "site"})
+		if step == "projection" {
+			projection.WillReturnError(errDriver)
+			break
+		}
+		projection.WillReturnResult(sqlmock.NewResult(0, 1))
+		event := expectEvent(m, "publisher")
+		if step == "event" {
+			event.WillReturnError(errDriver)
+			break
+		}
+		event.WillReturnResult(sqlmock.NewResult(0, 1))
+	}
+	return want
 }
