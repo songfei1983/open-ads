@@ -24,6 +24,7 @@ type browserGrant struct {
 }
 
 type syntheticConsole struct {
+	publicationMode   bool
 	ownerMode         bool
 	dsp               http.Handler
 	host              string
@@ -143,6 +144,9 @@ func (c *syntheticConsole) login(w http.ResponseWriter, r *http.Request) {
 	if g.role != "" {
 		w.Header().Set("X-Workspace", g.role)
 		if g.campaigns != "" && g.role != "finance" {
+			if c.publicationMode {
+				w.Header().Set("X-Private-Publication", "paused")
+			}
 			w.Header().Set("X-Advertiser-ID", strings.TrimSuffix(strings.TrimPrefix(g.campaigns, "/admin/v2/advertisers/"), "/campaigns"))
 		}
 	}

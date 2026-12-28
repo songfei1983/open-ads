@@ -75,3 +75,33 @@ func TestDraftConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivatePublication(t *testing.T) {
+	id := strings.Repeat("a", 32)
+	grant := browserGrant{campaigns: "/admin/v2/advertisers/" + id + "/campaigns", role: "agency_operator", bearer: "private"}
+	c := syntheticConsole{publicationMode: true, dsp: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer private" || r.Header.Get("Idempotency-Key") != id || r.Header.Get("Cookie") != "" {
+			t.Error("credential boundary")
+		}
+		if r.ContentLength == 0 && r.Header.Get("If-Match") != `"1"` {
+			t.Error("version")
+		}
+		w.WriteHeader(202)
+	})}
+	for _, tc := range []struct {
+		path, body string
+		want       int
+	}{
+		{"upload", "data", 202}, {"publish", "", 202}, {"receipt", "", 202}, {"approved", "", 404}, {"upload", "", 413}, {"publish", "data", 400},
+	} {
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/private/"+tc.path, strings.NewReader(tc.body))
+		for _, key := range []string{"X-Asset-ID", "X-Draft-ID", "Idempotency-Key"} {
+			r.Header.Set(key, id)
+		}
+		w := httptest.NewRecorder()
+		c.draft(w, r, grant)
+		if w.Code != tc.want {
+			t.Fatal(tc, w.Code)
+		}
+	}
+}

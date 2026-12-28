@@ -15,13 +15,27 @@ async function act(action) {
   } else if (action === 'draft') {
     headers['X-Draft-ID'] = el('draft').value
   }
-  const response = await fetch('/'+action,{method:'POST',headers,redirect:'error'})
+  let body
+  if (action === 'private/upload') {
+    body = el('image').files[0]
+    if (!body || body.size > 10485760) throw Error()
+    headers['Idempotency-Key'] = uploadKey
+  } else if (action.startsWith('private/')) {
+    headers['X-Draft-ID'] = el('draft').value
+    headers['X-Asset-ID'] = el('asset').value
+    headers['Idempotency-Key'] = el('request').value
+  }
+  const response = await fetch('/'+action,{method:'POST',headers,body,redirect:'error'})
   if (!response.ok) throw Error()
   if (action === 'logout') return location.replace('/')
   if (action === 'session') {
     csrf = response.headers.get('X-CSRF-Token')
     const role = response.headers.get('X-Workspace')
     el('role').textContent = roles[role]
+    const allowed = response.headers.get('X-Private-Publication') === 'paused'
+    el('release').hidden = !allowed
+    el('locked').hidden = allowed
+    if (allowed) el('request').value = crypto.randomUUID().replaceAll('-','')
     el('login').hidden = true
     el('workspace').hidden = false
     el('tools').hidden = !['advertiser_operator','agency_operator'].includes(role)
@@ -30,12 +44,24 @@ async function act(action) {
     return
   }
   const draft = await response.json()
+  if (action === 'private/upload') {
+    el('asset').value = draft.id
+    message.textContent = '已私有登记，尚未确认审核'
+    return
+  }
+  if (action.startsWith('private/')) {
+    if (draft.status !== 'recorded' || !draft.event_id) throw Error()
+    message.textContent = '暂停版本已登记 · ' + draft.event_id
+    return
+  }
   if (!draft.id || draft.status !== 'paused' || draft.publish_status !== 'draft') throw Error()
   el('draft').value = draft.id
   el('result').textContent = '暂停草稿 · ' + draft.starts_at
-  message.textContent = '未发布'
+  message.textContent = '草稿读取成功，发布状态请回查'
 }
-for (const [id,action] of Object.entries({enter:'session',create:'draft/create',read:'draft',logout:'logout'})) {
+let uploadKey
+el('image').onchange = () => { uploadKey = crypto.randomUUID().replaceAll('-',''); el('asset').value = '' }
+for (const [id,action] of Object.entries({upload:'private/upload',submit:'private/publish',receipt:'private/receipt',enter:'session',create:'draft/create',read:'draft',logout:'logout'})) {
   el(id).onclick = async () => {
     const controls = [...document.querySelectorAll('input,button:enabled')]
     controls.forEach(item => item.disabled=true)

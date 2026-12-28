@@ -36,7 +36,7 @@ try {
   const [first,second] = await Promise.all([open(a,'A'),open(b,'B')])
   await first.locator('#publish').click()
   await first.getByText('已进入投递队列，尚未确认生效').waitFor()
-  console.log('revoke')
+  console.log('checkpoint')
   assert.equal((await input.next()).value,'true')
   const denied = second.waitForResponse(origin+'/publish')
   await second.locator('#publish').click()

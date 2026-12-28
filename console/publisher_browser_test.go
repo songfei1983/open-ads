@@ -52,7 +52,7 @@ func TestPublisherBrowser(t *testing.T) {
 		run("UPDATE role_binding SET revoked_at=NOW() WHERE tenant_id=?", tenant[:])
 	})
 }
-func exerciseBrowser(t *testing.T, script string, payload []string, revoke func()) {
+func exerciseBrowser(t *testing.T, script string, payload []string, checkpoint func()) {
 	cmd := exec.CommandContext(t.Context(), "node", script)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "TMPDIR=" + os.Getenv("TMPDIR")}
 	cmd.Stderr = os.Stderr
@@ -72,10 +72,10 @@ func exerciseBrowser(t *testing.T, script string, payload []string, revoke func(
 		t.Fatal(err)
 	}
 	scanner := bufio.NewScanner(out)
-	if !scanner.Scan() || scanner.Text() != "revoke" {
-		t.Fatal("browser did not reach publish")
+	if !scanner.Scan() || scanner.Text() != "checkpoint" {
+		t.Fatal("browser did not reach checkpoint")
 	}
-	revoke()
+	checkpoint()
 	if err := send.Encode(true); err != nil {
 		t.Fatal(err)
 	}

@@ -175,12 +175,15 @@ func (u publication) independent(p rbac.Principal, creator, uploader, digest []b
 	return u.key != nil || (!bytes.Equal(p.Actor[:], creator) && !bytes.Equal(p.Actor[:], uploader) && bytes.Equal(u.digest, digest))
 }
 
+// publishScoped already locks the advertiser and campaign before the first
+// consistent read. Both receipts and decisions are append-only. Locking
+// missing rows here would gap-lock other tenants' first inserts.
 func (u publication) receipt(ctx context.Context, tx *sql.Tx, p rbac.Principal) (string, error) {
 	var event []byte
 	var same int
 	err := tx.QueryRowContext(ctx, `SELECT event_id,campaign_id=? AND version=? AND asset_id=? AND actor_id=? AND request_key=?
  FROM synthetic_publish_receipt WHERE tenant_id=? AND advertiser_id=? AND
- ((actor_id=? AND request_key=?) OR (campaign_id=? AND version=?)) FOR UPDATE`,
+ ((actor_id=? AND request_key=?) OR (campaign_id=? AND version=?))`,
 		u.campaign, u.version, u.asset, p.Actor[:], u.key, p.Tenant[:], u.adv[:], p.Actor[:], u.key, u.campaign, u.version).Scan(&event, &same)
 	if errors.Is(err, sql.ErrNoRows) {
 		if u.operation == "receipt" {
@@ -201,7 +204,7 @@ func (u publication) review(ctx context.Context, tx *sql.Tx, p rbac.Principal, d
 	var reviewer, asset, hash []byte
 	var decision string
 	err := tx.QueryRowContext(ctx, `SELECT reviewer_id,asset_id,digest,decision FROM synthetic_campaign_review
- WHERE tenant_id=? AND advertiser_id=? AND campaign_id=? AND version=? AND epoch=? FOR UPDATE`,
+ WHERE tenant_id=? AND advertiser_id=? AND campaign_id=? AND version=? AND epoch=?`,
 		p.Tenant[:], u.adv[:], u.campaign, u.version, p.Epoch).Scan(&reviewer, &asset, &hash, &decision)
 	if errors.Is(err, sql.ErrNoRows) {
 		if u.key != nil {

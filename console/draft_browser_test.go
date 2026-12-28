@@ -18,7 +18,7 @@ import (
 )
 
 func TestDraftBrowser(t *testing.T) {
-	var cfg [5]string
+	var cfg [6]string
 	input := json.NewDecoder(os.Stdin)
 	if err := input.Decode(&cfg); err != nil {
 		t.Fatal(err)
@@ -36,20 +36,20 @@ func TestDraftBrowser(t *testing.T) {
 	srv := httptest.NewUnstartedServer(nil)
 	defer srv.Close()
 	end := time.Now().Add(time.Minute)
-	h, tickets, err := newDraftConsole(srv.Listener.Addr().String(), proxy, []draftSeat{{adv, "advertiser_operator", cfg[2], end}, {adv, "agency_operator", cfg[3], end}, {adv, "finance", cfg[4], end}})
+	h, tickets, err := draftWorkspace(srv.Listener.Addr().String(), proxy, []draftSeat{{adv, "advertiser_operator", cfg[2], end}, {adv, "agency_operator", cfg[3], end}, {adv, "finance", cfg[4], end}}, cfg[5] != "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv.Config.Handler = h
 	srv.StartTLS()
 	pin := sha256.Sum256(srv.Certificate().RawSubjectPublicKeyInfo)
-	exerciseBrowser(t, "scripts/draft-browser.mjs", []string{srv.URL, tickets[0], tickets[1], tickets[2], base64.StdEncoding.EncodeToString(pin[:])}, func() {
+	exerciseBrowser(t, "scripts/draft-browser.mjs", []string{srv.URL, tickets[0], tickets[1], tickets[2], base64.StdEncoding.EncodeToString(pin[:]), cfg[5]}, func() {
 		if err := json.NewEncoder(os.Stdout).Encode(true); err != nil {
 			t.Fatal(err)
 		}
 		var done bool
 		if err := input.Decode(&done); err != nil || !done {
-			t.Fatal("revoke failed")
+			t.Fatal("checkpoint failed")
 		}
 	})
 }
