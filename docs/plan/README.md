@@ -6,6 +6,8 @@
 
 [文档首页](../README.md) · [实施计划](implementation-plan.md) · [P 系列后续开发](../reviews/p6-p13.md)
 
+**未来规划（草案）**　[商业化能力 Roadmap](commercialization-roadmap.md) · [SPEC 总入口](../specs/commercialization/README.md)。不改历史验收记录。
+
 **查当前操作**　先看[本地启动](../guides/local-development.md)、[共享压测](../../deployments/scripts/shared-capacity.md)、[发布门禁](iteration-9/release-gate.md)和 [Console E2E](../../console/README.md#发布前真实服务-e2e)。下面的旧命令、压测目标和「待确认」均以记录日期为准。
 
 **查历史结论**　先找迭代基线和最终报告，再向前看调查、失败样本及回退记录。对应的 JSON、CSV 证据由各报告就近引用。跨版本比较前核对提交、实发量、窗口、硬件与错误预算。
