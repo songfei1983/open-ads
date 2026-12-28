@@ -167,3 +167,11 @@ go test -race -count=1 -cover ./console ./identity/rbac、go vet -tags consoleli
 - 原始记录 $TMPDIR/spec02upload.RFHryaEG。sh dsp/scripts/synthetic/upload.sh 通过 TestScopedUploadLive，真实 HTTP、三台独立 MariaDB 与本地文件。空表 up/down/up，注入回执失败 503、孤立文件实际存在、路径访问与无归属核验 404、重试与服务重建、同内容不同租户 ID、同租户已授权其他广告主不能引用、未分配代理及财务拒绝、双人撤销后旧纪元拒绝。两条可信回执，v1 注册与 outbox 均零。非空 down 按预期拒绝。
 - sh dsp/scripts/synthetic/delegation.sh 通过，sh identity/rbac/live.sh 31/31（728/803）。go test -race -count=1 -cover ./dsp/internal/dsp/control ./identity/rbac ./dsp/internal/dsp/assets 通过，88.2%、86.3%、85.2%。前两包 go vet -tags draftlive 与 golangci-lint run --build-tags draftlive 通过，初次 lint 预分配提示已修正。make migration-check 通过。make coverage COVERAGE_FLAGS=--check 41/41，DSP control 1415/1604，RBAC 693/803。
 - 未接浏览器上传、素材投递、发布事务、缓存、回调或竞价。未复跑 34 包集成和 16+4 E2E。
+
+### 02.4c · 独立审核及暂停投影（场景 2 局部，仍 1/4）
+
+8ae5735 将提交移回 SQLStore.Publish，保留 v1 行为。93e80b7 独立合成审核和回执，最终实测 `650462ec1f5ec760654e9c4b978dd4066e59be1c`。专用需求库 000003_publication，私有文件根、无投递 worker。NewSyntheticPublicationHandler 仅 POST /admin/v2/advertisers/{advertiser}/campaigns/{campaign}/assets/{asset}/{operation}，强 If-Match。approved/rejected 需要独立 reviewer 及 X-Asset-SHA256，拒绝创建者和上传者。决定按版本、纪元不可改，绑定广告主、素材及摘要。publish 复核实时授权、活动广告主、暂停草稿、私有归属、文件、审核决定与人员分离。demand 栅栏内同事务写时钟、暂停投影、outbox 和含 actor、epoch、请求键、事件 ID 的审计回执。202 仅登记。提交未知 503 时同一主体、范围、版本、素材和 Idempotency-Key 使用 receipt 查事件或原样重放，旧会话须重新授权，冲突 409。回执仅证明既往提交。
+
+- 初版记录 $TMPDIR/spec02publication.CdiS7J3C，sh dsp/scripts/synthetic/upload.sh、check.sh、sh identity/rbac/live.sh 31/31、make migration-check 通过。首次并发浏览器发布出现 503。保留广告主和草稿行锁，移除只追加回执和审核查询的空范围锁，未捕获数据库死锁日志。修正测试中重复决定的冲突预期及 lint。
+- 最终记录 $TMPDIR/spec02release.CLJi2dd6。BROWSER_CASE=TestPublicationBrowser sh dsp/scripts/synthetic/browser.sh 两次通过。Chrome 双租户并发上传、审核前拒绝、独立审核后发布、回查和重放同事件，财务拒绝。审核由单独测试人员会话对已知合成 PNG 摘要提交，不是人工审核 UI。sh dsp/scripts/synthetic/publication.sh 2/2，含拒审、跨租户、未分配、审计故障全回滚、三库重启和撤销，非空回退 1644。DSP、SSP 各自 sh scripts/synthetic/browser.sh 回归通过。
+- go test -race -count=1 -cover ./console ./dsp/internal/dsp/control ./identity/rbac，同三包 go vet -tags consolelive,draftlive,draftbrowser 和 golangci-lint run --build-tags consolelive,draftlive,draftbrowser 通过。make coverage COVERAGE_FLAGS=--check 41/41，Console 499/562，DSP control 1521/1732，RBAC 693/806。未接实际创意投递、跨组织任务、缓存、回调、竞价预算。未复跑 34 包与 16+4 E2E。
