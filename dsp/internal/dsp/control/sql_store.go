@@ -752,7 +752,7 @@ func (s *SQLStore) ListBudgets(ctx context.Context) ([]BudgetSummary, error) {
 
 func (s *SQLStore) ListQuarantine(ctx context.Context) ([]QuarantineRecord, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT quarantine_id, reservation_id, source_event_key, outcome,
-		reason_code, status, received_at, resolved_at, resolution_reason, resolved_by
+		reason_code, status, received_at, resolved_at, resolution_reason, resolution_principal
 		FROM dsp_notice_quarantine WHERE tenant_id = ? ORDER BY received_at DESC LIMIT 100`, s.tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("list quarantine: %w", err)
@@ -782,7 +782,7 @@ func (s *SQLStore) ListQuarantine(ctx context.Context) ([]QuarantineRecord, erro
 		if resolvedAt.Valid {
 			record.ResolvedAt = resolvedAt.Time.Format(time.RFC3339)
 			record.ResolutionReason = resolutionReason.String
-			record.ResolvedBy = resolvedBy.String
+			record.ResolutionPrincipal = resolvedBy.String
 		}
 		items = append(items, record)
 	}
@@ -818,7 +818,7 @@ func (s *SQLStore) ResolveQuarantine(ctx context.Context, id, reason string) err
 	}
 
 	_, err = s.db.ExecContext(ctx, `UPDATE dsp_notice_quarantine
-		SET status = 'resolved', resolved_at = NOW(6), resolution_reason = ?, resolved_by = 'service:dsp-admin'
+		SET status = 'resolved', resolved_at = NOW(6), resolution_reason = ?, resolution_principal = 'service:dsp-admin'
 		WHERE tenant_id = ? AND quarantine_id = ? AND status <> 'resolved'`,
 		reason, s.tenantID, qBytes)
 	if err != nil {
