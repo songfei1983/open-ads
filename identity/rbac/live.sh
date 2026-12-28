@@ -18,4 +18,30 @@ export RBAC_LIVE_ADDR
 for file in ../migrations/00000[123456]_*.up.sql; do
   docker exec -i "$id" sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -uprobe iam' <"$file"
 done
-go test -race -tags rbaclive -count=1 -v -cover .
+evidence=$(mktemp -d "${TMPDIR:-/tmp}/rbac-live.XXXXXXXX")
+echo "RBAC evidence: $evidence"
+if ! go test -race -tags rbaclive -count=1 -v -covermode=atomic -coverprofile="$evidence/rbac.out" . >"$evidence/live.log" 2>&1; then
+  cat "$evidence/live.log"
+  exit 1
+fi
+cat "$evidence/live.log"
+python3 - "$evidence" <<'PYTHON'
+from pathlib import Path
+import runpy
+import sys
+
+folder = Path(sys.argv[1])
+log = (folder / 'live.log').read_text()
+required = {'TestLiveOrganization', 'TestLiveRevocation', 'TestLiveGrant',
+            'TestLiveCreate', 'TestLiveCatalog', 'TestLiveDecision',
+            'TestLiveDenial', 'TestLiveRemove', 'TestRaceGrantRemoval',
+            'TestRevokeCreateReplay', 'TestOpenAPIRoutes'}
+passed = {line.split()[2] for line in log.splitlines() if line.startswith('--- PASS: ')}
+if required - passed or '--- SKIP:' in log:
+    raise SystemExit(f'Missing or skipped checks: {sorted(required - passed)}')
+coverage = runpy.run_path('../../deployments/scripts/core-coverage.py')
+hit, size = coverage['summarize'](folder).get('identity/rbac', (0, 0))
+print(f'identity/rbac live: {hit}/{size} statements, {len(passed)} passed')
+if not size or hit * 100 < size * 85:
+    raise SystemExit('identity/rbac live coverage below 85%')
+PYTHON
