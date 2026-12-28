@@ -33,6 +33,17 @@ type draftRegistry struct {
 // Mount only on an isolated listener with dedicated synthetic databases.
 // No v1 fallback, publisher, outbox worker or global tenant switch is installed.
 func NewSyntheticCampaignHandler(identity, supply, demand *sql.DB, config []DraftTenant, credentials map[string]rbac.Session) (http.Handler, error) {
+	reg, err := newDraftRegistry(identity, supply, demand, config, credentials)
+	if err != nil {
+		return nil, err
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /admin/v2/advertisers/{advertiser}/campaigns", reg.serve)
+	mux.HandleFunc("GET /admin/v2/advertisers/{advertiser}/campaigns/{campaign}", reg.serve)
+	return mux, nil
+}
+
+func newDraftRegistry(identity, supply, demand *sql.DB, config []DraftTenant, credentials map[string]rbac.Session) (*draftRegistry, error) {
 	fence, err := rbac.NewFence(identity, supply, demand)
 	if err != nil {
 		return nil, err
@@ -50,10 +61,7 @@ func NewSyntheticCampaignHandler(identity, supply, demand *sql.DB, config []Draf
 			return nil, err
 		}
 	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /admin/v2/advertisers/{advertiser}/campaigns", reg.serve)
-	mux.HandleFunc("GET /admin/v2/advertisers/{advertiser}/campaigns/{campaign}", reg.serve)
-	return mux, nil
+	return &reg, nil
 }
 
 func (reg draftRegistry) add(db *sql.DB, c DraftTenant) error {

@@ -32,6 +32,11 @@ func (a *CampaignAccess) Do(ctx context.Context, token string, advertiser ID, ac
 	return a.withGrant(ctx, token, "advertiser", "demand", advertiser, action, use)
 }
 
+// Upload restricts the callback to the live advertiser grant and demand fence.
+func (a *CampaignAccess) Upload(ctx context.Context, token string, advertiser ID, use func(context.Context, *sql.Tx, Principal) error) error {
+	return a.withGrant(ctx, token, "advertiser", "demand", advertiser, "creative.upload", use)
+}
+
 // Inventory accepts only the publisher's own inventory permissions.
 func (a *CampaignAccess) Inventory(ctx context.Context, token string, publisher ID, action string, use func(context.Context, *sql.Tx, Principal) error) error {
 	if action != "inventory.read" && action != "inventory.publish" {

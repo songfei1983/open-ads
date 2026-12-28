@@ -88,19 +88,7 @@ func openDelegation(t *testing.T) *delegation {
 	token := func() string { return rand.Text() + rand.Text() }
 	d := &delegation{openDraftProbe(t), token(), token(), token()}
 	d.provision(t)
-	adv, other := rbac.ID(raw(ctlItem)), rbac.ID(raw(ctlCampaign))
-	a := rbac.Principal{Tenant: d.a, Actor: rbac.ID{4}, Membership: rbac.ID{5}, Organization: adv, Kind: "advertiser", Epoch: 1}
-	b := rbac.Principal{Tenant: d.b, Actor: rbac.ID{8}, Membership: rbac.ID{8}, Organization: rbac.ID{8}, Kind: "agency", Epoch: 2}
-	finance := b
-	finance.Actor, finance.Membership = rbac.ID{11}, rbac.ID{11}
-	end := time.Now().Add(2 * time.Minute)
-	sessions := map[string]rbac.Session{
-		d.owner: {Subject: a, Expires: end, Grants: []rbac.Binding{{Role: "advertiser_operator", Scope: "advertiser", Target: adv}}},
-		// Deliberately wider ceiling than persisted assignment.
-		d.agent:   {Subject: b, Expires: end, Grants: []rbac.Binding{{Role: "agency_operator", Scope: "advertiser", Target: adv}, {Role: "agency_operator", Scope: "advertiser", Target: other}}},
-		d.finance: {Subject: finance, Expires: end, Grants: []rbac.Binding{{Role: "finance", Scope: "organization", Target: adv}}},
-	}
-	cfg := []DraftTenant{{d.a, []rbac.ID{adv, other}}, {d.b, []rbac.ID{adv, other}}}
+	cfg, sessions := d.scopes()
 	h, err := NewSyntheticCampaignHandler(d.iam, d.supply, d.demand, cfg, sessions)
 	if err != nil {
 		t.Fatal(err)
@@ -145,4 +133,21 @@ func TestDraftDelegation(t *testing.T) {
 	d.request(t, d.agent, "GET", draftPath+"/"+b.ID, "", 503)
 	d.request(t, d.owner, "GET", draftPath+"/"+a.ID, "", 200)
 	d.verify(t)
+}
+
+func (d *delegation) scopes() ([]DraftTenant, map[string]rbac.Session) {
+	adv, other := rbac.ID(raw(ctlItem)), rbac.ID(raw(ctlCampaign))
+	a := rbac.Principal{Tenant: d.a, Actor: rbac.ID{4}, Membership: rbac.ID{5}, Organization: adv, Kind: "advertiser", Epoch: 1}
+	b := rbac.Principal{Tenant: d.b, Actor: rbac.ID{8}, Membership: rbac.ID{8}, Organization: rbac.ID{8}, Kind: "agency", Epoch: 2}
+	finance := b
+	finance.Actor, finance.Membership = rbac.ID{11}, rbac.ID{11}
+	end := time.Now().Add(2 * time.Minute)
+	sessions := map[string]rbac.Session{
+		d.owner: {Subject: a, Expires: end, Grants: []rbac.Binding{{Role: "advertiser_operator", Scope: "advertiser", Target: adv}}},
+		// Deliberately wider ceiling than persisted assignment.
+		d.agent:   {Subject: b, Expires: end, Grants: []rbac.Binding{{Role: "agency_operator", Scope: "advertiser", Target: adv}, {Role: "agency_operator", Scope: "advertiser", Target: other}}},
+		d.finance: {Subject: finance, Expires: end, Grants: []rbac.Binding{{Role: "finance", Scope: "organization", Target: adv}}},
+	}
+	cfg := []DraftTenant{{d.a, []rbac.ID{adv, other}}, {d.b, []rbac.ID{adv, other}}}
+	return cfg, sessions
 }
