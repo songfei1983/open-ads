@@ -73,8 +73,21 @@ try:
     sql(f"INSERT INTO membership(tenant_id,id,principal_id,organization_id) VALUES ({a},2,1,2)",1452)
     sql(f"INSERT INTO service_account(tenant_id,principal_id) VALUES ({a},1)",1452)
     sql(f"INSERT INTO role_binding(tenant_id,id,membership_id,role_name,scope_type,scope_id) VALUES ({a},2,1,'finance','organization',2)",1452)
+    lookup = (root.parent / 'rbac/organization.sql').read_text()
+    def read(tenant, epoch=1):
+        return sql(f"""PREPARE lookup FROM '{lookup.replace("'", "''")}';
+        SET @t={tenant}, @epoch={epoch}, @id=CAST('1' AS BINARY(16)), @kind='advertiser';
+        EXECUTE lookup USING @t,@epoch,@id,@id,@id,@id,@kind;""")
+    assert not read(a)
+    for key in [a,t]:
+        sql(f"INSERT INTO role_binding(tenant_id,id,membership_id,role_name,scope_type,scope_id) VALUES ({key},3,1,'readonly','organization',1)")
+    sql(f"UPDATE organization SET name='only B' WHERE tenant_id={t} AND id=CAST('1' AS BINARY(16))")
+    assert read(a)=='same\tadvertiser\t1' and read(t)=='only B\tadvertiser\t1'
+    sql(f"UPDATE role_binding SET revoked_at=NOW() WHERE tenant_id={t}")
+    assert not read(t) and read(a)
     sql(f"UPDATE tenant SET epoch=9 WHERE tenant_id={a}")
     sql((root / 'sandbox.sql').read_text())
+    assert not read(a) and read(a,9)
     sql(down,1644)
     assert sql('SELECT epoch FROM tenant ORDER BY tenant_id')=='9\n1'
     assert sql(legacy) == before
