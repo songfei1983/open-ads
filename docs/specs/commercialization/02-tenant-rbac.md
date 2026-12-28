@@ -107,3 +107,11 @@ SSP/DSP 的 SQLStore/预算构造时绑定 tenant，DMP 有租户作用域，P12
 `go test -race -count=1 -cover ./identity/rbac ./dsp/internal/dsp/control`、同两包 go vet -tags draftlive 与 golangci-lint run --build-tags draftlive、make migration-check 通过。make coverage COVERAGE_FLAGS=--check 默认 41/41；DSP control 1318/1498，identity/rbac 659/765。sh identity/rbac/live.sh 29/29、694/765。临时证据 $TMPDIR/spec023.HoIAHUpo、$TMPDIR/rbac-live.pc8QZ10n、$TMPDIR/open-ads-cover-5kcu8wz7。未新增核心包。原 34 包全量集成、16+4 真实 E2E 待最终复验。
 
 **隔离边界**。supply 只验证目标纪元，未运行 SSP 业务。代码核对 SSP control.NewSQLStore 和 DMP control.NewClickHouseStore 已绑定租户；DSP UploadAsset 向文件库传租户、PublishPending 使用租户 manifest 键，但这些写入没有经过本入口的冻结协议。SSP/DMP、ClickHouse、Valkey、对象文件、快照、任务、报表及 Console 均未接线或验收。不得据此开放其他业务路径或迁移真实租户。
+
+### 02.3b · SSP 媒体主广告位读取与发布
+
+基线 c6b98c4，实测候选 `402c8b4eb5a9f346dcd8555353b53077f945992d`。NewSyntheticInventoryHandler 只装配最多 32 个显式租户的现有 SQLStore，默认无路由。仅隔离监听器和专用合成库，禁止共用 v1、发布 worker 或其他写入者。媒体组织 ID 预置为 SSP publisher ID。复用身份会话与 supply 栅栏，每次核验人员、活动成员、所属组织、角色、作用域和 epoch。管理表未给媒体主创建权，因此不开放创建、编辑或其他资源。
+
+GET /admin/v2/publishers/{publisher}/placements/{placement} 返回名称、状态及版本。POST 同路径追加 /publish，JSON version 必须为正。事务锁定租户、广告位、站点和发布商，要求活动且父级当前版本已发布，复用既有发布校验、投影和 outbox。在同一事务记录媒体主、主体、请求版本、结果版本与纪元。原主体重放同一版本取原回执，其他陈旧请求 409。提交未知时相同身份和版本回查。202 仅表示已进入待投递队列，不证明 Valkey 或广告投放已更新。回退先关闭入口、排空事务，保留回执和事件；非空 down 预期拒绝。
+
+验证：sh ssp/scripts/synthetic/check.sh 2/2，三台隔离 MariaDB 13.1 和真实 HTTP，双租户相同媒体及广告位 ID 各自读出不同名称，拒绝仅存在于另一租户的广告位和错媒体发布；伪造头无效、撤权和旧纪元拒绝、审计注入失败时版本/投影/outbox 全回滚、重启重放只有一次发布。sh dsp/scripts/synthetic/check.sh 2/2，两端空库回执 up/down/up、非空 down 均按预期返回 1644。sh identity/rbac/live.sh 30/30，699/771。make migration-check、定向 race、inventorylive lint 和 vet 通过，首轮测试嵌套 lint 已拆分。make coverage COVERAGE_FLAGS=--check 默认 41/41，SSP control 1496/1735、identity/rbac 664/771。临时目录 $TMPDIR/spec023b.huqc9oCT、$TMPDIR/rbac-live.PioXdOkU、$TMPDIR/open-ads-cover-4_jraiyh。未跑原 34 包全量集成和 16+4 E2E；DMP、Console、异步投递与全域隔离未验收。02.3 继续保持部分完成。
