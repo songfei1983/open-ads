@@ -5,10 +5,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/google/uuid"
 	"github.com/songfei1983/open-ads/dmp/internal/dmp/control"
 )
@@ -215,5 +218,67 @@ func checkIsolatedRecovery(ctx context.Context, t *testing.T, other *Store, id s
 	tokens, err := other.TokensOf(ctx, id)
 	if err != nil || len(tokens) != 1 || tokens[0].Namespace != "privacy" || tokens[0].KeyVersion != 1 {
 		t.Fatalf("foreign history: %+v %v", tokens, err)
+	}
+}
+
+// Stop after the durable receipt but before the first native insert.
+type blockedInsert struct{ clickhouse.Conn }
+
+func (blockedInsert) PrepareBatch(context.Context, string, ...driver.PrepareBatchOption) (driver.Batch, error) {
+	return nil, context.Canceled
+}
+
+func TestRestartAfterInterruptedReceipt(t *testing.T) {
+	ctx, base := historyStore(t)
+	other := NewStore(base.conn, uuid.New())
+	r := recoveryRequest(t)
+	foreign := r
+	foreign.Namespace = "other"
+	foreign.Tokens = r.Tokens[:1]
+	if err := other.Record(ctx, foreign); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "interrupted")
+	writer := NewStore(blockedInsert{base.conn}, base.tenant)
+	received := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
+	writer.now = func() time.Time { return received }
+	startJournal(ctx, t, writer, dir)
+	if err := writer.Record(ctx, r); !errors.Is(err, ErrStoreUnavailable) {
+		t.Fatalf("interruption %v", err)
+	}
+	checkJournalClose(t, writer.CloseJournal)
+	if rows, err := base.TokensOf(ctx, r.RevocationID); err != nil || len(rows) != 0 {
+		t.Fatalf("before replay %v %v", rows, err)
+	}
+	for range 2 {
+		if err := base.EnableJournal(ctx, dir); err != nil {
+			t.Fatal(err)
+		}
+		checkJournalClose(t, base.CloseJournal)
+		checkReplayedReceipt(ctx, t, base, r, received)
+	}
+	if rows, err := other.TokensOf(ctx, r.RevocationID); err != nil || len(rows) != 1 || rows[0].Namespace != foreign.Namespace {
+		t.Fatalf("foreign %v %v", rows, err)
+	}
+}
+
+func checkReplayedReceipt(ctx context.Context, t *testing.T, base *Store, r Request, received time.Time) {
+	t.Helper()
+	rows, err := base.TokensOf(ctx, r.RevocationID)
+	if err != nil || len(rows) != len(r.Tokens) {
+		t.Fatalf("replayed %v %v", rows, err)
+	}
+	pending, err := base.ListPendingPurges(ctx, received, 10)
+	if err != nil || len(pending) != 1 || pending[0].RevocationID != r.RevocationID || !pending[0].UpdatedAt.Equal(received) || pending[0].StatusVersion != 0 {
+		t.Fatalf("scheduled %+v %v", pending, err)
+	}
+	for _, row := range rows {
+		if row.Namespace != r.Namespace || !slices.Contains(r.Tokens, TokenVersion{Token: row.Token, KeyVersion: row.KeyVersion}) {
+			t.Fatalf("unexpected token %+v", row)
+		}
+	}
+	before, err := base.ListPendingPurges(ctx, received.Add(-time.Millisecond), 10)
+	if err != nil || len(before) != 0 {
+		t.Fatalf("premature schedule %+v %v", before, err)
 	}
 }
