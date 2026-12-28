@@ -61,6 +61,9 @@ func newHandler(db *sql.DB, credentials map[string]Session, f *Fence) (http.Hand
 		mux.HandleFunc("GET /admin/v2/"+resource, h.route(resource))
 		mux.HandleFunc("GET /admin/v2/"+resource+"/{id}", h.route(resource))
 	}
+	for _, resource := range []string{"organizations", "memberships"} {
+		mux.HandleFunc("POST /admin/v2/"+resource, h.route(resource))
+	}
 	mux.HandleFunc("DELETE /admin/v2/role-bindings/{id}", h.route("role-bindings"))
 	return mux, nil
 }
@@ -73,6 +76,10 @@ func (h synthetic) route(resource string) http.HandlerFunc {
 		session, found := h.sessions[sha256.Sum256([]byte(token))]
 		if !ok || len(r.Header.Values("Authorization")) != 1 || !found || !time.Now().Before(session.Expires) {
 			writeFailure(w, 401, "unauthenticated")
+			return
+		}
+		if r.Method == http.MethodPost {
+			h.create(w, r, session, resource)
 			return
 		}
 		if r.Method != http.MethodDelete && (resource != "organizations" || r.PathValue("id") == "") {

@@ -46,6 +46,9 @@ try:
     sql(add)
     fence, unfence = [(root / f'000003_fence.{direction}.sql').read_text() for direction in ('up','down')]
     sql(fence)
+    create, uncreate = [(root / f'000004_create.{direction}.sql').read_text() for direction in ('up','down')]
+    sql(create)
+    sql(uncreate)
     sql(unfence)
     sql(remove)
     sql(down)
@@ -63,6 +66,7 @@ try:
     sql(up)
     sql(add)
     sql(fence)
+    sql(create)
     # Import only the existing sandbox boundary, never a default grant.
     sql((root / 'sandbox.sql').read_text())
     sql((root / 'sandbox.sql').read_text())
@@ -99,6 +103,8 @@ try:
     assert not read(a) and read(a,9)
     sql(f"INSERT INTO pending_revocation VALUES ({a},1,1,9,1,1,UTC_TIMESTAMP(6)+INTERVAL 5 MINUTE)")
     sql(f"INSERT INTO fence_release VALUES ({a},9)")
+    sql(f"INSERT INTO creation_receipt VALUES ({a},1,1,1,1)")
+    sql(uncreate,1644)
     sql(unfence,1644)
     sql(remove,1644)
     sql(down,1644)
