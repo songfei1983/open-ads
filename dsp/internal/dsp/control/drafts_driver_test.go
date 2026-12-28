@@ -165,8 +165,8 @@ func TestQuarantineAndStatus(t *testing.T) {
 	end := contractDay.Add(time.Hour)
 
 	var records []QuarantineRecord
-	readAdmin(t, "quarantine", &records, tenantCall("FROM dsp_notice_quarantine", raw(ctlItem), raw(ctlCampaign), raw(ctlCreative), "win", "late", "resolved", contractDay, end, "reviewed"))
-	if len(records) != 1 || records[0].ResolutionReason != "reviewed" || records[0].ResolvedAt != end.Format(time.RFC3339) {
+	readAdmin(t, "quarantine", &records, tenantCall("FROM dsp_notice_quarantine", raw(ctlItem), raw(ctlCampaign), raw(ctlCreative), "win", "late", "resolved", contractDay, end, "reviewed", "service:dsp-admin"))
+	if len(records) != 1 || records[0].ResolutionPrincipal != "service:dsp-admin" || records[0].ResolutionReason != "reviewed" || records[0].ResolvedAt != end.Format(time.RFC3339) {
 		t.Fatal(records)
 	}
 	var status ConfigStatus
@@ -214,4 +214,24 @@ func creativeWriter(t *testing.T, fs *assets.FileStore, m assets.Metadata, ad Cr
 func readAdmin(t *testing.T, path string, out any, steps ...dbCall) {
 	t.Helper()
 	adminCall(t, NewHandler(contractStore(t, steps...), "test-admin"), "GET", path, nil, 200, out)
+}
+
+func TestStatusUnavailable(t *testing.T) {
+	clock := tenantCall("FROM dsp_config_manifest_clock", 7)
+	queue := tenantCall("FROM dsp_config_outbox", 3)
+	fault := errors.New("private SQL failure")
+	for _, plan := range [][]dbCall{
+		{clock.fail(fault), queue}, {clock, queue.fail(fault)}, {clock.fail(fault), queue.fail(fault)},
+	} {
+		var result map[string]any
+		adminCall(t, NewHandler(contractStore(t, plan...), "test-admin"), "GET", "status", nil, 503, &result)
+		if result["manifest_version"] != nil || result["outbox_pending_count"] != nil {
+			t.Fatal(result)
+		}
+	}
+	var fresh ConfigStatus
+	readAdmin(t, "status", &fresh, tenantCall("FROM dsp_config_manifest_clock"), tenantCall("FROM dsp_config_outbox", 0))
+	if fresh.ManifestVersion != 0 || fresh.OutboxPendingCount != 0 || fresh.TenantID != ctlTenant {
+		t.Fatal(fresh)
+	}
 }

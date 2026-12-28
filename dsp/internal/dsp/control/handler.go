@@ -317,7 +317,11 @@ func (h *handler) resolveQuarantine(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) getStatus(w http.ResponseWriter, r *http.Request) {
 	status, err := h.store.GetStatus(r.Context(), snapshot.CurrentVersion())
-	h.respond(w, status, err)
+	if err != nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "dependency_unavailable", "configuration status unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
 }
 
 func (h *handler) respond(w http.ResponseWriter, value any, err error) {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -434,6 +435,10 @@ func TestAppendSpendReversalRules(t *testing.T) {
 	}
 	original := entries[0]
 
+	// Force the audit INSERT to fail after the ledger INSERT (strict MariaDB).
+	if _, err := store.AppendSpendReversalWithAudit(ctx, original.EntryID, 2500, "audit failure", strings.Repeat("x", 65), ""); err == nil || !strings.Contains(err.Error(), "insert spend reversal audit") {
+		t.Fatalf("expected audit rejection: %v", err)
+	}
 	exerciseSpendReversals(t, ctx, store, original.EntryID)
 	entries, err = store.ListSpendLedger(ctx, 10)
 	if err != nil {
@@ -870,8 +875,12 @@ func exerciseSpendReversals(t *testing.T, ctx context.Context, store *lease.SQLB
 		t.Fatalf("missing entry error = %v, want ErrSpendEntryNotFound", err)
 	}
 
-	if _, err := store.AppendSpendReversal(ctx, entryID, domain.Micros(1500), "final refund"); err != nil {
+	final, err := store.AppendSpendReversal(ctx, entryID, domain.Micros(1500), "final refund")
+	if err != nil {
 		t.Fatalf("final reversal: %v", err)
+	}
+	if again, err := store.AppendSpendReversal(ctx, entryID, 1500, "final refund"); err != nil || again != final {
+		t.Fatalf("replay at limit: %s %v", again, err)
 	}
 }
 

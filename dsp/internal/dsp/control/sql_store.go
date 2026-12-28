@@ -752,7 +752,7 @@ func (s *SQLStore) ListBudgets(ctx context.Context) ([]BudgetSummary, error) {
 
 func (s *SQLStore) ListQuarantine(ctx context.Context) ([]QuarantineRecord, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT quarantine_id, reservation_id, source_event_key, outcome,
-		reason_code, status, received_at, resolved_at, resolution_reason
+		reason_code, status, received_at, resolved_at, resolution_reason, resolution_principal
 		FROM dsp_notice_quarantine WHERE tenant_id = ? ORDER BY received_at DESC LIMIT 100`, s.tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("list quarantine: %w", err)
@@ -765,9 +765,9 @@ func (s *SQLStore) ListQuarantine(ctx context.Context) ([]QuarantineRecord, erro
 		var outcome, reason, status string
 		var receivedAt time.Time
 		var resolvedAt sql.NullTime
-		var resolutionReason sql.NullString
+		var resolutionReason, resolvedBy sql.NullString
 		if err := rows.Scan(&qBytes, &resBytes, &srcBytes, &outcome, &reason, &status, &receivedAt,
-			&resolvedAt, &resolutionReason); err != nil {
+			&resolvedAt, &resolutionReason, &resolvedBy); err != nil {
 			return nil, fmt.Errorf("scan quarantine: %w", err)
 		}
 		record := QuarantineRecord{
@@ -782,6 +782,7 @@ func (s *SQLStore) ListQuarantine(ctx context.Context) ([]QuarantineRecord, erro
 		if resolvedAt.Valid {
 			record.ResolvedAt = resolvedAt.Time.Format(time.RFC3339)
 			record.ResolutionReason = resolutionReason.String
+			record.ResolutionPrincipal = resolvedBy.String
 		}
 		items = append(items, record)
 	}
@@ -817,8 +818,8 @@ func (s *SQLStore) ResolveQuarantine(ctx context.Context, id, reason string) err
 	}
 
 	_, err = s.db.ExecContext(ctx, `UPDATE dsp_notice_quarantine
-		SET status = 'resolved', resolved_at = NOW(6), resolution_reason = ?
-		WHERE tenant_id = ? AND quarantine_id = ?`,
+		SET status = 'resolved', resolved_at = NOW(6), resolution_reason = ?, resolution_principal = 'service:dsp-admin'
+		WHERE tenant_id = ? AND quarantine_id = ? AND status <> 'resolved'`,
 		reason, s.tenantID, qBytes)
 	if err != nil {
 		return fmt.Errorf("resolve quarantine: %w", err)
@@ -828,15 +829,18 @@ func (s *SQLStore) ResolveQuarantine(ctx context.Context, id, reason string) err
 
 func (s *SQLStore) GetStatus(ctx context.Context, loadedSnapshot string) (ConfigStatus, error) {
 	var manifestVersion uint64
-	if err := s.db.QueryRowContext(ctx, `SELECT manifest_version FROM dsp_config_manifest_clock WHERE tenant_id = ?`,
-		s.tenantID).Scan(&manifestVersion); err != nil {
-		manifestVersion = 0
+	clockErr := s.db.QueryRowContext(ctx, `SELECT manifest_version FROM dsp_config_manifest_clock WHERE tenant_id = ?`,
+		s.tenantID).Scan(&manifestVersion)
+	// The clock is created lazily on first publication.
+	if errors.Is(clockErr, sql.ErrNoRows) {
+		clockErr = nil
 	}
 
 	var pendingCount int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dsp_config_outbox WHERE tenant_id = ? AND published_at IS NULL`,
-		s.tenantID).Scan(&pendingCount); err != nil {
-		pendingCount = 0
+	queueErr := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dsp_config_outbox WHERE tenant_id = ? AND published_at IS NULL`,
+		s.tenantID).Scan(&pendingCount)
+	if err := errors.Join(clockErr, queueErr); err != nil {
+		return ConfigStatus{}, fmt.Errorf("read config status: %w", err)
 	}
 
 	return ConfigStatus{

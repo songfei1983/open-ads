@@ -28,10 +28,19 @@ VALUES (?,UNHEX(?),UNHEX(?),UNHEX(REPEAT('a',64)),'loss','conflict',UNHEX(REPEAT
 	if len(rows) != 1 || rows[0].Status != "pending" || rows[0].ResolvedAt != "" {
 		t.Fatalf("unexpected resolution: %+v", rows)
 	}
-	adminCall(t, h, "POST", path, map[string]string{"reason": " checked "}, 200, nil)
+	req := httptest.NewRequestWithContext(t.Context(), "POST", "/admin/v1/"+path, strings.NewReader(`{"reason":" checked "}`))
+	req.Header.Set("X-Actor", "forged")
+	for _, code := range []int{401, 200} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != code {
+			t.Fatal(w.Code)
+		}
+		req.Header.Set("Authorization", "Bearer test-admin")
+	}
 	adminCall(t, h, "POST", path, nil, 200, nil)
 	adminCall(t, h, "GET", "quarantine", nil, 200, &rows)
-	if len(rows) != 1 || rows[0].Status != "resolved" || rows[0].ResolutionReason != "checked" || rows[0].ResolvedAt == "" {
+	if len(rows) != 1 || rows[0].ResolutionPrincipal != "service:dsp-admin" || rows[0].Status != "resolved" || rows[0].ResolutionReason != "checked" || rows[0].ResolvedAt == "" {
 		t.Fatalf("resolution overwritten: %+v", rows)
 	}
 }
@@ -153,5 +162,41 @@ func TestVideoStoreFailureDoesNotReportSuccess(t *testing.T) {
 		if result["code"] != "internal_error" || strings.Contains(result["message"], "database") {
 			t.Errorf("unsafe failure: %v", result)
 		}
+	}
+}
+
+func TestConcurrentQuarantineResolution(t *testing.T) {
+	s := controlStore(t)
+	ctx := t.Context()
+	id := strings.Repeat("2", 32)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO dsp_notice_quarantine
+	(tenant_id,quarantine_id,reservation_id,source_event_key,outcome,reason_code,payload_hash,status,received_at)
+	VALUES (?,UNHEX(?),UNHEX(?),UNHEX(REPEAT('c',64)),'loss','conflict',UNHEX(REPEAT('b',64)),'pending',UTC_TIMESTAMP())`, s.tenantID, id, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	done := make(chan error, 8)
+	for i := range 8 {
+		go func() { <-start; done <- s.ResolveQuarantine(ctx, id, strings.Repeat("x", i+1)) }()
+	}
+	close(start)
+	for range 8 {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	read := func() string {
+		var receipt string
+		err := s.db.QueryRowContext(ctx, `SELECT CONCAT(resolution_reason,':',resolved_at) FROM dsp_notice_quarantine
+		 WHERE tenant_id=? AND quarantine_id=UNHEX(?) AND status='resolved' AND resolution_principal='service:dsp-admin' AND resolved_by IS NULL`, s.tenantID, id).Scan(&receipt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return receipt
+	}
+	before := read()
+	if err := s.ResolveQuarantine(ctx, id, "replacement"); err != nil || read() != before {
+		t.Fatal(before, err)
 	}
 }

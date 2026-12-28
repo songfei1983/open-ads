@@ -130,6 +130,12 @@ func (s *SQLBudgetStore) AppendSpendReversal(ctx context.Context, entryID string
 // AppendSpendReversalWithAudit records the operator and request id alongside the
 // reversal.
 func (s *SQLBudgetStore) AppendSpendReversalWithAudit(ctx context.Context, entryID string, amount domain.Micros, reason, actor, requestID string) (string, error) {
+	return s.reverseSpend(ctx, entryID, amount, reason, actor, requestID, "")
+}
+
+var errReversalConflict = errors.New("reversal key reused with different content")
+
+func (s *SQLBudgetStore) reverseSpend(ctx context.Context, entryID string, amount domain.Micros, reason, actor, requestID, key string) (string, error) {
 	if amount <= 0 {
 		return "", fmt.Errorf("%w: reversal amount must be positive", ErrInvalidSettlement)
 	}
@@ -144,25 +150,48 @@ func (s *SQLBudgetStore) AppendSpendReversalWithAudit(ctx context.Context, entry
 	}
 	defer rollbackTx(tx)
 
-	occurredAt, err := s.lockReversibleSpend(ctx, tx, originalBytes, amount)
+	occurredAt, original, err := s.lockReversibleSpend(ctx, tx, originalBytes)
 	if err != nil {
 		return "", err
 	}
 
 	idempotency := spendReversalKey(originalBytes, int64(amount), reason)
-	var existing []byte
-	err = tx.QueryRowContext(ctx, `SELECT entry_id FROM advertiser_spend_ledger
-		WHERE tenant_id = ? AND idempotency_key = ?`, s.tenantID, idempotency[:]).Scan(&existing)
-	if err == nil {
+	if key != "" {
+		// Scope keys to the tenant (unique index) and locked original (fixed 16 bytes).
+		idempotency = sha256.Sum256([]byte("openads.spend.reversal.v2" + string(originalBytes) + key))
+	}
+	existing, err := s.findReversal(ctx, tx, idempotency, originalBytes, amount, reason, key != "")
+	if err != nil {
+		return "", err
+	}
+	if existing != "" {
 		if commitErr := tx.Commit(); commitErr != nil {
 			return "", fmt.Errorf("commit replayed spend reversal: %w", commitErr)
 		}
-		return hex.EncodeToString(existing), nil
+		return existing, nil
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("check replayed spend reversal: %w", err)
+	if err := s.checkReversalLimit(ctx, tx, originalBytes, original, amount); err != nil {
+		return "", err
 	}
 
+	entryUUID, err := s.insertReversal(ctx, tx, originalBytes, idempotency, amount, occurredAt, reason, actor, requestID)
+	if err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		// An acknowledgement can be lost after durable commit. Never issue
+		// a second write here. A still-unknown result is retryable with the same key.
+		check, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		if id, lookupErr := s.findReversal(check, s.db, idempotency, originalBytes, amount, reason, key != ""); lookupErr == nil && id != "" {
+			return id, nil
+		}
+		return "", fmt.Errorf("commit spend reversal: %w", err)
+	}
+	return entryUUID, nil
+}
+
+func (s *SQLBudgetStore) insertReversal(ctx context.Context, tx *sql.Tx, originalBytes []byte, idempotency [32]byte, amount domain.Micros, occurredAt time.Time, reason, actor, requestID string) (string, error) {
 	entryUUID, err := domain.NewUUIDv7()
 	if err != nil {
 		return "", fmt.Errorf("create spend reversal id: %w", err)
@@ -186,9 +215,6 @@ func (s *SQLBudgetStore) AppendSpendReversalWithAudit(ctx context.Context, entry
 	if err := s.recordReversalAudit(ctx, tx, entryBytes, originalBytes, amount, reason, actor, requestID, now); err != nil {
 		return "", err
 	}
-	if err := tx.Commit(); err != nil {
-		return "", fmt.Errorf("commit spend reversal: %w", err)
-	}
 	return entryUUID, nil
 }
 
@@ -208,20 +234,35 @@ func spendReversalKey(original []byte, amount int64, reason string) [32]byte {
 	return key
 }
 
-// NewAdminHandler exposes the DSP finance surface: the advertiser spend ledger,
-// its adjustment audit and append-only reversals. Any configured bearer secret
-// is accepted; D-01 replaces this with role-scoped identities.
-func NewAdminHandler(store *SQLBudgetStore, bearerSecrets ...string) http.Handler {
+func spendCredentials(bearerSecrets []string) ([]string, []string) {
 	secrets := make([]string, 0, len(bearerSecrets))
-	for _, secret := range bearerSecrets {
+	var principals []string
+	for i, secret := range bearerSecrets {
 		if trimmed := strings.TrimSpace(secret); trimmed != "" {
 			secrets = append(secrets, trimmed)
+			principal := "service:dsp-admin"
+			if i == 1 {
+				principal = "service:dsp-finance"
+			}
+			if i > 1 || (i == 1 && trimmed == strings.TrimSpace(bearerSecrets[0])) {
+				principal = "service:dsp-shared"
+			}
+			principals = append(principals, principal)
 		}
 	}
+	return secrets, principals
+}
+
+// NewAdminHandler exposes the DSP finance surface: the advertiser spend ledger,
+// its adjustment audit and append-only reversals. Any configured bearer secret
+// is accepted. The wiring supplies admin then finance. Shared credentials
+// identify the service only, never a particular operator.
+func NewAdminHandler(store *SQLBudgetStore, bearerSecrets ...string) http.Handler {
+	secrets, principals := spendCredentials(bearerSecrets)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Request-ID")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Request-ID, Idempotency-Key")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -230,7 +271,8 @@ func NewAdminHandler(store *SQLBudgetStore, bearerSecrets ...string) http.Handle
 			writeLedgerError(w, http.StatusServiceUnavailable, "dependency_unavailable", "ledger API is not configured")
 			return
 		}
-		if !authorized(r, secrets) {
+		index := credentialIndex(r, secrets)
+		if index < 0 {
 			writeLedgerError(w, http.StatusUnauthorized, "unauthenticated", "valid bearer token required")
 			return
 		}
@@ -241,7 +283,7 @@ func NewAdminHandler(store *SQLBudgetStore, bearerSecrets ...string) http.Handle
 		case path == "/audit" && r.Method == http.MethodGet:
 			listSpendAudit(w, r, store)
 		case strings.HasPrefix(path, "/") && strings.HasSuffix(path, "/reversal") && r.Method == http.MethodPost:
-			appendSpendReversal(w, r, store, strings.TrimSuffix(strings.TrimPrefix(path, "/"), "/reversal"))
+			appendSpendReversal(w, r, store, principals[index], strings.TrimSuffix(strings.TrimPrefix(path, "/"), "/reversal"))
 		default:
 			writeLedgerError(w, http.StatusNotFound, "not_found", "resource not found")
 		}
@@ -284,7 +326,7 @@ func listSpendAudit(w http.ResponseWriter, r *http.Request, store *SQLBudgetStor
 	writeLedgerJSON(w, http.StatusOK, entries)
 }
 
-func appendSpendReversal(w http.ResponseWriter, r *http.Request, store *SQLBudgetStore, entryID string) {
+func appendSpendReversal(w http.ResponseWriter, r *http.Request, store *SQLBudgetStore, actor, entryID string) {
 	var request struct {
 		AmountMicros int64  `json:"amount_micros"`
 		Reason       string `json:"reason"`
@@ -295,10 +337,18 @@ func appendSpendReversal(w http.ResponseWriter, r *http.Request, store *SQLBudge
 		writeLedgerError(w, http.StatusBadRequest, "invalid_request", "amount_micros and a reason of at most 512 characters are required")
 		return
 	}
-	reversalID, err := store.AppendSpendReversalWithAudit(r.Context(), entryID,
+	keys := r.Header.Values("Idempotency-Key")
+	key := r.Header.Get("Idempotency-Key")
+	if len(keys) > 1 || (len(keys) == 1 && (key == "" || len(key) > 128 || strings.ContainsAny(key, ", \t"))) {
+		writeLedgerError(w, http.StatusBadRequest, "invalid_request", "invalid Idempotency-Key")
+		return
+	}
+	reversalID, err := store.reverseSpend(r.Context(), entryID,
 		domain.Micros(request.AmountMicros), request.Reason,
-		strings.TrimSpace(r.Header.Get("X-Actor")), w.Header().Get("X-Request-ID"))
+		actor, w.Header().Get("X-Request-ID"), key)
 	switch {
+	case errors.Is(err, errReversalConflict):
+		writeLedgerError(w, http.StatusConflict, "idempotency_conflict", err.Error())
 	case errors.Is(err, ErrSpendEntryNotFound):
 		writeLedgerError(w, http.StatusNotFound, "not_found", "no spend entry with that id")
 	case errors.Is(err, ErrInvalidSettlement):
@@ -310,18 +360,18 @@ func appendSpendReversal(w http.ResponseWriter, r *http.Request, store *SQLBudge
 	}
 }
 
-func authorized(r *http.Request, secrets []string) bool {
+func credentialIndex(r *http.Request, secrets []string) int {
 	authorization := r.Header.Get("Authorization")
 	if !strings.HasPrefix(authorization, "Bearer ") {
-		return false
+		return -1
 	}
 	provided := sha256.Sum256([]byte(strings.TrimPrefix(authorization, "Bearer ")))
-	matched := 0
-	for _, secret := range secrets {
+	matched := -1
+	for i, secret := range secrets {
 		expected := sha256.Sum256([]byte(secret))
-		matched |= subtle.ConstantTimeCompare(provided[:], expected[:])
+		matched = subtle.ConstantTimeSelect(subtle.ConstantTimeCompare(provided[:], expected[:]), i, matched)
 	}
-	return matched == 1
+	return matched
 }
 
 func writeLedgerError(w http.ResponseWriter, status int, code, message string) {
@@ -341,7 +391,37 @@ func writeLedgerJSON(w http.ResponseWriter, status int, payload any) {
 	}
 }
 
-func (s *SQLBudgetStore) lockReversibleSpend(ctx context.Context, tx *sql.Tx, originalBytes []byte, amount domain.Micros) (time.Time, error) {
+type reversalReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func (s *SQLBudgetStore) findReversal(ctx context.Context, db reversalReader, key [32]byte, original []byte, amount domain.Micros, reason string, explicit bool) (string, error) {
+	var id []byte
+	var stored int64
+	var auditReason sql.NullString
+	// A scalar subquery rejects duplicate audits. Legacy keys already bind the
+	// full request and may predate the audit table.
+	err := db.QueryRowContext(ctx, `SELECT l.entry_id, l.amount_micros,
+		(SELECT a.reason FROM advertiser_spend_audit a WHERE a.tenant_id=l.tenant_id
+		 AND a.entry_id=l.entry_id AND a.reverses_entry_id=l.reverses_entry_id AND a.amount_micros=l.amount_micros)
+		FROM advertiser_spend_ledger l WHERE l.tenant_id=? AND l.idempotency_key=?
+		AND l.reverses_entry_id=? AND l.entry_type='reversal'`, s.tenantID, key[:], original).Scan(&id, &stored, &auditReason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read reversal: %w", err)
+	}
+	if explicit && !auditReason.Valid {
+		return "", errors.New("reversal audit unavailable")
+	}
+	if stored != -int64(amount) || (explicit && auditReason.String != reason) {
+		return "", errReversalConflict
+	}
+	return hex.EncodeToString(id), nil
+}
+
+func (s *SQLBudgetStore) lockReversibleSpend(ctx context.Context, tx *sql.Tx, originalBytes []byte) (time.Time, int64, error) {
 	var entryType, currency string
 	var original int64
 	var occurredAt time.Time
@@ -349,24 +429,28 @@ func (s *SQLBudgetStore) lockReversibleSpend(ctx context.Context, tx *sql.Tx, or
 		FROM advertiser_spend_ledger WHERE tenant_id = ? AND entry_id = ? FOR UPDATE`,
 		s.tenantID, originalBytes).Scan(&entryType, &original, &currency, &occurredAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return time.Time{}, ErrSpendEntryNotFound
+		return time.Time{}, 0, ErrSpendEntryNotFound
 	}
 	if err != nil {
-		return time.Time{}, fmt.Errorf("lock spend entry: %w", err)
+		return time.Time{}, 0, fmt.Errorf("lock spend entry: %w", err)
 	}
 	if entryType != "billable" {
-		return time.Time{}, fmt.Errorf("%w: only billable entries can be reversed", ErrInvalidSettlement)
+		return time.Time{}, 0, fmt.Errorf("%w: only billable entries can be reversed", ErrInvalidSettlement)
 	}
 
+	return occurredAt, original, nil
+}
+
+func (s *SQLBudgetStore) checkReversalLimit(ctx context.Context, tx *sql.Tx, originalBytes []byte, original int64, amount domain.Micros) error {
 	var reversed int64
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(-amount_micros), 0) FROM advertiser_spend_ledger
 		WHERE tenant_id = ? AND reverses_entry_id = ?`, s.tenantID, originalBytes).Scan(&reversed); err != nil {
-		return time.Time{}, fmt.Errorf("sum existing spend reversals: %w", err)
+		return fmt.Errorf("sum existing spend reversals: %w", err)
 	}
-	if reversed+int64(amount) > original {
-		return time.Time{}, fmt.Errorf("%w: cumulative reversal exceeds the original amount", ErrInvalidSettlement)
+	if reversed < 0 || reversed > original || int64(amount) > original-reversed {
+		return fmt.Errorf("%w: cumulative reversal exceeds the original amount", ErrInvalidSettlement)
 	}
-	return occurredAt, nil
+	return nil
 }
 
 func (s *SQLBudgetStore) recordReversalAudit(ctx context.Context, tx *sql.Tx, entryBytes, originalBytes []byte, amount domain.Micros, reason, actor, requestID string, now time.Time) error {

@@ -132,7 +132,7 @@ func (r *contractRows) Next(dst []driver.Value) error {
 
 // Each failing statement must terminate the transaction, including writes
 // after a successful first scope. Commit errors have an uncertain outcome.
-func verifyFailures(t *testing.T, plan []dbCall, run func(*SQLBudgetStore) error) {
+func verifyFailures(t *testing.T, plan []dbCall, run func(*SQLBudgetStore) error, afterCommitFailure ...dbCall) {
 	t.Helper()
 	for i, c := range plan {
 		t.Run(fmt.Sprintf("%02d_%s", i, c.match), func(t *testing.T) {
@@ -140,6 +140,9 @@ func verifyFailures(t *testing.T, plan []dbCall, run func(*SQLBudgetStore) error
 			steps = append(steps, c.fail(errStorage))
 			if i > 0 && plan[0].match == "BEGIN" && c.match != "COMMIT" {
 				steps = append(steps, call("ROLLBACK"))
+			}
+			if c.match == "COMMIT" {
+				steps = append(steps, afterCommitFailure...)
 			}
 			if err := run(contractStore(t, steps...)); !errors.Is(err, errStorage) {
 				t.Fatalf("lost driver error: %v", err)
