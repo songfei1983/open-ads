@@ -106,3 +106,12 @@
 - 成员写入后若批次统计写入失败，回放同一批数据时应区分库中已有成员和批内重复项。同令牌、同分群但密钥版本不同的成员分别计数。验证重复率 5% 可通过，超过上限、空集、行数或摘要不符、已有清理记录均写入失败原因。状态追加保留创建时间，版本递增，已发布任务再次验证返回 ErrSealed。
 - 发布先读任务及计数。没有标记时只允许已验证、未清理的快照，重算非零行数及摘要并核对声明值。先追加标记，再追加 published 状态。分别在两次准备写入前中断，确认标记可见后删除受阻，重试只补状态且发布时间不变。已有标记后发生清理也不重发标记。已发布任务重试不写入。两次追加没有跨表事务保证。
 - 分别按提供方和指定快照解析，核对命名空间、租户隔离和分群上限。删除后复读有残留须报错且不能追加 retired。使用独立 DMP_CLICKHOUSE_TEST_ADDR 运行 `go test -race -tags integration -count=1 -v ./dmp/internal/dmp/snapshot`，检查 TestImportRecoversAcrossWriteBoundaries 和跨租户解析用例实际执行，再按固定口径核对两项门禁。
+
+## DSP 管理发布与存储替换验收
+
+- 用 NewSQLStore 绑定租户。默认测试通过 database/sql 驱动按顺序返回行或错误，核对绑定值和回滚请求。素材用临时文件库保存真实 PNG，核对摘要、尺寸、登记不一致和发布前复验。分别验证广告主、活动、素材、投放项的创建、旧版本冲突和租户下记录缺失。投放项的资源版本与定向版本分别递增，替换关联失败不得继续提交。
+- 从 Publish 锁定指定租户和资源版本，核对活动时间窗、广告主状态、上级活动和关联素材对应版本的发布事件。投放项先更新日及总预算限额，再推进租户清单时钟，读取投影载荷，写当前投影、写 outbox、提交。逐步注入失败，返回错误且不交付事件 ID。提交报错时结果未知，重试前须核对库中事件及版本。回读三类载荷，按最大清单版本组装，拒绝孤立投放项和损坏载荷。
+- 用真实 MariaDB 持有活动行锁，确认等待超时后投影版本及事件数不变。解锁后同版本再次发布会新增事件并推进清单，当前投影仍为一份。普通活动发布没有按草稿版本去重。视频重复发布同一版本返回 409。隔离记录已解决时重放成功，保留原处理原因和解决时间。分别核对这些语义，勿将单一投影视为事件幂等。
+- 用真实 MariaDB 和 Valkey 核对草稿不影响线上出价、跨租户读取被隔离、发送失败保留待发事件、重试后清单与数据库一致。同步白名单时只读取已发布载荷，核对目标、服务鉴权、版本和上游拒绝响应。驱动回包不能证明锁、事务持久性、SQL 过滤或 Valkey 脚本效果。
+- GetStatus 对清单版本和待发数分别查询，任一查询失败会将对应字段置零并返回 nil 错误。监控可能把故障误判为未发布或没有积压。替换时对照独立查询和投递结果，不能仅凭该接口判定成功。本轮保留接口契约。
+- 配置独立 DSP_MARIADB_TEST_DSN 和 DSP_VALKEY_TEST_ADDR、DSP_VALKEY_TEST_USER、DSP_VALKEY_TEST_PASSWORD，运行 `go test -race -tags integration -count=1 -v ./dsp/internal/dsp/control`。检查 TestCampaignPublishLockCancellationAndReplay、TestPublishedProjectionSurvivesStaleDraft、TestPublishedProjectionTenantBoundary、TestQuarantineResolutionIsTenantScoped 和 TestPublishedVideoSurvivesDraftEdit 均执行，再按固定口径运行两项门禁。
