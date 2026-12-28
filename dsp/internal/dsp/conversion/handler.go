@@ -40,7 +40,7 @@ type Purchase struct {
 }
 
 type Handler struct {
-	db                 *sql.DB
+	record             func(context.Context, Purchase) (outcome, error)
 	tenant, advertiser string
 	secret             []byte
 }
@@ -51,7 +51,7 @@ func New(db *sql.DB, tenant, advertiser, secret string) (*Handler, error) {
 	if db == nil || !id.MatchString(tenant) || !id.MatchString(advertiser) || err != nil || len(key) != 32 {
 		return nil, errors.New("invalid conversion configuration")
 	}
-	return &Handler{db, tenant, advertiser, key}, nil
+	return &Handler{sqlRecorder{db, tenant, advertiser}.record, tenant, advertiser, key}, nil
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -82,15 +82,37 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
-	status, err := h.record(ctx, p)
+	result, err := h.record(ctx, p)
 	if err != nil {
 		w.WriteHeader(503)
 		return
 	}
-	w.WriteHeader(status)
+	switch result {
+	case accepted:
+		w.WriteHeader(http.StatusAccepted)
+	case replay:
+		w.WriteHeader(http.StatusOK)
+	case conflict:
+		w.WriteHeader(http.StatusConflict)
+	default:
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
 }
 
-func (h *Handler) record(ctx context.Context, p Purchase) (int, error) {
+type outcome uint8
+
+const (
+	accepted outcome = iota + 1
+	replay
+	conflict
+)
+
+type sqlRecorder struct {
+	db                 *sql.DB
+	tenant, advertiser string
+}
+
+func (h sqlRecorder) record(ctx context.Context, p Purchase) (outcome, error) {
 	// Serialize only versions of the same order. Newer snapshots may arrive first.
 	tx, err := h.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -107,9 +129,8 @@ func (h *Handler) record(ctx context.Context, p Purchase) (int, error) {
 	_, err = tx.ExecContext(ctx, `INSERT INTO dsp_conversion
  (tenant_id,advertiser_id,order_key,event_version,click_ref,purchased_at,currency,gross_micros,refunded_micros,received_at)
  VALUES(UNHEX(?),UNHEX(?),UNHEX(?),?,UNHEX(?),?,?,?,?,UTC_TIMESTAMP(6))`, h.tenant, h.advertiser, p.OrderKey, p.Version, p.Click, when, p.Currency, p.Gross, p.Refunded)
-	var mysqlErr *mysql.MySQLError
-	duplicate := errors.As(err, &mysqlErr) && mysqlErr.Number == 1062
-	if err != nil && !duplicate {
+	duplicate, err := classifyInsert(err)
+	if err != nil {
 		return 0, err
 	}
 	var conflicts int
@@ -120,13 +141,27 @@ func (h *Handler) record(ctx context.Context, p Purchase) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	return finishRecord(duplicate, conflicts, tx.Commit)
+}
+
+func classifyInsert(err error) (bool, error) {
+	var mysqlErr *mysql.MySQLError
+	duplicate := errors.As(err, &mysqlErr) && mysqlErr.Number == 1062
+	if err != nil && !duplicate {
+		return false, err
+	}
+	return duplicate, nil
+}
+
+// Conflicts take precedence even for an existing order version.
+func finishRecord(duplicate bool, conflicts int, commit func() error) (outcome, error) {
 	if conflicts != 0 {
-		return http.StatusConflict, nil
+		return conflict, nil
 	}
 	if duplicate {
-		return http.StatusOK, nil
+		return replay, nil
 	}
-	return http.StatusAccepted, tx.Commit()
+	return accepted, commit()
 }
 
 func decodePurchase(body []byte, now time.Time) (Purchase, bool) {
