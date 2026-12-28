@@ -47,15 +47,13 @@ func (f *Fence) NewFencedHandler(credentials map[string]Session) (http.Handler, 
 }
 
 func newHandler(db *sql.DB, credentials map[string]Session, f *Fence) (http.Handler, error) {
-	h := synthetic{repo: SQLRepository{DB: db}, sessions: make(map[[32]byte]Session), fence: f}
+	h := synthetic{repo: SQLRepository{DB: db}, fence: f}
 	rand.Read(h.cursorKey[:])
-	for token, s := range credentials {
-		if len(token) < 32 || strings.ContainsAny(token, " \t\r\n") || !s.Subject.valid() {
-			return nil, ErrUnauthenticated
-		}
-		s.Grants = slices.Clone(s.Grants)
-		h.sessions[sha256.Sum256([]byte(token))] = s
+	sessions, err := copySessions(credentials)
+	if err != nil {
+		return nil, err
 	}
+	h.sessions = sessions
 	mux := http.NewServeMux()
 	for _, resource := range []string{"organizations", "memberships", "role-bindings"} {
 		mux.HandleFunc("GET /admin/v2/"+resource, h.route(resource))
@@ -147,4 +145,16 @@ func writeFailure(w http.ResponseWriter, status int, code string) {
 	if err := json.NewEncoder(w).Encode(map[string]string{"code": code, "request_id": request.String()}); err != nil {
 		return
 	}
+}
+
+func copySessions(credentials map[string]Session) (map[[32]byte]Session, error) {
+	sessions := make(map[[32]byte]Session, len(credentials))
+	for token, s := range credentials {
+		if len(token) < 32 || strings.ContainsAny(token, " \t\r\n") || !s.Subject.valid() {
+			return nil, ErrUnauthenticated
+		}
+		s.Grants = slices.Clone(s.Grants)
+		sessions[sha256.Sum256([]byte(token))] = s
+	}
+	return sessions, nil
 }

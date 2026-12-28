@@ -15,7 +15,7 @@ until docker exec "$id" healthcheck.sh --connect --innodb_initialized >/dev/null
 done
 RBAC_LIVE_ADDR=$(docker port "$id" 3306/tcp)
 export RBAC_LIVE_ADDR
-for file in ../migrations/00000[12345]_*.up.sql; do
+for file in ../migrations/00000[123456]_*.up.sql; do
   docker exec -i "$id" sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -uprobe iam' <"$file"
 done
 go test -race -tags rbaclive -count=1 -v -cover .
