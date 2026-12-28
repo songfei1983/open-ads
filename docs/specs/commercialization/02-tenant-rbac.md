@@ -1,6 +1,6 @@
 # SPEC-02 · 多租户、组织与细粒度 RBAC
 
-状态：Draft（待实施）｜阶段 A｜基线 main @ df89189（2026-12-28 JST）
+状态：Draft（02.1 本地完成，02.2 只读原型）｜阶段 A｜基线 main @ df89189（2026-12-28 JST）
 
 前置：[SPEC-01](01-release-security.md)｜用户差距维度：4｜[统一交付标准](README.md) · [Roadmap](../../plan/commercialization-roadmap.md)
 
@@ -21,7 +21,7 @@ SSP/DSP 的 SQLStore/预算构造时绑定 tenant，DMP 有租户作用域，P12
 
 ## 3. 可独立交付的 PR 顺序
 
-1. [ ] 02.1 权限矩阵与 schema；独立验证及记录证据。
+1. [x] 02.1 权限矩阵与 schema；独立验证及记录证据。
 2. [ ] 02.2 可信 principal、授权及服务契约；独立验证及记录证据。
 3. [ ] 02.3 runtime/Console/迁移；独立验证及记录证据。
 4. [ ] 02.4 双租户 E2E；独立验证及记录证据。
@@ -43,3 +43,12 @@ SSP/DSP 的 SQLStore/预算构造时绑定 tenant，DMP 有租户作用域，P12
 - [ ] 实施负责人确认前置、契约及故障策略；列出任何需要单独批准的决定。
 - [ ] 候选 SHA、配置与迁移版本、测试命令、原始结果、失败记录、回退证据。
 - [ ] 业务效果与工程验证分开，真实样本/外部合作/生产准入不足则保留阻塞。
+
+### 2026-12-28 · 本地合成验证
+
+[矩阵、所有权、回退、冻结场景](../../reviews/spec-02-1.md)。基线 3f6fb10，c2fcc86 为独立库 schema 和 OpenAPI 草案，代码候选 3391edc0109857978062ae810ed95b158b6224be 包含 02.2 局部能力。Reader.Get 仅接受对象 ID，Resolver 由构造器注入；业务层要求精确读授权，仓储 SQL 同语句复核租户、主体、成员、组织、绑定及 epoch。未注册路由。仅支持合成人员读，无生产策略变更。
+
+- python3 identity/migrations/check.py 在隔离 MariaDB 13.1 验证空库往返、现有两端迁移与 Sandbox 保留、跨租户外键、角色撤销、同 ID 不同内容、epoch 失效及有数据回退拒绝。首轮扩展夹具因二进制 ID 与数字比较报 1292，显式转换后通过。OpenAPI 仅做关键契约断言，未运行完整规范校验器。
+- make migration-check 通过。新增库不在 Compose 自动迁移内。数据库真实执行预编译 SQL，Go 驱动路径另以替身测试，未做端到端 HTTP 验证。
+- identity 下 go test -race -count=1 -cover ./rbac、go vet ./rbac、golangci-lint run ./rbac 通过。初轮 74.4%、复杂度超限，拆分后 79.4%，补齐仓储分支后 100%。覆盖工具单测 3/3。make coverage COVERAGE_FLAGS=--check 原 40 包加新包 41/41 逐包 ≥85%，rbac 34/34 语句，临时证据 $TMPDIR/open-ads-cover-_ot995mm。
+- 02.2 待实现可信凭据适配、成员选择及多授权、服务账户、敏感写事务与审计、双人审批和跨库撤销栅栏。02.3/02.4 待实施。本候选未跑全量真实集成 34 包、原 16 与新增 4 个真实 E2E。外部审批与 01 发布阻塞保持。
