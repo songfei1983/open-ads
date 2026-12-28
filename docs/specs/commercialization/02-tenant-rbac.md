@@ -1,6 +1,6 @@
 # SPEC-02 · 多租户、组织与细粒度 RBAC
 
-状态：Draft（02.1 本地完成，02.2 只读原型）｜阶段 A｜基线 main @ df89189（2026-12-28 JST）
+状态：Draft（02.1 本地完成，02.2 合成读与双人撤销原型）｜阶段 A｜基线 main @ df89189（2026-12-28 JST）
 
 前置：[SPEC-01](01-release-security.md)｜用户差距维度：4｜[统一交付标准](README.md) · [Roadmap](../../plan/commercialization-roadmap.md)
 
@@ -52,3 +52,18 @@ SSP/DSP 的 SQLStore/预算构造时绑定 tenant，DMP 有租户作用域，P12
 - make migration-check 通过。新增库不在 Compose 自动迁移内。数据库真实执行预编译 SQL，Go 驱动路径另以替身测试，未做端到端 HTTP 验证。
 - identity 下 go test -race -count=1 -cover ./rbac、go vet ./rbac、golangci-lint run ./rbac 通过。初轮 74.4%、复杂度超限，拆分后 79.4%，补齐仓储分支后 100%。覆盖工具单测 3/3。make coverage COVERAGE_FLAGS=--check 原 40 包加新包 41/41 逐包 ≥85%，rbac 34/34 语句，临时证据 $TMPDIR/open-ads-cover-_ot995mm。
 - 02.2 待实现可信凭据适配、成员选择及多授权、服务账户、敏感写事务与审计、双人审批和跨库撤销栅栏。02.3/02.4 待实施。本候选未跑全量真实集成 34 包、原 16 与新增 4 个真实 E2E。外部审批与 01 发布阻塞保持。
+
+### 2026-12-28 · 02.2 部分实现，未接生产
+
+读路径 24d07f5，代码候选 `a5ebf78ec3da6bb420a7da6960f4ea001237dbf8`。显式构造 identity/rbac.NewSyntheticHandler 才启用两个端点。现有二进制未挂载，Console、v1 与生产凭据保持隔离。
+
+- 仅合成环境，服务端预置独立随机 bearer 对应一个主体、租户、成员、纪元、到期时间与多个授权上限。构造时复制授权并只索引凭据摘要。请求头自报 actor、tenant 无效，查询参数拒绝。GET /admin/v2/organizations/{id} 逐项选择匹配授权，SQL 同语句复核完全相同的角色与范围、活跃人员或只读服务账户及组织，越界与不存在统一 404。
+- DELETE /admin/v2/role-bindings/{id} 仅允许两个不同的有效人员管理员撤销非管理员绑定。强 If-Match 缺失 428、格式错误 400、旧版本 412。首次 202，按租户、不可变绑定 ID、版本、纪元限定五分钟提案，发起人重复请求 409，不重复计票。复核时查双方当前资格，拒绝服务账户。按租户先锁，事务内更新版本、提升 epoch、清除提案并追加可信 actor、资源、请求 ID、策略版本和变更类别。审计失败回滚。成功 204，旧纪元重试 404。提交响应未知返回 503，须核对审计与当前版本，尚无按客户端请求键回查接口。提案过期后重新发起。000002 先于写入启用，存在待审提案时禁止 down。
+- 仅身份库本地事务。跨库尚无原子保证。目标服务须先冻结该租户写入，持久化新纪元并排空旧事务，所有目标确认后才恢复；任一超时、断连、版本落后均保持拒绝，禁止回落旧快照。此协议未实现，禁止接入业务库。真实凭据、同一自然人多账号归并、拒绝事件审计、其他管理接口、付款/授权审批、运行时及 Console 仍待完成。
+
+复验命令与结果：
+
+- `python3 identity/migrations/check.py`、`make migration-check` 通过，隔离 MariaDB 13.1 两版空库往返、升级与非空保护通过。
+- identity 下 `GOWORK=off go mod tidy -diff`、`go vet -tags rbaclive ./rbac`、`golangci-lint run --build-tags rbaclive ./rbac` 通过。初轮编辑与编译错误、错误处理和函数复杂度 lint 问题均已修复。
+- `go test -race -count=1 -cover ./rbac` 90.3%。`sh rbac/live.sh` 使用临时随机回环端口、真实 Go MySQL 驱动和 MariaDB，8/8 无跳过，race 94.3%。GET 经本机 HTTP，DELETE 经 handler 与 ResponseRecorder。覆盖同 ID 双租户、伪造头、服务与人员撤销、成员和角色撤销、旧纪元、独立复核、审计触发器故障回滚及并发复核仅一次成功。
+- 仓库根目录 `make coverage COVERAGE_FLAGS=--check` 41/41，rbac 159/176，临时证据 $TMPDIR/open-ads-cover-0b6r7ts0。全量真实集成 34 包与 16+4 E2E 本轮未跑，冻结分母不变。
