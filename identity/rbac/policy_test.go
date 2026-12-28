@@ -11,7 +11,7 @@ func TestMatrix(t *testing.T) {
 		role, kind, scope string
 		actions           []string
 	}{
-		{"tenant_admin", "agency", "tenant", []string{"organization.read", "organization.manage", "membership.read", "membership.manage", "binding.read", "binding.manage"}},
+		{"tenant_admin", "agency", "tenant", []string{"organization.read", "organization.manage", "membership.read", "membership.manage", "binding.read", "binding.manage", "segment.version.read"}},
 		{"agency_operator", "agency", "advertiser", []string{"order.read", "order.create", "creative.upload", "campaign.publish"}},
 		{"advertiser_operator", "advertiser", "advertiser", []string{"order.read", "order.create", "creative.upload", "campaign.publish"}},
 		{"publisher_operator", "publisher", "publisher", []string{"inventory.read", "inventory.publish"}},

@@ -56,7 +56,7 @@ type rule struct {
 }
 
 var rules = map[string]rule{
-	"tenant_admin":        {"tenant", []string{"organization.read", "organization.manage", "membership.read", "membership.manage", "binding.read", "binding.manage"}},
+	"tenant_admin":        {"tenant", []string{"organization.read", "organization.manage", "membership.read", "membership.manage", "binding.read", "binding.manage", "segment.version.read"}},
 	"agency_operator":     {"advertiser", []string{"order.read", "order.create", "creative.upload", "campaign.publish"}},
 	"advertiser_operator": {"advertiser", []string{"order.read", "order.create", "creative.upload", "campaign.publish"}},
 	"publisher_operator":  {"publisher", []string{"inventory.read", "inventory.publish"}},
