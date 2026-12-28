@@ -48,3 +48,28 @@ func TestCampaignScope(t *testing.T) {
 	a.failQuery = true
 	check(key, p.Organization, "order.read", ErrUnavailable)
 }
+
+func TestInventoryGrant(t *testing.T) {
+	s := sessionForTest()
+	p := s.Subject
+	s.Grants = []Binding{{"publisher_operator", "publisher", p.Organization}}
+	key := uuid.NewString()
+	f, _, _ := stubFence(t)
+	if err := f.Recover(t.Context(), p.Tenant); err != nil {
+		t.Fatal(err)
+	}
+	a, err := f.NewCampaignAccess(map[string]Session{key: s})
+	if err != nil {
+		t.Fatal(err)
+	}
+	use := func(context.Context, *sql.Tx, Principal) error { return nil }
+	if err := a.Inventory(t.Context(), key, p.Organization, "inventory.publish", use); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(a.Inventory(t.Context(), key, p.Organization, "order.read", use), ErrHidden) {
+		t.Fatal("wrong action")
+	}
+	if !errors.Is(a.Inventory(t.Context(), key, ID{9}, "inventory.read", use), ErrHidden) {
+		t.Fatal("wrong publisher")
+	}
+}
