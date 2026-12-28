@@ -1,13 +1,14 @@
 # 核心验收阶段记录（2026-12-27）
 
-基线 fe81353，最新候选 bf5c2cf，历史明细表截至 edded2c。参见[固定清单和复测命令](../guides/core-acceptance.md)。Go 1.27.5。下表保留首轮基线，按各包原始语句数计算，变化列单位为百分点。默认与集成分开统计。
+基线 fe81353，最新候选 930954b，历史明细表截至 edded2c。参见[固定清单和复测命令](../guides/core-acceptance.md)。Go 1.27.5。下表保留首轮基线，按各包原始语句数计算，变化列单位为百分点。默认与集成分开统计。
 
-## DSP 租约（2026-12-28，bada4a3 → bf5c2cf）
+## DMP 撤回（2026-12-28，f5e377d → 930954b）
 
-- 默认 `make coverage COVERAGE_FLAGS=--check` 测试完成，逐包门禁仍失败。核心 35/40，全量 9895/14739（67.13%）。lease 从 387/1241（31.18%）到 1093/1241（88.07%），新增命中 706 条，高于 85% 最低整数门槛 38 条。固定清单及生产分母未变。
-- 真实 `make coverage-integration COVERAGE_FLAGS=--check` 通过，34/34，全量 11463/14042（81.63%）。43 包 565 项顶层测试通过 race，零跳过。lease 从 1057/1241（85.17%）到 1154/1241（92.99%）。整理测试切片及断言后，包级两种标签 race 复测命中数一致，两种标签 vet、lint 均通过。
-- [替换验收](../guides/core-acceptance.md#dsp-租约和支出替换验收)沿用 database/sql 驱动边界，覆盖预算精度、跨日续租、保留原额度的重放、逐条回收、回执冲突复核、失败隔离与冲正审计。真实库验证行锁、并发及回滚，真实 Valkey 验证 Lua。冲正累计上限先于幂等查询，全额重放存在被拒绝的风险，本轮未改账务。
-- 仅改测试和文档，未改鉴权、中间件、重试或 25 ms 期限。未重跑严格 E2E、性能对照及长压测，历史超时根因未确定。集成项目 oa28lease 使用普通独立卷和 10.239.76.0/24，已清理并核对容器、网络、卷无残留。
+- 默认 `make coverage COVERAGE_FLAGS=--check` 测试完成，核心 36/40，逐包门禁仍失败。全量 10053/14739（68.21%）。revocation 264/482 → 422/482（54.77% → 87.55%），新增命中 158 条，高于 85% 最低整数门槛 12 条。
+- 真实 `make coverage-integration COVERAGE_FLAGS=--check` 通过，核心 34/34，全量 11477/14042（81.73%）。43 包 571 项顶层测试通过 race，零跳过。revocation 由上轮表中 411/482（85.27%）升至 422/482（87.55%），超过交接要求的 85.89%。该口径包含默认测试。包级默认 race 和两种标签 vet、lint 通过。
+- [替换验收](../guides/core-acceptance.md#dmp-撤回日志与存储替换验收)沿用 NewStore，驱动回包验证历史导入、首次完成后 90 天边界、状态重试与清理残留。真实 ClickHouse 验证首次准备批次前中断、两次恢复、同 ID 跨租户隔离与毫秒级领取边界。未模拟 SQL 执行，也未验证发送后丢失确认的故障。
+- 仅修改测试和文档，固定分母、鉴权、账务、nonce、25 ms 期限与协议不变。未重跑严格 E2E（最近一次 16/16）、性能回归或长压测。oa28rev 使用普通独立卷与 10.239.77.0/24，已核对容器、卷、网络无残留。
+- 下一阶段建议从 snapshot/publication.go 的 Publish 开始。发布标记和任务状态分两步追加，先核对已有标记时只补状态，再覆盖行数、摘要和清理后拒绝发布。真实持久化与故障恢复继续用 ClickHouse 验证。
 
 ### 默认门禁下一步
 
@@ -15,23 +16,22 @@
 
 | 顺序 | 包 | 差额 | 证据和迁移切入点 |
 |---|---|---:|---|
-| 1 | DMP revocation | 146 | store.go 130、journal.go 88。按撤回记录与恢复边界验证中断重放 |
-| 2 | DMP snapshot | 360 | store.go 260、publication.go 159。隔离发布步骤，验证失败后可恢复性 |
-| 3 | DSP control | 657 | sql_store.go 469、published.go 127。先分离发布校验，评估状态查询失败返回零值的影响 |
-| 4 | SSP control | 512 | publish.go 144、resources.go 141。分开资源校验与发布事务，检查发布后刷新 |
-| 5 | DMP control | 285 | clickhouse_store.go 325、maintenance.go 51。其余文件合计只缺 12 条，优先保留真实追加和裁决测试 |
+| 1 | DMP snapshot | 360 | store.go 260、publication.go 159。隔离发布步骤，验证失败后可恢复性 |
+| 2 | DSP control | 657 | sql_store.go 469、published.go 127。先分离发布校验，评估状态查询失败返回零值的影响 |
+| 3 | SSP control | 512 | publish.go 144、resources.go 141。分开资源校验与发布事务，检查发布后刷新 |
+| 4 | DMP control | 285 | clickhouse_store.go 325、maintenance.go 51。其余文件合计只缺 12 条，优先保留真实追加和裁决测试 |
 
 <details>
 <summary>本轮逐包数据（命中语句 / 全部语句）</summary>
 
 | 范围 | 默认 | 真实集成 |
 |---|---:|---:|
-| total | 9895/14739 67.13% | 11463/14042 81.63% |
+| total | 10053/14739 68.21% | 11477/14042 81.73% |
 | module:console | 224/261 85.82% | — |
-| module:dmp | 1905/3268 58.29% | 2746/3268 84.03% |
+| module:dmp | 2063/3268 63.13% | 2757/3268 84.36% |
 | module:dsp | 3469/5138 67.52% | 4212/5138 81.98% |
 | module:identity | 335/436 76.83% | — |
-| module:ssp | 3962/5636 70.30% | 4505/5636 79.93% |
+| module:ssp | 3962/5636 70.30% | 4508/5636 79.99% |
 | console | 224/261 85.82% | — |
 | dmp/internal/dmp/adapter/http | 158/181 87.29% | 158/181 87.29% |
 | dmp/internal/dmp/authn | 46/48 95.83% | 46/48 95.83% |
@@ -40,7 +40,7 @@
 | dmp/internal/dmp/gate | 123/130 94.62% | 128/130 98.46% |
 | dmp/internal/dmp/internalapi | 465/536 86.75% | 481/536 89.74% |
 | dmp/internal/dmp/retention | 108/115 93.91% | 112/115 97.39% |
-| dmp/internal/dmp/revocation | 264/482 54.77% | 411/482 85.27% |
+| dmp/internal/dmp/revocation | 422/482 87.55% | 422/482 87.55% |
 | dmp/internal/dmp/snapshot | 86/524 16.41% | 447/524 85.31% |
 | dmp/internal/dmp/valkey | 112/126 88.89% | 120/126 95.24% |
 | dsp/internal/dsp/adapter/http | 407/476 85.50% | 407/476 85.50% |
@@ -63,10 +63,10 @@
 | ssp/internal/ssp/control | 887/1645 53.92% | 1404/1645 85.35% |
 | ssp/internal/ssp/dmp | 51/58 87.93% | 51/58 87.93% |
 | ssp/internal/ssp/domain | 51/56 91.07% | 51/56 91.07% |
-| ssp/internal/ssp/ledger | 593/667 88.91% | 611/667 91.60% |
+| ssp/internal/ssp/ledger | 593/667 88.91% | 613/667 91.90% |
 | ssp/internal/ssp/limiter | 43/44 97.73% | 43/44 97.73% |
 | ssp/internal/ssp/netguard | 30/35 85.71% | 30/35 85.71% |
-| ssp/internal/ssp/noticeoutbox | 216/252 85.71% | 224/252 88.89% |
+| ssp/internal/ssp/noticeoutbox | 216/252 85.71% | 225/252 89.29% |
 | ssp/internal/ssp/render | 261/306 85.29% | 261/306 85.29% |
 | ssp/internal/ssp/runtime | 60/61 98.36% | 60/61 98.36% |
 | ssp/internal/ssp/snapshot | 243/264 92.05% | 243/264 92.05% |
@@ -92,6 +92,13 @@
 | ssp/scripts/sdk-load | 184/355 51.83% | 184/355 51.83% |
 
 </details>
+
+## DSP 租约（2026-12-28，bada4a3 → bf5c2cf）
+
+- 默认 `make coverage COVERAGE_FLAGS=--check` 测试完成，逐包门禁仍失败。核心 35/40，全量 9895/14739（67.13%）。lease 从 387/1241（31.18%）到 1093/1241（88.07%），新增命中 706 条，高于 85% 最低整数门槛 38 条。固定清单及生产分母未变。
+- 真实 `make coverage-integration COVERAGE_FLAGS=--check` 通过，34/34，全量 11463/14042（81.63%）。43 包 565 项顶层测试通过 race，零跳过。lease 从 1057/1241（85.17%）到 1154/1241（92.99%）。整理测试切片及断言后，包级两种标签 race 复测命中数一致，两种标签 vet、lint 均通过。
+- [替换验收](../guides/core-acceptance.md#dsp-租约和支出替换验收)沿用 database/sql 驱动边界，覆盖预算精度、跨日续租、保留原额度的重放、逐条回收、回执冲突复核、失败隔离与冲正审计。真实库验证行锁、并发及回滚，真实 Valkey 验证 Lua。冲正累计上限先于幂等查询，全额重放存在被拒绝的风险，本轮未改账务。
+- 仅改测试和文档，未改鉴权、中间件、重试或 25 ms 期限。未重跑严格 E2E、性能对照及长压测，历史超时根因未确定。集成项目 oa28lease 使用普通独立卷和 10.239.76.0/24，已清理并核对容器、网络、卷无残留。
 
 ## SSP 通知和应付账务（2026-12-28，c2272e3 → 4c25811）
 
