@@ -7,11 +7,12 @@ import (
 	"database/sql/driver"
 	"encoding/hex"
 	"errors"
-	"github.com/songfei1983/open-ads/dsp/internal/dsp/assets"
 	"image"
 	"image/png"
 	"testing"
 	"time"
+
+	"github.com/songfei1983/open-ads/dsp/internal/dsp/assets"
 )
 
 const placement = `{"site_domains":["example.test"],"page_path_prefixes":["/news"],"banner_sizes":[{"w":300,"h":250}],"pace_daily":true}`
@@ -23,6 +24,11 @@ func bannerFixture(t *testing.T) (*assets.FileStore, assets.Metadata, []byte, db
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := fs.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 300, 250))); err != nil {
 		t.Fatal(err)
@@ -54,66 +60,20 @@ func TestPublishProjectionPipeline(t *testing.T) {
 		resourceCall("'lifetime'", ctlItem).bind(2, time.Unix(0, 0).UTC()).bind(4, int64(200000)),
 	}
 	projection := tenantCall("FROM dsp_published_config WHERE tenant_id = ?")
-	for _, tc := range []struct {
-		kind, id        string
-		version         int64
-		checks, payload []dbCall
-	}{
+	for _, tc := range []publicationCase{
 		{"campaign", ctlCampaign, 7, campaign, []dbCall{resourceCall("JOIN advertiser", ctlCampaign, "active", "active", contractDay, end)}},
 		{"creative", ctlCreative, 9, creative, []dbCall{resourceCall("JOIN dsp_creative_asset_registry", ctlCreative, "active", "image/png", m.AssetRef, digest, 300, 250, landing, m.SizeBytes)}},
 		{"line_item", ctlItem, 5, line, []dbCall{resourceCall("FROM line_item WHERE", ctlItem, raw(ctlCampaign), "active", 4200, "USD", 100000, 200000, contractDay, end), resourceCall("ORDER BY targeting_version DESC", ctlItem, placement), resourceCall("ORDER BY creative_id", ctlItem, raw(ctlCreative))}},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
-			lock := resourceCall("SELECT version FROM "+tc.kind+" WHERE tenant_id = ? AND "+tc.kind+"_id = ? FOR UPDATE", tc.id, tc.version)
-			plan := append([]dbCall{call("BEGIN"), lock}, tc.checks...)
-			plan = append(plan, tenantCall("INSERT INTO dsp_config_manifest_clock"), tenantCall("SELECT manifest_version", tc.version+10))
-			plan = append(plan, tc.payload...)
-			write := tenantCall("INSERT INTO dsp_published_config").bind(1, tc.kind).bind(2, raw(tc.id)).bind(3, tc.version).bind(4, tc.version+10)
-			event := call("INSERT INTO dsp_config_outbox").bind(1, raw(ctlTenant)).bind(2, tc.kind).bind(3, raw(tc.id)).bind(4, tc.version)
-			plan = append(plan, write, event, call("COMMIT"))
-			publish := func(s *SQLStore) (string, error) {
-				s.SetAssetStore(fs)
-				return s.Publish(t.Context(), tc.kind, tc.id, uint64(tc.version))
-			}
-			verifyFailures(t, plan, func(s *SQLStore) error {
-				v, e := publish(s)
-				if v != "" {
-					t.Errorf("failed publish returned %s", v)
-				}
-				return e
-			})
-			var eventID string
-			plan[len(plan)-3].capture = func(args []driver.NamedValue) {
-				projection.rows = append(projection.rows, []driver.Value{tc.kind, args[2].Value, args[4].Value, args[5].Value})
-			}
-			plan[len(plan)-2].capture = func(args []driver.NamedValue) { eventID = hex.EncodeToString(args[0].Value.([]byte)) }
-			v, err := publish(contractStore(t, plan...))
-			if err != nil || len(v) != 32 || v != eventID {
-				t.Fatalf("event %s vs %s: %v", v, eventID, err)
-			}
-			lock.rows = [][]driver.Value{{tc.version + 1}}
-			if _, err := publish(contractStore(t, call("BEGIN"), lock, call("ROLLBACK"))); !errors.Is(err, ErrVersionConflict) {
-				t.Fatal(err)
-			}
+			exercisePublish(t, fs, tc, &projection)
 		})
 	}
 	if t.Failed() {
 		return
 	}
-	manifest, err := contractStore(t, projection).LoadPublishedManifest(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	li := manifest.LineItems[ctlItem]
-	if manifest.Version != "00000000000000000019" || !li.Active || !li.PaceDaily || li.SitePage != "/news" || li.SiteDomain != "example.test" || li.BannerWidth != 300 || li.DailyBudgetMicros != 100000 || len(li.CreativeIDs) != 1 || li.CreativeIDs[0] != ctlCreative || !manifest.Campaigns[ctlCampaign].Active || len(manifest.Campaigns[ctlCampaign].LineItemIDs) != 1 {
-		t.Fatalf("unexpected manifest %+v", manifest)
-	}
-	list := tenantCall("aggregate_type = 'creative'", raw(ctlCreative), 19, projection.rows[1][3])
-	list.rows = append(list.rows, []driver.Value{raw(ctlItem), 20, "{}"})
-	ads, err := contractStore(t, list).ListPublishedCreatives(t.Context())
-	if err != nil || len(ads) != 1 || ads[0].AssetSHA256 != m.SHA256 || ads[0].LandingURLHost != "example.test" || ads[0].Version != 19 {
-		t.Fatalf("%+v %v", ads, err)
-	}
+	checkManifest(t, projection)
+	checkWhitelist(t, projection, m)
 	for _, bad := range []struct {
 		name, kind, id string
 		steps          []dbCall
@@ -139,6 +99,63 @@ func TestPublishProjectionPipeline(t *testing.T) {
 	}
 }
 
+type publicationCase struct {
+	kind, id        string
+	version         int64
+	checks, payload []dbCall
+}
+
+func exercisePublish(t *testing.T, fs *assets.FileStore, tc publicationCase, projection *dbCall) {
+	lock := resourceCall("SELECT version FROM "+tc.kind+" WHERE tenant_id = ? AND "+tc.kind+"_id = ? FOR UPDATE", tc.id, tc.version)
+	plan := append([]dbCall{call("BEGIN"), lock}, tc.checks...)
+	plan = append(plan, tenantCall("INSERT INTO dsp_config_manifest_clock"), tenantCall("SELECT manifest_version", tc.version+10))
+	plan = append(plan, tc.payload...)
+	write := tenantCall("INSERT INTO dsp_published_config").bind(1, tc.kind).bind(2, raw(tc.id)).bind(3, tc.version).bind(4, tc.version+10)
+	event := call("INSERT INTO dsp_config_outbox").bind(1, raw(ctlTenant)).bind(2, tc.kind).bind(3, raw(tc.id)).bind(4, tc.version)
+	plan = append(plan, write, event, call("COMMIT"))
+	publish := func(s *SQLStore) (string, error) {
+		s.SetAssetStore(fs)
+		return s.Publish(t.Context(), tc.kind, tc.id, uint64(tc.version))
+	}
+	verifyFailures(t, plan, func(s *SQLStore) error {
+		v, e := publish(s)
+		if v != "" {
+			t.Errorf("failed publish returned %s", v)
+		}
+		return e
+	})
+	var eventID string
+	plan[len(plan)-3].capture = func(args []driver.NamedValue) {
+		projection.rows = append(projection.rows, []driver.Value{tc.kind, args[2].Value, args[4].Value, args[5].Value})
+	}
+	plan[len(plan)-2].capture = func(args []driver.NamedValue) { eventID = hex.EncodeToString(args[0].Value.([]byte)) }
+	v, err := publish(contractStore(t, plan...))
+	if err != nil || len(v) != 32 || v != eventID {
+		t.Fatalf("event %s vs %s: %v", v, eventID, err)
+	}
+	lock.rows = [][]driver.Value{{tc.version + 1}}
+	if _, err := publish(contractStore(t, call("BEGIN"), lock, call("ROLLBACK"))); !errors.Is(err, ErrVersionConflict) {
+		t.Fatal(err)
+	}
+}
+func checkManifest(t *testing.T, projection dbCall) {
+	manifest, err := contractStore(t, projection).LoadPublishedManifest(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	li := manifest.LineItems[ctlItem]
+	if manifest.Version != "00000000000000000019" || !li.Active || !li.PaceDaily || li.SitePage != "/news" || li.SiteDomain != "example.test" || li.BannerWidth != 300 || li.DailyBudgetMicros != 100000 || len(li.CreativeIDs) != 1 || li.CreativeIDs[0] != ctlCreative || !manifest.Campaigns[ctlCampaign].Active || len(manifest.Campaigns[ctlCampaign].LineItemIDs) != 1 {
+		t.Fatalf("unexpected manifest %+v", manifest)
+	}
+}
+func checkWhitelist(t *testing.T, projection dbCall, m assets.Metadata) {
+	list := tenantCall("aggregate_type = 'creative'", raw(ctlCreative), 19, projection.rows[1][3])
+	list.rows = append(list.rows, []driver.Value{raw(ctlItem), 20, "{}"})
+	ads, err := contractStore(t, list).ListPublishedCreatives(t.Context())
+	if err != nil || len(ads) != 1 || ads[0].AssetSHA256 != m.SHA256 || ads[0].LandingURLHost != "example.test" || ads[0].Version != 19 {
+		t.Fatalf("%+v %v", ads, err)
+	}
+}
 func TestProjectionFailureBoundaries(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

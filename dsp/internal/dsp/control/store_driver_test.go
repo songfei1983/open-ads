@@ -77,7 +77,7 @@ func (d *contractDriver) next(q string, args []driver.NamedValue) dbCall {
 	d.t.Helper()
 	q = strings.Join(strings.Fields(q), " ")
 	if len(d.pending) == 0 || !strings.Contains(q, d.pending[0].match) {
-		d.t.Fatalf("unexpected driver call %s, remaining %v", q, d.pending)
+		d.t.Fatalf("unexpected driver call %s, remaining calls %d", q, len(d.pending))
 	}
 	c := d.pending[0]
 	d.pending = d.pending[1:]
