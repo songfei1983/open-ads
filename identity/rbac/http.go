@@ -64,7 +64,9 @@ func newHandler(db *sql.DB, credentials map[string]Session, f *Fence) (http.Hand
 	for _, resource := range []string{"organizations", "memberships", "role-bindings"} {
 		mux.HandleFunc("POST /admin/v2/"+resource, h.route(resource))
 	}
-	mux.HandleFunc("DELETE /admin/v2/role-bindings/{id}", h.route("role-bindings"))
+	for _, resource := range []string{"organizations", "memberships", "role-bindings"} {
+		mux.HandleFunc("DELETE /admin/v2/"+resource+"/{id}", h.route(resource))
+	}
 	return mux, nil
 }
 
@@ -86,10 +88,10 @@ func (h synthetic) route(resource string) http.HandlerFunc {
 			h.catalog(w, r, session, resource)
 			return
 		}
-		h.detail(w, r, session)
+		h.detail(w, r, session, resource)
 	}
 }
-func (h synthetic) detail(w http.ResponseWriter, r *http.Request, session Session) {
+func (h synthetic) detail(w http.ResponseWriter, r *http.Request, session Session, resource string) {
 	if r.URL.RawQuery != "" {
 		writeFailure(w, 400, "bad_request")
 		return
@@ -100,7 +102,7 @@ func (h synthetic) detail(w http.ResponseWriter, r *http.Request, session Sessio
 		return
 	}
 	if r.Method == http.MethodDelete {
-		h.vote(w, r, session, ID(id))
+		h.vote(w, r, session, ID(id), resource)
 		return
 	}
 	row, err := h.read(r.Context(), session, ID(id))

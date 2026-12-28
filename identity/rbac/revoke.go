@@ -11,10 +11,11 @@ import (
 	"github.com/google/uuid"
 )
 
-func (h synthetic) vote(w http.ResponseWriter, r *http.Request, s Session, id ID) {
+func (h synthetic) vote(w http.ResponseWriter, r *http.Request, s Session, id ID, resource string) {
 	p := s.Subject
 	admin := Binding{"tenant_admin", "tenant", p.Tenant}
-	if p.Service || !hasGrant(s, admin) || !Eligible(p, admin, "tenant", p.Tenant, "binding.manage") {
+	action := map[string]string{"organizations": "organization.manage", "memberships": "membership.manage", "role-bindings": "binding.manage"}[resource]
+	if p.Service || !hasGrant(s, admin) || !Eligible(p, admin, "tenant", p.Tenant, action) {
 		writeFailure(w, 404, "not_found")
 		return
 	}
@@ -29,7 +30,7 @@ func (h synthetic) vote(w http.ResponseWriter, r *http.Request, s Session, id ID
 		writeFailure(w, 400, "bad_request")
 		return
 	}
-	status := h.revoke(r.Context(), s, id, version)
+	status := h.revoke(r.Context(), s, id, version, resource)
 	if status == 204 && h.fence != nil && h.fence.Recover(r.Context(), p.Tenant) != nil {
 		writeFailure(w, 503, "revocation_committed_fence_pending")
 		return
@@ -52,7 +53,7 @@ func hasGrant(s Session, want Binding) bool {
 
 // All membership writers must take the tenant lock first. Revocation never
 // grants access, and the synthetic route cannot remove an administrator.
-func (h synthetic) revoke(ctx context.Context, s Session, id ID, version uint64) (result int) {
+func (h synthetic) revoke(ctx context.Context, s Session, id ID, version uint64, resource string) (result int) {
 	if h.repo.DB == nil {
 		return 503
 	}
@@ -80,17 +81,28 @@ func (h synthetic) revoke(ctx context.Context, s Session, id ID, version uint64)
 	if status := liveAdmin(ctx, tx, p.Tenant, p.Actor[:], p.Membership[:], p.Organization[:], p.Kind); status != 0 {
 		return status
 	}
-	status := recordVote(ctx, tx, p, id, version)
+	return finishRemoval(ctx, tx, p, resource, id, version)
+}
+
+func finishRemoval(ctx context.Context, tx *sql.Tx, p Principal, resource string, id ID, version uint64) int {
+	var status int
+	action, change := resource+".revoke", "revoke"
+	if resource == "role-bindings" {
+		status = recordVote(ctx, tx, p, id, version)
+		resource = "role_binding"
+		action = "binding.revoke.confirm"
+		if status == 202 {
+			action, change = "binding.revoke.request", "none"
+		}
+	} else {
+		status = removeLeaf(ctx, tx, p, resource, id, version)
+	}
 	if status != 202 && status != 204 {
 		return status
 	}
-	action, change := "binding.revoke.request", "none"
-	if status == 204 {
-		action, change = "binding.revoke.confirm", "revoke"
-	}
 	event, request := uuid.New(), uuid.New()
-	_, err = tx.ExecContext(ctx, `INSERT INTO audit_event(tenant_id,id,actor_id,request_id,action_name,resource_type,resource_id,policy_version,outcome,change_kind,occurred_at)
- VALUES (?,?,?,?,?,'role_binding',?,1,'allow',?,UTC_TIMESTAMP(6))`, p.Tenant[:], event[:], p.Actor[:], request[:], action, id[:], change)
+	_, err := tx.ExecContext(ctx, `INSERT INTO audit_event(tenant_id,id,actor_id,request_id,action_name,resource_type,resource_id,policy_version,outcome,change_kind,occurred_at)
+ VALUES (?,?,?,?,?,?,?,1,'allow',?,UTC_TIMESTAMP(6))`, p.Tenant[:], event[:], p.Actor[:], request[:], action, resource, id[:], change)
 	if err != nil || tx.Commit() != nil {
 		return 503
 	}

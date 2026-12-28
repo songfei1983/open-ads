@@ -201,3 +201,37 @@ func TestFenceHTTP(t *testing.T) {
 		t.Fatal("old session")
 	}
 }
+
+func TestFenceRemove(t *testing.T) {
+	f := liveFence(t)
+	run := func(q string, args ...any) { execute(t, f.identity, q, args...) }
+	p, creds, keys := seedRevocation(t, run, ID{93})
+	execute(t, f.supply, "INSERT INTO tenant_fence VALUES (?,'supply',2)", p.Tenant[:])
+	execute(t, f.demand, "INSERT INTO tenant_fence VALUES (?,'demand',2)", p.Tenant[:])
+	if err := f.Recover(t.Context(), p.Tenant); err != nil {
+		t.Fatal(err)
+	}
+	h, err := f.NewFencedHandler(creds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := uuid.New()
+	run("INSERT INTO organization(tenant_id,id,name,kind) VALUES (?,?,'leaf','agency')", p.Tenant[:], leaf[:])
+	execute(t, f.demand, "CREATE TRIGGER reject_remove BEFORE UPDATE ON tenant_fence FOR EACH ROW SIGNAL SQLSTATE '45000'")
+	w := removeHTTP(t.Context(), h, keys[0], "organizations/"+leaf.String(), `"1"`)
+	if w.Code != 503 || !strings.Contains(w.Body.String(), "revocation_committed_fence_pending") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	probeWrite(t, f, p, false)
+	p.Epoch = 3
+	probeWrite(t, f, p, false)
+	execute(t, f.demand, "DROP TRIGGER reject_remove")
+	if err := f.Recover(t.Context(), p.Tenant); err != nil {
+		t.Fatal(err)
+	}
+	probeWrite(t, f, p, true)
+	var version int
+	if err := f.identity.QueryRowContext(t.Context(), "SELECT version FROM organization WHERE tenant_id=? AND id=? AND revoked_at IS NOT NULL", p.Tenant[:], leaf[:]).Scan(&version); err != nil || version != 2 {
+		t.Fatal(err, version)
+	}
+}

@@ -239,7 +239,8 @@
             "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Revoke without deleting history"
+        "summary": "Revoke without deleting history",
+        "description": "Human tenant administrators only. Non-cascading soft revocation. Reject active children, memberships or scoped bindings with 409. Strong If-Match required. Retries after revocation return 404 without mutation. Reconcile uncertain commits by tenant, resource, version and audit. A committed revocation awaiting fence acknowledgement returns 503 revocation_committed_fence_pending."
       }
     },
     "/admin/v2/memberships": {
@@ -471,7 +472,8 @@
             "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Revoke without deleting history"
+        "summary": "Revoke without deleting history",
+        "description": "Human tenant administrators only. Non-cascading soft revocation. Reject any active binding, including tenant administrators with 409. Strong If-Match required. Retries after revocation return 404 without mutation. Reconcile uncertain commits by tenant, resource, version and audit. A committed revocation awaiting fence acknowledgement returns 503 revocation_committed_fence_pending."
       }
     },
     "/admin/v2/role-bindings": {

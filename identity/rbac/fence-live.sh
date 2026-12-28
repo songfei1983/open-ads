@@ -51,3 +51,4 @@ for cid in $ids; do wait_db "$cid"; done
 ports
 go test -tags 'rbaclive fencecheck' -race -count=1 -v -run '^TestFenceAfterRestart$' .
 go test -tags 'rbaclive fencecheck' -race -count=1 -v -run '^TestFenceHTTP$' .
+go test -tags 'rbaclive fencecheck' -race -count=1 -v -run '^TestFenceRemove$' .
