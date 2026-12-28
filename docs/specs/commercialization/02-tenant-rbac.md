@@ -1,6 +1,6 @@
 # SPEC-02 · 多租户、组织与细粒度 RBAC
 
-状态：Draft（02.1 本地完成，02.2 合成读与双人撤销原型）｜阶段 A｜基线 main @ df89189（2026-12-28 JST）
+状态：Draft（02.1 本地完成，02.2 合成管理与三库栅栏部分完成）｜阶段 A｜基线 main @ df89189（2026-12-28 JST）
 
 前置：[SPEC-01](01-release-security.md)｜用户差距维度：4｜[统一交付标准](README.md) · [Roadmap](../../plan/commercialization-roadmap.md)
 
@@ -67,3 +67,15 @@ SSP/DSP 的 SQLStore/预算构造时绑定 tenant，DMP 有租户作用域，P12
 - identity 下 `GOWORK=off go mod tidy -diff`、`go vet -tags rbaclive ./rbac`、`golangci-lint run --build-tags rbaclive ./rbac` 通过。初轮编辑与编译错误、错误处理和函数复杂度 lint 问题均已修复。
 - `go test -race -count=1 -cover ./rbac` 90.3%。`sh rbac/live.sh` 使用临时随机回环端口、真实 Go MySQL 驱动和 MariaDB，8/8 无跳过，race 94.3%。GET 经本机 HTTP，DELETE 经 handler 与 ResponseRecorder。覆盖同 ID 双租户、伪造头、服务与人员撤销、成员和角色撤销、旧纪元、独立复核、审计触发器故障回滚及并发复核仅一次成功。
 - 仓库根目录 `make coverage COVERAGE_FLAGS=--check` 41/41，rbac 159/176，临时证据 $TMPDIR/open-ads-cover-0b6r7ts0。全量真实集成 34 包与 16+4 E2E 本轮未跑，冻结分母不变。
+
+### 02.2 · 三库栅栏和管理契约本地候选
+
+代码 `e23a379824901481c9fdf7c17df9011dcf7374dd`，基于 d01eacd。708efcd 栅栏，5ad5e45 管理查询，839cbaf 创建，e23a379 独立授权审批。替代上轮“栅栏未实现”的本地状态。生产仍关闭。身份库在 000002 后顺序执行 000003–000005；另在两个隔离目标库分别执行 identity/rbac/target/000001，显式配置每租户的 supply、demand 与初始 epoch。空表可逆序回退，已有数据保留审批、幂等与纪元，停止入口，不通过降版恢复权限。
+
+**栅栏协议**。仅在可信配置中通过 NewFence 注入三个独立 MariaDB 主库。使用 NewFencedHandler 替代单库构造器并由目标适配器在授权后调用 WithWrite。目标持有租户行共享锁到事务结束，在线比对会话、目标、本次身份库 epoch 和 released_epoch。无记录、错目标、不匹配或不可达都拒绝。调用方仍须限定 DML 租户、禁止另开连接或提前提交。此接口只保证纪元，不能代替权限判断。
+
+身份库同一事务确认角色变更、审计和递增 epoch，旧放行记录立即失配。已准入的事务可能在身份库提交后完成。Recover 只从主库读当前纪元，依次排他更新两目标，等候旧事务排空并回读持久值，最后按身份库当前纪元条件放行。没有跨库原子提交。目标超时可能已执行，不能据此降低 epoch。身份提交已知、后续确认失败返回 503 和对应 committed_fence_pending 错误；仅重做 Recover，禁止重放业务变更。最后放行丢回复时可能已经全部完成，须回查。目标提交未知返回 ErrCommitUnknown，业务按自身幂等键对账。身份提交未知仍须依据审计与申请记录核对。未实现自动恢复、主从切换、备份回滚检测和实际业务接流。禁止使用滞后副本或旧备份。
+
+**管理范围**。显式构造的合成 v2 共 10/12 个操作。三种集合仅活跃人员管理员读取，游标绑定租户、主体、成员、纪元和集合，实例重建后须重新分页。组织详情保留显式只读范围。POST 组织和成员以租户、可信 actor、UUID Idempotency-Key 和规范内容校验重放，成员不自动获权。POST 角色绑定以租户内共享 UUID 申请，五分钟内两名不同人员管理员提交相同内容，复核对象版本、身份和范围。拒绝自授、服务账户非只读授权及新增 tenant_admin。确认、审计、绑定、epoch 同事务。申请过期或内容变化需新键。组织和成员 DELETE 尚未接入，需先冻结下属资源、最后管理员与级联撤销处理。拒绝事件独立审计、真实身份唯一性、付款审批及 02.3/02.4 仍待处理。
+
+**同候选复验**。make migration-check、python3 identity/migrations/check.py、identity 下 go vet -tags 'rbaclive fencecheck' ./rbac 与 golangci-lint run --build-tags rbaclive,fencecheck ./rbac 通过。sh identity/rbac/fence-live.sh 三项 race 通过，独立三容器真实重启、部分确认、超时、双租户和 HTTP 撤销后恢复。首轮错误假设超时等于回滚，重启时实际目标已推进；改为单独核验未知结果，并用数据库触发器确定性制造部分失败。sh identity/rbac/live.sh 20/20 无跳过（含单测和真实驱动），90.7%。首轮默认覆盖 72.4% 和 lint 复杂度等问题已修正，最终 make coverage COVERAGE_FLAGS=--check 41/41，rbac 504/579（87.05%）。Mac 临时日志 $TMPDIR/spec022.umjMb09s，默认原始 profile $TMPDIR/open-ads-cover-6dm7f6sn。未重跑全量集成 34 包、16+4 真实 E2E，未验收生产或远端 CI。
