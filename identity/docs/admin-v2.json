@@ -140,7 +140,7 @@
             }
           }
         },
-        "description": "Human tenant administrators only. Same actor, key and normalized fields replay the original creation. Key reuse with another payload returns 409. No implicit grants."
+        "description": "Human tenant administrators only. Same actor, key and normalized fields replay the original creation. Key reuse with another payload or after revocation/version change returns 409. No implicit grants."
       }
     },
     "/admin/v2/organizations/{id}": {
@@ -373,7 +373,7 @@
             }
           }
         },
-        "description": "Human tenant administrators only. Same actor, key and normalized fields replay the original creation. Key reuse with another payload returns 409. No implicit grants."
+        "description": "Human tenant administrators only. Same actor, key and normalized fields replay the original creation. Key reuse with another payload or after revocation/version change returns 409. No implicit grants."
       }
     },
     "/admin/v2/memberships/{id}": {

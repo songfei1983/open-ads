@@ -192,6 +192,21 @@ func receipt(ctx context.Context, tx *sql.Tx, p Principal, key uuid.UUID, digest
 	if !bytes.Equal(previous, digest[:]) {
 		return 409
 	}
+	table := "organization"
+	if item.Actor != nil {
+		table = "membership"
+	}
+	var version uint64
+	err = tx.QueryRowContext(ctx, "SELECT version FROM "+table+" WHERE tenant_id=? AND id=? AND revoked_at IS NULL", p.Tenant[:], item.ID[:]).Scan(&version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 409
+	}
+	if err != nil {
+		return 503
+	}
+	if version != item.Version {
+		return 409
+	}
 	return 201
 }
 

@@ -4,6 +4,7 @@ package rbac
 
 import (
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -103,4 +104,31 @@ func TestRaceGrantRemoval(t *testing.T) {
 	if err != nil || n != 0 {
 		t.Fatal("dangling grant", err, n)
 	}
+}
+
+func TestRevokeCreateReplay(t *testing.T) {
+	db, run := liveDB(t)
+	_, users, keys := seedRevocation(t, run, ID{96})
+	token, key := keys[0], uuid.NewString()
+	h, err := NewSyntheticHandler(db, users)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const body = `{"name":"replay","kind":"agency"}`
+	w := postResource(t, h, token, "organizations", key, body, 201)
+	var row record
+	if err := json.Unmarshal(w.Body.Bytes(), &row); err != nil {
+		t.Fatal(err)
+	}
+	if code := removeHTTP(t.Context(), h, token, "organizations/"+row.ID.String(), `"1"`).Code; code != 204 {
+		t.Fatal(code)
+	}
+	s := users[token]
+	s.Subject.Epoch++
+	users[token] = s
+	h, err = NewSyntheticHandler(db, users)
+	if err != nil {
+		t.Fatal(err)
+	}
+	postResource(t, h, token, "organizations", key, body, 409)
 }
