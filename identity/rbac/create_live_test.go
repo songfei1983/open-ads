@@ -54,7 +54,7 @@ func checkCreation(t *testing.T, db *sql.DB, p Principal, orgs, receipts, audits
 	t.Helper()
 	var o, r, a, b int
 	err := db.QueryRowContext(t.Context(), `SELECT (SELECT count(*) FROM organization WHERE tenant_id=?),
- (SELECT count(*) FROM creation_receipt WHERE tenant_id=?),(SELECT count(*) FROM audit_event WHERE tenant_id=? AND actor_id=?),
+ (SELECT count(*) FROM creation_receipt WHERE tenant_id=?),(SELECT count(*) FROM audit_event WHERE tenant_id=? AND actor_id=? AND outcome='allow' AND change_kind='create'),
  (SELECT count(*) FROM role_binding WHERE tenant_id=?)`, p.Tenant[:], p.Tenant[:], p.Tenant[:], p.Actor[:], p.Tenant[:]).Scan(&o, &r, &a, &b)
 	if err != nil || o != orgs || r != receipts || a != audits || b != 1 {
 		t.Fatalf("creation state %d %d %d %d %v", o, r, a, b, err)

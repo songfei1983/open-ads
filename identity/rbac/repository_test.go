@@ -61,3 +61,7 @@ func TestRepository(t *testing.T) {
 		}
 	}
 }
+
+func (stubConn) ExecContext(context.Context, string, []driver.NamedValue) (driver.Result, error) {
+	return driver.RowsAffected(1), nil
+}

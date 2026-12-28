@@ -80,6 +80,9 @@ func (h synthetic) route(resource string) http.HandlerFunc {
 			writeFailure(w, 401, "unauthenticated")
 			return
 		}
+		audit := &denialWriter{ResponseWriter: w, db: h.repo.DB, actor: session.Subject, method: r.Method, resource: resource}
+		defer audit.record(r.Context())
+		w = audit
 		if r.Method == http.MethodPost {
 			h.create(w, r, session, resource)
 			return
@@ -136,8 +139,12 @@ func (h synthetic) read(ctx context.Context, s Session, id ID) (Organization, er
 }
 
 func writeFailure(w http.ResponseWriter, status int, code string) {
+	request := uuid.New()
+	if audit, ok := w.(*denialWriter); ok && (status == 403 || status == 404 || status == 409) {
+		audit.request = request
+	}
 	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(map[string]string{"code": code, "request_id": uuid.NewString()}); err != nil {
+	if err := json.NewEncoder(w).Encode(map[string]string{"code": code, "request_id": request.String()}); err != nil {
 		return
 	}
 }
