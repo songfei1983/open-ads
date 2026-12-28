@@ -157,3 +157,13 @@ A 的另外两名管理员经代理撤销所有者兼任的 publisher_operator�
 go test -race -count=1 -cover ./console ./identity/rbac、go vet -tags consolelive,ownere2e ./console、golangci-lint run --build-tags consolelive,ownere2e ./console、make migration-check 均通过。初次 lint 两项已修正。sh identity/rbac/live.sh 31/31，728/802。sh console/session-live.sh 2/2，sh dsp/scripts/synthetic/browser.sh 与 sh ssp/scripts/synthetic/browser.sh 回归通过。make coverage COVERAGE_FLAGS=--check 41/41，Console 469/525，RBAC 693/802。
 
 **场景 2 最小差距**。DSP control.SQLStore.UploadAsset 先写文件再通过 db 登记，000002 素材表仅按 tenant_id、asset_ref 索引。需独立广告主归属记录、失败文件隔离和重试策略。CampaignAccess.Do 当前仅允许 order.read/create。增加 creative.upload 和 campaign.publish 时，须在 demand 栅栏内核验分配广告主、素材归属及当前版本。SQLStore.Publish 自启事务且 publishProjection 直接提交，需先抽出调用方持有事务的投影与 outbox 写入，连同主体审计、幂等回执一起提交，保留 v1 行为。异步交付、缓存、回调及竞价预算隔离仍须单独验证。
+
+### 02.4b · 场景 2 私有素材上传（局部，仍 1/4）
+
+代码 `3522817e417dcd62c2ff319425c0cd5af8003eb8`。仅显式 NewSyntheticUploadHandler，隔离监听器必须设置读取超时，调用方提供独占私有 FileStore 根目录，禁止与 v1、静态服务或任何投递进程共享。POST /admin/v2/advertisers/{advertiser}/assets，Bearer、32 位小写十六进制 Idempotency-Key、已知长度的原始图片（最小 1 字节，最大 10 MiB），每实例最多四个在途请求。在锁外有界接收，随后 demand 栅栏内实时核验 creative.upload、分配组织、活动租户与广告主，使用现有图片校验和不可变文件适配器。201 仅返回服务端生成的素材 ID。POST 同集合下 /{asset}/verify 空正文，重新核权并按租户、广告主、素材查回执及校验文件，成功 204，越界 404。无下载、发布或 v1 注册。
+
+合成迁移 dsp/scripts/synthetic/000002_upload.up.sql 独立于默认启动。单行归属回执记录主体、纪元、请求键、文件引用、摘要、尺寸与时间。相同租户、广告主、主体、键和内容重放返回原 ID，异内容 409。文件与 DB 无分布式原子性。文件失败不提交，DB 失败后文件在私有根内不可经路由访问。提交未知 503 必须以相同授权、键、内容重试并核对回执。缺失或损坏文件核验失败。相同内容可共享租户内不可变字节，禁止失败时按哈希删除。测试使用临时目录随隔离环境销毁。持久环境尚无自动清理，须停写排空、排除未知提交并核对全部归属记录后才可离线清理无引用文件。非空回退 1644 保留审计。
+
+- 原始记录 $TMPDIR/spec02upload.RFHryaEG。sh dsp/scripts/synthetic/upload.sh 通过 TestScopedUploadLive，真实 HTTP、三台独立 MariaDB 与本地文件。空表 up/down/up，注入回执失败 503、孤立文件实际存在、路径访问与无归属核验 404、重试与服务重建、同内容不同租户 ID、同租户已授权其他广告主不能引用、未分配代理及财务拒绝、双人撤销后旧纪元拒绝。两条可信回执，v1 注册与 outbox 均零。非空 down 按预期拒绝。
+- sh dsp/scripts/synthetic/delegation.sh 通过，sh identity/rbac/live.sh 31/31（728/803）。go test -race -count=1 -cover ./dsp/internal/dsp/control ./identity/rbac ./dsp/internal/dsp/assets 通过，88.2%、86.3%、85.2%。前两包 go vet -tags draftlive 与 golangci-lint run --build-tags draftlive 通过，初次 lint 预分配提示已修正。make migration-check 通过。make coverage COVERAGE_FLAGS=--check 41/41，DSP control 1415/1604，RBAC 693/803。
+- 未接浏览器上传、素材投递、发布事务、缓存、回调或竞价。未复跑 34 包集成和 16+4 E2E。
