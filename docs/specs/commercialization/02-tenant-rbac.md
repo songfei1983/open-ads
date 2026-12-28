@@ -136,3 +136,12 @@ sh console/session-live.sh 2/2（TLS HTTP + 隔离 MariaDB 13.1 双租户同组�
 - sh ssp/scripts/synthetic/browser.sh 通过。Playwright 用本机 Chrome 两个独立上下文并发登录，测试证书限定本次公钥。真实 TLS Console、回环 HTTP SSP、三台独立 MariaDB，Go 两端 race。同媒体与广告位 ID 在两租户分别读取 A、B，直接 URL、跨域业务接口及缺失 CSRF 拒绝，浏览器请求与响应无 Authorization 头。A 发布后读 v2，B 在读后撤权，发布 404、刷新清空并禁用。核查 A 版本、审计回执、投影、待投递事件各按预期，B 无发布变更。初次缺 Playwright 对应 Chromium，改用本机 Chrome。测试辅助函数初次 lint 复杂度问题已拆分。
 - sh ssp/scripts/synthetic/check.sh 2/2，重启与迁移通过，非空回退按预期 1644 保护审计。sh console/session-live.sh 2/2。go test -race -count=1 -cover ./console ./ssp/internal/ssp/control 通过。两包 go vet -tags consolelive,inventorylive,publisherbrowser 和 golangci-lint run --build-tags consolelive,inventorylive,publisherbrowser 通过。make coverage COVERAGE_FLAGS=--check 41/41，Console 355/400，SSP control 1496/1735。
 - 合成页面独立于常规 Console SPA，仍缺其他角色工作台、双租户同名并发发布与归因隔离、实际投递。未复验全量 34 包集成、原 16 和新增 4 个 E2E，不能计作冻结场景通过。
+
+### 02.3f · 广告主和代理商暂停草稿、财务负向权限
+
+委派测试 `04bedc127e9d1c11dd4ccc9e7e7647627564ac4a`，实测代码 `2254c05b197749b76f6f5140b6ee64d63a8ede83`。newDraftConsole 仅在隔离环境装配，共用媒体工作台 TLS 会话、一次性票据、HttpOnly Cookie 和 CSRF。工作台角色仅决定展示及权限上限。服务器固定广告主，重建 DSP v2 请求，只开放创建暂停草稿和按 ID 读取。相同开始时间在本页沿用请求键，刷新或重新登录后不保证沿用，提交未知须先核对。无发布、素材、预算、支付或导出。财务席位隐藏工具并拒绝直达。
+
+- sh dsp/scripts/synthetic/delegation.sh 1/1。三台独立 MariaDB，真实 IAM fenced handler 双管理员授予和撤销 agency_operator，重复同人确认 409，两次操作合计四条允许审计。代理会话故意多声明一个实际存在的广告主，实时 SQL 拒绝未分配范围。广告主和代理跨租户互读、财务直接读写均 404。撤权后旧纪元 503，另一租户正常。首次遗漏回执迁移导致 503，补齐后通过。
+- sh dsp/scripts/synthetic/browser.sh 1/1。真实 Chrome 三个独立上下文、TLS Console 和 HTTP DSP。两租户同广告主 ID 并发创建、重放，代理跨租户读取 404，直达越权、缺失 CSRF、财务越权拒绝。双管理员撤销后旧会话读写均 503。核实两个主体与纪元对应两条回执和两个草稿，发布 outbox 为零。sh dsp/scripts/synthetic/check.sh 2/2，含重启、审计失败回滚、同 ID 隔离和回退 1644 保留审计。sh ssp/scripts/synthetic/browser.sh 与 sh console/session-live.sh 回归通过。
+- go test -race -count=1 -cover ./console ./dsp/internal/dsp/control，两个包 go vet -tags consolelive,publisherbrowser,draftlive,draftbrowser 及 golangci-lint run --build-tags consolelive,publisherbrowser,draftlive,draftbrowser，make migration-check 均通过。make coverage COVERAGE_FLAGS=--check 核心 41/41，Console 404/455，DSP control 1318/1498。
+- 冻结 1 的所有者创建组织与成员、冻结 2 的上传发布、异步回调、缓存和竞价预算尚未完成。未验收财务正向场景、生产接线或常规 SPA。全量 34 包集成和 16+4 E2E 未复跑，以上仅局部证据。
