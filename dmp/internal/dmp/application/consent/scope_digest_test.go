@@ -3,10 +3,13 @@
 package consent
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCheckpointScopeDigest(t *testing.T) {
@@ -47,5 +50,45 @@ func TestStoredWithdrawalBinding(t *testing.T) {
 		validTarget(s.Tenant, s.SubjectRef, s.DenyEpoch, nil, digest) ||
 		validTarget(s.Tenant, s.SubjectRef, s.DenyEpoch, data, nil) {
 		t.Fatal("unbound target accepted")
+	}
+}
+
+func TestStoredOrderBinding(t *testing.T) {
+	ctx := t.Context()
+	s, _, key := fixture(t)
+	adv := strings.Repeat("a", 32)
+	s.Tenant, s.Provider, s.Purpose, s.KeyID = "order-test", "synthetic", "attribution", "report-v1"
+	s.Recipient, s.RequestBinding = "dsp-report", "order/"+adv
+	s.SubjectRef = fmt.Sprintf("%x", sha256.Sum256([]byte("fixture-report/v1/"+s.Tenant+"/"+adv)))
+	scope := orderScope(s)
+	if scope == "" {
+		t.Fatal("missing source scope")
+	}
+	bad := s
+	bad.SubjectRef = strings.Repeat("f", 64)
+	if orderScope(bad) != "" {
+		t.Fatal("wrong subject")
+	}
+	bad = s
+	bad.RequestBinding = "order/other"
+	if orderScope(bad) != "" {
+		t.Fatal("arbitrary target")
+	}
+	a := replica(t, s, key)
+	if err := a.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.provision(ctx, s, time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := a.BeginDeny(ctx, s.SubjectRef); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var n int
+	err := a.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM synthetic_withdrawal_task WHERE tenant=? AND subject_ref=? AND scope_digest=? AND deny_epoch=8 AND action='unlink_order' AND state='pending' AND claim_id IS NULL", s.Tenant, s.SubjectRef, scope).Scan(&n)
+	if err != nil || n != 1 {
+		t.Fatal("unexpected source task", err)
 	}
 }
