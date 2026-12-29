@@ -147,3 +147,12 @@ UTC 候选 `9656b79313a6c9681c909d126f75be98a1876f9e` 初测缺 occurred_at 未�
 - 同租户另经签名 HTTP 提交合成订单 v2 再 v1，同版重放 200、冲突 409。两租户转化 ID 相同，逐条核对 6000 和关联退款 -400，净额各 5600。订单独立于计费活动，未证明点击归因。资金冲正只在权威账本核对，未把它当作归因退款或新增资金执行器。
 - 两次退款写入后丢回复，重启双源与分析库，新进程恢复。首租户额外注入分析队列坏版本，重复隔离且水位保持 2，另一租户可恢复。未强制消费者在提交窗口崩溃，冻结 #3 暂不计通过，仍 1/4。
 - `sh ssp/scripts/synthetic/projection.sh` 复测通过，原始证据 `$TMPDIR/projection.OmFyPrTI`，ledger 616/674、conversion 67/69、共享 projection 94/107，均超过 85%。对 ./dsp/internal/dsp/conversion、./identity/projection 和 ./ssp/internal/ssp/ledger 执行 `go vet -tags projectionlive,financeprojection` 与 `golangci-lint run --build-tags projectionlive,financeprojection` 通过。未运行无关全量门禁。
+
+### 03.3 冻结 #3 通过，新增 2/4（#2、#3）
+
+候选 `2f6ead73009825cf5a105376b813ce6fa5e7ecec`。本地合成 `sh dsp/scripts/synthetic/worker.sh --measurement` 带 race，TestFrozenFinance 两租户并发审批通过，TestJointProjection 重启前后 2/2。主日志 `$TMPDIR/tmp.JAdmUCYkA0`，子日志 `$TMPDIR/spec02-publish.q6AA33z2/{before,after}.log`。首测缺失 killRefundConsumer 和 verifyWindow，补齐后整理错误处理与函数长度。以下按冻结 B 判据核对。
+
+- 真实签名订单 v2 先于 v1，同版重复 200、异内容 409，两租户相同转化 ID。每租户独立子进程运行真实 Step。代理收到 ClickHouse 成功 INSERT 完整回复后通过管道通知父进程，阻塞响应。父进程读到 seq 2 待确认、ack 1、指定退款物理与逻辑各一条，才对该子进程发 SIGKILL。Wait 确认 PID 28172、28173 都由该信号退出。没有按延时猜测提交窗口。
+- 强杀后及两 MariaDB 和 ClickHouse 重启后 ack 仍为 1。新进程回查已有内容、本地确认到 2，每租户物理和逻辑行数均保持 3。按曝光 ID 核对应付 60，逐笔核对扣款 60 及关联冲正 -20、-30，净额 40、30。前后账本引用及金额摘要相同。独立转化 6000 与关联退款 -400 对应源净值 5600。
+- A 的下一条坏版本连续两次隔离，ack 保持 2。B 继续接收 v4、迟到 v3、重复 v4，累计退款 1000，只追加 -600，按原转化 ID 读取物理与逻辑退款明细均为 [-600,-400]，净值 5000，ack 3。
+- `sh ssp/scripts/synthetic/projection.sh` 带 race，覆盖独立丢回复、错误内容、回滚和重启，记录 `$TMPDIR/projection.3HDS0NEZ`。ledger 616/674、conversion 67/69、共享 projection 94/107。对 ./dsp/internal/dsp/conversion、./identity/projection、./ssp/internal/ssp/ledger 执行 `go vet -tags projectionlive,financeprojection` 和 `golangci-lint run --build-tags projectionlive,financeprojection` 通过。仅测试代码和隔离脚本变化。未验证任意并发写入下的物理唯一性，未宣称跨库原子、真实点击归因、生产上线或全量门禁通过。
