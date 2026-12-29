@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,6 +27,7 @@ import (
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/snapshot"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/valkey"
 	"github.com/songfei1983/open-ads/identity/requestauth"
+	"github.com/songfei1983/open-ads/ssp/budgetprobe"
 )
 
 type bidProbe struct {
@@ -42,12 +45,15 @@ func (p bidProbe) serve(t *testing.T) *httptest.Server {
 	d.TenantID = p.tenant
 	d.Reserver = p.holds
 	d.TokenCodec = p.codec
+	srv := httptest.NewUnstartedServer(nil)
+	d.BaseNoticeURL = "http://" + srv.Listener.Addr().String()
 	s.SetDecisioner(d)
 	s.SetTokenCodec(p.codec)
 	s.SetSettlementStore(p.store)
 	s.SetReserver(p.holds)
 	s.SetReady(true)
-	srv := httptest.NewServer(s.SyntheticBidLoss(p.line))
+	srv.Config.Handler = s.SyntheticBidLoss(p.line)
+	srv.Start()
 	t.Cleanup(srv.Close)
 	return srv
 }
@@ -123,7 +129,10 @@ func probeManifest(t *testing.T, version, line, campaign string) {
 	}
 }
 
-func TestTenantHTTPBid(t *testing.T) {
+func TestTenantHTTPBid(t *testing.T) { runTenantPair(t, exerciseLoss) }
+func TestSSPTenantLoss(t *testing.T) { runTenantPair(t, exerciseSSP) }
+func runTenantPair(t *testing.T, exercise func(*testing.T, *sql.DB, *valkey.Client, [2]bidProbe)) {
+	t.Helper()
 	addr := os.Getenv("PAUSED_ADDR")
 	if !strings.HasPrefix(addr, "127.0.0.1:") || !strings.Contains(os.Getenv("DSP_MARIADB_TEST_DSN"), "@tcp(127.0.0.1:") {
 		t.Fatal("isolated loopback resources required")
@@ -181,7 +190,7 @@ func TestTenantHTTPBid(t *testing.T) {
 		probeManifest(t, id, lineID, hex.EncodeToString(campaign))
 		pair[i] = bidProbe{id, lineID, hex.EncodeToString(randomHex(t, 32)), codec, store, holds, grants}
 	}
-	exerciseLoss(t, db, client, pair)
+	exercise(t, db, client, pair)
 }
 
 func exerciseLoss(t *testing.T, db *sql.DB, client *valkey.Client, pair [2]bidProbe) {
@@ -239,4 +248,60 @@ func exerciseLoss(t *testing.T, db *sql.DB, client *valkey.Client, pair [2]bidPr
 		signedProbe(t, p.serve(t).URL+paths[i], p.key, "", 200)
 		check(i + 1)
 	}
+}
+
+func exerciseSSP(t *testing.T, db *sql.DB, client *valkey.Client, pair [2]bidProbe) {
+	t.Helper()
+	notify := concurrentBids(t, pair)
+	for done := 0; done <= 2; done++ {
+		for i, p := range pair {
+			held, n := "60", 0
+			if i < done {
+				held, n = "0", 2
+			}
+			checkBidHold(t, client, i, p.tenant, p.line, p.holds, p.grants, time.Now(), held)
+			var count, spent int
+			err := db.QueryRowContext(t.Context(), "SELECT (SELECT COUNT(*) FROM budget_reservation_settlement WHERE tenant_id=UNHEX(?)), SUM(spent_micros) FROM budget_account WHERE tenant_id=UNHEX(?)", p.tenant, p.tenant).Scan(&count, &spent)
+			if err != nil || count != n || spent != 0 {
+				t.Fatalf("tenant %d receipts=%d spend=%d err=%v", i, count, spent, err)
+			}
+		}
+		if done < 2 {
+			for range 2 {
+				if status := notify[done](); status != 200 {
+					t.Fatalf("loss HTTP %d", status)
+				}
+			}
+		}
+	}
+}
+
+func concurrentBids(t *testing.T, pair [2]bidProbe) [2]func() int {
+	t.Helper()
+	var notify [2]func() int
+	var failures [2]error
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	servers := [2]*httptest.Server{pair[0].serve(t), pair[1].serve(t)}
+	for i, p := range pair {
+		srv := servers[i]
+		if _, err := budgetprobe.RunLoss(t.Context(), srv.URL, p.tenant, pair[1-i].key); !errors.Is(err, budgetprobe.ErrSeatDenied) {
+			t.Fatalf("expected HTTP 401, got %v", err)
+		}
+	}
+	for i, p := range pair {
+		srv := servers[i]
+		wg.Go(func() {
+			<-start
+			notify[i], failures[i] = budgetprobe.RunLoss(t.Context(), srv.URL, p.tenant, p.key)
+		})
+	}
+	close(start)
+	wg.Wait()
+	for _, err := range failures {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return notify
 }
