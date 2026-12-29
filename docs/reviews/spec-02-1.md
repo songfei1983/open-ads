@@ -74,3 +74,42 @@ identity 独占 tenant（ID、授权纪元）、organization（不可变 parent�
 - 两租户各原扣 60 micros，A 冲正 20、B 冲正 30，净额 40/30。逐库校验各两条支出、一条关联冲正审计及申请/复核各一条成功审计。旧 epoch B 被拒，A 仍可查。沿用原广告主账本冲正语义，SSP 应付和 DSP 日/累计预算仍各为 60，Valkey 持有为零。未执行媒体退款或补回预算。
 - `sh dsp/scripts/synthetic/worker.sh --win` 复验 TestPublisherWin 0.62s 通过。令 `pkgs=(./identity/rbac ./dsp/internal/dsp/lease ./dsp/internal/dsp/control)`，zsh 下 `go test -race -count=1 -cover $pkgs` 默认包分别 86.0%、88.2%、87.2%。`go vet -tags draftlive,inventorylive $pkgs`、`golangci-lint run --build-tags draftlive,inventorylive $pkgs`、`make migration-check` 通过，初次 lint 两处 errcheck 已修正。`make coverage COVERAGE_FLAGS=--check` 41/41 ≥85%，总 13475/16460（81.87%）。默认覆盖率不含合成标签代码。
 - 本阶段验证财务服务 HTTP，没有财务 Console。场景 1–3 既有分阶段证据保留，同候选全量真实集成、原 16 E2E 及新增四项整体复验仍待执行。未标记 Verified 或 Released。
+
+### SPEC-02 同候选本地门禁 · 2026-12-29 JST
+
+实测代码 `45d0b7d697351100e4ef3373c1a982e00ea50d1e`，14:32:00–14:39:20，另于 14:39 复验 DSP Linux 构建。上文各阶段的待复验状态由本节更新。文档提交在测试之后。私有临时证据 `$TMPDIR/spec02-gate.t2g3DJwV/final`，含 results（34 条命令组，退出码全 0）、checksums、原始 profile、阶段日志、E2E summary 和 UI 报告。未上传，临时目录可能被系统清理。
+
+**首轮与修复。** 14:21 起核对 41be4e1，原双口径、RBAC、16+4 均通过。扩展真库覆盖发现 ssp/synthetic 30/40。另有 GOWORK=off 下 DSP tidy 找不到同仓 ssp/synthetic、ssp/budgetprobe，独立构建上下文缺少 ssp/go.mod。cea4f2a 补本地模块映射和构建元数据，compress 仍选 v1.20.4。45d0b7d 增加无效租户、取消、重复发布商、建站故障和错误胜出签名等拒绝实测，媒体 runner 强制检查新包 ≥85%。首次 macOS awk 字符类解析失败，改用前缀匹配。Docker 默认网段池已满，Jaeger 使用专用子网，保留原网络和卷。首轮日志在 final 的上级目录。
+
+**覆盖与回归**
+
+- `make coverage COVERAGE_FLAGS=--check` 五模块默认核心 41/41 逐包 ≥85%，总 13475/16460。临时 integration.sh 复用 SPEC-01 隔离 Compose 模板，项目 sp02t2g3djwv、10.239.171.0/24，回环随机端口、空库初始化、独立 MariaDB/ClickHouse/Valkey，退出仅清理该项目。注入六个测试端点后 `make coverage-integration COVERAGE_FLAGS=--check`，原核心 34/34 逐包 ≥85%，总 12199/14656，race 43 包、620 顶层、跳过 0。没有改原固定清单。
+- `sh identity/rbac/live.sh` 31 项 728/806（90.32%），`sh identity/rbac/fence-live.sh` 4 项。带标签真实执行另采 atomic profile，媒体 `--win` 对 ssp/synthetic 独立实测 35/40（87.50%）。`sh dmp/scripts/synthetic/check.sh`、`sh dsp/scripts/synthetic/check.sh`、`sh console/session-live.sh` 各 2 项，`sh dsp/scripts/synthetic/browser.sh` 1 项。Console 会话单项仅覆盖 15.1%，不单列为全包达标。
+- 补充统计用 `go test -race -count=1 -covermode=atomic -coverpkg=… -coverprofile=…` 给上述真库脚本以及 `sh dsp/scripts/synthetic/worker.sh` 的 --finance、--win 和无参三轮增加采样。临时 union.py 只合并同 SHA 的集成、RBAC live 和上述相关真库 profile，按文件与语句块位置去重，块大小须相等，任一命中计一次。未混入默认 profile。结果如下，不能解释为单一场景覆盖率。
+
+|真库扩展包|命中/语句|覆盖率|
+|---|---:|---:|
+|identity/rbac|757/836|90.55%|
+|DSP HTTP|458/534|85.77%|
+|DSP control|1776/1974|89.97%|
+|DSP decision|229/263|87.07%|
+|DSP lease|1262/1363|92.59%|
+|SSP HTTP|573/674|85.01%|
+|SSP control|1624/1839|88.31%|
+|SSP ledger|622/674|92.28%|
+|SSP synthetic|35/40|87.50%|
+|DMP control|692/732|94.54%|
+
+- `GOFLAGS=-count=1 make test` 五模块 race 未用缓存，597 顶层通过、84 项按环境跳过。按名称核对 83 项在 integration 通过，剩余 TestJaegerExport 在独立 Collector→Jaeger 通过，未匹配 0。按 SPEC-01.3 命令独立 Valkey nonceprobe race 两轮 10/10。
+
+**真实 E2E 20/20**
+
+- `python3 console/scripts/run-e2e.py --label sp0245d0b --revision HEAD --output "$out/e2e-run" --subnet 10.239.172.0/24 --check-scenarios` 原 1–16 全通过，mandatory_missing 为空，浏览器 3/3，api_substitutes=false。summary.json SHA-256 `f6f005d8a4065098d4be81987b310202dc5ebeb0fa51446c852cf083d78e8aa0`。
+- 顺序执行 `sh console/scripts/synthetic/check.sh`、`sh console/scripts/synthetic/check.sh --agency`（7 阶段 13 顶层）、`sh ssp/scripts/synthetic/publisher.sh`、`sh dsp/scripts/synthetic/finance.sh`，同候选 4/4，必测无缺失、失败或跳过。代理脚本末行旧 pending 文案只涉及该脚本范围，媒体、财务均有独立日志。
+
+**静态与安全**
+
+- `make lint`、五模块 `go vet ./...`、`make migration-check` 通过。对 RBAC、DSP control/lease/decision/HTTP、SSP synthetic/control/HTTP/ledger、DMP control 和 Console 另跑 vet 和 golangci-lint，标签 rbaclive,fencecheck,draftlive,inventorylive,draftbrowser,publisherbrowser,consolelive,ownere2e,segmentlive,budgetprobe,nonceprobe，0 issues。部署脚本 unittest discover 91 项通过，actionlint v1.7.12 校验四个安全工作流通过。
+- 五模块 GOWORK=off mod verify、tidy -diff 通过。`make vulnerability-check` 用 govulncheck v1.10.0 扫描五模块含测试源码，另以 -mode=binary 扫描同轮 E2E DSP、SSP、DMP、Console，均未报告漏洞。按 Dockerfile 对应输入独立 go mod download 和 CGO_ENABLED=0 GOOS=linux GOWORK=off go build ./cmd/dsp 通过，未构建生产镜像。
+- 在 HEAD 临时归档执行 Console npm ci、npm test 16/16、make ui、npm --prefix ui test 37/37、go test -tags consoleui -race -count=1 ./...，两端 npm audit --audit-level=high 均 0。原日常容器名单前后一致。
+- 仅本地合成验收。财务没有 Console，归因按真实两库记录核对，未跑完整报表 SQL/ClickHouse 归因管道。独立身份提供方、生产租户全域隔离、真实资金和外部系统、独立机压测、远端 CI 与发布审批仍未验收。没有生产切换，未标记 Verified 或 Released。
