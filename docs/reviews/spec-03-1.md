@@ -227,3 +227,13 @@ UTC 候选 `9656b79313a6c9681c909d126f75be98a1876f9e` 初测缺 occurred_at 未�
 - 固定租户、主体和 scope 轮询当前拒绝纪元，认领仍由 DMP 控制。实测轮询取消及重连。两组各启动两个独立消费者进程各消费一步，分别访问两个 mTLS 接收进程，共享独立 MariaDB 唯一意图与回执。每组一次 POST、一次 GET。无进程锁。
 - 专用 ClickHouse 指标均从 1 行变成 0 行。同步删除后保存的签名 applied 凭据绑定目标及 claim。中断回复后，新接收进程核实意图、凭据及零行，补存回执。DMP 首次确认回滚后仅回查即恢复。另一组省略完成凭据，两次回查后无回执且任务仍 pending。交付历史及两租户账本摘要不变。
 - 跨库无原子保证。仅有意图或零行须继续核查。未验生产常驻调度、数据库重启、长期密钥恢复、源去关联、动态导出撤权及连续水位。冻结仍 2/4。
+
+### 03.4 合成 DSP 订单源去关联
+
+实测候选 d047bed5c445650563b4ac67502c0733e6f22759。仅隔离库加载 dsp/scripts/synthetic/unlink.sql，使分析关联 click_ref 可空。保留原订单两个版本的金额、时间和退款事实，不改权威资金、SSP 点击或交付审计。合成保留规则不代表生产法律保留期已确定。
+
+- DMP 从锁定许可派生 unlink_order 范围，同一拒绝事务入队，沿用排空、当前纪元和唯一认领。单一固定合成订单、纪元 2，受控本地 Go 适配器独立核对目标和锁定的两版本批次摘要。DSP MariaDB 同事务清空关联并写 Ed25519 回执。DMP 与 DSP 不跨库原子。
+- A/B 各由真实媒体点击、独立许可、签名订单和累计退款建立同键记录。未许可、旧授权重放被拒。A 两条关联清空，B 两条仍在，四条金额保留，A 支出和应付各 2000 micros。丢回复后仅查回执确认，签名 v3 追加被拒（隔离库触发器，HTTP 503）。故障组在更新时注入 SQL 错误，四条关联仍在、零回执，查询无法确认，保持 pending。
+- 0e8b183 首轮联合失败，分析测试把另一动作待处理记录计入，bd5e984 改全键。随后独立 consentlive 272/326 未达标，补真实 TestStoredOrderBinding 验错主体、错资源与重复撤回唯一入队。最终运行 `sh dsp/scripts/synthetic/attribution.sh`（race，临时日志 $TMPDIR/attribution.Wdu7AMxK），源正常/回滚 2/2、分析删除 2/2、任务 8/8、授权 22/22、检查点 4/4，零跳过。独立 consent 281/326，联合 consent 396/452、dmp/synthetic 39/42、unlink 35/40，均 ≥85%。双读 ROAS 2.5，零分母 unknown。
+- `go vet -tags consentlive,reportlive,draftlive,inventorylive` 与 `golangci-lint run --build-tags consentlive,reportlive,draftlive,inventorylive` 均通过，包为 ./dmp/internal/dmp/application/consent ./dmp/synthetic ./dsp/internal/dsp/unlink ./dsp/internal/dsp/control。
+- 本步只测进程内源适配器丢回复回查，未验源进程重启、长期密钥恢复、所有副本和备份、动态导出撤权、连续水位与全部出口。未跑全量，冻结 #1/#4 仍未验收，新增 2/4。
