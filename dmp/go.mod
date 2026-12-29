@@ -4,12 +4,14 @@ go 1.27.5
 
 require (
 	github.com/ClickHouse/clickhouse-go/v2 v2.53.0
+	github.com/go-sql-driver/mysql v1.11.0
 	github.com/google/uuid v1.6.0
 	github.com/songfei1983/open-ads/identity v0.0.0
 	go.opentelemetry.io/otel v1.47.0
 )
 
 require (
+	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/ClickHouse/ch-go v0.76.0 // indirect
 	github.com/andybalholm/brotli v1.3.0 // indirect
 	github.com/cenkalti/backoff/v5 v5.0.3 // indirect

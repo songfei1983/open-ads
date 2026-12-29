@@ -208,6 +208,14 @@ func (s *SQLStore) ListCampaigns(ctx context.Context) ([]Campaign, error) {
 }
 
 func (s *SQLStore) CreateCampaign(ctx context.Context, item Campaign) (Campaign, error) {
+	return s.insertCampaign(ctx, s.db, item)
+}
+
+type campaignExecutor interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func (s *SQLStore) insertCampaign(ctx context.Context, executor campaignExecutor, item Campaign) (Campaign, error) {
 	if err := item.Validate(); err != nil {
 		return Campaign{}, err
 	}
@@ -219,7 +227,7 @@ func (s *SQLStore) CreateCampaign(ctx context.Context, item Campaign) (Campaign,
 	if err != nil {
 		return Campaign{}, invalid("advertiser_id", "must be a 32-character lowercase UUID")
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO campaign
+	_, err = executor.ExecContext(ctx, `INSERT INTO campaign
 		(tenant_id, campaign_id, advertiser_id, status, starts_at, ends_at, version, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, 1, ?)`, s.tenantID, id, advertiserID, item.Status, item.StartsAt.UTC(), nullableTime(item.EndsAt), time.Now().UTC())
 	if err != nil {
@@ -600,7 +608,14 @@ func (s *SQLStore) Publish(ctx context.Context, resourceType, id string, expecte
 	if err := validatePublish(ctx, tx, s.tenantID, resourceType, resourceID, s.assetStore); err != nil {
 		return "", err
 	}
-	return s.publishProjection(ctx, tx, resourceType, resourceID, expectedVersion)
+	configVersion, err := s.publishProjection(ctx, tx, resourceType, resourceID, expectedVersion)
+	if err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("commit publish: %w", err)
+	}
+	return configVersion, nil
 }
 
 func setPublishState(configVersion, publishStatus *string, publishedVersion sql.NullString) {
@@ -913,9 +928,6 @@ func (s *SQLStore) publishProjection(ctx context.Context, tx *sql.Tx, resourceTy
 		expectedVersion, time.Now().UTC())
 	if err != nil {
 		return "", fmt.Errorf("record publish event: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return "", fmt.Errorf("commit publish: %w", err)
 	}
 	return configVersion, nil
 }

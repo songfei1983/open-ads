@@ -75,6 +75,18 @@ func (s *SQLStore) Publish(ctx context.Context, aggregateType, id string, reques
 	}
 	defer rollback(tx)
 
+	version, err := s.publishTx(ctx, tx, spec, aggregateType, idBytes, requestedVersion)
+	if err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("commit publish: %w", err)
+	}
+	return version, nil
+}
+
+// publishTx lets an authorized inventory request atomically record its receipt.
+func (s *SQLStore) publishTx(ctx context.Context, tx *sql.Tx, spec aggregateSpec, aggregateType string, idBytes []byte, requestedVersion uint64) (string, error) {
 	var currentVersion uint64
 	var currentStatus string
 	row := tx.QueryRowContext(ctx, fmt.Sprintf(`SELECT version, status FROM %s WHERE tenant_id = ? AND %s = ? FOR UPDATE`,
@@ -111,9 +123,6 @@ func (s *SQLStore) Publish(ctx context.Context, aggregateType, id string, reques
 	}
 	if err := s.writeOutbox(ctx, tx, aggregateType, idBytes, newVersion); err != nil {
 		return "", err
-	}
-	if err := tx.Commit(); err != nil {
-		return "", fmt.Errorf("commit publish: %w", err)
 	}
 	return snapshot.FormatVersion(newVersion), nil
 }

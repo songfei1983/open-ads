@@ -150,33 +150,20 @@ func (s *SQLBudgetStore) reverseSpend(ctx context.Context, entryID string, amoun
 	}
 	defer rollbackTx(tx)
 
-	occurredAt, original, err := s.lockReversibleSpend(ctx, tx, originalBytes)
-	if err != nil {
-		return "", err
-	}
-
 	idempotency := spendReversalKey(originalBytes, int64(amount), reason)
 	if key != "" {
 		// Scope keys to the tenant (unique index) and locked original (fixed 16 bytes).
 		idempotency = sha256.Sum256([]byte("openads.spend.reversal.v2" + string(originalBytes) + key))
 	}
-	existing, err := s.findReversal(ctx, tx, idempotency, originalBytes, amount, reason, key != "")
+	entryUUID, replayed, err := s.reverseInTx(ctx, tx, originalBytes, idempotency, amount, reason, actor, requestID, key != "")
 	if err != nil {
 		return "", err
 	}
-	if existing != "" {
+	if replayed {
 		if commitErr := tx.Commit(); commitErr != nil {
 			return "", fmt.Errorf("commit replayed spend reversal: %w", commitErr)
 		}
-		return existing, nil
-	}
-	if err := s.checkReversalLimit(ctx, tx, originalBytes, original, amount); err != nil {
-		return "", err
-	}
-
-	entryUUID, err := s.insertReversal(ctx, tx, originalBytes, idempotency, amount, occurredAt, reason, actor, requestID)
-	if err != nil {
-		return "", err
+		return entryUUID, nil
 	}
 	if err := tx.Commit(); err != nil {
 		// An acknowledgement can be lost after durable commit. Never issue
@@ -189,6 +176,31 @@ func (s *SQLBudgetStore) reverseSpend(ctx context.Context, entryID string, amoun
 		return "", fmt.Errorf("commit spend reversal: %w", err)
 	}
 	return entryUUID, nil
+}
+
+// reverseInTx is the single spend reversal writer. The caller owns commit and reconciliation.
+func (s *SQLBudgetStore) reverseInTx(ctx context.Context, tx *sql.Tx, originalBytes []byte, idempotency [32]byte, amount domain.Micros, reason, actor, requestID string, explicit bool) (string, bool, error) {
+	occurredAt, original, err := s.lockReversibleSpend(ctx, tx, originalBytes)
+	if err != nil {
+		return "", false, err
+	}
+
+	existing, err := s.findReversal(ctx, tx, idempotency, originalBytes, amount, reason, explicit)
+	if err != nil {
+		return "", false, err
+	}
+	if existing != "" {
+		return existing, true, nil
+	}
+	if err := s.checkReversalLimit(ctx, tx, originalBytes, original, amount); err != nil {
+		return "", false, err
+	}
+
+	entryUUID, err := s.insertReversal(ctx, tx, originalBytes, idempotency, amount, occurredAt, reason, actor, requestID)
+	if err != nil {
+		return "", false, err
+	}
+	return entryUUID, false, nil
 }
 
 func (s *SQLBudgetStore) insertReversal(ctx context.Context, tx *sql.Tx, originalBytes []byte, idempotency [32]byte, amount domain.Micros, occurredAt time.Time, reason, actor, requestID string) (string, error) {

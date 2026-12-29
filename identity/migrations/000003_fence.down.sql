@@ -1,0 +1,6 @@
+DELIMITER //
+IF EXISTS (SELECT 1 FROM fence_release) THEN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='retain released epochs';
+END IF//
+DELIMITER ;
+DROP TABLE fence_release;

@@ -1,0 +1,25 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>投放工作台 · Open Ads</title>
+<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/publisher.css">
+<body class="app"><main>
+<strong>OPEN ADS　 / 　合成环境</strong><h1>投放工作台</h1>
+<section id="login"><label for="ticket">一次性登录票据</label>
+<input id="ticket" type="password" autocomplete="off"><button id="enter">登录</button></section>
+<section hidden id="workspace">
+<h2 id="role"></h2>
+<div id="tools" hidden><p id="scope"></p>
+<label for="start">开始时间（UTC）</label>
+<input type="datetime-local" id="start"><button id="create">创建暂停草稿</button>
+<label for="draft">草稿 ID</label><input id="draft" maxlength="32"><button id="read">读取草稿</button>
+<p id="result"></p>
+<div id="release" hidden>
+<label for="image">私有静态图片 · 最大 10 MiB</label>
+<input id="image" type="file" accept="image/png,image/jpeg,image/webp"><button id="upload">上传素材</button>
+<label for="asset">素材 ID</label><input id="asset" maxlength="32">
+<label for="request">发布请求键 · 重试和回查请保留原键</label><input id="request" maxlength="32">
+<button id="submit">提交暂停版本 v1</button><button id="receipt">回查发布回执</button>
+<p>需独立审核通过。仅写入队列，不启动投递。</p></div></div>
+<hr><p>当前工作台不可用</p>
+<span id="locked"><button disabled>发布</button> <button disabled>上传素材</button></span> <button disabled>付款</button> <button disabled>导出</button>
+<p><button id="logout">退出</button></p></section><p role="status"></p></main>
+<script src="/draft.js"></script></body></html>
