@@ -170,8 +170,10 @@ func TestPausedWorkerRestart(t *testing.T) {
 	if p.cache(t, "GET", ka) == p.cache(t, "GET", kb) || p.cache(t, "TTL", kb).(int64) <= 0 {
 		t.Fatal("wrong keys")
 	}
+	delivery := p.approveRoutes(t)
 	pending := p.queueAnother(t)
 	p.vote(t, true)
+	delivery.checkRevoked(t)
 	if err := w.Reconcile(ctx, p.agent, p.adv, pending); err == nil {
 		t.Fatal("revoked pending event")
 	}

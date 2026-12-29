@@ -1,0 +1,25 @@
+-- Dedicated synthetic primary, never consumed by the v1 publisher.
+CREATE TABLE synthetic_delivery (
+ tenant_id BINARY(16) NOT NULL,
+ publisher_id BINARY(16) NOT NULL,
+ seat_id BINARY(16) NOT NULL,
+ advertiser_id BINARY(16) NOT NULL,
+ campaign_id BINARY(16) NOT NULL,
+ line_id BINARY(16) NOT NULL,
+ source_event BINARY(16) NOT NULL,
+ asset_id BINARY(16) NOT NULL,
+ epoch BIGINT UNSIGNED NOT NULL,
+ actor_id BINARY(16) NOT NULL,
+ reviewer_id BINARY(16) NOT NULL,
+ media_actor BINARY(16) NOT NULL,
+ plan_hash BINARY(32) NOT NULL,
+ approved_at DATETIME(6) NOT NULL,
+ revoked_at DATETIME(6),
+ PRIMARY KEY(tenant_id,seat_id),
+ UNIQUE(tenant_id,line_id),
+ UNIQUE(tenant_id,campaign_id),
+ CHECK (reviewer_id<>actor_id AND epoch>0),
+ FOREIGN KEY (tenant_id,line_id) REFERENCES line_item(tenant_id,line_item_id),
+ FOREIGN KEY (tenant_id,campaign_id) REFERENCES campaign(tenant_id,campaign_id),
+ FOREIGN KEY (tenant_id,asset_id) REFERENCES synthetic_upload_receipt(tenant_id,asset_id)
+) ENGINE=InnoDB;

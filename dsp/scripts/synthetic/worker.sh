@@ -13,6 +13,9 @@ apply_sql "$demand" 000002_upload.up.sql
 apply_sql "$demand" 000003_publication.up.sql
 apply_sql "$demand" 000003_publication.down.sql
 apply_sql "$demand" 000003_publication.up.sql
+apply_sql "$demand" 000004_delivery.up.sql
+apply_sql "$demand" 000004_delivery.down.sql
+apply_sql "$demand" 000004_delivery.up.sql
 PRIVATE_ASSETS=$(mktemp -d "${TMPDIR:-/tmp}/spec02-publish.XXXXXXXX")
 export PRIVATE_ASSETS
 echo "Synthetic objects $PRIVATE_ASSETS"
@@ -34,3 +37,5 @@ for cid in "$iam" "$supply" "$demand"; do wait_db "$cid"; done
 ports
 ready
 go test -tags draftlive -race -count=1 -v -run '^TestPausedWorkerRestart$' ../../internal/dsp/control
+if reason=$(apply_sql "$demand" 000004_delivery.down.sql 2>&1); then exit 1; fi
+printf '%s\n' "$reason" | grep '1644.*retain synthetic delivery audit'
