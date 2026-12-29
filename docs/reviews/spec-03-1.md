@@ -164,3 +164,11 @@ UTC 候选 `9656b79313a6c9681c909d126f75be98a1876f9e` 初测缺 occurred_at 未�
 - 合成审批活动走真实 HTTP 竞价、曝光和计费，每租户两笔 DSP 账本成本共 2000 micros。首租户实际点击并重放，去重后一次。两源停止写入后复制指定表到无外网的离线 MariaDB，运行未改动的 deployments/demo/performance.sql。以 SQL 匹配后的每曝光最小列在独立 ClickHouse 重算，不传 click_ref。混合视图 16 行含非合成标记、错误版本及 EUR 负控，按 v1、synthetic、USD 过滤，分租户、广告主、活动比较。
 - 本次以实际点击时刻固定两端 UTC 截止，Unix 微秒 1799162799988441、1799162799988442，分别为满七天前一微秒及满七天。两端成熟数从 0 变 1，CTR 0.5、CPC 0.002 USD。无点击租户 CTR 0，CPC 为未知。运行间点击时钟不同。仅静态快照，不代表连续水位或独立 ClickHouse 原始事件关联。
 - 当前授权仍拒绝 attribution，明确断言订单表为空。未关联购买 6000、退款 1000 或验证 ROAS 2.5。未覆盖购买窗口上下界、零曝光与零成本、删除及越权导出。冻结 #4 未通过，新增仍 2/4。
+
+### 03.4 独立 attribution 许可与真实点击订单
+
+候选 `aa63629a2743344ab447df852ada90e577dbdf0f`。仅 consentlive、reportlive 联合测试装配，`sh dsp/scripts/synthetic/attribution.sh` 通过。原始记录 `$TMPDIR/attribution.3znmrewa`，授权回归 `$TMPDIR/consent.LDlLYTvF`。首测缺 DMP 合成适配器。单跑订单不足以覆盖共享授权包，最终按同一候选的订单及原 19 项真实授权测试对同包取语句并集，consent 251/287（87.5%），新 dmp/synthetic 独立 18/20（90%）。两套均带 race。对 ./dsp/internal/dsp/control、./dmp/synthetic、./dmp/internal/dmp/application/consent 执行 `go vet -tags draftlive,inventorylive,reportlive,consentlive` 和 `golangci-lint run --build-tags draftlive,inventorylive,reportlive,consentlive` 通过。
+
+- TestReportGrant 从签名媒体链路、真实计费及点击重放开始。合成可信装配限定一个租户和广告主的独立短期 attribution 用途、dsp-report 接收方、专用合成主体与两个版本的完整批次摘要。DMP 使用独立 MariaDB、隔离环境 Valkey 及原签发、Admit、Finalize、发送认领和交付状态机。无许可、改动批次、重复发送均未调用交付；单独的未知结果测试保持 sending，重试未再次交付。未复用 audience 回执。
+- 同进程 DMP 适配器获批后经回环 TLS 1.3 双向认证与签名 POST 调用受保护 DSP 订单入口。真实点击引用在合成源内匹配，不写日志或分析库。仅两条 USD 快照，购买时间等于点击时间，v1 毛额 6000、v2 累计退款 1000，净值 5000 micros。两次 POST 属于一次许可批次，非跨库原子，未验证部分交付恢复、独立 DMP 服务进程或生产身份。
+- 本次许可限订单批次，未复用为分析出口许可。尚未验证授权订单与报表双读 ROAS 2.5、七天购买窗口边界、全部零分母、连续水位、撤回删除或越权导出。冻结 #4 不计，新增仍 2/4。
