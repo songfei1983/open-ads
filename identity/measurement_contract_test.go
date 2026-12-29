@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/songfei1983/open-ads/identity"
 )
 
 // Unsigned data dictionary examples only. This test must never grant access.
@@ -86,9 +88,54 @@ func TestMeasurementV1Window(t *testing.T) {
 	} {
 		end := start.Add(v.ttl * time.Second)
 		now := start.Add(v.now * time.Second)
-		valid := end.After(start) && end.Sub(start) <= time.Minute && !end.After(start.Add(v.upstream*time.Second)) && !now.Before(start) && now.Before(end)
+		claims := exampleDecision(t)
+		claims.ExpiresAt = end
+		valid := claims.MatchesIdentityClaims(claims.ConsentScope, now, start.Add(v.upstream*time.Second))
 		if valid != v.want {
 			t.Fatalf("window %+v", v)
 		}
+	}
+}
+
+func exampleDecision(t *testing.T) identity.ConsentDecision {
+	t.Helper()
+	b, err := json.Marshal(measurementExample(t)["decision"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d identity.ConsentDecision
+	if err := json.Unmarshal(b, &d); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func TestConsentScope(t *testing.T) {
+	d := exampleDecision(t)
+	for _, change := range []func(*identity.ConsentDecision){
+		func(c *identity.ConsentDecision) { c.Tenant = "fixture-b" },
+		func(c *identity.ConsentDecision) { c.Recipient = "ssp-b" },
+		func(c *identity.ConsentDecision) { c.Purpose = "frequency" },
+		func(c *identity.ConsentDecision) { c.DenyEpoch++ },
+		func(c *identity.ConsentDecision) { c.ConsentRevision++ },
+		func(c *identity.ConsentDecision) { c.Decision = "deny" },
+		func(c *identity.ConsentDecision) { c.Issuer = "ssp" },
+	} {
+		c := d
+		change(&c)
+		if c.MatchesIdentityClaims(d.ConsentScope, d.IssuedAt, d.ExpiresAt) {
+			t.Fatal("mismatched claims accepted")
+		}
+	}
+	for _, purpose := range []string{"", "training", "contextual", "unknown"} {
+		c := d
+		c.Purpose = purpose
+		if c.MatchesIdentityClaims(c.ConsentScope, d.IssuedAt, d.ExpiresAt) {
+			t.Fatal("unsupported purpose")
+		}
+	}
+	d.SubjectRef = ""
+	if d.MatchesIdentityClaims(d.ConsentScope, d.IssuedAt, d.ExpiresAt) {
+		t.Fatal("missing subject")
 	}
 }
