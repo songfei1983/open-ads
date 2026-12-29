@@ -57,6 +57,12 @@ func (c deliveryCase) openMedia(t *testing.T, p *workerProbe) *mediaFlow {
 	}
 	principal := rbac.Principal{Tenant: plan.Tenant, Actor: plan.Publisher, Membership: plan.Publisher, Organization: plan.Publisher, Kind: "publisher", Epoch: plan.Epoch}
 	sessions := map[string]rbac.Session{c.media: {Subject: principal, Expires: time.Now().Add(time.Minute), Grants: []rbac.Binding{{Role: "publisher_operator", Scope: "publisher", Target: plan.Publisher}}}}
+	if plan.Win {
+		flow.inventory = c.publishSlot(t, p, sessions)
+		if err := synthetic.Flush(ctx, p.supply, tenant, cache.Address, cache.Password); err != nil {
+			t.Fatal(err)
+		}
+	}
 	h, err := synthetic.Supply(p.iam, p.supply, p.demand, sessions, route)
 	if err != nil {
 		t.Fatal(err)
@@ -102,6 +108,7 @@ func requestMedia(t *testing.T, srv *httptest.Server, placement, token, key stri
 }
 
 type mediaFlow struct {
+	inventory            func(string, string, string, int)
 	drain                func() (int, error)
 	server               *httptest.Server
 	key                  string

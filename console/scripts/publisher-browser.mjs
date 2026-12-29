@@ -28,6 +28,14 @@ async function open(ticket, name) {
     return Promise.all(paths.map(async path => (await fetch(path,{method:'POST',headers:{'X-CSRF-Token':token}})).status))
   },csrf)
   assert.deepEqual(direct,[404,404,404,404,404,404])
+  const reads = await page.evaluate(async () => Promise.all(
+    ['/orders','/bids','/export?tenant=other','/admin/v2/orders','/admin/v2/bids','/admin/v2/export'].map(async path => {
+      const response = await fetch(path)
+      return [response.status, (await response.text()).length]
+    })
+  ))
+  // The TLS workspace rejects query strings before matching its static allowlist.
+  assert.deepEqual(reads,[[404,0],[404,0],[403,0],[404,0],[404,0],[404,0]])
   assert.equal(await page.evaluate(async()=> (await fetch('/publish',{method:'POST'})).status),403)
   assert.equal(await page.evaluate(async()=> (await fetch('/admin/v2/publishers')).status),404)
   return page

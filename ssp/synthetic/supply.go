@@ -1,6 +1,6 @@
 //go:build inventorylive
 
-// Package synthetic assembles a local, signed, loss-only supply listener.
+// Package synthetic assembles a local, signed, explicitly routed supply listener.
 package synthetic
 
 import (
@@ -62,9 +62,26 @@ func Provision(ctx context.Context, db *sql.DB, addr, password, key string, r Ro
 		return err
 	}
 	for _, obj := range [][2]string{{control.AggregatePublisher, r.Publisher}, {control.AggregateProperty, site.ID}, {control.AggregateAuctionPolicy, policy.ID}, {control.AggregatePlacement, r.Placement}, {control.AggregateSupplyEndpoint, ep.ID}} {
+		if r.Win && obj[0] == control.AggregatePlacement {
+			continue
+		}
 		if _, err := s.Publish(ctx, obj[0], obj[1], 1); err != nil {
 			return err
 		}
+	}
+	_, err = s.PublishPending(ctx, &valkey.Client{Address: addr, Password: password})
+	return err
+}
+
+// Inventory exposes the same owned placement routes used by Console.
+func Inventory(iam, supply, demand *sql.DB, id rbac.ID, sessions map[string]rbac.Session) (http.Handler, error) {
+	return control.NewSyntheticInventoryHandler(iam, supply, demand, []rbac.ID{id}, sessions)
+}
+
+func Flush(ctx context.Context, db *sql.DB, tenant, addr, password string) error {
+	s, err := control.NewSQLStore(db, tenant)
+	if err != nil {
+		return err
 	}
 	_, err = s.PublishPending(ctx, &valkey.Client{Address: addr, Password: password})
 	return err

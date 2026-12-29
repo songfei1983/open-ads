@@ -4,6 +4,7 @@ set -eu
 cd "$(dirname "$0")"
 . ../../../identity/rbac/synthetic-db.sh
 for file in ../../../ssp/migrations/*.up.sql; do apply_sql "$supply" "$file"; done
+if [ "${1:-}" = "--win" ]; then apply_sql "$supply" ../../../ssp/scripts/synthetic/000001_publish.up.sql; fi
 for file in ../../migrations/*.up.sql; do apply_sql "$demand" "$file"; done
 apply_sql "$demand" ../../../deployments/mariadb-init/03-seed-sandbox-tenant.sql
 apply_sql "$demand" 000001_campaign.up.sql

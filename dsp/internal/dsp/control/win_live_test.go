@@ -69,6 +69,7 @@ func TestPublisherWin(t *testing.T) {
 	}
 	clicks = verifyLinks(t, p, pair, flows, frames)
 	p.vote(t, true)
+	flows[1].inventory(pair[1].media, "GET", "", 503)
 	flows[1].visit(t, pair[1].media, clicks[1], 503)
 	flows[1].impression(t, pair[1].media, events[1], 503)
 	flows[1].payable(t, p, pair[1].d.plan, "delivered")
@@ -214,6 +215,7 @@ func verifyLinks(t *testing.T, p *workerProbe, pair [2]deliveryCase, flows [2]*m
 	var refs [2]string
 	for i, c := range pair {
 		f := flows[i]
+		f.inventory(pair[1-i].media, "GET", "", 401)
 		f.visit(t, c.media, frames[1-i], 404)
 		clicks[i] = f.visit(t, c.media, frames[i], 200)
 	}
