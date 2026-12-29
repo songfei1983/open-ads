@@ -202,3 +202,12 @@ UTC 候选 `9656b79313a6c9681c909d126f75be98a1876f9e` 初测缺 occurred_at 未�
 候选 `74a4dcfcad108248a4037b92f4bb75797ff1233b`。运行 `sh -n dmp/scripts/synthetic/withdrawal-schema.sh` 和 `sh dmp/scripts/synthetic/withdrawal-schema.sh`。首测 1146 缺表，增加 consent.sql 后在无网络、无宿主挂载的一次性 MariaDB 13.1 建表通过，提交后复测通过。同键直接重复报 1062，重复入队保留 pending 和 confirmed；逐一改变 tenant、subject_ref、scope_digest、deny_epoch、action 后共 6 行，仅原行 confirmed。零纪元、非法状态及删除账本或审计动作均报 4025。
 
 仅验证存储与幂等 SQL，测试直接设 confirmed 仅为构造已确认状态。BeginDeny 只有主体参数并清空许可，尚无可信资源到目标摘要的映射，未接同事务入队。表允许历史纪元并存，校验当前撤回、认证回执及状态单调性仍由后续事务适配器负责。未改生产迁移、未跑全量，冻结仍 2/4。
+
+### 03.4 可信目标与撤回同事务入队
+
+实测候选 `87de7106379d8b1b864b0a0b6edad8c0095a9f4d`。摘要 `7947d7b`，事务 `78d5ed2`。仅 consentlive 隔离装配，未接生产迁移。GrantMeasurement 同次写入许可及按用途分域的 SHA-256 摘要，绑定租户、固定 local-analytics 接收方、逻辑资源 synthetic-metrics-v1 和受控 USD/7d 广告主与活动 RequestBinding。无可信导出目标，不生成导出任务。
+
+- BeginDeny 先单独持久化 deny_requested，阻止签发、准入、最终发送和新授权。随后锁定主体，复核许可与摘要，推进纪元、清空许可和插入 pending erase_metrics 在同一事务提交，之后传播 Valkey deny。入队失败回滚该事务，先前拒绝标记保留，需重试 BeginDeny。首次拒绝标记写入本身失败时返回错误，不能宣称已撤回。
+- 先测旧实现未拒绝入队故障、无任务。最终 `sh dsp/scripts/synthetic/attribution.sh` 通过，原始日志 `$TMPDIR/attribution.42B2w7cg`。内含 `sh dmp/scripts/synthetic/withdrawal-live.sh`，独立 MariaDB/Valkey、两连接 race 4/4。触发器故障后保持旧快照和旧纪元但不可使用，跨租户同主体不受影响。并发首次撤回只增一次至 8，唯一任务。HTTP 提交后主动丢回复，人工设置 confirmed 测试重试不回退，未注入数据库 COMMIT 协议丢包。损坏许可或摘要拒绝入队，无绑定主体不生成任务。另复测未知交付两条均未排空，账本不变。
+- 初次联合运行独立 consentlive 覆盖 259/308 未达标。将摘要测试对齐实际编译标签并增加持久绑定反例后，原 19 项加 2 项通过，独立覆盖 267/308，联合 consent 315/357、synthetic 32/35，新 withdrawal.go 定向 27/31。原 SSP inbox 77/85、media 538/622、DSP receiver 428/501。独立 `sh dmp/scripts/synthetic/withdrawal-schema.sh` 通过。对 ./dsp/internal/dsp/control、./dmp/synthetic、./dmp/internal/dmp/application/consent 以 draftlive,inventorylive,reportlive,consentlive 执行 go vet 和 golangci-lint run 通过。
+- 任务仅入队。持续消费、可信执行回执、源去关联、动态导出撤权、连续水位尚待。隔离脚本清理不代表任务执行。冻结 #1/#4 未计，仍 2/4。
