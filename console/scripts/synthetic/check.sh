@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+if [ "${1:-}" = "--agency" ]; then exec sh ./agency.sh; fi
 . ../../../identity/rbac/synthetic-db.sh
 for file in ../../../identity/migrations/00000[456]_*.up.sql; do apply_sql "$iam" "$file"; done
 # SPEC-02 frozen scenarios. Keep unimplemented entries visible in every report.

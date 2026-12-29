@@ -47,19 +47,24 @@ func (p *workerProbe) seedJobs(t *testing.T) {
 	p.reviewers(t)
 	pub := p.publisher(t, p.worker.files)
 	srv := p.assetServer(t, p.worker.files, rand.Text()+rand.Text())
-	for i, id := range []rbac.ID{p.a, p.b} {
-		actor := []rbac.ID{{4}, {8}}[i]
-		key := []string{p.owner, p.agent}[i]
-		reviewer := []string{pub.reviewerA, pub.reviewerB}[i]
-		// Force a collision only in the fixture. HTTP drafts normally allocate IDs.
-		draftSQL(t, p.demand, `INSERT INTO campaign(tenant_id,campaign_id,advertiser_id,status,starts_at,version,updated_at)
+	t.Run("simultaneous", func(t *testing.T) {
+		for i, id := range []rbac.ID{p.a, p.b} {
+			t.Run([]string{"A", "B"}[i], func(t *testing.T) {
+				t.Parallel()
+				actor := []rbac.ID{{4}, {8}}[i]
+				key := []string{p.owner, p.agent}[i]
+				reviewer := []string{pub.reviewerA, pub.reviewerB}[i]
+				// Force a collision only in the fixture. HTTP drafts normally allocate IDs.
+				draftSQL(t, p.demand, `INSERT INTO campaign(tenant_id,campaign_id,advertiser_id,status,starts_at,version,updated_at)
  VALUES (?,?,?,'paused',?,1,UTC_TIMESTAMP(6))`, id[:], raw(ctlCampaign), raw(ctlItem), time.Date(2030+i, 1, 1, 0, 0, 0, 0, time.UTC))
-		draftSQL(t, p.demand, "INSERT INTO synthetic_campaign_receipt VALUES (?,?,?,?,?,?,UTC_TIMESTAMP(6))", id[:], raw(ctlItem), actor[:], raw(ctlItem), raw(ctlCampaign), i+1)
-		asset := assetHTTP(t, srv, key, uploadPath, uploadPNG(t, 8), 201)
-		path := draftPath + "/" + ctlCampaign + "/assets/" + asset + "/"
-		pub.post(t, reviewer, path+"approved", 204)
-		pub.post(t, key, path+"publish", 202)
-	}
+				draftSQL(t, p.demand, "INSERT INTO synthetic_campaign_receipt VALUES (?,?,?,?,?,?,UTC_TIMESTAMP(6))", id[:], raw(ctlItem), actor[:], raw(ctlItem), raw(ctlCampaign), i+1)
+				asset := assetHTTP(t, srv, key, uploadPath, uploadPNG(t, 8), 201)
+				path := draftPath + "/" + ctlCampaign + "/assets/" + asset + "/"
+				pub.post(t, reviewer, path+"approved", 204)
+				pub.post(t, key, path+"publish", 202)
+			})
+		}
+	})
 	p.counts(t, 2)
 }
 
