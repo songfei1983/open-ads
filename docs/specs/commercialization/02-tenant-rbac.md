@@ -189,3 +189,11 @@ go test -race -count=1 -cover ./console ./identity/rbac、go vet -tags consoleli
 f5cf39a0e6c013cc57ae0b28d67ba0900877fece 仅新增 budgetprobe 测试及隔离脚本。sh dsp/scripts/synthetic/budget.sh 运行 TestTenantBidHolds（race）1/1，0.08s。独立合成行，不使用暂停投影。MariaDB 与 Valkey 中两个租户共用相同广告主、活动、行、租约请求、owner、预留 ID 和失标事件键。每个日及终身租约 80，ReserveForBid 各冻结 60，重复安装后再次超额申请均被拒。另一副本依次处理 A、B 零费用失标，直接读取两种租约 held_micros 均为 (60,60) → (0,60) → (0,0)，可用余额始终 (20,20)。
 
 首测 tenant 0 :daily available=20 want=80 err=<nil>。核对现有 Lua 失标仅扣 held，不向旧租约补额，修正断言并增加逐键检查。首轮 lint 三项复杂度报错已拆分，go vet -tags budgetprobe ./dsp/internal/dsp/lease 与 golangci-lint run --build-tags budgetprobe ./dsp/internal/dsp/lease 复验通过，0 issues。未改默认构建或迁移，默认覆盖沿用 02.4d 结果。此处直接调用预算及失标存储接口，未验收真实竞价入口、HTTP 回调认证和跨组织拒绝，也未覆盖并发统一场景。
+
+### 02.4f · DSP 签名竞价与失标 HTTP（场景 2 局部，仍 1/4）
+
+53848150deaec772d62f42cf6b476dddf6d08575。仅 budgetprobe 构建，独立双租户合成快照，不激活暂停投影。每个 HTTP 服务预配一个组织席位密钥和一个允许的广告行。POST /openrtb2/bid 使用现有入站签名、25ms 超时和 FixtureDecisioner，两个租户同广告主、活动、广告行、席位及请求 ID。取真实响应 LURL，经 requestauth 签名 GET /rtb/v1/loss/{bid_id}，限定无请求体、单 ref、租户、行、bid 和 nonce 后进入原失标处理器。两端共用测试令牌编解码器，以验证租户检查。
+
+- sh dsp/scripts/synthetic/budget.sh（race）TestTenantHTTPBid 0.12s、TestTenantBidHolds 0.04s，2/2。独立 MariaDB 和 Valkey。交换引用、错误密钥、重复 ref、错行各 403。双侧插入故障各 500，预留和回执不变。恢复后各 200，日及终身冻结额依次 (60,60) → (0,60) → (0,0)，每租户结算行 0 → 2。重建 HTTP 服务和 SQLBudgetStore 后重新签名重放仍各 2 行，未重启数据库或 Valkey。
+- go vet -tags budgetprobe 和 golangci-lint run --build-tags budgetprobe 对 ./dsp/internal/dsp/lease 与 ./dsp/internal/dsp/adapter/http 通过，首轮关闭错误检查与复杂度问题已修正。make migration-check 通过，make coverage COVERAGE_FLAGS=--check 默认 41/41 ≥85%（最后仅调整标签内测试库标记检查）。本机日志 $TMPDIR/spec02http.s15gV9IM/{http,migration,default}。
+- 仍需 SSP 发起真实竞价和回调、实际组织映射及跨组织拒绝、统一并发 E2E。错行测试仅覆盖预配边界。未验证计费、跨进程 nonce 或生产鉴权，未重跑原全量真实集成及 E2E。
