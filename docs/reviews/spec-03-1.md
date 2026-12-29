@@ -254,3 +254,10 @@ UTC 候选 `9656b79313a6c9681c909d126f75be98a1876f9e` 初测缺 occurred_at 未�
 - 只读同租户隔离主库，按 SSP、DSP、SSP 顺序核对单调流，要求两次 SSP 相同，非空 ack=tail、唯一序号连续 1..tail、每条 acked、摘要及 USD v1 合成来源和事件键匹配。仅返回序号 confirmed。无行、异常、空洞、隔离或未确认均 pending，不使用最大时间戳。
 - 两租户真实 ClickHouse 写入后 SIGKILL，确认前及重启后均阻断，回查后均为 SSP 1 / DSP 2。交换来源不通过。A 坏版本隔离，B 迟到退款后 1 / 3。B 在回滚事务内注入中间缺号、已确认行改坏版本并重算摘要，均阻断。回滚恢复，账本快照一致。
 - UTC 7 天及双源事件时间完整性仅纯契约。撤权输入为 unknown，截止不足、序号改变、缺任一时间证明为 pending。尚无可信事件时间证明签发、实时撤权与报表计算入口的联合接线，不能用序号替代成熟度。未开放导出，未跑全量，冻结仍 2/4。
+
+### 03.4 合成报表 HTTP 准入拒绝
+
+实测 b5b93f3eaf3ad97a8ccf963cc7d0054e6bc47042，`sh dsp/scripts/synthetic/worker.sh --admission`（race，日志 $TMPDIR/tmp.xoOK6OYp46）。TestReportAdmission 通过，入口 admission.go 21/21，定向多包合计 41.7%，未代替全量逐包覆盖门禁。对 ./dmp/synthetic 和 ./dsp/internal/dsp/control 运行 go vet 和 golangci-lint run 均通过，标签 draftlive,inventorylive,consentlive,reportlive,projectionlive,financeprojection。
+
+- 独立合成 mTLS GET /report，固定租户、活动、计量用途及请求摘要。真实点击和签名订单后，未授计量许可、自报租户、缺来源均 403 unknown。独立许可后真实 SSP/DSP 待确认时 202 pending/sequence。两边各两条实际投影至 ClickHouse 后仍缺可信事件时间证明，202 pending/event-time。DMP 撤回排空后 403 unknown。六次响应均无正文，交付回调未触发，无新增 handoff（已有订单交付）。
+- 该入口仅做准入，不计算或导出。既有离线双读仅作静态对照，本次未重跑。未实现时间证明签发、成熟窗口成功放行或生产接入，冻结仍 2/4。
