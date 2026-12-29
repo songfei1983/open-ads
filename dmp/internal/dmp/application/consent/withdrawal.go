@@ -26,9 +26,9 @@ func (a *Synthetic) commitWithdrawal(ctx context.Context, subject string) (resul
 	}()
 	var denied bool
 	var epoch uint64
-	var data, digest []byte
-	err = tx.QueryRowContext(ctx, `SELECT denied,deny_epoch,measurement_bytes,measurement_scope
- FROM synthetic_consent WHERE tenant=? AND subject_ref=? AND deny_requested=1 FOR UPDATE`, tenant, subject).Scan(&denied, &epoch, &data, &digest)
+	var data, digest, order []byte
+	err = tx.QueryRowContext(ctx, `SELECT denied,deny_epoch,measurement_bytes,measurement_scope,scope_bytes
+ FROM synthetic_consent WHERE tenant=? AND subject_ref=? AND deny_requested=1 FOR UPDATE`, tenant, subject).Scan(&denied, &epoch, &data, &digest, &order)
 	if err != nil {
 		return err
 	}
@@ -42,6 +42,9 @@ func (a *Synthetic) commitWithdrawal(ctx context.Context, subject string) (resul
  scope_bytes=NULL,expires_at=NULL,measurement_bytes=NULL,measurement_scope=NULL,measurement_until=NULL,
  disclosure_bytes=NULL,disclosure_until=NULL,lookup_ticket=NULL WHERE tenant=? AND subject_ref=?`, tenant, subject)
 	if err != nil {
+		return err
+	}
+	if err := queueOrder(ctx, tx, tenant, subject, epoch, order); err != nil {
 		return err
 	}
 	if data != nil {
@@ -63,4 +66,22 @@ func validTarget(tenant, subject string, epoch uint64, data, digest []byte) bool
 		return false
 	}
 	return len(digest) == 64 && string(digest) == metricScope(tenant, s.Recipient, metricSink, s.RequestBinding)
+}
+
+func queueOrder(ctx context.Context, tx *sql.Tx, tenant, subject string, epoch uint64, order []byte) error {
+	var s identity.ConsentScope
+	if order != nil && json.Unmarshal(order, &s) != nil {
+		return ErrDenied
+	}
+	if s.Purpose == "attribution" && s.KeyID == "report-v1" {
+		scope := orderScope(s)
+		if scope == "" || s.Tenant != tenant || s.SubjectRef != subject || s.DenyEpoch != epoch {
+			return ErrDenied
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO synthetic_withdrawal_task(tenant,subject_ref,scope_digest,deny_epoch,action)
+ VALUES(?,?,?,?,'unlink_order')`, tenant, subject, scope, epoch+1); err != nil {
+			return err
+		}
+	}
+	return nil
 }

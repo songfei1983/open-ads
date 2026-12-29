@@ -11,11 +11,11 @@ import (
 // Only signed inventory and spend. No order is eligible without a separate
 // attribution grant. The second tenant deliberately has no click.
 func TestReportSource(t *testing.T) {
-	reportSources(t)
+	reportSources(t, false)
 }
-func reportSources(t *testing.T) (*workerProbe, deliveryCase) {
+func reportSources(t *testing.T, both bool) (*workerProbe, [2]deliveryCase) {
 	t.Helper()
-	var first deliveryCase
+
 	p, pair := preparedPair(t)
 	for i, c := range pair {
 		plan := c.d.plan
@@ -28,19 +28,17 @@ func reportSources(t *testing.T) (*workerProbe, deliveryCase) {
 			t.Fatal(err)
 		}
 		c.d = d
-		if i == 0 {
-			first = c
-		}
+		pair[i] = c
 		f := c.openMedia(t, p)
 		for n := range 2 {
-			reportAuction(t, f, c, n, i == 0 && n == 0)
+			reportAuction(t, f, c, n, (both || i == 0) && n == 0)
 		}
 		var count, cost int
 		if err := p.demand.QueryRowContext(t.Context(), "SELECT COUNT(*),SUM(amount_micros) FROM advertiser_spend_ledger WHERE tenant_id=? AND campaign_id=? AND currency='USD'", plan.Tenant[:], plan.Campaign[:]).Scan(&count, &cost); err != nil || count != 2 || cost != 2000 {
 			t.Fatalf("charges %d cost %d err %v", count, cost, err)
 		}
 	}
-	return p, first
+	return p, pair
 }
 
 func reportAuction(t *testing.T, f *mediaFlow, c deliveryCase, n int, click bool) {

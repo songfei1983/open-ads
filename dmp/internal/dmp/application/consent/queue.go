@@ -20,7 +20,10 @@ type eraseQueue struct {
 }
 
 func (q eraseQueue) step(ctx context.Context) error {
-	k := TaskKey{Tenant: q.a.authority.tenant, SubjectRef: q.subject, Scope: q.scope, Action: EraseMetrics}
+	return q.stepAction(ctx, EraseMetrics)
+}
+func (q eraseQueue) stepAction(ctx context.Context, action Action) error {
+	k := TaskKey{Tenant: q.a.authority.tenant, SubjectRef: q.subject, Scope: q.scope, Action: action}
 	err := q.a.db.QueryRowContext(ctx, `SELECT w.deny_epoch FROM synthetic_withdrawal_task w
  JOIN synthetic_consent c USING (tenant,subject_ref,deny_epoch)
  WHERE w.tenant=? AND w.subject_ref=? AND w.scope_digest=? AND w.action=?

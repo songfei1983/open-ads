@@ -8,6 +8,7 @@ type Action string
 type Outcome string
 
 const (
+	UnlinkOrder  Action  = "unlink_order"
 	EraseMetrics Action  = "erase_metrics"
 	RevokeExport Action  = "revoke_export"
 	Unknown      Outcome = "unknown"
@@ -35,7 +36,7 @@ func NewCheckpoint(k TaskKey) (Checkpoint, error) {
 	if !tenantName.MatchString(k.Tenant) || !validSubject(k.SubjectRef) || !scopeDigest.MatchString(k.Scope) || k.DenyEpoch == 0 {
 		return Checkpoint{}, ErrDenied
 	}
-	if k.Action != EraseMetrics && k.Action != RevokeExport {
+	if k.Action != EraseMetrics && k.Action != UnlinkOrder && k.Action != RevokeExport {
 		return Checkpoint{}, ErrDenied
 	}
 	return Checkpoint{Key: k, State: "pending"}, nil

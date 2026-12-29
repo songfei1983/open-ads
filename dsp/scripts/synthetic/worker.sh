@@ -80,6 +80,7 @@ if [ "$report" = yes ];then case_name=TestReportSource;fi
 tags=draftlive,inventorylive
 set --
 if [ "$grant" = yes ];then
+ if [ "$REPORT_WITHDRAW" = yes ];then apply_sql "$demand" unlink.sql;fi
  start_db consent
  wait_db "$id"
  apply_sql "$id" ../../../dmp/scripts/synthetic/consent.sql
@@ -91,7 +92,7 @@ if [ "$grant" = yes ];then
  echo 'CREATE TABLE metrics(version UInt16,synthetic UInt8,currency String,imps Int64,clicks Int64,cost Int64,net Int64,lag_us Int64) ENGINE=MergeTree ORDER BY tuple()' | shadow
  case_name=TestReportGrant
  tags=$tags,consentlive,reportlive
- set -- -covermode=atomic -coverprofile="$PRIVATE_ASSETS/grant.out" -coverpkg=github.com/songfei1983/open-ads/dmp/synthetic,github.com/songfei1983/open-ads/dmp/internal/dmp/application/consent
+ set -- -covermode=atomic -coverprofile="$PRIVATE_ASSETS/grant.out" -coverpkg=github.com/songfei1983/open-ads/dsp/internal/dsp/unlink,github.com/songfei1983/open-ads/dmp/synthetic,github.com/songfei1983/open-ads/dmp/internal/dmp/application/consent
 fi
 if [ "$case_name" = TestPublisherWin ]; then
  profile="$PRIVATE_ASSETS/supply.out"

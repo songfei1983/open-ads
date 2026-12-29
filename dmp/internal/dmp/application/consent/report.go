@@ -4,6 +4,7 @@ package consent
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"github.com/songfei1983/open-ads/identity"
 	"time"
@@ -68,4 +69,17 @@ func (a *Synthetic) GrantMeasurement(ctx context.Context, s identity.ConsentScop
 		return ErrDenied
 	}
 	return nil
+}
+
+func (a *Synthetic) Unlink(ctx context.Context, s identity.ConsentScope, key ed25519.PublicKey, exchange func(context.Context, string, string, bool) ([]byte, error)) error {
+	scope := orderScope(s)
+	if scope == "" || s.Tenant != a.authority.tenant {
+		return ErrDenied
+	}
+	q := eraseQueue{a, s.SubjectRef, scope, key, exchange}
+	return q.stepAction(ctx, UnlinkOrder)
+}
+
+func OrderTarget(s identity.ConsentScope) string {
+	return eraseID(TaskKey{s.Tenant, s.SubjectRef, orderScope(s), s.DenyEpoch + 1, UnlinkOrder})
 }

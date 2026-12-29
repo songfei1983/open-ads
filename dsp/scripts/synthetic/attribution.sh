@@ -28,6 +28,8 @@ grep '^--- PASS: TestEraseDelivery (' "$out/unknown.log"
 grep 'absent witness remains pending' "$out/unknown.log"
 for log in "$out/withdraw.log" "$out/unknown.log";do grep 'two consumers, one dispatch and one lookup' "$log";done
 unknown=$(awk '/^Synthetic objects /{sub(/^Synthetic objects /,"");print}' "$out/unknown.log")
+grep 'unlink A=2 B=0 orders retained=4 receipt recovered' "$out/withdraw.log"
+grep 'unlink rollback links=4 receipts=0 pending' "$out/unknown.log"
 run "$out/tasks.log" ../../../dmp/scripts/synthetic/withdrawal-live.sh
 grep '^--- PASS: TestEraseDelivery (' "$out/withdraw.log"
 for name in Claim Blocked Stale Queue;do grep -q "^--- PASS: TestErase$name (" "$out/tasks.log";done
@@ -47,3 +49,4 @@ for name in TestCheckpointReplay TestCheckpointIsolation TestCheckpointInvalid T
 done
 gate '/dmp/synthetic/' "$orders/grant.out" "$withdraw/grant.out"
 gate '/dmp/internal/dmp/application/consent/' "$orders/grant.out" "$withdraw/grant.out" "$consent/before.out" "$consent/after.out" "$out/checkpoint.out" "$tasks/tasks.out" "$withdraw/erase.out" "$unknown/erase.out"
+gate '/dsp/internal/dsp/unlink/' "$withdraw/grant.out" "$unknown/grant.out"

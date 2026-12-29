@@ -5,6 +5,7 @@ package synthetic
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -35,7 +36,7 @@ func NewAttribution(ctx context.Context, db *sql.DB, addr, password, tenant, adv
 	if err != nil {
 		return nil, err
 	}
-	g := &Attribution{a: a, cache: v, deliver: deliver, scope: identity.ConsentScope{Tenant: tenant, SubjectRef: fmt.Sprintf("%x", sha256.Sum256([]byte("fixture-report/v1/"+tenant+"/"+advertiser))), Provider: "synthetic", Purpose: "attribution", Region: "test", Recipient: "dsp-report", PolicyVersion: 1, ConsentRevision: 1, DenyEpoch: 1, KeyID: "report-v1", RequestBinding: "order/" + advertiser}}
+	g := &Attribution{a: a, cache: v, deliver: deliver, scope: orderFixture(tenant, advertiser)}
 	if err = a.Recover(ctx); err != nil {
 		return nil, errors.Join(err, v.Close())
 	}
@@ -86,4 +87,22 @@ func (g *Attribution) Withdraw(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	return g.a.Drained(ctx, g.scope.SubjectRef)
+}
+
+// Unlink polls one previously bound order digest. Idle is not a receipt.
+func (g *Attribution) Unlink(ctx context.Context, digest [32]byte, key ed25519.PublicKey, exchange func(context.Context, string, string, bool) ([]byte, error)) error {
+	s := g.scope
+	s.NormalizedDigest = fmt.Sprintf("%x", digest)
+	return g.a.Unlink(ctx, s, key, exchange)
+}
+
+func orderFixture(tenant, advertiser string) identity.ConsentScope {
+	return identity.ConsentScope{Tenant: tenant, SubjectRef: fmt.Sprintf("%x", sha256.Sum256([]byte("fixture-report/v1/"+tenant+"/"+advertiser))), Provider: "synthetic", Purpose: "attribution", Region: "test", Recipient: "dsp-report", PolicyVersion: 1, ConsentRevision: 1, DenyEpoch: 1, KeyID: "report-v1", RequestBinding: "order/" + advertiser}
+}
+
+// UnlinkTarget independently binds the receiver's configured fixture to epoch 2.
+func UnlinkTarget(tenant, advertiser [16]byte, digest [32]byte) string {
+	s := orderFixture(fmt.Sprintf("%x", tenant), fmt.Sprintf("%x", advertiser))
+	s.NormalizedDigest = fmt.Sprintf("%x", digest)
+	return consent.OrderTarget(s)
 }

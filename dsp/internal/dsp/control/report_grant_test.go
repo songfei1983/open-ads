@@ -68,7 +68,14 @@ func orderBatch(t *testing.T, p *workerProbe, plan DeliveryPlan) []byte {
 }
 
 func TestReportGrant(t *testing.T) {
-	p, c := reportSources(t)
+	both := os.Getenv("REPORT_WITHDRAW") == "yes"
+	p, pair := reportSources(t, both)
+	if both {
+		runReport(t, p, pair[1], true)
+	}
+	runReport(t, p, pair[0], false)
+}
+func runReport(t *testing.T, p *workerProbe, c deliveryCase, control bool) {
 	plan := c.d.plan
 	var key [32]byte
 	rand.Read(key[:])
@@ -82,7 +89,7 @@ func TestReportGrant(t *testing.T) {
 	srv := orderReceiver(t, mux)
 	db := authorityDB(t)
 	pass := os.Getenv("RBAC_LIVE_PASSWORD")
-	verifyReportGrant(t, p, plan, db, srv, key, pass)
+	verifyReportGrant(t, p, plan, db, srv, key, pass, control)
 }
 
 func authorityDB(t *testing.T) *sql.DB {
@@ -99,22 +106,12 @@ func authorityDB(t *testing.T) *sql.DB {
 	return db
 }
 
-func verifyReportGrant(t *testing.T, p *workerProbe, plan DeliveryPlan, db *sql.DB, srv *httptest.Server, key [32]byte, pass string) {
+func verifyReportGrant(t *testing.T, p *workerProbe, plan DeliveryPlan, db *sql.DB, srv *httptest.Server, key [32]byte, pass string, control bool) {
 	t.Helper()
 	ctx := t.Context()
-	tenant, adv := deliveryID(plan.Tenant), deliveryID(plan.Advertiser)
+	tenant := deliveryID(plan.Tenant)
 	calls := 0
-	gate, err := synthetic.NewAttribution(ctx, db, os.Getenv("DELIVERY_ADDR"), pass, tenant, adv, func(body []byte) error {
-		calls++
-		var orders [2]conversion.Purchase
-		if err := json.Unmarshal(body, &orders); err != nil {
-			return err
-		}
-		for _, o := range orders {
-			postOrder(t, srv, plan, key, o, 202)
-		}
-		return nil
-	})
+	gate, err := reportGate(t, db, srv, plan, key, pass, &calls)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,9 +138,14 @@ func verifyReportGrant(t *testing.T, p *workerProbe, plan DeliveryPlan, db *sql.
 	}
 
 	checkNet(t, p, plan)
+	if control {
+		return
+	}
 	out, body := verifyMeasurement(t, p, plan, gate, db)
 	if os.Getenv("REPORT_WITHDRAW") == "yes" {
 		verifyWithdrawal(t, p, plan, db, gate, out, batch, body)
+		verifyUnlink(t, p, plan, db, gate, batch)
+		rejectLateVersion(t, srv, plan, key, batch)
 	}
 	checkPending(t, db, pass, tenant)
 }
@@ -158,7 +160,7 @@ func checkNet(t *testing.T, p *workerProbe, plan DeliveryPlan) {
 	if err := p.demand.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM dsp_conversion WHERE tenant_id=? AND advertiser_id=? AND click_ref=? AND currency='USD' AND gross_micros=6000 AND ((event_version=1 AND refunded_micros=0) OR (event_version=2 AND refunded_micros=1000))`, plan.Tenant[:], plan.Advertiser[:], ref).Scan(&n); err != nil || n != 2 {
 		t.Fatal("signed order mismatch")
 	}
-	if err := p.demand.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM dsp_conversion").Scan(&n); err != nil || n != 2 {
+	if err := p.demand.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM dsp_conversion WHERE tenant_id=?", plan.Tenant[:]).Scan(&n); err != nil || n != 2 {
 		t.Fatal("unexpected orders")
 	}
 	t.Log("signed v1=6000 v2 cumulative refund=1000 net=5000 USD micros")
@@ -208,4 +210,31 @@ func verifyPendingDeny(t *testing.T, db *sql.DB, tenant string, g, out *syntheti
 		t.Fatal("pending handoff lost")
 	}
 	t.Log("pending=2 drained=false")
+}
+
+func reportGate(t *testing.T, db *sql.DB, srv *httptest.Server, plan DeliveryPlan, key [32]byte, pass string, calls *int) (*synthetic.Attribution, error) {
+	tenant, adv := deliveryID(plan.Tenant), deliveryID(plan.Advertiser)
+	ctx := t.Context()
+	return synthetic.NewAttribution(ctx, db, os.Getenv("DELIVERY_ADDR"), pass, tenant, adv, func(body []byte) error {
+		(*calls)++
+		var orders [2]conversion.Purchase
+		if err := json.Unmarshal(body, &orders); err != nil {
+			return err
+		}
+		for _, o := range orders {
+			postOrder(t, srv, plan, key, o, 202)
+		}
+		return nil
+	})
+}
+
+func rejectLateVersion(t *testing.T, srv *httptest.Server, plan DeliveryPlan, key [32]byte, batch []byte) {
+	if os.Getenv("LOSE_WITNESS") != "yes" {
+		var versions [2]conversion.Purchase
+		if err := json.Unmarshal(batch, &versions); err != nil {
+			t.Fatal(err)
+		}
+		versions[1].Version = 3
+		postOrder(t, srv, plan, key, versions[1], 503)
+	}
 }

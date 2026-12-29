@@ -33,7 +33,7 @@ func deletionProof(id, claim string) []byte { return []byte("deleted/v1/" + id +
 // A lost commit reply or a crash after claim never authorizes a second POST.
 // An absent receipt requires investigation, even if the destination looks empty.
 func (a *Synthetic) executeErase(ctx context.Context, k TaskKey, pub ed25519.PublicKey, exchange exchangeErase) error {
-	if _, err := NewCheckpoint(k); err != nil || k.Tenant != a.authority.tenant || k.Action != EraseMetrics || len(pub) != ed25519.PublicKeySize || exchange == nil {
+	if _, err := NewCheckpoint(k); err != nil || k.Tenant != a.authority.tenant || (k.Action != EraseMetrics && k.Action != UnlinkOrder) || len(pub) != ed25519.PublicKeySize || exchange == nil {
 		return ErrDenied
 	}
 	if drained, err := a.Drained(ctx, k.SubjectRef); err != nil || !drained {

@@ -37,7 +37,7 @@ CREATE TABLE synthetic_withdrawal_task (
  subject_ref BINARY(64) NOT NULL CHECK (subject_ref REGEXP '^[0-9a-f]{64}$'),
  scope_digest VARBINARY(64) NOT NULL CHECK (scope_digest REGEXP '^[0-9a-f]{64}$'),
  deny_epoch BIGINT UNSIGNED NOT NULL CHECK (deny_epoch > 0),
- action VARBINARY(16) NOT NULL CHECK (action IN ('erase_metrics','revoke_export')),
+ action VARBINARY(16) NOT NULL CHECK (action IN ('erase_metrics','unlink_order','revoke_export')),
  claim_id VARBINARY(64) NULL,
  receipt BINARY(64) NULL,
  state VARBINARY(9) NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','confirmed')),
