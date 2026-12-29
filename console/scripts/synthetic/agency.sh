@@ -1,6 +1,6 @@
 #!/bin/sh
-# One clean revision, separate disposable environments. Never count component
-# results as the frozen agency journey while delivery remains disconnected.
+# The worker stage links both halves across a restart on the same primaries.
+# Independent regressions cannot replace either concurrent delivery case.
 set -eu
 cd "$(dirname "$0")/../../.."
 evidence=$(mktemp -d "${TMPDIR:-/tmp}/spec02-agency.XXXXXXXX")
@@ -37,8 +37,8 @@ stage upload dsp/scripts/synthetic/upload.sh TestScopedUploadLive
 stage publication dsp/scripts/synthetic/publication.sh TestPublicationLive TestPublicationRestart
 export BROWSER_CASE=TestPublicationBrowser
 stage browser dsp/scripts/synthetic/browser.sh TestPublicationBrowser
-stage worker dsp/scripts/synthetic/worker.sh TestPausedWorkerLive TestPausedWorkerLive/simultaneous/A TestPausedWorkerLive/simultaneous/B TestPausedWorkerRestart
+stage worker dsp/scripts/synthetic/worker.sh TestPausedWorkerLive TestPausedWorkerLive/simultaneous/A TestPausedWorkerLive/simultaneous/B TestPausedWorkerRestart TestPausedWorkerRestart/delivery/A TestPausedWorkerRestart/delivery/B
 stage media ssp/scripts/synthetic/check.sh TestInventoryLive TestPublisherSupplyLive TestPublisherSupplyLive/simultaneous/A TestPublisherSupplyLive/simultaneous/B TestInventoryRestart
 stage budget dsp/scripts/synthetic/budget.sh TestTenantHTTPBid TestSSPTenantLoss TestTenantBidHolds
 check_revision
-echo "SPEC-02 agency PENDING at $revision: no authorized delivery link between publisher inventory, reviewed DSP snapshot and settlement"
+echo "SPEC-02 agency PASS at $revision (synthetic signed loss only, publisher and finance pending)"

@@ -1,4 +1,4 @@
-//go:build draftlive
+//go:build draftlive && inventorylive
 
 package control
 
@@ -58,9 +58,15 @@ func (p *workerProbe) seedJobs(t *testing.T) {
 				draftSQL(t, p.demand, `INSERT INTO campaign(tenant_id,campaign_id,advertiser_id,status,starts_at,version,updated_at)
  VALUES (?,?,?,'paused',?,1,UTC_TIMESTAMP(6))`, id[:], raw(ctlCampaign), raw(ctlItem), time.Date(2030+i, 1, 1, 0, 0, 0, 0, time.UTC))
 				draftSQL(t, p.demand, "INSERT INTO synthetic_campaign_receipt VALUES (?,?,?,?,?,?,UTC_TIMESTAMP(6))", id[:], raw(ctlItem), actor[:], raw(ctlItem), raw(ctlCampaign), i+1)
+				if i == 1 {
+					assetHTTP(t, srv, key, strings.Replace(uploadPath, ctlItem, ctlCampaign, 1), uploadPNG(t, 8), 404)
+				}
 				asset := assetHTTP(t, srv, key, uploadPath, uploadPNG(t, 8), 201)
 				path := draftPath + "/" + ctlCampaign + "/assets/" + asset + "/"
 				pub.post(t, reviewer, path+"approved", 204)
+				if i == 1 {
+					pub.post(t, key, strings.Replace(path, ctlItem, ctlCampaign, 1)+"publish", 404)
+				}
 				pub.post(t, key, path+"publish", 202)
 			})
 		}
@@ -165,6 +171,7 @@ func TestPausedWorkerRestart(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	p.check(t, p.agent, b, 2031)
+	p.rejectUnassignedRead(t, b)
 	p.check(t, p.owner, b, 0)
 	p.check(t, p.owner, a, 2030)
 	if p.cache(t, "GET", ka) == p.cache(t, "GET", kb) || p.cache(t, "TTL", kb).(int64) <= 0 {
@@ -173,7 +180,7 @@ func TestPausedWorkerRestart(t *testing.T) {
 	delivery := p.approveRoutes(t)
 	pending := p.queueAnother(t)
 	p.vote(t, true)
-	delivery.checkRevoked(t)
+	delivery(t)
 	if err := w.Reconcile(ctx, p.agent, p.adv, pending); err == nil {
 		t.Fatal("revoked pending event")
 	}
@@ -228,4 +235,11 @@ func (p *workerProbe) queueAnother(t *testing.T) string {
 		t.Fatal(err, res.StatusCode)
 	}
 	return row["event_id"]
+}
+
+func (p *workerProbe) rejectUnassignedRead(t *testing.T, event string) {
+	t.Helper()
+	if _, err := p.worker.Read(t.Context(), p.agent, rbac.ID(raw(ctlCampaign)), event); err == nil {
+		t.Fatal("unassigned cache read")
+	}
 }

@@ -20,10 +20,10 @@ import (
 // DeliveryPlan comes from trusted local provisioning, never from bid headers.
 // Each seat has one immutable assignment. Prices are synthetic USD micros.
 type DeliveryPlan struct {
-	Tenant, Publisher, Seat, Advertiser, Campaign, Line, Event, Asset rbac.ID
-	Digest                                                            [32]byte
-	Epoch                                                             uint64
-	CPM, Limit                                                        int64
+	Tenant, Publisher, Placement, Seat, Advertiser, Campaign, Line, Event, Asset rbac.ID
+	Digest                                                                       [32]byte
+	Epoch                                                                        uint64
+	CPM, Limit                                                                   int64
 }
 
 type SyntheticDelivery struct {
@@ -32,7 +32,7 @@ type SyntheticDelivery struct {
 }
 
 func NewSyntheticDelivery(w *PausedWorker, p DeliveryPlan) (*SyntheticDelivery, error) {
-	for _, id := range []rbac.ID{p.Tenant, p.Publisher, p.Seat, p.Advertiser, p.Campaign, p.Line, p.Event, p.Asset} {
+	for _, id := range []rbac.ID{p.Tenant, p.Publisher, p.Placement, p.Seat, p.Advertiser, p.Campaign, p.Line, p.Event, p.Asset} {
 		if id == (rbac.ID{}) {
 			return nil, rbac.ErrHidden
 		}
@@ -56,7 +56,7 @@ func (d *SyntheticDelivery) Approve(ctx context.Context, media, actor, reviewer 
 	if reviewer == "" || approved != d.plan {
 		return rbac.ErrHidden
 	}
-	_, err := d.resolve(ctx, media, actor, reviewer)
+	_, err := d.resolve(ctx, media, actor, reviewer, nil)
 	return err
 }
 
@@ -65,16 +65,16 @@ func (d *SyntheticDelivery) Snapshot(ctx context.Context, media, actor string, r
 	if d.plan != route {
 		return nil, rbac.ErrHidden
 	}
-	return d.resolve(ctx, media, actor, "")
+	return d.resolve(ctx, media, actor, "", nil)
 }
 
-func (d *SyntheticDelivery) resolve(parent context.Context, media, actor, reviewer string) (*snapshot.Manifest, error) {
+func (d *SyntheticDelivery) resolve(parent context.Context, media, actor, reviewer string, use func(context.Context, *snapshot.Manifest)) (*snapshot.Manifest, error) {
 	ctx, cancel := context.WithTimeout(parent, 4*time.Second)
 	defer cancel()
 	p := d.plan
 	var m *snapshot.Manifest
 	err := d.w.access.Inventory(ctx, media, p.Publisher, "inventory.read", func(ctx context.Context, _ *sql.Tx, owner rbac.Principal) error {
-		if owner.Tenant != p.Tenant || owner.Epoch != p.Epoch || owner.Organization != p.Publisher {
+		if owner.Tenant != p.Tenant || owner.Epoch != p.Epoch {
 			return rbac.ErrHidden
 		}
 		return d.w.access.Publication(ctx, actor, p.Advertiser, "campaign.publish", func(ctx context.Context, tx *sql.Tx, a rbac.Principal) error {
@@ -96,6 +96,9 @@ func (d *SyntheticDelivery) resolve(parent context.Context, media, actor, review
 			}
 			var err error
 			m, err = d.materialize(ctx, tx, a, owner.Actor, review)
+			if err == nil && use != nil {
+				use(ctx, m)
+			}
 			return err
 		})
 	})

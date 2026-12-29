@@ -22,6 +22,18 @@ import (
 // NewPublisherSupply mounts only signed inventory validation. A human publisher
 // grant and an independently published supply key are both mandatory.
 func NewPublisherSupply(identity, supply, demand *sql.DB, credentials map[string]rbac.Session, logger *slog.Logger) (http.Handler, error) {
+	return NewRoutedSupply(identity, supply, demand, credentials, logger, nil)
+}
+
+// NewRoutedSupply accepts a trusted local binding only on a dedicated listener.
+func NewRoutedSupply(identity, supply, demand *sql.DB, credentials map[string]rbac.Session, logger *slog.Logger, route *adapter.LossRoute) (http.Handler, error) {
+	if route != nil {
+		copyRoute := *route
+		route = &copyRoute
+		if len(credentials) != 1 {
+			return nil, rbac.ErrHidden
+		}
+	}
 	if logger == nil || len(credentials) == 0 || len(credentials) > 32 {
 		return nil, rbac.ErrUnavailable
 	}
@@ -33,17 +45,9 @@ func NewPublisherSupply(identity, supply, demand *sql.DB, credentials map[string
 	if err != nil {
 		return nil, err
 	}
-	owners := map[string]rbac.ID{}
-	servers := map[rbac.ID]*adapter.Server{}
-	for token, session := range credentials {
-		p := session.Subject
-		if p.Kind != "publisher" || p.Service {
-			return nil, rbac.ErrHidden
-		}
-		owners[snapshot.HashSHA256Hex(token)] = p.Organization
-		if servers[p.Tenant] == nil {
-			servers[p.Tenant] = adapter.NewServer(&config.Config{RequireSupplySignature: true, RequestSignatureTTL: time.Minute, AuctionTimeout: 25 * time.Millisecond}, logger)
-		}
+	owners, servers, err := supplyServers(credentials, logger, route)
+	if err != nil {
+		return nil, err
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /openrtb2/auction", func(w http.ResponseWriter, r *http.Request) {
@@ -74,7 +78,7 @@ func NewPublisherSupply(identity, supply, demand *sql.DB, credentials map[string
 			inventoryFailure(w, err)
 			return
 		}
-		server.PublishedSupply(w, r, projection)
+		server.PublishedSupply(w, r, projection, route)
 	})
 	return mux, nil
 }
@@ -120,4 +124,28 @@ func supplyCredentials(r *http.Request) (string, string, bool) {
 		return "", "", false
 	}
 	return token, key, true
+}
+
+func supplyServers(credentials map[string]rbac.Session, logger *slog.Logger, route *adapter.LossRoute) (map[string]rbac.ID, map[rbac.ID]*adapter.Server, error) {
+	owners := map[string]rbac.ID{}
+	servers := map[rbac.ID]*adapter.Server{}
+	for token, session := range credentials {
+		p := session.Subject
+		if p.Kind != "publisher" || p.Service {
+			return nil, nil, rbac.ErrHidden
+		}
+		owners[snapshot.HashSHA256Hex(token)] = p.Organization
+		if servers[p.Tenant] == nil {
+			if route != nil && (route.Tenant != hex.EncodeToString(p.Tenant[:]) || route.Publisher != hex.EncodeToString(p.Organization[:])) {
+				return nil, nil, rbac.ErrHidden
+			}
+			servers[p.Tenant] = adapter.NewServer(&config.Config{RequireSupplySignature: true, RequestSignatureTTL: time.Minute, AuctionTimeout: 25 * time.Millisecond}, logger)
+			if route != nil {
+				if err := servers[p.Tenant].PinLoss(*route); err != nil {
+					return nil, nil, err
+				}
+			}
+		}
+	}
+	return owners, servers, nil
 }

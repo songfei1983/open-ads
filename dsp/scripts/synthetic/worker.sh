@@ -3,6 +3,7 @@
 set -eu
 cd "$(dirname "$0")"
 . ../../../identity/rbac/synthetic-db.sh
+for file in ../../../ssp/migrations/*.up.sql; do apply_sql "$supply" "$file"; done
 for file in ../../migrations/*.up.sql; do apply_sql "$demand" "$file"; done
 apply_sql "$demand" ../../../deployments/mariadb-init/03-seed-sandbox-tenant.sql
 apply_sql "$demand" 000001_campaign.up.sql
@@ -31,11 +32,17 @@ ready(){
  export PAUSED_ADDR
 }
 ready
-go test -tags draftlive -race -count=1 -v -run '^TestPausedWorkerLive$' ../../internal/dsp/control
+go test -tags draftlive,inventorylive -race -count=1 -v -run '^TestPausedWorkerLive$' ../../internal/dsp/control
 for cid in $ids; do docker restart "$cid" >/dev/null; done
 for cid in "$iam" "$supply" "$demand"; do wait_db "$cid"; done
 ports
 ready
-go test -tags draftlive -race -count=1 -v -run '^TestPausedWorkerRestart$' ../../internal/dsp/control
+vk=$(docker run --rm -d -p 127.0.0.1::6379 -e VALKEYCLI_AUTH="$RBAC_LIVE_PASSWORD" valkey/valkey:9.2-alpine sh -c 'exec valkey-server --save "" --appendonly no --requirepass "$VALKEYCLI_AUTH"')
+ids="$ids $vk"
+original_addr=$PAUSED_ADDR
+ready
+export DELIVERY_ADDR="$PAUSED_ADDR"
+export PAUSED_ADDR="$original_addr"
+go test -tags draftlive,inventorylive -race -count=1 -v -run '^TestPausedWorkerRestart$' ../../internal/dsp/control
 if reason=$(apply_sql "$demand" 000004_delivery.down.sql 2>&1); then exit 1; fi
 printf '%s\n' "$reason" | grep '1644.*retain synthetic delivery audit'
