@@ -59,3 +59,12 @@ BeginDeny 先以单条 SQL 写入不可逆 tombstone、清除许可并仅首次�
 - 同候选 `go test -race -count=1 -cover ./identity ./dmp/internal/dmp/application/consent` 分别 92.3%、100%。两包 `go vet -tags consentlive`、`golangci-lint run --build-tags consentlive` 通过。test_core_coverage.py 3/3，`make coverage COVERAGE_FLAGS=--check` 默认 42/42。未重跑全量集成 35 包或既有 20 E2E，新增真实 0/4。
 
 BeginDeny 不代表撤回完成。当前仅覆盖签发时检查，同一进程内两客户端，未完成跨进程交付租约、未决排空、缓存断言每次出站重验、真实来源规范化摘要生成、mTLS、生产密钥轮换、单 imp schain 与入口最小化。已签断言在密码学上可重复验签，禁止据此单独放行。移除标签即可停用隔离适配器。
+
+### 03.2 交付登记与排空（2026-12-29 19:11 JST）
+
+代码候选 `7130bfb07ae8eedf1f0666c836fc5fca8d126f75`。沿用 consentlive 单份不可覆盖的精确许可。Admit 只预检。Finalize 在 MariaDB 主库锁定许可行，与 BeginDeny 串行，实时核验签名、范围、版本、epoch、期限、拒绝状态和 Valkey gate，同事务按范围摘要唯一登记 ready，最长两秒且不超过断言期限。重复登记不续期、不重开，登记成功本身不能发送。Send 复核后仅一次抢占 sending。撤回后 ready 可原子取消，sending 只接受匹配回执，查不到则持续 pending，包括超时、断联及进程崩溃。Drained 仅确认该主体已拒绝且本地交付表排空，不能代替所有副本确认或下游删除。
+
+- 先测分别缺 Admission 与 Outbound。初步登记测试重启前覆盖 82.0%。补交付与故障后，提交候选复跑 `sh dmp/scripts/synthetic/consent.sh`，隔离 MariaDB、Valkey 空库建表与实际重启，race 必测 8+2 全过，零跳过，合并 173/198（87.4%）。原始记录 `$TMPDIR/consent.TYjY2ptg`。
+- TestHandoffOrder 用两个独立 Go 测试进程，各自装配 DMP application 和独立连接池。验证先拒绝再登记、并发重复登记后撤回、撤回后拒发和重复取消。TestHandoffInvalid 覆盖错签、错范围、过期、epoch 改变。TestHandoffFaults 注入登记 SQL 失败、错误接收者和不受信客户端，日志中 TLS 握手失败符合预期。
+- TestDelivery 并发争用只产生一次 POST。TestLostReceipt 在接收方写入回执后断开，另一租户同引用独立过期和取消。TestReceiptRestart 重启后只用 GET 回查，重复确认无重发。仅回环 TLS 1.3 双向认证，传输不透明票据，接收方使用同一隔离库独立表。未验证独立接收方存储、生产服务进程、实际身份载荷或全部出口。没有可证回执的 sending 仍需后续人工核查机制。
+- `go test -race -count=1 -cover ./identity ./dmp/internal/dmp/application/consent` 分别 92.3%、100%。`go vet -tags consentlive ./dmp/internal/dmp/application/consent` 和 `golangci-lint run --build-tags consentlive ./dmp/internal/dmp/application/consent` 通过。仅测试标签与隔离脚本变动，未复跑默认 42、集成 35 和既有 20 E2E。新增冻结场景仍 0/4。
