@@ -13,6 +13,11 @@ if [ "${1:-}" = --withdraw ]; then
  export REPORT_WITHDRAW=yes
  set -- --attribution
 fi
+admission=no
+if [ "${1:-}" = --admission ];then
+ admission=yes
+ set -- --attribution
+fi
 grant=no
 if [ "${1:-}" = --attribution ]; then
  grant=yes
@@ -72,7 +77,7 @@ export PAUSED_ADDR="$original_addr"
 case_name=TestPausedWorkerRestart
 if [ "${1:-}" = "--win" ]; then case_name=TestPublisherWin; fi
 if [ "${1:-}" = "--finance" ]; then case_name=TestFrozenFinance; fi
-if [ "$measurement" = yes ]; then
+if [ "$measurement" = yes ] || [ "$admission" = yes ]; then
  apply_sql "$supply" ../../../ssp/scripts/synthetic/projection.sql
  apply_sql "$demand" projection.sql
 fi
@@ -87,12 +92,19 @@ if [ "$grant" = yes ];then
  report_db_id=$id
  REPORT_DB=$(docker port "$id" 3306/tcp)
  export REPORT_DB
+ if [ "$admission" = no ];then
  . ./report-ch.inc
  export REPORT_CH="$ch"
  echo 'CREATE TABLE metrics(version UInt16,synthetic UInt8,currency String,imps Int64,clicks Int64,cost Int64,net Int64,lag_us Int64) ENGINE=MergeTree ORDER BY tuple()' | shadow
+ fi
  case_name=TestReportGrant
  tags=$tags,consentlive,reportlive
  set -- -covermode=atomic -coverprofile="$PRIVATE_ASSETS/grant.out" -coverpkg=github.com/songfei1983/open-ads/dsp/internal/dsp/unlink,github.com/songfei1983/open-ads/dmp/synthetic,github.com/songfei1983/open-ads/dmp/internal/dmp/application/consent
+fi
+if [ "$admission" = yes ];then
+ case_name=TestReportAdmission
+ tags=$tags,projectionlive,financeprojection
+ . ./admission.inc
 fi
 if [ "$case_name" = TestPublisherWin ]; then
  profile="$PRIVATE_ASSETS/supply.out"
@@ -113,4 +125,6 @@ printf '%s\n' "$reason" | grep '1644.*retain synthetic delivery audit'
 if [ "$measurement" = yes ]; then . ./measurement.inc; fi
 if [ "$report" = yes ]; then . ./report.inc; fi
 if [ "$REPORT_WITHDRAW" = yes ];then . ./withdraw.inc
+elif [ "$admission" = yes ];then
+ awk 'NF==3 && index($1,"/dmp/synthetic/admission.go:"){n+=$2;if($3>0)h+=$2} END{print "report admission",h "/" n;if(!n||100*h<85*n)exit 1}' "$PRIVATE_ASSETS/grant.out"
 elif [ "$grant" = yes ];then . ./metrics.inc;fi

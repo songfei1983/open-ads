@@ -76,6 +76,11 @@ func TestReportGrant(t *testing.T) {
 	runReport(t, p, pair[0], false)
 }
 func runReport(t *testing.T, p *workerProbe, c deliveryCase, control bool) {
+	srv, key := orderEndpoint(t, p, c)
+	db := authorityDB(t)
+	verifyReportGrant(t, p, c.d.plan, db, srv, key, os.Getenv("RBAC_LIVE_PASSWORD"), control)
+}
+func orderEndpoint(t *testing.T, p *workerProbe, c deliveryCase) (*httptest.Server, [32]byte) {
 	plan := c.d.plan
 	var key [32]byte
 	rand.Read(key[:])
@@ -86,10 +91,7 @@ func runReport(t *testing.T, p *workerProbe, c deliveryCase, control bool) {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("POST "+conversion.Path, c.d.guarded(c.media, c.actor, h))
-	srv := orderReceiver(t, mux)
-	db := authorityDB(t)
-	pass := os.Getenv("RBAC_LIVE_PASSWORD")
-	verifyReportGrant(t, p, plan, db, srv, key, pass, control)
+	return orderReceiver(t, mux), key
 }
 
 func authorityDB(t *testing.T) *sql.DB {
