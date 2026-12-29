@@ -13,7 +13,7 @@ import (
 	"github.com/songfei1983/open-ads/identity/requestauth"
 )
 
-func TestPublisherWin(t *testing.T) {
+func paidPair(t *testing.T) (*workerProbe, [2]deliveryCase, [2]*mediaFlow, [2]string, [2]string) {
 	key := func() string { return rand.Text() + rand.Text() }
 	p := workerFixture(t, &delegation{openDraftProbe(t), key(), key(), key()})
 	a, _ := p.event(t, p.a)
@@ -25,7 +25,7 @@ func TestPublisherWin(t *testing.T) {
 	}
 	pair := p.routes(t)
 	var flows [2]*mediaFlow
-	var events, frames, clicks [2]string
+	var events, frames [2]string
 	for i, c := range pair {
 		plan := c.d.plan
 		plan.Win = true
@@ -67,7 +67,12 @@ func TestPublisherWin(t *testing.T) {
 		f.budget(t, p, c.d.plan, "0", 2, "billable", 60)
 		checkSpend(t, p, c.d.plan, 1)
 	}
-	clicks = verifyLinks(t, p, pair, flows, frames)
+	return p, pair, flows, events, frames
+}
+
+func TestPublisherWin(t *testing.T) {
+	p, pair, flows, events, frames := paidPair(t)
+	clicks := verifyLinks(t, p, pair, flows, frames)
 	p.vote(t, true)
 	flows[1].inventory(pair[1].media, "GET", "", 503)
 	flows[1].visit(t, pair[1].media, clicks[1], 503)

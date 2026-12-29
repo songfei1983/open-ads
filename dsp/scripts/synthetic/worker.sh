@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")"
 . ../../../identity/rbac/synthetic-db.sh
 for file in ../../../ssp/migrations/*.up.sql; do apply_sql "$supply" "$file"; done
-if [ "${1:-}" = "--win" ]; then apply_sql "$supply" ../../../ssp/scripts/synthetic/000001_publish.up.sql; fi
+if [ "${1:-}" = "--win" ] || [ "${1:-}" = "--finance" ]; then apply_sql "$supply" ../../../ssp/scripts/synthetic/000001_publish.up.sql; fi
 for file in ../../migrations/*.up.sql; do apply_sql "$demand" "$file"; done
 apply_sql "$demand" ../../../deployments/mariadb-init/03-seed-sandbox-tenant.sql
 apply_sql "$demand" 000001_campaign.up.sql
@@ -46,6 +46,7 @@ export DELIVERY_ADDR="$PAUSED_ADDR"
 export PAUSED_ADDR="$original_addr"
 case_name=TestPausedWorkerRestart
 if [ "${1:-}" = "--win" ]; then case_name=TestPublisherWin; fi
+if [ "${1:-}" = "--finance" ]; then case_name=TestFrozenFinance; fi
 go test -tags draftlive,inventorylive -race -count=1 -v -run "^${case_name}$" ../../internal/dsp/control
 if reason=$(apply_sql "$demand" 000004_delivery.down.sql 2>&1); then exit 1; fi
 printf '%s\n' "$reason" | grep '1644.*retain synthetic delivery audit'
