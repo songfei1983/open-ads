@@ -1,6 +1,6 @@
 # SPEC-03 · 隐私信号与可追溯事件基础
 
-状态：Draft（待实施）｜阶段 A｜基线 main @ df89189（2026-12-28 JST）
+状态：Draft（03.1 合成契约已冻结）｜阶段 A｜基线 main @ df89189（2026-12-28 JST）
 
 前置：[SPEC-01](01-release-security.md)、[SPEC-02](02-tenant-rbac.md)｜用户差距维度：2,3,5｜[统一交付标准](README.md) · [Roadmap](../../plan/commercialization-roadmap.md)
 
@@ -25,7 +25,7 @@
 
 ## 3. 可独立交付的 PR 顺序
 
-1. [ ] 03.1 数据字典和隐私矩阵；独立验证及记录证据。
+1. [x] 03.1 [数据字典、隐私矩阵与合成金样验证](../../reviews/spec-03-1.md)。
 2. [ ] 03.2 DMP ConsentAuthority/实时门禁、入口最小化与单 imp source.schain 契约测试；独立验证及记录证据。
 3. [ ] 03.3 Outbox 投影及水位；独立验证及记录证据。
 4. [ ] 03.4 撤回与分析一致性；独立验证及记录证据。
