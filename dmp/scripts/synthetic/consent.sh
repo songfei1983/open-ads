@@ -42,6 +42,9 @@ run(){
  if ! go test -tags consentlive -race -count=1 -v -covermode=atomic -coverprofile="$out/$1.out" -run "$2" ../../internal/dmp/application/consent >"$out/$1.log" 2>&1;then
   tail -25 "$out/$1.log";exit 1
  fi
+ if grep -Eq '127[.]0[.]0[.]1|synthetic-sports|subject_ref|[Ss]ignature|[Cc]onsentRevision|[[:xdigit:]]{64}' "$out/$1.log";then
+   echo "sensitive data in synthetic logs" >&2; exit 1
+ fi
  cat "$out/$1.log"
  if grep -q -- '--- SKIP:' "$out/$1.log";then exit 1;fi
 }

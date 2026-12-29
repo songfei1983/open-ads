@@ -9,10 +9,12 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"errors"
+	"log"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -58,6 +60,7 @@ func receiver(t *testing.T, a *Synthetic, recipient string, drop bool) (*Outboun
 	roots := x509.NewCertPool()
 	roots.AddCert(client.Leaf)
 	srv.TLS = &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots, Certificates: []tls.Certificate{leaf(t, x509.ExtKeyUsageServerAuth)}}
+	srv.Config.ErrorLog = log.New(transportErrors{}, "", 0)
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	return a.bind(recipient, srv.Listener.Addr().(*net.TCPAddr).Port, srv.Certificate(), client), count
@@ -180,4 +183,12 @@ func TestHandoffFaults(t *testing.T) {
 		t.Fatal("unknown dispatch resolved")
 	}
 	drained(t, a, in.Scope, false)
+}
+
+// net/http includes the peer address in handshake errors. Emit only a category.
+type transportErrors struct{}
+
+func (transportErrors) Write(p []byte) (int, error) {
+	_, err := os.Stderr.WriteString("synthetic_transport_error\n")
+	return len(p), err
 }

@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -56,6 +57,7 @@ func TestSSPInbox(t *testing.T) {
 		accept.ServeHTTP(w, r)
 	}))
 	srv.TLS = &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots, Certificates: []tls.Certificate{{Certificate: [][]byte{cfg.Server}, PrivateKey: ed25519.NewKeyFromSeed(cfg.Key)}}}
+	srv.Config.ErrorLog = log.New(transportErrors{}, "", 0)
 	srv.StartTLS()
 	defer srv.Close()
 	if err := json.NewEncoder(os.Stdout).Encode(srv.Listener.Addr().(*net.TCPAddr).Port); err != nil {
@@ -98,4 +100,12 @@ func TestLookupLabels(t *testing.T) {
 			t.Fatal("label validation")
 		}
 	}
+}
+
+// net/http includes the peer address in handshake errors. Emit only a category.
+type transportErrors struct{}
+
+func (transportErrors) Write(p []byte) (int, error) {
+	_, err := os.Stderr.WriteString("synthetic_transport_error\n")
+	return len(p), err
 }
