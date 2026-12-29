@@ -41,3 +41,9 @@
 4. 固定 UTC 截止及 USD，与 deployments/demo/performance.sql 对比。两次曝光、一次点击、成本 2000 micros、一次购买 6000 后退款 1000，CTR=0.5、CPC=0.002 USD、ROAS=2.5。归因窗 [点击,点击+7天)，满 7 天成熟，零分母未知。验证撤回删除、合成隔离和越权导出拒绝。
 
 候选 544ab53b1d2761ae215a775b673fe40682da9bbb。首次 lint 因函数复杂度 17 超限，拆出读取后复验。go test -race -count=1 -run '^TestMeasurementV1' -v ./identity 通过 2/2，go vet ./identity、golangci-lint run ./identity 通过。只验证金样字段和时间边界。未运行全量门禁、真实依赖或生产互操作。
+
+## 03.2 · 签名契约与签发边界
+
+- e4ba61dbc195b7be8b5e6bb46d0e67cab4427d08 固定 [v1 字节金样](../../identity/testdata/consent-v1.txt)。域分隔行 open-ads/consent/v1/Ed25519，字段顺序见 identity/consent_signature.go，单行 ASCII、十进制整数、UTC RFC3339Nano，每行含末尾 LF。分离式 Ed25519 原始签名。验签者按独立可信作用域的 key_id 查 DMP 公钥，禁止请求指定算法或公钥。测试先因缺少 SigningInput 和 VerifySignature 失败，添加实现后验证改签名、改字段、未知和截短密钥、错请求、错版本及过期拒绝。相同请求的重复验签不提供一次性消费保证。
+- 36d25d4bd7797d070b1fca47573fe0a91652ec3a 新增 DMP application/consent。仅 DMP 生成断言，拒绝原始标识，采用规范化 64 位小写十六进制受控引用。03.1 中 ephemeral-a 仅为共享格式示例，不可直接签发。签发期限取上游与 60 秒的较小值，授权检查结果未知则丢弃签名。先测缺少 Authority，后用注入的授权回调核验。将该包加入受控核心清单，原有 41/34 全部保留，扩展分母 42/35，阈值仍为 85%。
+- go test -race -count=1 -cover ./identity ./dmp/internal/dmp/application/consent 通过，分别 92.3% 和 100%。两包各自 vet 和 golangci-lint 通过。均未注册服务或启用生产密钥。验签不能取代 mTLS、实时检查和交付确认。
