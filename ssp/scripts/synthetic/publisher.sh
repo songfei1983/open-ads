@@ -18,5 +18,5 @@ run_stage() {
     echo "PASS $name"
   done
 }
-run_stage dsp/scripts/synthetic/worker.sh 'TestPausedWorkerLive TestPublisherWin TestPublisherWin/attribution/0 TestPublisherWin/attribution/1' --win
+run_stage dsp/scripts/synthetic/worker.sh 'TestPausedWorkerLive TestPublisherWin TestPublisherWin/provision TestPublisherWin/attribution/0 TestPublisherWin/attribution/1' --win
 run_stage ssp/scripts/synthetic/browser.sh 'TestPublisherBrowser TestInventoryBrowser'

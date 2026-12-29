@@ -73,6 +73,7 @@ func paidPair(t *testing.T) (*workerProbe, [2]deliveryCase, [2]*mediaFlow, [2]st
 func TestPublisherWin(t *testing.T) {
 	p, pair, flows, events, frames := paidPair(t)
 	clicks := verifyLinks(t, p, pair, flows, frames)
+	t.Run("provision", func(t *testing.T) { verifyProvisionFailures(t, p, pair[0].d.plan, flows[0]) })
 	p.vote(t, true)
 	flows[1].inventory(pair[1].media, "GET", "", 503)
 	flows[1].visit(t, pair[1].media, clicks[1], 503)
@@ -140,6 +141,8 @@ func (f *mediaFlow) requireWin(t *testing.T, p *workerProbe, plan DeliveryPlan) 
 	case <-time.After(time.Second):
 		t.Fatal("win did not complete")
 	}
+	f.callback(t, path, rand.Text()+rand.Text(), 403)
+	f.callback(t, path+"&untrusted=1", f.secret, 403)
 	f.callback(t, path, f.secret, 200)
 	var n int
 	if err := p.demand.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM dsp_delivery_event WHERE tenant_id=? AND advertiser_id=? AND campaign_id=? AND line_item_id=? AND event_type='win'", plan.Tenant[:], plan.Advertiser[:], plan.Campaign[:], plan.Line[:]).Scan(&n); err != nil || n != 1 {

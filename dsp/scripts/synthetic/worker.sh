@@ -47,6 +47,19 @@ export PAUSED_ADDR="$original_addr"
 case_name=TestPausedWorkerRestart
 if [ "${1:-}" = "--win" ]; then case_name=TestPublisherWin; fi
 if [ "${1:-}" = "--finance" ]; then case_name=TestFrozenFinance; fi
-go test -tags draftlive,inventorylive -race -count=1 -v -run "^${case_name}$" ../../internal/dsp/control
+set --
+if [ "$case_name" = TestPublisherWin ]; then
+ profile="$PRIVATE_ASSETS/supply.out"
+ set -- -covermode=atomic -coverprofile="$profile" -coverpkg=github.com/songfei1983/open-ads/ssp/synthetic
+fi
+go test "$@" -tags draftlive,inventorylive -race -count=1 -v -run "^${case_name}$" ../../internal/dsp/control
+if [ "$case_name" = TestPublisherWin ]; then
+ awk 'NF == 3 && index($1,"github.com/songfei1983/open-ads/ssp/synthetic/")==1 {
+   total += $2; if ($3 > 0) hit += $2
+ } END {
+   print "ssp/synthetic live:", hit "/" total
+   if (!total || hit * 100 < total * 85) exit 1
+ }' "$profile"
+fi
 if reason=$(apply_sql "$demand" 000004_delivery.down.sql 2>&1); then exit 1; fi
 printf '%s\n' "$reason" | grep '1644.*retain synthetic delivery audit'
