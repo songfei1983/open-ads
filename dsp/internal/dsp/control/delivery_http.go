@@ -35,7 +35,7 @@ func (r routeDecision) Decide(ctx context.Context, req decision.Request) (decisi
 }
 
 // BidLoss binds a single trusted seat to a local listener. The codec lives
-// only for this synthetic run. No render, win or billable routes are exposed.
+// only for this synthetic run. Winning routes require a separately approved plan.
 func (d *SyntheticDelivery) BidLoss(ctx context.Context, media, actor, origin, secret string, cache *valkey.Client) (http.Handler, error) {
 	u, err := url.Parse(origin)
 	if err != nil || u.Hostname() != "127.0.0.1" || u.Port() == "" || origin != "http://"+u.Host || len(secret) < 32 {
@@ -66,7 +66,11 @@ func (d *SyntheticDelivery) BidLoss(ctx context.Context, media, actor, origin, s
 	s.SetTokenCodec(codec)
 	s.SetDecisioner(routeDecision{decision.FixtureDecisioner{TenantID: tenant, TokenCodec: codec, Reserver: holds, BaseNoticeURL: origin, Whitelist: []domain.WhiteListEntry{{Host: "example.test", MIME: "image/png"}}}})
 	s.SetReady(true)
-	return d.guarded(media, actor, s.SyntheticBidLoss(deliveryID(p.Line))), nil
+	handler := s.SyntheticBidLoss(deliveryID(p.Line))
+	if p.Win {
+		handler = s.SyntheticWinner(deliveryID(p.Line))
+	}
+	return d.guarded(media, actor, handler), nil
 }
 
 func (d *SyntheticDelivery) runtimeBudget(ctx context.Context, store *lease.SQLBudgetStore, cache *valkey.Client) (*lease.ValkeyReserver, error) {

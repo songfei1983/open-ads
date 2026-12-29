@@ -37,19 +37,10 @@ func TestPublisherWin(t *testing.T) {
 			t.Fatal(err)
 		}
 		c.d = d
+		pair[i] = c
 		flows[i] = c.openMedia(t, p)
 		body := `{"id":"same","imp":[{"id":"1","tagid":"` + deliveryID(plan.Placement) + `","banner":{"w":8,"h":2}}],"site":{"domain":"example.test"}}`
-		var result struct {
-			SeatBid []struct {
-				Bid []struct {
-					Ext struct {
-						Openads struct {
-							Token string `json:"event_token"`
-						}
-					}
-				}
-			}
-		}
+		var result winningResponse
 		flows[i].report(t, c.media, "/openrtb2/auction", body, 200, &result)
 		if len(result.SeatBid) != 1 || len(result.SeatBid[0].Bid) != 1 {
 			t.Fatal("missing winner")
@@ -61,15 +52,23 @@ func TestPublisherWin(t *testing.T) {
 	}
 	for i, c := range pair {
 		f := flows[i]
+		f.requireWin(t, p, c.d.plan)
 		f.impression(t, c.media, events[1-i], 400)
 		f.impression(t, pair[1-i].media, events[i], 401)
 		f.impression(t, c.media, events[i], 202)
 		f.impression(t, c.media, events[i], 200)
-		f.payable(t, p, c.d.plan)
+		f.payable(t, p, c.d.plan, "pending")
+		f.retryCharge(t, p, c.d.plan)
+		if n, err := f.drain(); err != nil || n != 1 {
+			t.Fatalf("drain=%d err=%v", n, err)
+		}
+		f.payable(t, p, c.d.plan, "delivered")
+		f.budget(t, p, c.d.plan, "0", 2, "billable", 60)
+		checkSpend(t, p, c.d.plan, 1)
 	}
 	p.vote(t, true)
 	flows[1].impression(t, pair[1].media, events[1], 503)
-	flows[1].payable(t, p, pair[1].d.plan)
+	flows[1].payable(t, p, pair[1].d.plan, "delivered")
 }
 
 func (f *mediaFlow) impression(t *testing.T, media, event string, want int) {
@@ -103,14 +102,106 @@ func (f *mediaFlow) report(t *testing.T, media, path, body string, want int, out
 	}
 }
 
-func (f *mediaFlow) payable(t *testing.T, p *workerProbe, plan DeliveryPlan) {
+func (f *mediaFlow) payable(t *testing.T, p *workerProbe, plan DeliveryPlan, status string) {
 	t.Helper()
 	var n, amount int
 	err := p.supply.QueryRowContext(t.Context(), `SELECT COUNT(*),COALESCE(SUM(l.amount_micros),0) FROM publisher_payable_ledger l
 JOIN ssp_delivery_event e ON e.tenant_id=l.tenant_id AND e.event_id=l.source_event_id
 JOIN ssp_billable_outbox o ON o.tenant_id=e.tenant_id AND o.event_id=e.event_id
-WHERE l.tenant_id=? AND l.publisher_id=? AND e.placement_id=? AND e.creative_id=? AND o.dsp_id=? AND o.status='pending'`, plan.Tenant[:], plan.Publisher[:], plan.Placement[:], plan.Asset[:], plan.Seat[:]).Scan(&n, &amount)
+WHERE l.tenant_id=? AND l.publisher_id=? AND e.placement_id=? AND e.creative_id=? AND o.dsp_id=? AND o.status=?`, plan.Tenant[:], plan.Publisher[:], plan.Placement[:], plan.Asset[:], plan.Seat[:], status).Scan(&n, &amount)
 	if err != nil || n != 1 || amount != 60 {
 		t.Fatalf("rows=%d amount=%d err=%v", n, amount, err)
+	}
+}
+
+func (f *mediaFlow) requireWin(t *testing.T, p *workerProbe, plan DeliveryPlan) {
+	t.Helper()
+	var path string
+	select {
+	case path = <-f.incoming:
+	case <-time.After(time.Second):
+		t.Fatal("signed win never reached DSP")
+	}
+	if !strings.HasPrefix(path, "/rtb/v1/win/") {
+		t.Fatal("unexpected notice")
+	}
+
+	select {
+	case <-f.done:
+	case <-time.After(time.Second):
+		t.Fatal("win did not complete")
+	}
+	f.callback(t, path, f.secret, 200)
+	var n int
+	if err := p.demand.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM dsp_delivery_event WHERE tenant_id=? AND advertiser_id=? AND campaign_id=? AND line_item_id=? AND event_type='win'", plan.Tenant[:], plan.Advertiser[:], plan.Campaign[:], plan.Line[:]).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("win rows=%d err=%v", n, err)
+	}
+	f.checkBudget(t, p, plan, "60", 0)
+}
+
+func checkSpend(t *testing.T, p *workerProbe, plan DeliveryPlan, want int) {
+	t.Helper()
+	var n, amount int
+	err := p.demand.QueryRowContext(t.Context(), `SELECT COUNT(*),COALESCE(SUM(amount_micros),0) FROM advertiser_spend_ledger WHERE tenant_id=? AND advertiser_id=? AND campaign_id=? AND line_item_id=? AND entry_type='billable'`, plan.Tenant[:], plan.Advertiser[:], plan.Campaign[:], plan.Line[:]).Scan(&n, &amount)
+	if err != nil || n != want || amount != 60*want {
+		t.Fatalf("spend rows=%d micros=%d err=%v", n, amount, err)
+	}
+}
+
+func (f *mediaFlow) retryCharge(t *testing.T, p *workerProbe, plan DeliveryPlan) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := p.demand.ExecContext(ctx, "CREATE TRIGGER block_spend BEFORE INSERT ON advertiser_spend_ledger FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='spend failure'"); err != nil {
+		t.Fatal(err)
+	}
+	n, err := f.drain()
+	if _, drop := p.demand.ExecContext(ctx, "DROP TRIGGER block_spend"); drop != nil {
+		t.Fatal(drop)
+	}
+	if n != 0 || err != nil {
+		t.Fatalf("failed spend delivered=%d err=%v", n, err)
+	}
+	f.checkBudget(t, p, plan, "60", 0)
+	var receipts int
+	if err := p.demand.QueryRowContext(ctx, "SELECT COUNT(*) FROM budget_reservation_settlement WHERE tenant_id=? AND outcome='billable'", plan.Tenant[:]).Scan(&receipts); err != nil || receipts != 0 {
+		t.Fatalf("partial settlement=%d err=%v", receipts, err)
+	}
+	checkSpend(t, p, plan, 0)
+	f.payable(t, p, plan, "pending")
+	due := func(status string) {
+		r, err := p.supply.ExecContext(ctx, "UPDATE ssp_billable_outbox SET next_attempt_at=UTC_TIMESTAMP(6) WHERE tenant_id=? AND status=? AND published_at IS NULL", plan.Tenant[:], status)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count, err := r.RowsAffected(); err != nil || count != 1 {
+			t.Fatalf("due=%d err=%v", count, err)
+		}
+	}
+	due("pending")
+	if _, err := p.supply.ExecContext(ctx, "CREATE TRIGGER block_ack BEFORE UPDATE ON ssp_billable_outbox FOR EACH ROW BEGIN IF NEW.status='delivered' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='ack failure'; END IF; END"); err != nil {
+		t.Fatal(err)
+	}
+	n, err = f.drain()
+	if _, drop := p.supply.ExecContext(ctx, "DROP TRIGGER block_ack"); drop != nil {
+		t.Fatal(drop)
+	}
+	if n != 1 || err != nil {
+		t.Fatalf("unacknowledged send=%d err=%v", n, err)
+	}
+	f.payable(t, p, plan, "sending")
+	checkSpend(t, p, plan, 1)
+	f.budget(t, p, plan, "0", 2, "billable", 60)
+	due("sending")
+}
+
+type winningResponse struct {
+	SeatBid []struct {
+		Bid []struct {
+			Ext struct {
+				Openads struct {
+					Token string `json:"event_token"`
+				}
+			}
+		}
 	}
 }

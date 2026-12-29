@@ -3,6 +3,7 @@
 package http
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"errors"
@@ -27,15 +28,26 @@ type LossRoute struct {
 }
 
 type localSeat struct {
-	host, seat string
-	base       http.RoundTripper
+	win, billing bool
+	host, seat   string
+	base         http.RoundTripper
+}
+
+func (l localSeat) allows(req *http.Request) bool {
+	u := req.URL
+	bid := req.Method == "POST" && u.Path == "/openrtb2/bid"
+	loss := req.Method == "GET" && strings.HasPrefix(u.Path, "/rtb/v1/loss/")
+	notice := l.win && req.Method == "GET" && strings.HasPrefix(u.Path, "/rtb/v1/win/")
+	allowed := bid || loss || notice
+	if l.billing {
+		allowed = l.win && req.Method == "POST" && strings.HasPrefix(u.Path, "/rtb/v1/billable/") && u.RawQuery == ""
+	}
+	return allowed
 }
 
 func (l localSeat) RoundTrip(req *http.Request) (*http.Response, error) {
 	u := req.URL
-	bid := req.Method == "POST" && u.Path == "/openrtb2/bid"
-	loss := req.Method == "GET" && strings.HasPrefix(u.Path, "/rtb/v1/loss/")
-	if u.Host != l.host || req.Host != l.host || u.Scheme != "http" || u.User != nil || (!bid && !loss) {
+	if u.Host != l.host || req.Host != l.host || u.Scheme != "http" || u.User != nil || !l.allows(req) {
 		return nil, errors.New("unapproved destination")
 	}
 	r := req.Clone(req.Context())
@@ -43,12 +55,36 @@ func (l localSeat) RoundTrip(req *http.Request) (*http.Response, error) {
 	return l.base.RoundTrip(r)
 }
 
-func (s *Server) PinLoss(route LossRoute) error {
+func localClient(route LossRoute, billing bool) (*http.Client, error) {
 	u, err := url.Parse(route.Origin)
 	if err != nil || u.Hostname() != "127.0.0.1" || u.Port() == "" || route.Origin != "http://"+u.Host || len(route.Secret) < 32 || route.Seat == "" || route.CPM <= 0 {
-		return errors.New("invalid local route")
+		return nil, errors.New("invalid local route")
 	}
-	client := &http.Client{Transport: localSeat{u.Host, route.Seat, &http.Transport{DisableKeepAlives: true}}, Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Transport: localSeat{route.Win, billing, u.Host, route.Seat, &http.Transport{DisableKeepAlives: true}}, Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return client, nil
+}
+
+func (route LossRoute) Drain(ctx context.Context, db *sql.DB) (int, error) {
+	if !route.Win {
+		return 0, errors.New("no winning plan")
+	}
+	client, err := localClient(route, true)
+	if err != nil {
+		return 0, err
+	}
+	store, err := ledger.NewStore(db, route.Tenant)
+	if err != nil {
+		return 0, err
+	}
+	sender := ledger.Sender{Store: ledger.RoutedOutbox{Store: store, Seat: route.Seat, Publisher: route.Publisher, Placement: route.Placement, Creative: route.Creative.ID}, Client: client, SigningSecret: []byte(route.Secret)}
+	return sender.Drain(ctx)
+}
+
+func (s *Server) PinLoss(route LossRoute) error {
+	client, err := localClient(route, false)
+	if err != nil {
+		return err
+	}
 	s.engine.Client = client
 	s.engine.NoticeClient = client
 	s.cfg.AuctionTimeout = 250 * time.Millisecond

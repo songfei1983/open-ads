@@ -71,6 +71,10 @@ type OutboxView struct {
 // are marked "sending" and re-eligible after the lease, so a crashed sender
 // cannot strand them.
 func (s *Store) ClaimDue(ctx context.Context, now time.Time, limit int, lease time.Duration) ([]OutboxItem, error) {
+	return s.claimDue(ctx, now, limit, lease, nil)
+}
+
+func (s *Store) claimDue(ctx context.Context, now time.Time, limit int, lease time.Duration, scope []any) ([]OutboxItem, error) {
 	ctx, finish := telemetry.Stage(ctx, "storage", "mariadb.outbox.claim")
 	defer finish()
 	if limit <= 0 || limit > 200 {
@@ -82,7 +86,7 @@ func (s *Store) ClaimDue(ctx context.Context, now time.Time, limit int, lease ti
 	}
 	defer rollback(tx)
 
-	items, eventIDs, err := s.selectDue(ctx, tx, now, limit)
+	items, eventIDs, err := s.selectDue(ctx, tx, now, limit, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -477,12 +481,18 @@ func targetHost(raw string) string {
 	return parsed.Hostname()
 }
 
-func (s *Store) selectDue(ctx context.Context, tx *sql.Tx, now time.Time, limit int) ([]OutboxItem, [][]byte, error) {
+func (s *Store) selectDue(ctx context.Context, tx *sql.Tx, now time.Time, limit int, scope []any) ([]OutboxItem, [][]byte, error) {
+	filter := ""
+	args := []any{s.tenant, now.UTC()}
+	if scope != nil {
+		filter = " AND dsp_id=UNHEX(?) AND EXISTS (SELECT 1 FROM ssp_delivery_event e WHERE e.tenant_id=ssp_billable_outbox.tenant_id AND e.event_id=ssp_billable_outbox.event_id AND e.publisher_id=UNHEX(?) AND e.placement_id=UNHEX(?) AND e.creative_id=UNHEX(?))"
+		args = append(args, scope...)
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT event_id, source_event_key, dsp_id, auction_id, bid_id, imp_id,
 		reservation_ref, burl_target_url, amount_micros, currency, occurred_at, attempt_count
 		FROM ssp_billable_outbox
 		WHERE tenant_id = ? AND published_at IS NULL AND status IN ('pending', 'sending') AND next_attempt_at <= ?
-		ORDER BY next_attempt_at LIMIT ? FOR UPDATE SKIP LOCKED`, s.tenant, now.UTC(), limit)
+		`+filter+` ORDER BY next_attempt_at LIMIT ? FOR UPDATE SKIP LOCKED`, append(args, limit)...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("select due outbox rows: %w", err)
 	}

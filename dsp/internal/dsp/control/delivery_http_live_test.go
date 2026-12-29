@@ -64,6 +64,10 @@ func (c deliveryCase) openMedia(t *testing.T, p *workerProbe) *mediaFlow {
 	server := httptest.NewServer(h)
 	t.Cleanup(server.Close)
 	flow.server, flow.key = server, supplyKey
+	if plan.Win {
+		close(flow.resume)
+	}
+	flow.drain = func() (int, error) { return route.Drain(ctx, p.supply) }
 	flow.send = func(t *testing.T, token string, want int) {
 		t.Helper()
 		requestMedia(t, server, route.Placement, token, supplyKey, want)
@@ -98,6 +102,7 @@ func requestMedia(t *testing.T, srv *httptest.Server, placement, token, key stri
 }
 
 type mediaFlow struct {
+	drain                func() (int, error)
 	server               *httptest.Server
 	key                  string
 	send                 func(*testing.T, string, int)
@@ -153,6 +158,11 @@ func (f *mediaFlow) callback(t *testing.T, path, key string, want int) {
 
 func (f *mediaFlow) checkBudget(t *testing.T, p *workerProbe, plan DeliveryPlan, held string, want int) {
 	t.Helper()
+	f.budget(t, p, plan, held, want, "loss", 0)
+}
+
+func (f *mediaFlow) budget(t *testing.T, p *workerProbe, plan DeliveryPlan, held string, want int, outcome string, amount int64) {
+	t.Helper()
 	ctx := t.Context()
 	rows, err := p.demand.QueryContext(ctx, `SELECT lower(hex(l.lease_id)),b.spent_micros FROM budget_lease l JOIN budget_account b ON b.tenant_id=l.tenant_id AND b.line_item_id=l.line_item_id AND b.budget_scope=l.budget_scope AND b.period_start=l.period_start WHERE l.tenant_id=? AND l.line_item_id=?`, plan.Tenant[:], plan.Line[:])
 	if err != nil {
@@ -167,7 +177,7 @@ func (f *mediaFlow) checkBudget(t *testing.T, p *workerProbe, plan DeliveryPlan,
 	for rows.Next() {
 		var id string
 		var spent int64
-		if err := rows.Scan(&id, &spent); err != nil || spent != 0 {
+		if err := rows.Scan(&id, &spent); err != nil || spent != amount {
 			t.Fatal("unexpected spend", err)
 		}
 		key := "dsp:budget:runtime:{" + deliveryID(plan.Tenant) + "}:" + id
@@ -182,9 +192,9 @@ func (f *mediaFlow) checkBudget(t *testing.T, p *workerProbe, plan DeliveryPlan,
 	}
 	var receipts int
 	err = p.demand.QueryRowContext(ctx, `SELECT COUNT(*) FROM budget_reservation_settlement s JOIN budget_lease l ON l.tenant_id=s.tenant_id AND l.lease_id=s.lease_id JOIN synthetic_delivery d ON d.tenant_id=l.tenant_id AND d.line_id=l.line_item_id
-WHERE d.tenant_id=? AND d.publisher_id=? AND d.advertiser_id=? AND d.seat_id=? AND s.outcome='loss' AND s.actual_amount_micros=0 AND s.reserved_max_micros=60`, plan.Tenant[:], plan.Publisher[:], plan.Advertiser[:], plan.Seat[:]).Scan(&receipts)
+WHERE d.tenant_id=? AND d.publisher_id=? AND d.advertiser_id=? AND d.seat_id=? AND s.outcome=? AND s.actual_amount_micros=? AND s.reserved_max_micros=60`, plan.Tenant[:], plan.Publisher[:], plan.Advertiser[:], plan.Seat[:], outcome, amount).Scan(&receipts)
 	if err != nil || receipts != want {
-		t.Fatalf("loss receipts=%d want=%d err=%v", receipts, want, err)
+		t.Fatalf("settlement receipts=%d want=%d err=%v", receipts, want, err)
 	}
 }
 

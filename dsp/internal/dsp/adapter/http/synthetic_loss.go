@@ -19,7 +19,7 @@ func (s *Server) SyntheticBidLoss(line string) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("POST /openrtb2/bid", s.Handler())
 	mux.HandleFunc("GET /rtb/v1/loss/{bid_id}", func(w http.ResponseWriter, r *http.Request) {
-		if !s.allowSyntheticLoss(r, line) {
+		if !s.allowSyntheticNotice(r, line, "reason") {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -28,7 +28,7 @@ func (s *Server) SyntheticBidLoss(line string) http.Handler {
 	return mux
 }
 
-func (s *Server) allowSyntheticLoss(r *http.Request, line string) bool {
+func (s *Server) allowSyntheticNotice(r *http.Request, line, field string) bool {
 	if r.Method != "GET" || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
 		return false
 	}
@@ -36,7 +36,7 @@ func (s *Server) allowSyntheticLoss(r *http.Request, line string) bool {
 	if !ok || seat.APIKey == "" || !inboundSeatIPAllowed(seat, r.RemoteAddr) {
 		return false
 	}
-	ref, ok := syntheticRef(r)
+	ref, ok := syntheticRef(r, field)
 	if !ok {
 		return false
 	}
@@ -49,9 +49,9 @@ func (s *Server) allowSyntheticLoss(r *http.Request, line string) bool {
 	return err == nil && c.TenantID == s.cfg.AdminTenantID && c.LineItemID == line && c.BidID == r.PathValue("bid_id") && c.ReservationID != "" && s.acceptInboundSeatNonce(seat.SeatID, nonce, now)
 }
 
-func syntheticRef(r *http.Request) (string, bool) {
+func syntheticRef(r *http.Request, field string) (string, bool) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil || len(q["ref"]) != 1 || len(q["reason"]) > 1 || len(q) != 1+len(q["reason"]) {
+	if err != nil || len(q["ref"]) != 1 || len(q[field]) > 1 || len(q) != 1+len(q[field]) {
 		return "", false
 	}
 	return q.Get("ref"), true
