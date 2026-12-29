@@ -172,12 +172,12 @@ func checkPending(t *testing.T, db *sql.DB, pass, tenant string) {
 		t.Fatal("nil recipient")
 	}
 	calls := 0
-	g, err := synthetic.NewAttribution(ctx, db, addr, pass, tenant, "pending-probe", func([]byte) error { calls++; return errors.New("unknown") })
+	g, err := synthetic.NewAttribution(ctx, db, addr, pass, tenant, strings.Repeat("f", 32), func([]byte) error { calls++; return errors.New("unknown") })
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer closeResource(g)
-	out := g.Measurement("pending", func([]byte) error { calls++; return errors.New("unknown") })
+	out := g.Measurement(strings.Repeat("e", 32), func([]byte) error { calls++; return errors.New("unknown") })
 	data := []byte("synthetic loss test")
 	for i, gate := range []*synthetic.Attribution{g, out} {
 		if gate.Grant(ctx, data) != nil || gate.Send(ctx, data) == nil || gate.Send(ctx, data) == nil || calls != i+1 {

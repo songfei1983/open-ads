@@ -28,7 +28,7 @@ func (a *Synthetic) ProvisionDisclosure(ctx context.Context, lookup, d identity.
 		return err
 	}
 	res, err := a.db.ExecContext(ctx, `UPDATE synthetic_consent SET disclosure_bytes=?,disclosure_until=?,lookup_ticket=?
- WHERE tenant=? AND subject_ref=? AND denied=0 AND scope_bytes=? AND disclosure_bytes IS NULL
+ WHERE tenant=? AND subject_ref=? AND deny_requested=0 AND denied=0 AND scope_bytes=? AND disclosure_bytes IS NULL
  AND expires_at>UTC_TIMESTAMP(6) AND NOT EXISTS (SELECT 1 FROM synthetic_handoff WHERE tenant=? AND subject_ref=?)`, raw, end.UTC(), ticket(lookup), d.Tenant, d.SubjectRef, parent, d.Tenant, d.SubjectRef)
 	if err != nil {
 		return err
@@ -47,14 +47,14 @@ func grantEnd(ctx context.Context, tx *sql.Tx, s identity.ConsentScope, exclusiv
 	if err != nil {
 		return time.Time{}, err
 	}
-	query := `SELECT expires_at FROM synthetic_consent WHERE tenant=? AND subject_ref=? AND deny_epoch=? AND denied=0 AND scope_bytes=? AND expires_at>UTC_TIMESTAMP(6)`
+	query := `SELECT expires_at FROM synthetic_consent WHERE tenant=? AND subject_ref=? AND deny_epoch=? AND deny_requested=0 AND denied=0 AND scope_bytes=? AND expires_at>UTC_TIMESTAMP(6)`
 	if s.Purpose == "measurement" {
-		query = `SELECT measurement_until FROM synthetic_consent WHERE tenant=? AND subject_ref=? AND deny_epoch=? AND denied=0 AND measurement_bytes=? AND measurement_until>UTC_TIMESTAMP(6)`
+		query = `SELECT measurement_until FROM synthetic_consent WHERE tenant=? AND subject_ref=? AND deny_epoch=? AND deny_requested=0 AND denied=0 AND measurement_bytes=? AND measurement_until>UTC_TIMESTAMP(6)`
 	}
 	if s.Purpose == "audience_disclosure" {
 		query = `SELECT LEAST(c.expires_at,c.disclosure_until,h.deadline) FROM synthetic_consent c
  JOIN synthetic_handoff h ON h.tenant=c.tenant AND h.subject_ref=c.subject_ref AND h.ticket=c.lookup_ticket
- WHERE c.tenant=? AND c.subject_ref=? AND c.deny_epoch=? AND c.denied=0 AND c.disclosure_bytes=?
+ WHERE c.tenant=? AND c.subject_ref=? AND c.deny_epoch=? AND c.deny_requested=0 AND c.denied=0 AND c.disclosure_bytes=?
  AND h.state='matched' AND h.deadline>UTC_TIMESTAMP(6) AND c.expires_at>UTC_TIMESTAMP(6) AND c.disclosure_until>UTC_TIMESTAMP(6)`
 	}
 	if exclusive {

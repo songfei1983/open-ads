@@ -75,6 +75,7 @@ func (g *Attribution) Prepare(ctx context.Context, body []byte) (func(context.Co
 func (g *Attribution) Measurement(campaign string, deliver func([]byte) error) *Attribution {
 	s := g.scope
 	s.Purpose, s.Recipient = "measurement", "local-analytics"
+	// The logical sink is pinned by DMP. Only the configured campaign varies.
 	s.RequestBinding = "metrics/v1/USD/7d/" + s.RequestBinding + "/" + campaign
 	return &Attribution{a: g.a, cache: g.cache, scope: s, deliver: deliver}
 }

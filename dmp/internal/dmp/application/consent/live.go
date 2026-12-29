@@ -102,9 +102,13 @@ func (a *Synthetic) BeginDeny(ctx context.Context, subject string) error {
 	if !validSubject(subject) {
 		return ErrDenied
 	}
-	_, err := a.db.ExecContext(ctx, `INSERT INTO synthetic_consent(tenant,subject_ref,deny_epoch,denied)
- VALUES(?,?,1,1) ON DUPLICATE KEY UPDATE deny_epoch=deny_epoch+IF(denied=0,1,0),denied=1,scope_bytes=NULL,expires_at=NULL,measurement_bytes=NULL,measurement_until=NULL,disclosure_bytes=NULL,disclosure_until=NULL,lookup_ticket=NULL`, a.authority.tenant, subject)
+	// A durable request blocks use even if the following enqueue rolls back.
+	_, err := a.db.ExecContext(ctx, `INSERT INTO synthetic_consent(tenant,subject_ref,deny_epoch,denied,deny_requested)
+ VALUES(?,?,1,1,1) ON DUPLICATE KEY UPDATE deny_requested=1`, a.authority.tenant, subject)
 	if err != nil {
+		return err
+	}
+	if err = a.commitWithdrawal(ctx, subject); err != nil {
 		return err
 	}
 	_, err = a.gate.Deny(ctx, namespace, subject, "withdrawal")
@@ -114,7 +118,7 @@ func (a *Synthetic) BeginDeny(ctx context.Context, subject string) error {
 // Repair missing deny keys even when a peer has already restored the epoch.
 // Do not make a missing epoch ready before all persisted denials are present.
 func (a *Synthetic) Recover(ctx context.Context) (result error) {
-	rows, err := a.db.QueryContext(ctx, "SELECT subject_ref FROM synthetic_consent WHERE tenant=? AND denied=1", a.authority.tenant)
+	rows, err := a.db.QueryContext(ctx, "SELECT subject_ref FROM synthetic_consent WHERE tenant=? AND (denied=1 OR deny_requested=1)", a.authority.tenant)
 	if err != nil {
 		return err
 	}

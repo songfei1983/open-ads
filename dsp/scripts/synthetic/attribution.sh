@@ -23,6 +23,9 @@ grep 'withdrawal epoch=2 delivered=2 spend=2000 payable=2000' "$out/withdraw.log
 grep 'pending=2 drained=false' "$out/withdraw.log"
 grep '^PASS restricted read/export denied' "$out/withdraw.log"
 withdraw=$(awk '/^Synthetic objects /{sub(/^Synthetic objects /,"");print}' "$out/withdraw.log")
+run "$out/tasks.log" ../../../dmp/scripts/synthetic/withdrawal-live.sh
+for name in Atomic LostReply Binding Concurrent;do grep -q "^--- PASS: TestWithdrawal$name (" "$out/tasks.log";done
+tasks=$(awk '/^Evidence /{sub(/^Evidence /,"");print}' "$out/tasks.log")
 run "$out/consent.log" ../../../dmp/scripts/synthetic/consent.sh
 consent=$(awk '/^Evidence /{sub(/^Evidence /,"");print}' "$out/consent.log")
 gate(){
@@ -32,8 +35,8 @@ gate(){
  END{for(i in sizes){n+=sizes[i];hit+=hits[i]}print pkg,hit "/" n;if(!n||100*hit<85*n)exit 1}' "$@"
 }
 go test -tags consentlive,reportlive -race -count=1 -covermode=atomic -coverprofile="$out/checkpoint.out" -run '^TestCheckpoint' -v ../../../dmp/internal/dmp/application/consent >"$out/checkpoint.log"
-for name in TestCheckpointReplay TestCheckpointIsolation TestCheckpointInvalid;do
+for name in TestCheckpointReplay TestCheckpointIsolation TestCheckpointInvalid TestCheckpointScopeDigest;do
  grep -q "^--- PASS: $name (" "$out/checkpoint.log"
 done
 gate '/dmp/synthetic/' "$orders/grant.out" "$withdraw/grant.out"
-gate '/dmp/internal/dmp/application/consent/' "$orders/grant.out" "$withdraw/grant.out" "$consent/before.out" "$consent/after.out" "$out/checkpoint.out"
+gate '/dmp/internal/dmp/application/consent/' "$orders/grant.out" "$withdraw/grant.out" "$consent/before.out" "$consent/after.out" "$out/checkpoint.out" "$tasks/tasks.out"

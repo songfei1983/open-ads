@@ -50,12 +50,16 @@ func (a *Synthetic) GrantMeasurement(ctx context.Context, s identity.ConsentScop
 	if s.Purpose != "measurement" || s.Recipient != "local-analytics" || s.Provider != "synthetic" || s.Region != "test" || s.Tenant != a.authority.tenant || s.KeyID != a.authority.keyID {
 		return ErrDenied
 	}
+	digest := metricScope(s.Tenant, s.Recipient, metricSink, s.RequestBinding)
+	if digest == "" {
+		return ErrDenied
+	}
 	data, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
-	r, err := a.db.ExecContext(ctx, `UPDATE synthetic_consent SET measurement_bytes=?,measurement_until=UTC_TIMESTAMP(6)+INTERVAL 30 SECOND
- WHERE tenant=? AND subject_ref=? AND deny_epoch=? AND denied=0 AND measurement_bytes IS NULL`, data, s.Tenant, s.SubjectRef, s.DenyEpoch)
+	r, err := a.db.ExecContext(ctx, `UPDATE synthetic_consent SET measurement_bytes=?,measurement_scope=?,measurement_until=UTC_TIMESTAMP(6)+INTERVAL 30 SECOND
+ WHERE tenant=? AND subject_ref=? AND deny_epoch=? AND deny_requested=0 AND denied=0 AND measurement_bytes IS NULL`, data, digest, s.Tenant, s.SubjectRef, s.DenyEpoch)
 	if err != nil {
 		return err
 	}
