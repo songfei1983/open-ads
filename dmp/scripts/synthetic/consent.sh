@@ -10,6 +10,10 @@ SSP_PASSWORD=$(openssl rand -hex 24)
 SSP_INBOX_BIN="$out/inbox"
 export SSP_PASSWORD SSP_INBOX_BIN
 unset SSP_SQL
+MEDIA_BIN="$out/media"
+export MEDIA_BIN
+go test -tags measurementlive -race -count=1 -covermode=atomic -coverprofile="$out/media-unit.out" ../../../ssp/internal/ssp/adapter/http
+go test -tags measurementlive,medialive -race -cover -covermode=atomic -c -o "$MEDIA_BIN" ../../../ssp/internal/ssp/adapter/http
 ssp_pkg=../../../ssp/internal/ssp/dmp
 go test -tags consentlive -race -count=1 -covermode=atomic -coverprofile="$out/ssp-unit.out" "$ssp_pkg"
 go test -tags consentlive -race -covermode=atomic -cover -c -o "$SSP_INBOX_BIN" "$ssp_pkg"
@@ -51,22 +55,26 @@ run(){
 ready
 docker exec -i "$sql" sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -uprobe consent' <consent.sql
 echo 'CREATE TABLE lookup_receipt(ticket BINARY(64) PRIMARY KEY,matched BOOLEAN NOT NULL CHECK(matched=1)) ENGINE=InnoDB' | inbox_sql
-run before '^(TestLookupSend|TestLookupExit|TestLookupFence|TestHandoffFaults|TestDelivery|TestLostReceipt|TestHandoffOrder|TestHandoffInvalid|TestConsentLive|TestConsentFailures|TestDenyOutage)$'
+run before '^(TestMediaLookup|TestLookupSend|TestLookupExit|TestLookupFence|TestHandoffFaults|TestDelivery|TestLostReceipt|TestHandoffOrder|TestHandoffInvalid|TestConsentLive|TestConsentFailures|TestDenyOutage)$'
 receipts=$(echo 'SELECT COUNT(*) FROM lookup_receipt' | inbox_sql)
 echo "independent SSP receipts $receipts"
-test "$receipts" = 2
+test "$receipts" = 3
 docker restart "$sql" "$cache" "$inbox" >/dev/null
 ready
 run after '^(TestLookupRecovery|TestConsentRestart|TestReceiptRestart)$'
 receipts=$(echo 'SELECT COUNT(*) FROM lookup_receipt' | inbox_sql)
 echo "independent SSP receipts $receipts"
-test "$receipts" = 2
-for name in TestLookupSend TestLookupExit TestLookupFence TestLookupRecovery TestHandoffFaults TestDelivery TestLostReceipt TestReceiptRestart TestHandoffOrder TestHandoffInvalid TestConsentLive TestConsentFailures TestDenyOutage TestConsentRestart;do
+test "$receipts" = 3
+for name in TestMediaLookup TestLookupSend TestLookupExit TestLookupFence TestLookupRecovery TestHandoffFaults TestDelivery TestLostReceipt TestReceiptRestart TestHandoffOrder TestHandoffInvalid TestConsentLive TestConsentFailures TestDenyOutage TestConsentRestart;do
  test "$(grep -hFc -- "--- PASS: $name (" "$out"/*.log | awk '{n+=$1} END{print n}')" = 1
 done
 awk 'NF==3 && $1!="mode:" {sizes[$1]=$2;if($3>0)hits[$1]=$2}
  END{for(i in sizes){n+=sizes[i];hit+=hits[i]}print "consent live",hit "/" n;if (!n||100*hit<85*n) exit 1}' "$out/before.out" "$out/after.out"
 
-for name in TestLookupSend TestLookupExit TestLookupFence TestLookupRecovery; do test -s "$out/ssp-$name.out";done
+for name in TestMediaLookup TestLookupSend TestLookupExit TestLookupFence TestLookupRecovery; do test -s "$out/ssp-$name.out";done
 awk 'NF==3 && $1!="mode:" {sizes[$1]=$2;if($3>0)hits[$1]=$2}
  END{for(i in sizes){n+=sizes[i];hit+=hits[i]}print "SSP inbox",hit "/" n;if (!n||100*hit<85*n) exit 1}' "$out"/ssp-*.out
+
+test -s "$out/media-flow.out"
+awk 'NF==3 && $1!="mode:" {sizes[$1]=$2;if($3>0)hits[$1]=$2}
+ END{for(i in sizes){n+=sizes[i];hit+=hits[i]}print "SSP media",hit "/" n;if (!n||100*hit<85*n) exit 1}' "$out"/media-*.out

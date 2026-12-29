@@ -238,6 +238,7 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 }
 
 type supplyRequest struct {
+	lookup     func(context.Context)
 	contextual *auction.ContextBid
 	ID         string `json:"id"`
 	Imp        []struct {
@@ -311,6 +312,9 @@ func (s *Server) servePublishedSupply(w http.ResponseWriter, r *http.Request, ma
 	siteDomain, sitePage, ok := supplySite(w, r, property, endpoint, request, placement, reqID)
 	if !ok {
 		return
+	}
+	if request.lookup != nil {
+		request.lookup(r.Context())
 	}
 	s.runSupplyAuction(w, r, manifest, placement, request, auction.Request{
 		MediaType: placement.MediaType, VideoMinSeconds: 1, VideoMaxSeconds: 120,
