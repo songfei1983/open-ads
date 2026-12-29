@@ -16,5 +16,6 @@ ready(){
  export PAUSED_ADDR
 }
 ready
+echo 'CREATE TABLE isolated_bid_probe (id INT PRIMARY KEY);' | docker exec -i "$demand" sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -uprobe "$MARIADB_DATABASE"'
 export DSP_MARIADB_TEST_DSN="probe:$RBAC_LIVE_PASSWORD@tcp($RBAC_DEMAND_ADDR)/dsp_db?parseTime=true&loc=UTC"
-go test -race -count=1 -tags budgetprobe -v -run '^TestTenantBidHolds$' ../../internal/dsp/lease
+go test -race -count=1 -tags budgetprobe -v -run '^(TestTenantBidHolds|TestTenantHTTPBid)$' ../../internal/dsp/lease
