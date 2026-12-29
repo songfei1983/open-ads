@@ -172,3 +172,12 @@ UTC 候选 `9656b79313a6c9681c909d126f75be98a1876f9e` 初测缺 occurred_at 未�
 - TestReportGrant 从签名媒体链路、真实计费及点击重放开始。合成可信装配限定一个租户和广告主的独立短期 attribution 用途、dsp-report 接收方、专用合成主体与两个版本的完整批次摘要。DMP 使用独立 MariaDB、隔离环境 Valkey 及原签发、Admit、Finalize、发送认领和交付状态机。无许可、改动批次、重复发送均未调用交付；单独的未知结果测试保持 sending，重试未再次交付。未复用 audience 回执。
 - 同进程 DMP 适配器获批后经回环 TLS 1.3 双向认证与签名 POST 调用受保护 DSP 订单入口。真实点击引用在合成源内匹配，不写日志或分析库。仅两条 USD 快照，购买时间等于点击时间，v1 毛额 6000、v2 累计退款 1000，净值 5000 micros。两次 POST 属于一次许可批次，非跨库原子，未验证部分交付恢复、独立 DMP 服务进程或生产身份。
 - 本次许可限订单批次，未复用为分析出口许可。尚未验证授权订单与报表双读 ROAS 2.5、七天购买窗口边界、全部零分母、连续水位、撤回删除或越权导出。冻结 #4 不计，新增仍 2/4。
+
+### 03.4 独立 measurement 出口与 ROAS 双读
+
+实测候选 `6e51e13fc302837ea2ea2aec8c58638e1c27587f`。首测缺 Measurement 方法。仅合成测试装配，DMP 同一主体和撤回 epoch 下独立保存 measurement 许可，30 秒有效期，绑定 local-analytics、租户、广告主、活动、USD、7d、v1 与报文摘要。复用在线签发、准入、finalize、持久发送认领，两个 delivered 记录。只有订单许可时、活动或摘要不匹配、重放均未调用分析接收方。对两用途分别注入未知交付，重复调用未重发，两个 sending 保留。未注入真实 ClickHouse 断联。
+
+- `sh dsp/scripts/synthetic/attribution.sh` 通过。日志 `$TMPDIR/attribution.3w6xnRbr`、`$TMPDIR/consent.3W5e7QHr`。真实签名来源、两租户隔离计费、单一获准租户专用无网络 ClickHouse，按租户和业务范围从静止源取数，仅交付版本、合成标记、币种、曝光数、点击数、成本、净额与购买相对点击微秒差。分析表无租户、订单、点击或用户标识。另以 EUR、非合成、错误版本视图作负控。非共享多租户分析库。源侧限本例单笔订单、单点击和两次曝光。
+- 实际购买恰在点击时，未改动的 deployments/demo/performance.sql 与 ClickHouse 一致，2 曝光、1 点击、成本 2000、净值 6000−1000=5000 micros，CTR 0.5、CPC 0.002 USD、ROAS 2.5。其余位置为只读时间偏移对照，旧查询仅替换订单视图，ClickHouse 使用相同偏移。−1、604799999999、604800000000 微秒对应 ROAS 0、2.5、0。未伪造三笔实际购买。零点击租户原 SQL 的 CPC 为 NULL，ClickHouse 零曝光、点击和成本分母均用表达式负控验证 NULL，未声称有实际零成本订单。
+- 带 race 的订单路径及原 19 项授权套件通过，按包汇总 synthetic 26/28、consent 264/303。`sh dsp/scripts/synthetic/worker.sh --report` 独立复测无订单双读与成熟度 0→1，日志 `$TMPDIR/tmp.H9OYXQlBBF`。对 ./dsp/internal/dsp/control、./dmp/synthetic、./dmp/internal/dmp/application/consent 执行 `go vet -tags draftlive,inventorylive,reportlive,consentlive` 与 `golangci-lint run --build-tags draftlive,inventorylive,reportlive,consentlive` 均通过。
+- 当前为本地离线核验，未验证连续水位、撤回删除、越权导出或生产接线。#1、#4 未计，新增仍 2/4。
