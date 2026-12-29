@@ -111,3 +111,7 @@ DMP 按独立预置的 audience_lookup、ssp-a、测试地区与提供方绑定�
 TestSignedMediaFlow 为上述五种用途分别发送携合成敏感标记的签名请求。额外字段只能走独立匿名合同，DSP 按字节验证最小载荷，TestMediaLookup 的查询次数仍为 2。每次媒体进程开启 Debug 捕获 10 条 SSP auction、9 条 DSP bid 访问记录，检查用户、IP、同意串、回执标记、绑定摘要和固定标签均未出现。
 
 `sh dmp/scripts/synthetic/consent.sh` race 19/19，重启前后 SSP 6 条、DSP 2 条。DMP 235/266、SSP 收件 77/85、SSP HTTP 538/622、DSP HTTP 428/501，日志在 `$TMPDIR/consent.OhwgLJFN`。DMP consent（consentlive）和 SSP HTTP（measurementlive,medialive）的 go vet、golangci-lint run 通过。未运行全量门禁。只验证现有入口的拒绝与实际捕获日志，事件投影、删除及未接入的业务出口待后续验收。冻结 #1 未计通过，新增仍 1/4。
+
+### 03.3 事件头纯校验
+
+TestMeasurementV1EventHeader 从 measurement-v1.json 合成金样验证 v1、tenant/source/event_id 三元键隔离与金额成对出现。此步约定 currency 仅校验三位大写 ASCII 形状，amount_micros 使用有符号 int64，允许零和负值，拒绝单边、null、小数、字符串及溢出。金额不改变去重键。首测缺 EventKey 和 MeasurementKey，补齐后 `go test -race -cover -count=1 ./identity` 通过（93.7%），`go vet ./identity` 与 `golangci-lint run ./identity` 通过。仅校验已解码字段，未接入生产、真库、实际去重或分类型校验，未验证冲正关联、事件投影及删除。新增 E2E 仍 1/4。
