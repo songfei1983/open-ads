@@ -216,3 +216,18 @@ b4fba0b4d47cead25a208818344be87d7d0197d1，仅 budgetprobe。SSP auction.Engine.
 962d9e7ad7b6da65ce2a69119eda7419239a55da。sh console/scripts/synthetic/check.sh --agency 校验干净工作区与固定 HEAD，依次调用已有委派、上传、发布、浏览器、worker、媒体、预算脚本，拒绝缺项、重复或跳过。真实双租户并发执行 HTTP 上传、独立审核、暂停发布，共用同一轮私有文件、数据库和缓存验证消费、故障、重启及撤权。七阶段共 13 个顶层测试通过，包括 TestPublicationBrowser 5.10s、TestPausedWorkerLive 0.15s、TestPublisherSupplyLive 0.24s 和两组 A/B 并发子测试。DSP control 的 draftlive vet、lint 通过。make migration-check 通过，make coverage COVERAGE_FLAGS=--check 默认 41/41。临时日志 $TMPDIR/spec02-agency.3WrRoVaj。
 
 各阶段独立重建环境。结束打印 agency PENDING，退出零仅表示部分检查成功。仍缺少获准的媒体到广告主投放映射、由真实审核和资产生成的独立可投放 DSP 快照、对应回调归属和审计。既有预算阶段使用合成快照，未串联实际媒体入口。禁止将暂停投影激活。未复验原 16 个真实 E2E 和全量真实集成。
+
+### 02.4j · 独立活动、签名媒体请求及真实失标（冻结场景 2 本地合成通过，累计 2/4）
+
+实体提交 8db3f402580852ff10e62b007c208dde767ee45e，联调实测候选 a8a3f3def8217aa2c526945e66d00dce20ae6675。仅 draftlive、inventorylive 显式装配，隔离三库和两个独立 Valkey，真实私有 FileStore。A/B 共用实例并碰撞媒体组织、广告主、原活动、新活动、广告位、席位和广告行 ID。初始暂停草稿固定 ID，人工会话和本机席位密钥为合成凭据。两个发布者分别为广告主和已分配的代理。
+
+1. 原 worker 阶段并发 HTTP 上传、独立审核和发布，拒绝代理向未分配广告主上传或发布。跨租户、未分配组织的任务和缓存访问失败。重启后使用原数据库和文件恢复，核对已确认事件、实时权限和原始文件摘要。
+2. 可信装配明确绑定 tenant、publisher、placement、advertiser、seat、campaign、line、asset、事件、摘要、epoch 和合成价格及上限。新活动要求额外独立审批。单个 demand 事务插入新活动、行、日及终身预算与 synthetic_delivery 回执。审计故障回滚、相同计划重放、原活动仍暂停、角色撤销后拒读均已验证。未写全局投放索引。000004_delivery 空表 up/down/up，通过后带数据回退按预期报 1644 保留审计。
+3. 媒体供给通过 SQLStore 创建、发布并经 PublishPending 确认。两个租户并发签名 POST /openrtb2/auction → SSP 原供给校验与 Engine → 锁定本机目的地的签名 POST /openrtb2/bid。DSP 按请求在供需栅栏内重取独立快照，DecideSingle 对唯一获准行调用现有 choose、eligible、reserve 和 bid。使用真实 SQL 租约和 Valkey 预留。未使用手写候选快照或全局激活。原引擎在仓库中的类型名为 FixtureDecisioner，本路径跳过全局索引召回。
+4. 本地专用底价 61000 高于报价 60000 CPM micros，真实 SSP 发出 reason=100 失标。测试在处理原通知前暂挂请求。跨租户、错密钥、B 内另一媒体组织独立获批席位的回调返回 403，两类冻结额各 60，结算行 0。原通知完成后两类冻结额均 0，每租户两条零费用回执，重签重放不增加记录。通过租约关联同一授权广告行，核对发布者、媒体主体、审批人、上传摘要及纪元。双管理员撤销代理后旧回调 403。未启用渲染、胜出或计费。
+
+同候选命令与证据：
+
+- sh console/scripts/synthetic/check.sh --agency 七阶段 13 个顶层测试通过，无缺失或跳过。TestPublicationBrowser 4.02s。TestPausedWorkerLive 0.15s，TestPausedWorkerRestart 0.40s，内含必测 delivery/A 0.06s、B 0.08s。两个 worker 进程跨重启共享持久化业务数据。其余回归阶段各自隔离。旧 budgetprobe 仅作回归。
+- sh console/scripts/synthetic/check.sh TestFrozenOwner 1.59s 通过。随后仅更正所有者脚本末行旧统计，复跑 1.60s 通过。make migration-check 通过，make coverage COVERAGE_FLAGS=--check 默认 41/41 逐包 ≥85%。各阶段 Go 测试启用 race。go vet -tags inventorylive,draftlive 和 golangci-lint run --build-tags inventorylive,draftlive 对 ./ssp/synthetic、SSP control、adapter/http 及 DSP control、decision、adapter/http 通过。首次 lint 发现复杂度及 SQL rows 关闭检查问题，修复后 0 issues。
+- 本机临时日志 $TMPDIR/spec02-agency.kV4dHxGt/。未复验全量真实集成、原 16 E2E。显式装配只支持单行、PNG、本机签名失标。测试密钥按进程生成，未验收跨进程回调密钥轮换、跨库原子性、生产身份、真实计费及部署。未改变 v1 默认行为。

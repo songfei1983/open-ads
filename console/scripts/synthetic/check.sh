@@ -14,4 +14,4 @@ fi
 cat "$evidence/owner.log"
 grep -q '^--- PASS: TestFrozenOwner ' "$evidence/owner.log"
 if grep -q '^--- SKIP:' "$evidence/owner.log"; then exit 1; fi
-echo 'SPEC-02 1/4 owner PASS | agency, publisher, finance pending (partial runner)'
+echo 'SPEC-02 owner PASS (owner only, run --agency separately)'

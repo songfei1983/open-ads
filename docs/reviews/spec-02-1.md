@@ -37,11 +37,11 @@ identity 独占 tenant（ID、授权纪元）、organization（不可变 parent�
 
 ## 冻结场景登记
 
-独立复跑 `sh console/scripts/synthetic/check.sh`。本地合成 1/4，入口只运行已实现项并打印未完成项。退出零不代表全量门禁通过。代码 9607957，详见 [SPEC 02.4a](../specs/commercialization/02-tenant-rbac.md)。
+本地合成 2/4。分别复跑 `sh console/scripts/synthetic/check.sh` 和 `sh console/scripts/synthetic/check.sh --agency`。实测 a8a3f3d，详见 [SPEC 02.4a、02.4j](../specs/commercialization/02-tenant-rbac.md)。两条命令均不代表完整门禁。
 
 |序号|场景|实测状态|
 |---|---|---|
 |1|所有者|TestFrozenOwner 通过，双管理员撤销所有者兼任的媒体角色，旧会话写失败|
-|2|代理商|待完成，sh console/scripts/synthetic/check.sh --agency 仅汇总同候选局部证据，媒体到获准投放与回调尚未贯通|
+|2|代理商|通过，A/B 同 ID 并发上传发布、跨组织任务与缓存拒绝、独立活动审批、签名媒体竞价及失标回调、两类预算和审计。仅本地零费用失标|
 |3|媒体主|待完成，入队不计入归因隔离|
 |4|财务|待完成，负向验证不计入冲正与审批|
