@@ -175,3 +175,11 @@ go test -race -count=1 -cover ./console ./identity/rbac、go vet -tags consoleli
 - 初版记录 $TMPDIR/spec02publication.CdiS7J3C，sh dsp/scripts/synthetic/upload.sh、check.sh、sh identity/rbac/live.sh 31/31、make migration-check 通过。首次并发浏览器发布出现 503。保留广告主和草稿行锁，移除只追加回执和审核查询的空范围锁，未捕获数据库死锁日志。修正测试中重复决定的冲突预期及 lint。
 - 最终记录 $TMPDIR/spec02release.CLJi2dd6。BROWSER_CASE=TestPublicationBrowser sh dsp/scripts/synthetic/browser.sh 两次通过。Chrome 双租户并发上传、审核前拒绝、独立审核后发布、回查和重放同事件，财务拒绝。审核由单独测试人员会话对已知合成 PNG 摘要提交，不是人工审核 UI。sh dsp/scripts/synthetic/publication.sh 2/2，含拒审、跨租户、未分配、审计故障全回滚、三库重启和撤销，非空回退 1644。DSP、SSP 各自 sh scripts/synthetic/browser.sh 回归通过。
 - go test -race -count=1 -cover ./console ./dsp/internal/dsp/control ./identity/rbac，同三包 go vet -tags consolelive,draftlive,draftbrowser 和 golangci-lint run --build-tags consolelive,draftlive,draftbrowser 通过。make coverage COVERAGE_FLAGS=--check 41/41，Console 499/562，DSP control 1521/1732，RBAC 693/806。未接实际创意投递、跨组织任务、缓存、回调、竞价预算。未复跑 34 包与 16+4 E2E。
+
+### 02.4d · 暂停投影异步消费（场景 2 局部，仍 1/4）
+
+代码 6b1020f35846ec031a7d8cd2a994061db81368bd。显式构造 NewSyntheticPausedWorker，每次 Next 用新提供的合成凭据重验 IAM、广告主分配和 demand epoch，锁定 outbox、回执与审核记录，核对可信 actor、幂等键、版本、暂停投影及私有文件摘要。独立 Valkey 键 synthetic:paused:{tenant:advertiser}:epoch:campaign:version:event，TTL 300 秒。缓存先写、数据库后确认，确认失败可留下短期孤值。Read 需要实时权限、数据库确认和内容一致，Reconcile 按事件回查并恢复冷缓存。撤权事件留待处置。仅单次轮询入口，无常驻调度，不与投放发布器共享测试库，不激活投放。
+
+- sh dsp/scripts/synthetic/worker.sh（race）通过 Live 0.18s、Restart 0.10s。独立三库 MariaDB 13.1、Valkey 9.2 和 FileStore，双租户同广告主及活动 ID、相同图片与幂等键。覆盖 HTTP 上传发布、确认故障与重试、跨租户缓存污染、未分配与财务拒绝、容器和服务重启、冷缓存恢复、文件引用篡改、双管理员撤权后拒读及拒消费，旧事件未确认且无新增键。
+- sh dsp/scripts/synthetic/publication.sh 2/2，保留审计删除按预期报 1644。go vet -tags draftlive 和 golangci-lint run --build-tags draftlive 对 DSP control、identity/rbac、DSP valkey 通过，0 issues。go test -race -count=1 -cover 对上述包及 DSP assets 分别 87.2%、86.0%、90.5%、85.2%。
+- make migration-check 通过，无新表。make coverage COVERAGE_FLAGS=--check 默认 41/41 逐包 ≥85%。本机临时日志 $TMPDIR/spec02worker.32U98Q8y/{worker,pub,migration,default}。未重跑全量真实集成和原 16 项 E2E，竞价、回调和统一场景仍待验收。
