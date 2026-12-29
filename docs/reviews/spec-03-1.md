@@ -237,3 +237,12 @@ UTC 候选 `9656b79313a6c9681c909d126f75be98a1876f9e` 初测缺 occurred_at 未�
 - 0e8b183 首轮联合失败，分析测试把另一动作待处理记录计入，bd5e984 改全键。随后独立 consentlive 272/326 未达标，补真实 TestStoredOrderBinding 验错主体、错资源与重复撤回唯一入队。最终运行 `sh dsp/scripts/synthetic/attribution.sh`（race，临时日志 $TMPDIR/attribution.Wdu7AMxK），源正常/回滚 2/2、分析删除 2/2、任务 8/8、授权 22/22、检查点 4/4，零跳过。独立 consent 281/326，联合 consent 396/452、dmp/synthetic 39/42、unlink 35/40，均 ≥85%。双读 ROAS 2.5，零分母 unknown。
 - `go vet -tags consentlive,reportlive,draftlive,inventorylive` 与 `golangci-lint run --build-tags consentlive,reportlive,draftlive,inventorylive` 均通过，包为 ./dmp/internal/dmp/application/consent ./dmp/synthetic ./dsp/internal/dsp/unlink ./dsp/internal/dsp/control。
 - 本步只测进程内源适配器丢回复回查，未验源进程重启、长期密钥恢复、所有副本和备份、动态导出撤权、连续水位与全部出口。未跑全量，冻结 #1/#4 仍未验收，新增 2/4。
+
+### 03.4 导出用途预检与撤回拒绝
+
+实测 cb806e210554beab17d07be80eabd0b0104196d7。SPEC-02 的 finance 只有账本导出权限，不能替代活动报表资源授权。当前小组无披露批准，也无已核准的分页水位快照和接收方。因此本步不开放数据导出。
+
+- 仅 consentlive + reportlive 构建允许合成 export 预检。DMP 在同一主体行独立持久化不可续期许可，最长 10 秒，受原资源有效期限制。计量记录只限定租户、活动、版本与内容，预检使用独立用途、摘要及固定接收名。两连接验证无授权、计量签名复用、错活动/租户/接收名/版本、取消 SQL、重授及过期被拒。有效预检也不能 finalize 或通过 PrepareReport 发出正文。撤回同事务清空许可，旧签名、旧 admission 及新申请均被拒，零 handoff，无真实目标不入队 revoke_export。
+- `sh dsp/scripts/synthetic/attribution.sh` 通过，临时日志 $TMPDIR/attribution.g4YGy0se。隔离 MariaDB/Valkey 任务 10/10（含 TestExportPreflight、TestExportExpiry），授权 22/22，检查点 4/4，源和分析恢复各 2/2，零跳过。race 下 export.go 17/19，独立 consent 284/330，联合 consent 419/475、dmp/synthetic 39/42、unlink 35/40。
+- `go test -race -count=1 -cover ./identity` 默认 96.7%，加 `-tags consentlive,reportlive` 为 94.3%。默认 identity 及上述双标签 identity、dmp/internal/dmp/application/consent 的 go vet、golangci-lint run 均通过。
+- 没有成功导出或远端撤权回执证据。仍待资源授权、披露规则、水位与真实接收方接线，源重启、全部出口及全量门禁未验。冻结 #1/#4 不计，仍 2/4。
