@@ -25,7 +25,7 @@ func TestPublisherWin(t *testing.T) {
 	}
 	pair := p.routes(t)
 	var flows [2]*mediaFlow
-	var events [2]string
+	var events, frames, clicks [2]string
 	for i, c := range pair {
 		plan := c.d.plan
 		plan.Win = true
@@ -45,6 +45,7 @@ func TestPublisherWin(t *testing.T) {
 		if len(result.SeatBid) != 1 || len(result.SeatBid[0].Bid) != 1 {
 			t.Fatal("missing winner")
 		}
+		frames[i] = framePath(t, result.SeatBid[0].Bid[0].Adm)
 		events[i] = result.SeatBid[0].Bid[0].Ext.Openads.Token
 		if events[i] == "" {
 			t.Fatal("missing token")
@@ -66,7 +67,9 @@ func TestPublisherWin(t *testing.T) {
 		f.budget(t, p, c.d.plan, "0", 2, "billable", 60)
 		checkSpend(t, p, c.d.plan, 1)
 	}
+	clicks = verifyLinks(t, p, pair, flows, frames)
 	p.vote(t, true)
+	flows[1].visit(t, pair[1].media, clicks[1], 503)
 	flows[1].impression(t, pair[1].media, events[1], 503)
 	flows[1].payable(t, p, pair[1].d.plan, "delivered")
 }
@@ -197,6 +200,7 @@ func (f *mediaFlow) retryCharge(t *testing.T, p *workerProbe, plan DeliveryPlan)
 type winningResponse struct {
 	SeatBid []struct {
 		Bid []struct {
+			Adm string
 			Ext struct {
 				Openads struct {
 					Token string `json:"event_token"`
@@ -204,4 +208,19 @@ type winningResponse struct {
 			}
 		}
 	}
+}
+
+func verifyLinks(t *testing.T, p *workerProbe, pair [2]deliveryCase, flows [2]*mediaFlow, frames [2]string) (clicks [2]string) {
+	for i, c := range pair {
+		f := flows[i]
+		f.visit(t, c.media, frames[1-i], 404)
+		clicks[i] = f.visit(t, c.media, frames[i], 200)
+	}
+	for i, c := range pair {
+		f := flows[i]
+		f.visit(t, c.media, clicks[1-i], 404)
+		f.visit(t, pair[1-i].media, clicks[i], 401)
+		f.verifyClick(t, p, c, clicks[i])
+	}
+	return clicks
 }

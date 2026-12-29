@@ -27,12 +27,9 @@ func NewPublisherSupply(identity, supply, demand *sql.DB, credentials map[string
 
 // NewRoutedSupply accepts a trusted local binding only on a dedicated listener.
 func NewRoutedSupply(identity, supply, demand *sql.DB, credentials map[string]rbac.Session, logger *slog.Logger, route *adapter.LossRoute) (http.Handler, error) {
-	if route != nil {
-		copyRoute := *route
-		route = &copyRoute
-		if len(credentials) != 1 {
-			return nil, rbac.ErrHidden
-		}
+	route, err := privateRoute(route, len(credentials))
+	if err != nil {
+		return nil, err
 	}
 	if logger == nil || len(credentials) == 0 || len(credentials) > 32 {
 		return nil, rbac.ErrUnavailable
@@ -57,28 +54,30 @@ func NewRoutedSupply(identity, supply, demand *sql.DB, credentials map[string]rb
 			inventoryFailure(w, rbac.ErrUnauthenticated)
 			return
 		}
-		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256<<10))
-		if err != nil {
-			w.WriteHeader(http.StatusBadRequest)
+		if !bufferSupply(w, r) {
 			return
 		}
-		r.Body = io.NopCloser(bytes.NewReader(body))
 		var projection *snapshot.Manifest
 		var server *adapter.Server
-		err = access.Inventory(r.Context(), token, owners[snapshot.HashSHA256Hex(token)], "inventory.read", func(ctx context.Context, tx *sql.Tx, p rbac.Principal) error {
+		err := access.Inventory(r.Context(), token, owners[snapshot.HashSHA256Hex(token)], "inventory.read", func(ctx context.Context, tx *sql.Tx, p rbac.Principal) error {
 			store, err := NewSQLStore(supply, hex.EncodeToString(p.Tenant[:]))
 			if err != nil {
 				return err
 			}
 			server = servers[p.Tenant]
 			projection, err = store.publisherProjection(ctx, tx, p, key)
+			if err == nil && r.Method == "GET" {
+				server.PublishedLink(w, r, projection, route, tx)
+			}
 			return err
 		})
 		if err != nil {
 			inventoryFailure(w, err)
 			return
 		}
-		server.PublishedSupply(w, r, projection, route)
+		if r.Method != "GET" {
+			server.PublishedSupply(w, r, projection, route)
+		}
 	}
 	mux.HandleFunc("POST /openrtb2/auction", serve)
 	return mountEvents(mux, route, servers, supply, serve)
@@ -91,6 +90,8 @@ func mountEvents(mux *http.ServeMux, route *adapter.LossRoute, servers map[rbac.
 			}
 		}
 		mux.HandleFunc("POST /internal/v1/supply/impressions", serve)
+		mux.HandleFunc("GET /render/v1/{token}", serve)
+		mux.HandleFunc("GET /click/v1/{token}", serve)
 	}
 	return mux, nil
 }
@@ -160,4 +161,25 @@ func supplyServers(credentials map[string]rbac.Session, logger *slog.Logger, rou
 		}
 	}
 	return owners, servers, nil
+}
+
+func bufferSupply(w http.ResponseWriter, r *http.Request) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256<<10))
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return false
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return true
+}
+
+func privateRoute(route *adapter.LossRoute, n int) (*adapter.LossRoute, error) {
+	if route == nil {
+		return nil, nil
+	}
+	if n != 1 {
+		return nil, rbac.ErrHidden
+	}
+	copyRoute := *route
+	return &copyRoute, nil
 }
