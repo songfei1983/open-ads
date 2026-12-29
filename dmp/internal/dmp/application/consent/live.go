@@ -44,9 +44,16 @@ func (a *Synthetic) Issue(ctx context.Context, s identity.ConsentScope) (identit
 // Provision inserts one trusted synthetic grant. No overwrite, renewal or
 // reactivation is permitted, even after withdrawal.
 func (a *Synthetic) Provision(ctx context.Context, s identity.ConsentScope, end time.Time) error {
+	if s.Purpose != "audience_lookup" {
+		return ErrDenied
+	}
+	return a.provision(ctx, s, end)
+}
+
+func (a *Synthetic) provision(ctx context.Context, s identity.ConsentScope, end time.Time) error {
 	now := a.authority.now().UTC()
 	probe := identity.ConsentDecision{SchemaVersion: 1, ConsentScope: s, Issuer: "dmp", Decision: "allow", IssuedAt: now, ExpiresAt: now.Add(time.Second)}
-	if s.Purpose != "audience_lookup" || s.Tenant != a.authority.tenant || s.KeyID != a.authority.keyID || !end.After(now) || !validSubject(s.SubjectRef) || probe.SigningInput() == nil {
+	if s.Tenant != a.authority.tenant || s.KeyID != a.authority.keyID || !end.After(now) || !validSubject(s.SubjectRef) || probe.SigningInput() == nil {
 		return ErrDenied
 	}
 	data, err := json.Marshal(s)

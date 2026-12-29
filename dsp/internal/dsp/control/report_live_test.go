@@ -11,6 +11,11 @@ import (
 // Only signed inventory and spend. No order is eligible without a separate
 // attribution grant. The second tenant deliberately has no click.
 func TestReportSource(t *testing.T) {
+	reportSources(t)
+}
+func reportSources(t *testing.T) (*workerProbe, deliveryCase) {
+	t.Helper()
+	var first deliveryCase
 	p, pair := preparedPair(t)
 	for i, c := range pair {
 		plan := c.d.plan
@@ -23,6 +28,9 @@ func TestReportSource(t *testing.T) {
 			t.Fatal(err)
 		}
 		c.d = d
+		if i == 0 {
+			first = c
+		}
 		f := c.openMedia(t, p)
 		for n := range 2 {
 			reportAuction(t, f, c, n, i == 0 && n == 0)
@@ -32,6 +40,7 @@ func TestReportSource(t *testing.T) {
 			t.Fatalf("charges %d cost %d err %v", count, cost, err)
 		}
 	}
+	return p, first
 }
 
 func reportAuction(t *testing.T, f *mediaFlow, c deliveryCase, n int, click bool) {

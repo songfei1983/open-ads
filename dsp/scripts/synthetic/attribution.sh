@@ -1,0 +1,27 @@
+#!/bin/sh
+# Independent, disposable suites. Only the same DMP source package combines profiles.
+set -eu
+cd "$(dirname "$0")"
+umask 077
+out=$(mktemp -d "${TMPDIR:-/tmp}/attribution.XXXXXXXX")
+echo "Evidence $out"
+run(){
+ log=$1
+ shift
+ if ! sh "$@" >"$log" 2>&1;then tail -15 "$log";exit 1;fi
+ if grep -q -- '--- SKIP:' "$log";then exit 1;fi
+}
+run "$out/orders.log" worker.sh --attribution
+grep '^--- PASS: TestReportGrant (' "$out/orders.log"
+grep 'signed v1=' "$out/orders.log"
+orders=$(awk '/^Synthetic objects /{sub(/^Synthetic objects /,"");print}' "$out/orders.log")
+run "$out/consent.log" ../../../dmp/scripts/synthetic/consent.sh
+consent=$(awk '/^Evidence /{sub(/^Evidence /,"");print}' "$out/consent.log")
+gate(){
+ pkg=$1
+ shift
+ awk -v pkg="$pkg" 'NF==3 && index($1,pkg){sizes[$1]=$2;if($3>0)hits[$1]=$2}
+ END{for(i in sizes){n+=sizes[i];hit+=hits[i]}print pkg,hit "/" n;if(!n||100*hit<85*n)exit 1}' "$@"
+}
+gate '/dmp/synthetic/' "$orders/grant.out"
+gate '/dmp/internal/dmp/application/consent/' "$orders/grant.out" "$consent/before.out" "$consent/after.out"

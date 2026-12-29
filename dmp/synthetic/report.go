@@ -1,0 +1,56 @@
+//go:build consentlive && reportlive
+
+// Package synthetic provides a local-only adapter to DMP consent.
+package synthetic
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/songfei1983/open-ads/dmp/internal/dmp/application/consent"
+	"github.com/songfei1983/open-ads/dmp/internal/dmp/valkey"
+	"github.com/songfei1983/open-ads/identity"
+)
+
+type Attribution struct {
+	a       *consent.Synthetic
+	cache   *valkey.Client
+	scope   identity.ConsentScope
+	deliver func([]byte) error
+}
+
+func NewAttribution(ctx context.Context, db *sql.DB, addr, password, tenant, advertiser string, deliver func([]byte) error) (*Attribution, error) {
+	if deliver == nil {
+		return nil, consent.ErrDenied
+	}
+	var seed [32]byte
+	rand.Read(seed[:])
+	v := &valkey.Client{Address: addr, Password: password, Timeout: time.Second}
+	a, err := consent.NewSynthetic(db, v, tenant, "report-v1", seed[:])
+	if err != nil {
+		return nil, err
+	}
+	g := &Attribution{a: a, cache: v, deliver: deliver, scope: identity.ConsentScope{Tenant: tenant, SubjectRef: fmt.Sprintf("%x", sha256.Sum256([]byte("fixture-report/v1/"+tenant+"/"+advertiser))), Provider: "synthetic", Purpose: "attribution", Region: "test", Recipient: "dsp-report", PolicyVersion: 1, ConsentRevision: 1, DenyEpoch: 1, KeyID: "report-v1", RequestBinding: "order/" + advertiser}}
+	if err = a.Recover(ctx); err != nil {
+		return nil, errors.Join(err, v.Close())
+	}
+	return g, nil
+}
+func (g *Attribution) Close() error { return g.cache.Close() }
+func (g *Attribution) bound(body []byte) identity.ConsentScope {
+	s := g.scope
+	s.NormalizedDigest = fmt.Sprintf("%x", sha256.Sum256(body))
+	return s
+}
+func (g *Attribution) Grant(ctx context.Context, body []byte) error {
+	return g.a.GrantReport(ctx, g.bound(body))
+}
+func (g *Attribution) Send(ctx context.Context, body []byte) error {
+	data := append([]byte(nil), body...)
+	return g.a.SendReport(ctx, g.bound(data), func() error { return g.deliver(data) })
+}
