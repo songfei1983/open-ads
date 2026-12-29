@@ -51,7 +51,7 @@ func TestSignedMediaFlow(t *testing.T) {
 	}
 	cert := tls.Certificate{Certificate: [][]byte{setup.Client}, PrivateKey: ed25519.NewKeyFromSeed(setup.Seed)}
 	logs := new(bytes.Buffer)
-	logger := slog.New(slog.NewTextHandler(logs, nil))
+	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	key := strings.Repeat("k", 32)
 	received := make(chan schain.Report, 8)
 	statuses := make(chan int, 8)
@@ -68,13 +68,32 @@ func TestSignedMediaFlow(t *testing.T) {
 	unsigned := signedSupplyRequest(t, h, signedSupplyBody)
 	unsigned.Header.Del(requestauth.HeaderSignature)
 	checkStatus(t, unsigned, 401)
-	for _, body := range []string{strings.Replace(signedSupplyBody, "rtb-signed-1", "other", 1), strings.TrimSuffix(signedSupplyBody, "}") + `,"user":{"id":"secret"}}`, signedSupplyBody, signedSupplyBody} {
+	for _, body := range mediaBodies() {
 		checkStatus(t, signedSupplyRequest(t, h, body), 200)
 		verifyReceipt(t, received, statuses, 200, "")
 	}
 	ts.Close()
 	dsp.Close()
-	if strings.Contains(logs.String(), "secret") || strings.Contains(logs.String(), binding) || strings.Contains(logs.String(), "synthetic-sports") {
-		t.Fatal("log leak")
+	checkMediaLogs(t, logs.String(), binding)
+}
+
+func mediaBodies() []string {
+	bodies := make([]string, 0, 9)
+	bodies = append(bodies, strings.Replace(signedSupplyBody, "rtb-signed-1", "other", 1), strings.TrimSuffix(signedSupplyBody, "}")+`,"user":{"id":"secret"}}`)
+	for _, purpose := range []string{"frequency", "measurement", "attribution", "training", "export"} {
+		bodies = append(bodies, strings.TrimSuffix(signedSupplyBody, "}")+`,"ext":{"purpose":"`+purpose+`","receipt":"receipt-canary"},"device":{"ip":"192.0.2.7"},"user":{"id":"secret@example.test","ext":{"consent":"consent-canary"}}}`)
+	}
+	return append(bodies, signedSupplyBody, signedSupplyBody)
+}
+
+func checkMediaLogs(t *testing.T, logs, binding string) {
+	t.Helper()
+	if strings.Count(logs, "route=/openrtb2/auction") != 10 || strings.Count(logs, "path=/openrtb2/bid") != 9 {
+		t.Fatal("missing access logs")
+	}
+	for _, marker := range []string{"secret", binding, "synthetic-sports", "receipt-canary", "consent-canary", "192.0.2.7"} {
+		if strings.Contains(logs, marker) {
+			t.Fatal("sensitive media log")
+		}
 	}
 }

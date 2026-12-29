@@ -52,6 +52,10 @@ func TestMediaLookup(t *testing.T) {
 		handler.ServeHTTP(rr, r)
 		if rr.Code == 204 {
 			delivered.Add(1)
+			// Check while both receipts exist and before withdrawal can mask a scope bug.
+			if err := checkReceiptPurposes(r.Context(), out); err != nil {
+				t.Error(err)
+			}
 			mustDeny := b.BeginDeny(r.Context(), s.SubjectRef)
 			if mustDeny != nil {
 				t.Error(mustDeny)
