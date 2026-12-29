@@ -219,3 +219,11 @@ UTC 候选 `9656b79313a6c9681c909d126f75be98a1876f9e` 初测缺 occurred_at 未�
 - DMP 检查 Drained，MariaDB 按全键、当前持久拒绝纪元且无 ready/sending 交付条件认领。仅首次写入 claim_id 的连接允许 POST，仍为 pending。两个连接并发仅一次发送。错租户、主体、scope、动作、实际存在的旧纪元记录及未知交付均不能认领，伪造签名不能确认。
 - 原 withdraw.inc 不再直接删除。独立 Go 测试接收进程使用固定合成活动绑定、双向 TLS 1.3 和单主体专用断网 ClickHouse。仅固定合成 USD v1 指标允许删除。目标先记意图，同步删除、回查零行后写入绑定全键摘要及本次认领标识的 Ed25519 回执。主动中止 POST 回复后，另一 DMP 连接经新接收进程 GET 回查。首次保存回执用触发器注入故障，第二次 GET 后确认，重复执行仅验本地签名。目标日志同一认领各一条 started、deleted，指标 1→0，交付记录和两租户支出、应付摘要未变。
 - 证据仅覆盖一次显式执行，未接持续调度。目标单实例串行，未验证多接收副本并发、密钥轮换或长期密钥恢复。认领后未发出、删除后未写回执等未知窗口只查回执，缺证据保持 pending，需后续核查。未验证源去关联、备份擦除、动态导出撤权或连续水位。冻结 #1/#4 不计，仍 2/4。
+
+### 03.4 受限队列与接收端恢复
+
+队列 231070d，实测代码 17e8f7189af8d40d82ef546d98a8354b77709b2a。运行 `go vet -tags consentlive,reportlive ./dmp/internal/dmp/application/consent`、`golangci-lint run --build-tags consentlive,reportlive ./dmp/internal/dmp/application/consent` 和 `sh dsp/scripts/synthetic/attribution.sh` 均通过。临时日志 $TMPDIR/attribution.q0OpwNdM。真实任务 8/8，授权 21/21，检查点 4/4，删除恢复 2/2，未见跳过。race 合并覆盖 consent 378/427 (88.5%)，queue.go 17/19 (89.5%)，dmp/synthetic 32/35 (91.4%)。
+
+- 固定租户、主体和 scope 轮询当前拒绝纪元，认领仍由 DMP 控制。实测轮询取消及重连。两组各启动两个独立消费者进程各消费一步，分别访问两个 mTLS 接收进程，共享独立 MariaDB 唯一意图与回执。每组一次 POST、一次 GET。无进程锁。
+- 专用 ClickHouse 指标均从 1 行变成 0 行。同步删除后保存的签名 applied 凭据绑定目标及 claim。中断回复后，新接收进程核实意图、凭据及零行，补存回执。DMP 首次确认回滚后仅回查即恢复。另一组省略完成凭据，两次回查后无回执且任务仍 pending。交付历史及两租户账本摘要不变。
+- 跨库无原子保证。仅有意图或零行须继续核查。未验生产常驻调度、数据库重启、长期密钥恢复、源去关联、动态导出撤权及连续水位。冻结仍 2/4。
