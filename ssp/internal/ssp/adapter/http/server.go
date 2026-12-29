@@ -285,6 +285,10 @@ func (s *Server) handleOpenRTBAuction(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusServiceUnavailable, "config_unavailable", "no published SSP configuration", reqID)
 		return
 	}
+	s.servePublishedSupply(w, r, manifest, reqID)
+}
+
+func (s *Server) servePublishedSupply(w http.ResponseWriter, r *http.Request, manifest *snapshot.Manifest, reqID string) {
 	endpoint, credential, ok := s.authenticateSupply(w, r, manifest, reqID)
 	if !ok {
 		return
