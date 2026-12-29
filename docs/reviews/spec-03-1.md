@@ -196,3 +196,9 @@ UTC 候选 `9656b79313a6c9681c909d126f75be98a1876f9e` 初测缺 occurred_at 未�
 
 - 合成任务按 tenant、subject_ref、目标资源 scope 摘要、deny_epoch、action 全键隔离。仅允许分析删除或撤销导出。JSON 往返后仍 pending，未知结果不推进，已确认重放不回退。错租户、主体、范围、纪元、动作、损坏状态和资金或审计删除请求拒绝。
 - 后续由 BeginDeny 所在 MariaDB 事务写入 tombstone 与唯一任务，冲突不得覆盖已确认状态。适配器须核对当前锁定纪元、排空状态及可信目标回执，按全键条件更新。未知先查回执，不自动重发。纯状态转换不提供持久化、验签或实际删除。#1、#4 仍未计，新增 2/4。
+
+### 03.4 隔离撤回任务表
+
+候选 `74a4dcfcad108248a4037b92f4bb75797ff1233b`。运行 `sh -n dmp/scripts/synthetic/withdrawal-schema.sh` 和 `sh dmp/scripts/synthetic/withdrawal-schema.sh`。首测 1146 缺表，增加 consent.sql 后在无网络、无宿主挂载的一次性 MariaDB 13.1 建表通过，提交后复测通过。同键直接重复报 1062，重复入队保留 pending 和 confirmed；逐一改变 tenant、subject_ref、scope_digest、deny_epoch、action 后共 6 行，仅原行 confirmed。零纪元、非法状态及删除账本或审计动作均报 4025。
+
+仅验证存储与幂等 SQL，测试直接设 confirmed 仅为构造已确认状态。BeginDeny 只有主体参数并清空许可，尚无可信资源到目标摘要的映射，未接同事务入队。表允许历史纪元并存，校验当前撤回、认证回执及状态单调性仍由后续事务适配器负责。未改生产迁移、未跑全量，冻结仍 2/4。
