@@ -31,5 +31,9 @@ gate(){
  awk -v pkg="$pkg" 'NF==3 && index($1,pkg){sizes[$1]=$2;if($3>0)hits[$1]=$2}
  END{for(i in sizes){n+=sizes[i];hit+=hits[i]}print pkg,hit "/" n;if(!n||100*hit<85*n)exit 1}' "$@"
 }
+go test -tags consentlive,reportlive -race -count=1 -covermode=atomic -coverprofile="$out/checkpoint.out" -run '^TestCheckpoint' -v ../../../dmp/internal/dmp/application/consent >"$out/checkpoint.log"
+for name in TestCheckpointReplay TestCheckpointIsolation TestCheckpointInvalid;do
+ grep -q "^--- PASS: $name (" "$out/checkpoint.log"
+done
 gate '/dmp/synthetic/' "$orders/grant.out" "$withdraw/grant.out"
-gate '/dmp/internal/dmp/application/consent/' "$orders/grant.out" "$withdraw/grant.out" "$consent/before.out" "$consent/after.out"
+gate '/dmp/internal/dmp/application/consent/' "$orders/grant.out" "$withdraw/grant.out" "$consent/before.out" "$consent/after.out" "$out/checkpoint.out"
