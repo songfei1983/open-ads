@@ -1,6 +1,6 @@
 set --
 if [ "$REPORT_WITHDRAW" = yes ]; then
- set -- -v "$PWD/restricted.xml:/etc/clickhouse-server/users.d/restricted.xml:ro" -e RESTRICTED_PASSWORD="$(openssl rand -hex 24)"
+ set -- --label openads.withdrawal=isolated-metrics-v1 -v "$PWD/restricted.xml:/etc/clickhouse-server/users.d/restricted.xml:ro" -e RESTRICTED_PASSWORD="$(openssl rand -hex 24)"
 fi
 ch=$(docker run "$@" --rm -d --network none -e CLICKHOUSE_USER=probe -e CLICKHOUSE_PASSWORD="$RBAC_LIVE_PASSWORD" clickhouse/clickhouse-server:26.9-alpine)
 ids="$ids $ch"

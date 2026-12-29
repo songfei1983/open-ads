@@ -17,4 +17,4 @@ CONSENT_CACHE=$(docker port "$cache" 6379/tcp)
 export CONSENT_SQL CONSENT_CACHE
 out=$(mktemp -d "${TMPDIR:-/tmp}/withdrawal.XXXXXXXX")
 echo "Evidence $out"
-go test -race -tags consentlive,reportlive -count=1 -covermode=atomic -coverprofile="$out/tasks.out" -v -run '^TestWithdrawal(Atomic|LostReply|Binding|Concurrent)$' ../../internal/dmp/application/consent
+go test -race -tags consentlive,reportlive -count=1 -covermode=atomic -coverprofile="$out/tasks.out" -v -run '^Test(Withdrawal(Atomic|LostReply|Binding|Concurrent)|Erase(Claim|Blocked|Stale))$' ../../internal/dmp/application/consent

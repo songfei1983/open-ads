@@ -20,7 +20,10 @@ for format in TSV CSV;do
  test ! -s "$PRIVATE_ASSETS/$format.rows"
  grep -q 'SELECT ON default.metrics.*ACCESS_DENIED' "$PRIVATE_ASSETS/$format.err"
 done
-echo "ALTER TABLE metrics DELETE WHERE synthetic=1 AND version=1 AND currency='USD' SETTINGS mutations_sync=2" | shadow
+echo "CREATE TABLE erase_journal(claim String,status String,proof String) ENGINE=MergeTree ORDER BY (claim,status)" | shadow
+export CONSENT_PASSWORD="$RBAC_LIVE_PASSWORD" CONSENT_SQL="$REPORT_DB" CONSENT_CACHE="$DELIVERY_ADDR"
+go test -tags consentlive,reportlive -race -count=1 -covermode=atomic -coverprofile="$PRIVATE_ASSETS/erase.out" -v -run '^TestEraseDelivery$' ../../../dmp/internal/dmp/application/consent
+test "$(echo "SELECT count(),uniqExact(claim),countIf(status='deleted') FROM erase_journal" | shadow)" = "$(printf '2\t1\t1')"
 test "$(echo 'SELECT count() FROM metrics' | shadow)" = 0
 retained > "$PRIVATE_ASSETS/retained.after"
 cmp "$PRIVATE_ASSETS/retained.before" "$PRIVATE_ASSETS/retained.after"
