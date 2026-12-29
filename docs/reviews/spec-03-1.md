@@ -246,3 +246,11 @@ UTC 候选 `9656b79313a6c9681c909d126f75be98a1876f9e` 初测缺 occurred_at 未�
 - `sh dsp/scripts/synthetic/attribution.sh` 通过，临时日志 $TMPDIR/attribution.g4YGy0se。隔离 MariaDB/Valkey 任务 10/10（含 TestExportPreflight、TestExportExpiry），授权 22/22，检查点 4/4，源和分析恢复各 2/2，零跳过。race 下 export.go 17/19，独立 consent 284/330，联合 consent 419/475、dmp/synthetic 39/42、unlink 35/40。
 - `go test -race -count=1 -cover ./identity` 默认 96.7%，加 `-tags consentlive,reportlive` 为 94.3%。默认 identity 及上述双标签 identity、dmp/internal/dmp/application/consent 的 go vet、golangci-lint run 均通过。
 - 没有成功导出或远端撤权回执证据。仍待资源授权、披露规则、水位与真实接收方接线，源重启、全部出口及全量门禁未验。冻结 #1/#4 不计，仍 2/4。
+
+### 03.4 真实双源连续序号与成熟度契约
+
+候选 f4038cac959a12ae308dc885d70f8a3619c93be2，仅 projectionlive + financeprojection。运行 `sh dsp/scripts/synthetic/worker.sh --measurement`，日志 $TMPDIR/tmp.nB02qJXaM8 与 $TMPDIR/spec02-publish.HeosvW9V。两个阶段 TestJointProjection 均通过。race 真库覆盖 watermark 15/17，合并 TestWindow 17/17。`go vet -tags projectionlive,financeprojection ./identity/watermark ./dsp/internal/dsp/conversion` 和相同包的 `golangci-lint run --build-tags projectionlive,financeprojection` 通过。
+
+- 只读同租户隔离主库，按 SSP、DSP、SSP 顺序核对单调流，要求两次 SSP 相同，非空 ack=tail、唯一序号连续 1..tail、每条 acked、摘要及 USD v1 合成来源和事件键匹配。仅返回序号 confirmed。无行、异常、空洞、隔离或未确认均 pending，不使用最大时间戳。
+- 两租户真实 ClickHouse 写入后 SIGKILL，确认前及重启后均阻断，回查后均为 SSP 1 / DSP 2。交换来源不通过。A 坏版本隔离，B 迟到退款后 1 / 3。B 在回滚事务内注入中间缺号、已确认行改坏版本并重算摘要，均阻断。回滚恢复，账本快照一致。
+- UTC 7 天及双源事件时间完整性仅纯契约。撤权输入为 unknown，截止不足、序号改变、缺任一时间证明为 pending。尚无可信事件时间证明签发、实时撤权与报表计算入口的联合接线，不能用序号替代成熟度。未开放导出，未跑全量，冻结仍 2/4。
