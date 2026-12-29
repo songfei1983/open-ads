@@ -141,6 +141,7 @@ func verifyReportGrant(t *testing.T, p *workerProbe, plan DeliveryPlan, db *sql.
 	}
 
 	checkNet(t, p, plan)
+	verifyMeasurement(t, p, plan, gate, db)
 	checkPending(t, db, pass, tenant)
 }
 
@@ -173,12 +174,15 @@ func checkPending(t *testing.T, db *sql.DB, pass, tenant string) {
 		t.Fatal(err)
 	}
 	defer closeResource(g)
+	out := g.Measurement("pending", func([]byte) error { calls++; return errors.New("unknown") })
 	data := []byte("synthetic loss test")
-	if g.Grant(ctx, data) != nil || g.Send(ctx, data) == nil || g.Send(ctx, data) == nil || calls != 1 {
-		t.Fatal("pending replay")
+	for i, gate := range []*synthetic.Attribution{g, out} {
+		if gate.Grant(ctx, data) != nil || gate.Send(ctx, data) == nil || gate.Send(ctx, data) == nil || calls != i+1 {
+			t.Fatal("pending replay")
+		}
 	}
 	var n int
-	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM synthetic_handoff WHERE tenant=? AND state='sending'", tenant).Scan(&n); err != nil || n != 1 {
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM synthetic_handoff WHERE tenant=? AND state='sending'", tenant).Scan(&n); err != nil || n != 2 {
 		t.Fatal("unresolved handoff lost")
 	}
 }

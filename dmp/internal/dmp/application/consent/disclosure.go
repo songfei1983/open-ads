@@ -48,6 +48,9 @@ func grantEnd(ctx context.Context, tx *sql.Tx, s identity.ConsentScope, exclusiv
 		return time.Time{}, err
 	}
 	query := `SELECT expires_at FROM synthetic_consent WHERE tenant=? AND subject_ref=? AND deny_epoch=? AND denied=0 AND scope_bytes=? AND expires_at>UTC_TIMESTAMP(6)`
+	if s.Purpose == "measurement" {
+		query = `SELECT measurement_until FROM synthetic_consent WHERE tenant=? AND subject_ref=? AND deny_epoch=? AND denied=0 AND measurement_bytes=? AND measurement_until>UTC_TIMESTAMP(6)`
+	}
 	if s.Purpose == "audience_disclosure" {
 		query = `SELECT LEAST(c.expires_at,c.disclosure_until,h.deadline) FROM synthetic_consent c
  JOIN synthetic_handoff h ON h.tenant=c.tenant AND h.subject_ref=c.subject_ref AND h.ticket=c.lookup_ticket

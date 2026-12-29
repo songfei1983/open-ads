@@ -13,6 +13,8 @@ run(){
 }
 run "$out/orders.log" worker.sh --attribution
 grep '^--- PASS: TestReportGrant (' "$out/orders.log"
+grep '^PASS delta_us=0 revenue=5000 ROAS=2.5$' "$out/orders.log"
+grep '^PASS zero denominators unknown$' "$out/orders.log"
 grep 'signed v1=' "$out/orders.log"
 orders=$(awk '/^Synthetic objects /{sub(/^Synthetic objects /,"");print}' "$out/orders.log")
 run "$out/consent.log" ../../../dmp/scripts/synthetic/consent.sh

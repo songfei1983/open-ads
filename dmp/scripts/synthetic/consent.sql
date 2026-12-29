@@ -5,6 +5,8 @@ CREATE TABLE synthetic_consent (
  deny_epoch BIGINT UNSIGNED NOT NULL CHECK (deny_epoch > 0),
  denied BOOLEAN NOT NULL DEFAULT FALSE,
  scope_bytes BLOB NULL,
+ measurement_bytes BLOB NULL,
+ measurement_until DATETIME(6) NULL,
  disclosure_bytes BLOB NULL,
  disclosure_until DATETIME(6) NULL,
  lookup_ticket BINARY(32) NULL,

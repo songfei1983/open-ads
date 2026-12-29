@@ -103,7 +103,7 @@ func (a *Synthetic) BeginDeny(ctx context.Context, subject string) error {
 		return ErrDenied
 	}
 	_, err := a.db.ExecContext(ctx, `INSERT INTO synthetic_consent(tenant,subject_ref,deny_epoch,denied)
- VALUES(?,?,1,1) ON DUPLICATE KEY UPDATE deny_epoch=deny_epoch+IF(denied=0,1,0),denied=1,scope_bytes=NULL,expires_at=NULL,disclosure_bytes=NULL,disclosure_until=NULL,lookup_ticket=NULL`, a.authority.tenant, subject)
+ VALUES(?,?,1,1) ON DUPLICATE KEY UPDATE deny_epoch=deny_epoch+IF(denied=0,1,0),denied=1,scope_bytes=NULL,expires_at=NULL,measurement_bytes=NULL,measurement_until=NULL,disclosure_bytes=NULL,disclosure_until=NULL,lookup_ticket=NULL`, a.authority.tenant, subject)
 	if err != nil {
 		return err
 	}

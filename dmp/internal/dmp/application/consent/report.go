@@ -4,6 +4,7 @@ package consent
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/songfei1983/open-ads/identity"
 	"time"
 )
@@ -17,7 +18,9 @@ func (a *Synthetic) GrantReport(ctx context.Context, s identity.ConsentScope) er
 }
 
 func (a *Synthetic) SendReport(ctx context.Context, s identity.ConsentScope, send func() error) error {
-	if s.Purpose != "attribution" || s.Recipient != "dsp-report" || send == nil {
+	order := s.Purpose == "attribution" && s.Recipient == "dsp-report"
+	metric := s.Purpose == "measurement" && s.Recipient == "local-analytics"
+	if (!order && !metric) || send == nil {
 		return ErrDenied
 	}
 	d, sig, err := a.Issue(ctx, s)
@@ -38,4 +41,25 @@ func (a *Synthetic) SendReport(ctx context.Context, s identity.ConsentScope, sen
 		return ErrPending
 	}
 	return a.finish(ctx, s, "sending", "delivered")
+}
+
+// GrantMeasurement shares the subject's withdrawal row, never its order ticket.
+func (a *Synthetic) GrantMeasurement(ctx context.Context, s identity.ConsentScope) error {
+	if s.Purpose != "measurement" || s.Recipient != "local-analytics" || s.Provider != "synthetic" || s.Region != "test" || s.Tenant != a.authority.tenant || s.KeyID != a.authority.keyID {
+		return ErrDenied
+	}
+	data, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	r, err := a.db.ExecContext(ctx, `UPDATE synthetic_consent SET measurement_bytes=?,measurement_until=UTC_TIMESTAMP(6)+INTERVAL 30 SECOND
+ WHERE tenant=? AND subject_ref=? AND deny_epoch=? AND denied=0 AND measurement_bytes IS NULL`, data, s.Tenant, s.SubjectRef, s.DenyEpoch)
+	if err != nil {
+		return err
+	}
+	n, err := r.RowsAffected()
+	if err != nil || n != 1 {
+		return ErrDenied
+	}
+	return nil
 }

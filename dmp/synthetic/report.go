@@ -48,9 +48,24 @@ func (g *Attribution) bound(body []byte) identity.ConsentScope {
 	return s
 }
 func (g *Attribution) Grant(ctx context.Context, body []byte) error {
+	if g.scope.Purpose == "measurement" {
+		return g.a.GrantMeasurement(ctx, g.bound(body))
+	}
 	return g.a.GrantReport(ctx, g.bound(body))
 }
 func (g *Attribution) Send(ctx context.Context, body []byte) error {
+	if g.deliver == nil {
+		return consent.ErrDenied
+	}
 	data := append([]byte(nil), body...)
 	return g.a.SendReport(ctx, g.bound(data), func() error { return g.deliver(data) })
+}
+
+// Measurement binds a distinct destination, campaign, metric contract and TTL.
+// The parent owns the cache connection and must outlive this view.
+func (g *Attribution) Measurement(campaign string, deliver func([]byte) error) *Attribution {
+	s := g.scope
+	s.Purpose, s.Recipient = "measurement", "local-analytics"
+	s.RequestBinding = "metrics/v1/USD/7d/" + s.RequestBinding + "/" + campaign
+	return &Attribution{a: g.a, cache: g.cache, scope: s, deliver: deliver}
 }
