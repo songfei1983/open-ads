@@ -64,11 +64,10 @@ func TestJointProjection(t *testing.T) {
 			next(t, q)
 			next(t, p)
 			killRefundConsumer(t, d, id)
+			checkCut(t, s, d, id, 0)
 			continue
 		case "after":
-			verifyWindow(t, d, id, 1)
-			next(t, p)
-			verifyWindow(t, d, id, 2)
+			recoverCut(t, s, d, p, id)
 		default:
 			t.Fatal("invalid phase")
 		}
@@ -85,8 +84,10 @@ func TestJointProjection(t *testing.T) {
 		t.Logf("payable=60 charge=60 correction=%d net=%d gross=6000 attribution_refund=-400", correction, 60+correction)
 		if id == pair[0] {
 			checkBadVersion(t, d, p, id)
+			checkCut(t, s, d, id, 0)
 		} else {
 			checkLateRefund(t, d, p, id, purchase)
+			checkHole(t, s, d, id)
 		}
 	}
 }
@@ -152,4 +153,15 @@ func financeTenants(t *testing.T, d *sql.DB) []string {
 		t.Fatal("missing finance tenants")
 	}
 	return pair
+}
+
+func recoverCut(t *testing.T, s, d *sql.DB, p *projection.Projector, id string) {
+	t.Helper()
+	verifyWindow(t, d, id, 1)
+	checkCut(t, s, d, id, 0)
+	next(t, p)
+	verifyWindow(t, d, id, 2)
+	checkCut(t, s, d, id, 2)
+	checkCut(t, d, s, id, 0)
+	t.Log("unconfirmed restart blocked then ssp=1 dsp=2 confirmed")
 }
