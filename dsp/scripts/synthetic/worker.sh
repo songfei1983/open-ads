@@ -3,6 +3,11 @@
 set -eu
 cd "$(dirname "$0")"
 . ../../../identity/rbac/synthetic-db.sh
+measurement=no
+if [ "${1:-}" = --measurement ]; then
+ measurement=yes
+ set -- --finance
+fi
 for file in ../../../ssp/migrations/*.up.sql; do apply_sql "$supply" "$file"; done
 if [ "${1:-}" = "--win" ] || [ "${1:-}" = "--finance" ]; then apply_sql "$supply" ../../../ssp/scripts/synthetic/000001_publish.up.sql; fi
 for file in ../../migrations/*.up.sql; do apply_sql "$demand" "$file"; done
@@ -47,6 +52,10 @@ export PAUSED_ADDR="$original_addr"
 case_name=TestPausedWorkerRestart
 if [ "${1:-}" = "--win" ]; then case_name=TestPublisherWin; fi
 if [ "${1:-}" = "--finance" ]; then case_name=TestFrozenFinance; fi
+if [ "$measurement" = yes ]; then
+ apply_sql "$supply" ../../../ssp/scripts/synthetic/projection.sql
+ apply_sql "$demand" projection.sql
+fi
 set --
 if [ "$case_name" = TestPublisherWin ]; then
  profile="$PRIVATE_ASSETS/supply.out"
@@ -63,3 +72,5 @@ if [ "$case_name" = TestPublisherWin ]; then
 fi
 if reason=$(apply_sql "$demand" 000004_delivery.down.sql 2>&1); then exit 1; fi
 printf '%s\n' "$reason" | grep '1644.*retain synthetic delivery audit'
+
+if [ "$measurement" = yes ]; then . ./measurement.inc; fi

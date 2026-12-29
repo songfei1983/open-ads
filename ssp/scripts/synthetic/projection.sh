@@ -41,11 +41,7 @@ ready
 for f in "$@"; do
  docker exec -i "$sql" sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -uprobe "$MARIADB_DATABASE"' <"$f"
 done
-query <<'SQL'
-CREATE TABLE synthetic_raw (tenant String,source String,event_id String,payload String) ENGINE=MergeTree ORDER BY (tenant,source,event_id);
-CREATE VIEW synthetic_events AS SELECT tenant,source,event_id,any(payload) AS payload
- FROM synthetic_raw AS r GROUP BY tenant,source,event_id HAVING uniqExact(r.payload)=1;
-SQL
+query < analytics.sql
 run(){
  if ! go test -tags projectionlive -race -count=1 -covermode=atomic -coverpkg="$pkg",github.com/songfei1983/open-ads/identity/projection -coverprofile="$out/$1.out" -run "$2" -v "$pkg" >"$out/$1.log" 2>&1;then
  tail -22 "$out/$1.log";exit 1
