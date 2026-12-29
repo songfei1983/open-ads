@@ -1,0 +1,20 @@
+{
+  "decision": {
+    "schema_version": 1, "issuer": "dmp", "tenant": "fixture-a",
+    "purpose": "audience_lookup", "region": "test", "provider": "fixture",
+    "subject_ref": "ephemeral-a", "policy_version": 1, "consent_revision": 3,
+    "deny_epoch": 7, "recipient": "ssp-a", "key_id": "test-1",
+    "request_binding": "auction-a/1", "decision": "allow",
+    "normalized_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "issued_at": "2026-12-29T00:00:00Z", "expires_at": "2026-12-29T00:01:00Z"
+  },
+  "context": {"media_type": "banner", "width": 300, "height": 250, "language": "zh"},
+  "event": {
+    "schema_version": 1, "tenant": "fixture-a", "event_id": "event-a",
+    "source": "ssp", "event_type": "impression", "auction_id": "auction-a",
+    "imp_id": "1", "bid_id": "bid-a", "occurred_at": "2026-12-29T00:00:02Z",
+    "received_at": "2026-12-29T00:00:03Z", "config_version": "fixture-1",
+    "policy_version": 1, "model_version": null, "experiment_version": null,
+    "consent_decision_ref": "opaque-a", "synthetic": true
+  }
+}
