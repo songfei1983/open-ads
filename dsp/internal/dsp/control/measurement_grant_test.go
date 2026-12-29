@@ -39,7 +39,7 @@ func metricInput(t *testing.T, p *workerProbe, plan DeliveryPlan) []byte {
 	return fmt.Appendf(nil, "1\t1\tUSD\t%d\t%d\t%d\t%d\t%d\n", count, clicks, cost, net, purchased.Sub(clicked).Microseconds())
 }
 
-func verifyMeasurement(t *testing.T, p *workerProbe, plan DeliveryPlan, gate *synthetic.Attribution, db *sql.DB) {
+func verifyMeasurement(t *testing.T, p *workerProbe, plan DeliveryPlan, gate *synthetic.Attribution, db *sql.DB) (*synthetic.Attribution, []byte) {
 	t.Helper()
 	ctx := t.Context()
 	body := metricInput(t, p, plan)
@@ -77,4 +77,50 @@ func verifyMeasurement(t *testing.T, p *workerProbe, plan DeliveryPlan, gate *sy
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM synthetic_handoff WHERE tenant=? AND state='delivered'", deliveryID(plan.Tenant)).Scan(&n); err != nil || n != 2 {
 		t.Fatal("expected distinct deliveries")
 	}
+	return out, body
+}
+
+func verifyWithdrawal(t *testing.T, p *workerProbe, plan DeliveryPlan, db *sql.DB, gate, out *synthetic.Attribution, batch, body []byte) {
+	t.Helper()
+	ctx := t.Context()
+	order, err := gate.Prepare(ctx, batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	measurement, err := out.Prepare(ctx, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if done, err := gate.Withdraw(ctx); err != nil || !done {
+			t.Fatalf("withdrawal not confirmed: %v", err)
+		}
+	}
+	if order(ctx) == nil || measurement(ctx) == nil {
+		t.Fatal("old admission finalized")
+	}
+	for g, b := range map[*synthetic.Attribution][]byte{gate: batch, out: body} {
+		if _, err := g.Prepare(ctx, b); err == nil || g.Send(ctx, b) == nil || g.Grant(ctx, b) == nil {
+			t.Fatal("denied scope reopened")
+		}
+	}
+	checkRetained(t, p, plan, db)
+}
+
+func checkRetained(t *testing.T, p *workerProbe, plan DeliveryPlan, db *sql.DB) {
+	t.Helper()
+	ctx := t.Context()
+	var n int
+	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM synthetic_consent c JOIN synthetic_handoff h USING(tenant,subject_ref)
+ WHERE c.tenant=? AND denied=1 AND deny_epoch=2 AND scope_bytes IS NULL AND measurement_bytes IS NULL
+ AND expires_at IS NULL AND measurement_until IS NULL AND h.state='delivered'`, deliveryID(plan.Tenant)).Scan(&n)
+	if err != nil || n != 2 {
+		t.Fatal("missing fence or delivery history")
+	}
+	for db, q := range map[*sql.DB]string{p.demand: "SELECT SUM(amount_micros) FROM advertiser_spend_ledger WHERE tenant_id=?", p.supply: "SELECT SUM(amount_micros) FROM publisher_payable_ledger WHERE tenant_id=?"} {
+		if err := db.QueryRowContext(ctx, q, plan.Tenant[:]).Scan(&n); err != nil || n != 2000 {
+			t.Fatal("ledger changed")
+		}
+	}
+	t.Log("withdrawal epoch=2 delivered=2 spend=2000 payable=2000")
 }

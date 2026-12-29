@@ -17,30 +17,32 @@ func (a *Synthetic) GrantReport(ctx context.Context, s identity.ConsentScope) er
 	return a.provision(ctx, s, a.authority.now().Add(time.Minute))
 }
 
-func (a *Synthetic) SendReport(ctx context.Context, s identity.ConsentScope, send func() error) error {
+func (a *Synthetic) PrepareReport(ctx context.Context, s identity.ConsentScope, send func() error) (func(context.Context) error, error) {
 	order := s.Purpose == "attribution" && s.Recipient == "dsp-report"
 	metric := s.Purpose == "measurement" && s.Recipient == "local-analytics"
 	if (!order && !metric) || send == nil {
-		return ErrDenied
+		return nil, ErrDenied
 	}
 	d, sig, err := a.Issue(ctx, s)
 	if err != nil {
-		return ErrDenied
+		return nil, ErrDenied
 	}
 	u, err := a.Admit(ctx, s, d, sig)
 	if err != nil {
-		return ErrDenied
+		return nil, ErrDenied
 	}
-	if err = a.Finalize(ctx, u); err != nil {
-		return err
-	}
-	if err = a.transition(ctx, u, true); err != nil {
-		return err
-	}
-	if send() != nil {
-		return ErrPending
-	}
-	return a.finish(ctx, s, "sending", "delivered")
+	return func(ctx context.Context) error {
+		if err := a.Finalize(ctx, u); err != nil {
+			return err
+		}
+		if err := a.transition(ctx, u, true); err != nil {
+			return err
+		}
+		if send() != nil {
+			return ErrPending
+		}
+		return a.finish(ctx, s, "sending", "delivered")
+	}, nil
 }
 
 // GrantMeasurement shares the subject's withdrawal row, never its order ticket.

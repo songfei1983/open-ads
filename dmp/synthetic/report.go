@@ -54,11 +54,20 @@ func (g *Attribution) Grant(ctx context.Context, body []byte) error {
 	return g.a.GrantReport(ctx, g.bound(body))
 }
 func (g *Attribution) Send(ctx context.Context, body []byte) error {
+	dispatch, err := g.Prepare(ctx, body)
+	if err != nil {
+		return err
+	}
+	return dispatch(ctx)
+}
+
+// Prepare captures the exact body. The returned dispatch rechecks live state.
+func (g *Attribution) Prepare(ctx context.Context, body []byte) (func(context.Context) error, error) {
 	if g.deliver == nil {
-		return consent.ErrDenied
+		return nil, consent.ErrDenied
 	}
 	data := append([]byte(nil), body...)
-	return g.a.SendReport(ctx, g.bound(data), func() error { return g.deliver(data) })
+	return g.a.PrepareReport(ctx, g.bound(data), func() error { return g.deliver(data) })
 }
 
 // Measurement binds a distinct destination, campaign, metric contract and TTL.
@@ -68,4 +77,12 @@ func (g *Attribution) Measurement(campaign string, deliver func([]byte) error) *
 	s.Purpose, s.Recipient = "measurement", "local-analytics"
 	s.RequestBinding = "metrics/v1/USD/7d/" + s.RequestBinding + "/" + campaign
 	return &Attribution{a: g.a, cache: g.cache, scope: s, deliver: deliver}
+}
+
+// Withdraw does not acknowledge an ambiguous or incomplete drain.
+func (g *Attribution) Withdraw(ctx context.Context) (bool, error) {
+	if err := g.a.BeginDeny(ctx, g.scope.SubjectRef); err != nil {
+		return false, err
+	}
+	return g.a.Drained(ctx, g.scope.SubjectRef)
 }

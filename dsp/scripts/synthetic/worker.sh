@@ -3,6 +3,11 @@
 set -eu
 cd "$(dirname "$0")"
 . ../../../identity/rbac/synthetic-db.sh
+export REPORT_WITHDRAW=no
+if [ "${1:-}" = --withdraw ]; then
+ export REPORT_WITHDRAW=yes
+ set -- --attribution
+fi
 grant=no
 if [ "${1:-}" = --attribution ]; then
  grant=yes
@@ -73,11 +78,12 @@ if [ "$grant" = yes ];then
  start_db consent
  wait_db "$id"
  apply_sql "$id" ../../../dmp/scripts/synthetic/consent.sql
+ report_db_id=$id
  REPORT_DB=$(docker port "$id" 3306/tcp)
  export REPORT_DB
  . ./report-ch.inc
  export REPORT_CH="$ch"
- echo 'CREATE TABLE metrics(version UInt16,synthetic UInt8,currency String,imps Int64,clicks Int64,cost Int64,net Int64,lag_us Int64) ENGINE=Memory' | shadow
+ echo 'CREATE TABLE metrics(version UInt16,synthetic UInt8,currency String,imps Int64,clicks Int64,cost Int64,net Int64,lag_us Int64) ENGINE=MergeTree ORDER BY tuple()' | shadow
  case_name=TestReportGrant
  tags=$tags,consentlive,reportlive
  set -- -covermode=atomic -coverprofile="$PRIVATE_ASSETS/grant.out" -coverpkg=github.com/songfei1983/open-ads/dmp/synthetic,github.com/songfei1983/open-ads/dmp/internal/dmp/application/consent
@@ -100,4 +106,5 @@ printf '%s\n' "$reason" | grep '1644.*retain synthetic delivery audit'
 
 if [ "$measurement" = yes ]; then . ./measurement.inc; fi
 if [ "$report" = yes ]; then . ./report.inc; fi
-if [ "$grant" = yes ];then . ./metrics.inc;fi
+if [ "$REPORT_WITHDRAW" = yes ];then . ./withdraw.inc
+elif [ "$grant" = yes ];then . ./metrics.inc;fi

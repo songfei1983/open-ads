@@ -141,7 +141,10 @@ func verifyReportGrant(t *testing.T, p *workerProbe, plan DeliveryPlan, db *sql.
 	}
 
 	checkNet(t, p, plan)
-	verifyMeasurement(t, p, plan, gate, db)
+	out, body := verifyMeasurement(t, p, plan, gate, db)
+	if os.Getenv("REPORT_WITHDRAW") == "yes" {
+		verifyWithdrawal(t, p, plan, db, gate, out, batch, body)
+	}
 	checkPending(t, db, pass, tenant)
 }
 
@@ -185,4 +188,24 @@ func checkPending(t *testing.T, db *sql.DB, pass, tenant string) {
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM synthetic_handoff WHERE tenant=? AND state='sending'", tenant).Scan(&n); err != nil || n != 2 {
 		t.Fatal("unresolved handoff lost")
 	}
+
+	if os.Getenv("REPORT_WITHDRAW") == "yes" {
+		verifyPendingDeny(t, db, tenant, g, out, data, &calls)
+	}
+}
+
+func verifyPendingDeny(t *testing.T, db *sql.DB, tenant string, g, out *synthetic.Attribution, data []byte, calls *int) {
+	t.Helper()
+	ctx := t.Context()
+	var n int
+	if done, err := g.Withdraw(ctx); err != nil || done {
+		t.Fatalf("unknown delivery drained: %v", err)
+	}
+	if g.Send(ctx, data) == nil || out.Send(ctx, data) == nil || *calls != 2 {
+		t.Fatal("pending handoff reused")
+	}
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM synthetic_handoff WHERE tenant=? AND state='sending'", tenant).Scan(&n); err != nil || n != 2 {
+		t.Fatal("pending handoff lost")
+	}
+	t.Log("pending=2 drained=false")
 }

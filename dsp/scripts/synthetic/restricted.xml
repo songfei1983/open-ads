@@ -1,0 +1,11 @@
+<clickhouse>
+  <users>
+    <restricted>
+      <password from_env="RESTRICTED_PASSWORD"/>
+      <networks><ip>127.0.0.1</ip><ip>::1</ip></networks>
+      <profile>default</profile>
+      <quota>default</quota>
+      <grants><query>GRANT USAGE ON *.*</query></grants>
+    </restricted>
+  </users>
+</clickhouse>

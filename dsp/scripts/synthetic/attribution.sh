@@ -17,6 +17,12 @@ grep '^PASS delta_us=0 revenue=5000 ROAS=2.5$' "$out/orders.log"
 grep '^PASS zero denominators unknown$' "$out/orders.log"
 grep 'signed v1=' "$out/orders.log"
 orders=$(awk '/^Synthetic objects /{sub(/^Synthetic objects /,"");print}' "$out/orders.log")
+run "$out/withdraw.log" worker.sh --withdraw
+grep '^--- PASS: TestReportGrant (' "$out/withdraw.log"
+grep 'withdrawal epoch=2 delivered=2 spend=2000 payable=2000' "$out/withdraw.log"
+grep 'pending=2 drained=false' "$out/withdraw.log"
+grep '^PASS restricted read/export denied' "$out/withdraw.log"
+withdraw=$(awk '/^Synthetic objects /{sub(/^Synthetic objects /,"");print}' "$out/withdraw.log")
 run "$out/consent.log" ../../../dmp/scripts/synthetic/consent.sh
 consent=$(awk '/^Evidence /{sub(/^Evidence /,"");print}' "$out/consent.log")
 gate(){
@@ -25,5 +31,5 @@ gate(){
  awk -v pkg="$pkg" 'NF==3 && index($1,pkg){sizes[$1]=$2;if($3>0)hits[$1]=$2}
  END{for(i in sizes){n+=sizes[i];hit+=hits[i]}print pkg,hit "/" n;if(!n||100*hit<85*n)exit 1}' "$@"
 }
-gate '/dmp/synthetic/' "$orders/grant.out"
-gate '/dmp/internal/dmp/application/consent/' "$orders/grant.out" "$consent/before.out" "$consent/after.out"
+gate '/dmp/synthetic/' "$orders/grant.out" "$withdraw/grant.out"
+gate '/dmp/internal/dmp/application/consent/' "$orders/grant.out" "$withdraw/grant.out" "$consent/before.out" "$consent/after.out"
