@@ -435,3 +435,19 @@ func TestRejectedBidLossContract(t *testing.T) {
 		})
 	}
 }
+
+func TestContextBidPinsRecipient(t *testing.T) {
+	a, ac := bidder(t, 2, nil)
+	b, bc := bidder(t, 2, nil)
+	r := request()
+	r.User = json.RawMessage("{")
+	r.ContextBid = &auction.ContextBid{Endpoint: "a", URL: a.URL, Seat: "synthetic", Encode: func(id string, w, h int) ([]byte, error) {
+		return json.Marshal(map[string]any{"id": id, "width": w, "height": h})
+	}}
+	e := engine()
+	e.Run(t.Context(), manifestFor(endpoint("a", 1, a.URL), endpoint("b", 2, b.URL)), r)
+	e.Run(t.Context(), manifestFor(endpoint("a", 1, b.URL), endpoint("b", 2, a.URL)), r)
+	if ac.Load() != 1 || bc.Load() != 0 {
+		t.Fatalf("dispatch count a=%d b=%d", ac.Load(), bc.Load())
+	}
+}

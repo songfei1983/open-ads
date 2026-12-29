@@ -1,0 +1,31 @@
+//go:build measurementlive
+
+package http
+
+import (
+	"github.com/songfei1983/open-ads/identity/schain"
+	"github.com/songfei1983/open-ads/ssp/internal/ssp/auction"
+	"net/http"
+)
+
+// SyntheticContext configures a fresh server before serving only the signed route.
+func (s *Server) SyntheticContext(supply, endpoint, url, allowed string) http.Handler {
+	s.project = func(body []byte, id string, r *supplyRequest) int {
+		if !s.cfg.RequireSupplySignature || s.cfg.DSPBidSigningSecret == "" || supply == "" || id != supply {
+			return 403
+		}
+		report, err := schain.Read(body)
+		if err != nil || r.Imp[0].Video != nil {
+			return 400
+		}
+		r.User, r.Device, r.Regs = nil, nil, nil
+		r.TMax = 0
+		r.contextual = &auction.ContextBid{Endpoint: endpoint, URL: url, Seat: "synthetic", Encode: func(id string, w, h int) ([]byte, error) {
+			return report.Banner(id, w, h, allowed)
+		}}
+		return 0
+	}
+	mux := http.NewServeMux()
+	mux.Handle("POST /openrtb2/auction", s.Handler())
+	return mux
+}

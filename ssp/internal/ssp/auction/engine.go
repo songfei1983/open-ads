@@ -50,6 +50,7 @@ const (
 
 // Request is the transport-neutral auction input.
 type Request struct {
+	ContextBid       *ContextBid
 	MediaType        string
 	VideoMinSeconds  int
 	VideoMaxSeconds  int
@@ -220,6 +221,11 @@ func NewEngine(metrics *observability.Metrics, logger *slog.Logger, options ...O
 	return engine
 }
 
+// ContextBid binds a restricted serializer to one authorized endpoint.
+type ContextBid struct {
+	Endpoint, URL, Seat string
+	Encode              func(string, int, int) ([]byte, error)
+}
 type wireRequest struct {
 	ID     string          `json:"id"`
 	AT     int             `json:"at"`
@@ -372,6 +378,10 @@ func summarizeAuction(ctx context.Context, outcome *Outcome) {
 }
 
 func encodeBidRequest(request Request, restrictAudience bool) (body, contextual []byte, err error) {
+	if c := request.ContextBid; c != nil {
+		b, e := c.Encode(request.AuctionID, request.Width, request.Height)
+		return b, b, e
+	}
 	wire := buildWireRequest(request)
 	body, err = json.Marshal(wire)
 	if err != nil {
@@ -395,6 +405,9 @@ func (e *Engine) requestBids(ctx context.Context, endpoints []snapshot.DSPEndpoi
 	results := make(chan bidderResult, len(endpoints))
 	var wg sync.WaitGroup
 	for _, endpoint := range endpoints {
+		if c := request.ContextBid; c != nil && (c.Endpoint != endpoint.ID || c.URL != endpoint.BidURL) {
+			continue
+		}
 		wg.Add(1)
 		go func(endpoint snapshot.DSPEndpoint) {
 			defer wg.Done()
@@ -543,6 +556,9 @@ func (e *Engine) requestBid(ctx, callCtx context.Context, endpoint snapshot.DSPE
 		if sig := audience.Sign(e.AudienceKey, e.AudienceTenant, body, time.Now()); sig != "" {
 			httpRequest.Header.Set(audience.Header, sig)
 		}
+	}
+	if c := request.ContextBid; c != nil {
+		httpRequest.Header.Set(requestauth.HeaderSeatID, c.Seat)
 	}
 	httpRequest.Header.Set("X-Request-ID", request.AuctionID)
 	// Include time spent dialing and transmitting the request in the bidder budget.
