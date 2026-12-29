@@ -1,0 +1,12 @@
+-- Disposable isolated primary only. One immutable request grant per subject.
+CREATE TABLE synthetic_consent (
+ tenant VARBINARY(64) NOT NULL,
+ subject_ref BINARY(64) NOT NULL,
+ deny_epoch BIGINT UNSIGNED NOT NULL CHECK (deny_epoch > 0),
+ denied BOOLEAN NOT NULL DEFAULT FALSE,
+ scope_bytes BLOB NULL,
+ expires_at DATETIME(6) NULL,
+ PRIMARY KEY (tenant,subject_ref),
+ CHECK ((denied=0 AND scope_bytes IS NOT NULL AND expires_at IS NOT NULL)
+     OR (denied=1 AND scope_bytes IS NULL AND expires_at IS NULL))
+) ENGINE=InnoDB;
