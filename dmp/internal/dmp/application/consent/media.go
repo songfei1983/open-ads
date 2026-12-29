@@ -14,12 +14,16 @@ import (
 func (o *Outbound) MediaGate() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if o.lookup == nil || r.TLS == nil || r.TLS.Version != tls.VersionTLS13 || len(r.TLS.VerifiedChains) == 0 || r.Method != http.MethodPost || r.RequestURI != "/internal/v1/media-lookup" {
+		if o.lookup == nil || o.lookup.Purpose != "audience_lookup" || r.TLS == nil || r.TLS.Version != tls.VersionTLS13 || len(r.TLS.VerifiedChains) == 0 || r.Method != http.MethodPost || r.RequestURI != "/internal/v1/media-lookup" {
 			w.WriteHeader(403)
 			return
 		}
 		raw, err := io.ReadAll(io.LimitReader(r.Body, 65))
 		if err != nil || string(raw) != o.lookup.NormalizedDigest || !o.deliverLookup(r) {
+			w.WriteHeader(403)
+			return
+		}
+		if o.next != nil && !o.disclose(r) {
 			w.WriteHeader(403)
 			return
 		}
@@ -37,4 +41,16 @@ func (o *Outbound) deliverLookup(r *http.Request) bool {
 		return false
 	}
 	return o.Send(ctx, u) == nil
+}
+
+// A second, freshly signed decision is required even after a successful match.
+func (o *Outbound) disclose(r *http.Request) bool {
+	dst := o.next
+	if dst.a != o.a || dst.lookup == nil || len(dst.audienceKey) < 32 {
+		return false
+	}
+	want := *o.lookup
+	want.Purpose, want.Recipient = "audience_disclosure", "dsp-a"
+	want.ConsentRevision, want.PolicyVersion = dst.lookup.ConsentRevision, dst.lookup.PolicyVersion
+	return want == *dst.lookup && dst.deliverLookup(r)
 }

@@ -8,7 +8,9 @@ import (
 	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
+	"github.com/songfei1983/open-ads/identity"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -31,7 +33,16 @@ func TestMediaLookup(t *testing.T) {
 	a := replica(t, s, key)
 	must(t, a.Recover(ctx))
 	must(t, a.Provision(ctx, s, time.Now().Add(time.Minute)))
+	d := s
+	d.Purpose, d.Recipient = "audience_disclosure", "dsp-a"
+	d.ConsentRevision++
+	must(t, a.ProvisionDisclosure(ctx, s, d, time.Now().Add(35*time.Second)))
 	out := inbox(t, a, s, false)
+	out.next = inbox(t, a, d, false)
+	checkDSPBoundary(t, out.next, d)
+	if out.next.Reconcile(ctx, d) == nil {
+		t.Fatal("receipt before match")
+	}
 	b := replica(t, s, key)
 	var delivered, attempted atomic.Int32
 	handler := out.MediaGate()
@@ -51,6 +62,12 @@ func TestMediaLookup(t *testing.T) {
 	if attempted.Load() != 2 || delivered.Load() != 1 {
 		t.Fatalf("attempted %d delivered %d", attempted.Load(), delivered.Load())
 	}
+	var n int
+	must(t, a.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM synthetic_handoff WHERE tenant=? AND state IN ('matched','delivered')", s.Tenant).Scan(&n))
+	if n != 2 {
+		t.Fatalf("handoffs %d", n)
+	}
+	must(t, out.next.Reconcile(ctx, d))
 	drained(t, b, s, true)
 	requireDenied(t, a, s)
 }
@@ -69,7 +86,7 @@ func runMedia(t *testing.T, handler http.Handler) {
 	must(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Getenv("MEDIA_BIN"), "-test.run=^TestSignedMediaFlow$", "-test.v", "-test.coverprofile="+filepath.Join(filepath.Dir(os.Getenv("MEDIA_BIN")), "media-flow.out"))
+	cmd := exec.CommandContext(ctx, os.Getenv("MEDIA_BIN"), "-test.run=^TestSignedMediaFlow$", "-test.v", "-test.coverprofile="+filepath.Join(filepath.Dir(os.Getenv("MEDIA_BIN")), "media-"+t.Name()+".out"))
 	cmd.Env = []string{"MEDIA_CHILD=yes"}
 	cmd.Stdin = bytes.NewReader(data)
 	result, err := cmd.CombinedOutput()
@@ -113,4 +130,84 @@ func TestPurposeSplit(t *testing.T) {
 	drained(t, a, s, false)
 	must(t, a.Cancel(ctx, d))
 	drained(t, a, s, true)
+}
+
+func checkDSPBoundary(t *testing.T, out *Outbound, s identity.ConsentScope) {
+	t.Helper()
+	id := hex.EncodeToString(ticket(s))
+	for _, tc := range []struct {
+		method, path string
+		code         int
+	}{
+		{"GET", id + "?other=1", 403}, {"DELETE", id, 405}, {"POST", id, 403},
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), tc.method, out.base+tc.path, bytes.NewBufferString("{}"))
+		must(t, err)
+		resp, err := out.client.Do(req)
+		must(t, err)
+		if resp.Body.Close() != nil || resp.StatusCode != tc.code || resp.Header.Get("X-Receipt-ID") != "" {
+			t.Fatal("unexpected DSP receipt")
+		}
+	}
+}
+
+func TestMediaNoDisclosure(t *testing.T) {
+	ctx := t.Context()
+	s, _, key := fixture(t)
+	s.Tenant, s.RequestBinding, s.NormalizedDigest = "media-denied", "rtb-signed-1/1", fixtureDigest
+	a := replica(t, s, key)
+	must(t, a.Recover(ctx))
+	must(t, a.Provision(ctx, s, time.Now().Add(time.Minute)))
+	d := s
+	d.Purpose, d.Recipient = "audience_disclosure", "dsp-a"
+	out := inbox(t, a, s, false)
+	out.next = inbox(t, a, d, false)
+	runMedia(t, out.MediaGate())
+	var n int
+	must(t, a.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM synthetic_handoff WHERE tenant=? AND state='matched'", s.Tenant).Scan(&n))
+	if n != 1 || out.next.Reconcile(ctx, d) == nil {
+		t.Fatal("missing match or unauthorized disclosure")
+	}
+	requireDenied(t, a, d)
+	if a.ProvisionDisclosure(ctx, s, d, time.Now().Add(time.Minute)) == nil {
+		t.Fatal("retroactive permission")
+	}
+	must(t, a.BeginDeny(ctx, s.SubjectRef))
+	drained(t, a, s, true)
+}
+
+func TestDSPUncertain(t *testing.T) {
+	ctx := t.Context()
+	s, _, key := fixture(t)
+	s.Tenant, s.RequestBinding, s.NormalizedDigest = "media-unknown", "rtb-signed-1/1", fixtureDigest
+	a := replica(t, s, key)
+	must(t, a.Recover(ctx))
+	must(t, a.Provision(ctx, s, time.Now().Add(time.Minute)))
+	d := s
+	d.Purpose, d.Recipient = "audience_disclosure", "dsp-a"
+	must(t, a.ProvisionDisclosure(ctx, s, d, time.Now().Add(30*time.Second)))
+	out := inbox(t, a, s, false)
+	out.next = inbox(t, a, d, true)
+	runMedia(t, out.MediaGate())
+	must(t, a.BeginDeny(ctx, s.SubjectRef))
+	if a.Cancel(ctx, d) == nil {
+		t.Fatal("cancelled ambiguous disclosure")
+	}
+	drained(t, a, s, false)
+}
+
+func TestDSPRecovery(t *testing.T) {
+	ctx := t.Context()
+	d, _, key := fixture(t)
+	d.Tenant, d.RequestBinding, d.NormalizedDigest = "media-unknown", "rtb-signed-1/1", fixtureDigest
+	d.Purpose, d.Recipient = "audience_disclosure", "dsp-a"
+	a := replica(t, d, key)
+	must(t, a.Recover(ctx))
+	requireDenied(t, a, d)
+	drained(t, a, d, false)
+	out := inbox(t, a, d, false)
+	must(t, out.Reconcile(ctx, d))
+	must(t, out.Reconcile(ctx, d))
+	drained(t, a, d, true)
+	requireDenied(t, a, d)
 }

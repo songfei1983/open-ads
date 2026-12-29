@@ -14,11 +14,14 @@ import (
 	"time"
 
 	"github.com/songfei1983/open-ads/identity"
+	"github.com/songfei1983/open-ads/identity/audience"
 )
 
 // Outbound supports opaque receipts and one fixed synthetic lookup profile. Endpoints and both identities
 // are fixed by the local harness, never by a request or redirect.
 type Outbound struct {
+	next            *Outbound
+	audienceKey     string
 	lookup          *identity.ConsentScope
 	a               *Synthetic
 	recipient, base string
@@ -29,7 +32,7 @@ func (a *Synthetic) bind(recipient string, port int, server *x509.Certificate, c
 	roots := x509.NewCertPool()
 	roots.AddCert(server)
 	tr := &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, Certificates: []tls.Certificate{client}}}
-	return &Outbound{nil, a, recipient, fmt.Sprintf("https://127.0.0.1:%d/", port), &http.Client{Transport: tr, Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	return &Outbound{a: a, recipient: recipient, base: fmt.Sprintf("https://127.0.0.1:%d/", port), client: &http.Client{Transport: tr, Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
 // bindLookup binds one trusted SSP contract to one immutable request grant.
@@ -80,7 +83,11 @@ func (o *Outbound) receipt(ctx context.Context, s identity.ConsentScope, method 
 		return ErrPending
 	}
 	if o.lookup != nil && method == http.MethodPost {
-		const label = `{"segments":[{"id":"synthetic-sports"}]}`
+		label := `{"segments":[{"id":"synthetic-sports"}]}`
+		if s.Purpose == "audience_disclosure" {
+			label = `{"data":[{"id":"openads-dmp","segment":[{"id":"synthetic-sports"}]}]}`
+			req.Header.Set(audience.Header, audience.Sign(o.audienceKey, s.Tenant, []byte(label), time.Now()))
+		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Body = io.NopCloser(strings.NewReader(label))
 		req.ContentLength = int64(len(label))

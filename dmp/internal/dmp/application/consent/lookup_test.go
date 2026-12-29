@@ -5,6 +5,7 @@ package consent
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
@@ -33,8 +34,15 @@ func inbox(t *testing.T, a *Synthetic, s identity.ConsentScope, drop bool) *Outb
 	ctx2 := context.WithoutCancel(t.Context())
 	ctx, cancel := context.WithTimeout(ctx2, 30*time.Second)
 	t.Cleanup(cancel)
-	cmd := exec.CommandContext(ctx, os.Getenv("SSP_INBOX_BIN"), "-test.run=^TestSSPInbox$", "-test.coverprofile="+filepath.Join(filepath.Dir(os.Getenv("SSP_INBOX_BIN")), "ssp-"+t.Name()+".out"))
-	cmd.Env = []string{"SSP_SQL=" + os.Getenv("SSP_SQL"), "SSP_PASSWORD=" + os.Getenv("SSP_PASSWORD")}
+	role := "SSP"
+	audienceKey := ""
+	if s.Purpose == "audience_disclosure" {
+		role = "DSP"
+		audienceKey = rand.Text() + rand.Text()
+	}
+	bin := os.Getenv(role + "_INBOX_BIN")
+	cmd := exec.CommandContext(ctx, bin, "-test.run=^Test"+role+"Inbox$", "-test.coverprofile="+filepath.Join(filepath.Dir(bin), strings.ToLower(role)+"-"+t.Name()+".out"))
+	cmd.Env = []string{"INBOX_SQL=" + os.Getenv(role+"_SQL"), "INBOX_PASSWORD=" + os.Getenv(role+"_PASSWORD")}
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
 	must(t, err)
@@ -54,10 +62,17 @@ func inbox(t *testing.T, a *Synthetic, s identity.ConsentScope, drop bool) *Outb
 	})
 	must(t, json.NewEncoder(in).Encode(map[string]any{
 		"Client": client.Leaf.Raw, "Server": server.Leaf.Raw, "Key": server.PrivateKey.(ed25519.PrivateKey).Seed(),
-		"Ticket": hex.EncodeToString(ticket(s)), "Drop": drop,
+		"Ticket": hex.EncodeToString(ticket(s)), "Drop": drop, "AudienceKey": audienceKey, "Tenant": s.Tenant,
 	}))
 	var port int
 	must(t, json.NewDecoder(out).Decode(&port))
+	if role == "DSP" {
+		o := a.bind(s.Recipient, port, server.Leaf, client)
+		o.lookup = &s
+		o.base += "internal/v1/synthetic-disclosure/"
+		o.audienceKey = audienceKey
+		return o
+	}
 	o, err := a.bindLookup(s, port, server.Leaf, client)
 	must(t, err)
 	return o

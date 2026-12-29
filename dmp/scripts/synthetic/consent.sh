@@ -9,7 +9,13 @@ export CONSENT_PASSWORD
 SSP_PASSWORD=$(openssl rand -hex 24)
 SSP_INBOX_BIN="$out/inbox"
 export SSP_PASSWORD SSP_INBOX_BIN
-unset SSP_SQL
+unset SSP_SQL INBOX_SQL
+DSP_PASSWORD=$(openssl rand -hex 24)
+DSP_INBOX_BIN="$out/dsp"
+export DSP_PASSWORD DSP_INBOX_BIN
+dsp_pkg=../../../dsp/internal/dsp/adapter/http
+go test -tags consentlive -race -count=1 -covermode=atomic -coverprofile="$out/dsp-unit.out" "$dsp_pkg"
+go test -tags consentlive -race -covermode=atomic -cover -c -o "$DSP_INBOX_BIN" "$dsp_pkg"
 MEDIA_BIN="$out/media"
 export MEDIA_BIN
 go test -tags measurementlive -race -count=1 -covermode=atomic -coverprofile="$out/media-unit.out" ../../../ssp/internal/ssp/adapter/http
@@ -20,27 +26,34 @@ go test -tags consentlive -race -covermode=atomic -cover -c -o "$SSP_INBOX_BIN" 
 sql=$(docker run --rm -d -p 127.0.0.1::3306 -e MARIADB_RANDOM_ROOT_PASSWORD=1 -e MARIADB_USER=probe -e MARIADB_DATABASE=consent -e MARIADB_PASSWORD="$CONSENT_PASSWORD" mariadb:13.1)
 cache=
 inbox=
+dsp=
 cleanup(){
+ if [ -n "$dsp" ];then docker stop "$dsp" >/dev/null;fi
  if [ -n "$inbox" ];then docker stop "$inbox" >/dev/null;fi
  if [ -n "$cache" ];then docker stop "$cache" >/dev/null;fi
  docker stop "$sql" >/dev/null
 }
 trap cleanup EXIT
 inbox=$(docker run --rm -d -p 127.0.0.1::3306 -e MARIADB_RANDOM_ROOT_PASSWORD=1 -e MARIADB_USER=inbox -e MARIADB_DATABASE=inbox -e MARIADB_PASSWORD="$SSP_PASSWORD" mariadb:13.1)
+dsp=$(docker run --rm -d -p 127.0.0.1::3306 -e MARIADB_RANDOM_ROOT_PASSWORD=1 -e MARIADB_USER=inbox -e MARIADB_DATABASE=inbox -e MARIADB_PASSWORD="$DSP_PASSWORD" mariadb:13.1)
+dsp_sql(){
+ docker exec -i "$dsp" sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -N -uinbox inbox'
+}
 inbox_sql(){
  docker exec -i "$inbox" sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -N -uinbox inbox'
 }
 cache=$(docker run --rm -d -p 127.0.0.1::6379 -e VALKEYCLI_AUTH="$CONSENT_PASSWORD" valkey/valkey:9.2-alpine sh -c 'exec valkey-server --save "" --appendonly no --requirepass "$VALKEYCLI_AUTH"')
 ready(){
  n=0
- until docker exec "$inbox" healthcheck.sh --connect --innodb_initialized >/dev/null 2>&1 && docker exec "$sql" healthcheck.sh --connect --innodb_initialized >/dev/null 2>&1 && docker exec "$cache" valkey-cli ping | grep -q PONG; do
+ until docker exec "$dsp" healthcheck.sh --connect --innodb_initialized >/dev/null 2>&1 && docker exec "$inbox" healthcheck.sh --connect --innodb_initialized >/dev/null 2>&1 && docker exec "$sql" healthcheck.sh --connect --innodb_initialized >/dev/null 2>&1 && docker exec "$cache" valkey-cli ping | grep -q PONG; do
    n=$((n+1)); [ "$n" -lt 60 ] || exit 1
    sleep 1
  done
  CONSENT_SQL=$(docker port "$sql" 3306/tcp)
  CONSENT_CACHE=$(docker port "$cache" 6379/tcp)
  SSP_SQL=$(docker port "$inbox" 3306/tcp)
- export SSP_SQL CONSENT_SQL CONSENT_CACHE
+ DSP_SQL=$(docker port "$dsp" 3306/tcp)
+ export DSP_SQL SSP_SQL CONSENT_SQL CONSENT_CACHE
 }
 run(){
  if ! go test -tags consentlive -race -count=1 -v -covermode=atomic -coverprofile="$out/$1.out" -run "$2" ../../internal/dmp/application/consent >"$out/$1.log" 2>&1;then
@@ -54,27 +67,43 @@ run(){
 }
 ready
 docker exec -i "$sql" sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -uprobe consent' <consent.sql
+echo 'CREATE TABLE disclosure_receipt(ticket BINARY(64) PRIMARY KEY) ENGINE=InnoDB' | dsp_sql
 echo 'CREATE TABLE lookup_receipt(ticket BINARY(64) PRIMARY KEY,matched BOOLEAN NOT NULL CHECK(matched=1)) ENGINE=InnoDB' | inbox_sql
-run before '^(TestPurposeSplit|TestMediaLookup|TestLookupSend|TestLookupExit|TestLookupFence|TestHandoffFaults|TestDelivery|TestLostReceipt|TestHandoffOrder|TestHandoffInvalid|TestConsentLive|TestConsentFailures|TestDenyOutage)$'
+run before '^(TestDSPUncertain|TestPurposeSplit|TestMediaNoDisclosure|TestMediaLookup|TestLookupSend|TestLookupExit|TestLookupFence|TestHandoffFaults|TestDelivery|TestLostReceipt|TestHandoffOrder|TestHandoffInvalid|TestConsentLive|TestConsentFailures|TestDenyOutage)$'
 receipts=$(echo 'SELECT COUNT(*) FROM lookup_receipt' | inbox_sql)
 echo "independent SSP receipts $receipts"
-test "$receipts" = 4
-docker restart "$sql" "$cache" "$inbox" >/dev/null
+test "$receipts" = 6
+disclosures=$(echo 'SELECT COUNT(*) FROM disclosure_receipt' | dsp_sql)
+echo "independent DSP disclosures $disclosures"
+test "$disclosures" = 2
+docker restart "$sql" "$cache" "$inbox" "$dsp" >/dev/null
 ready
-run after '^(TestLookupRecovery|TestConsentRestart|TestReceiptRestart)$'
+run after '^(TestDSPRecovery|TestLookupRecovery|TestConsentRestart|TestReceiptRestart)$'
 receipts=$(echo 'SELECT COUNT(*) FROM lookup_receipt' | inbox_sql)
 echo "independent SSP receipts $receipts"
-test "$receipts" = 4
-for name in TestPurposeSplit TestMediaLookup TestLookupSend TestLookupExit TestLookupFence TestLookupRecovery TestHandoffFaults TestDelivery TestLostReceipt TestReceiptRestart TestHandoffOrder TestHandoffInvalid TestConsentLive TestConsentFailures TestDenyOutage TestConsentRestart;do
+test "$receipts" = 6
+disclosures=$(echo 'SELECT COUNT(*) FROM disclosure_receipt' | dsp_sql)
+echo "independent DSP disclosures $disclosures"
+test "$disclosures" = 2
+for name in TestDSPUncertain TestPurposeSplit TestMediaNoDisclosure TestMediaLookup TestLookupSend TestLookupExit TestLookupFence TestLookupRecovery TestHandoffFaults TestDelivery TestLostReceipt TestReceiptRestart TestHandoffOrder TestHandoffInvalid TestConsentLive TestConsentFailures TestDenyOutage TestConsentRestart TestDSPRecovery;do
  test "$(grep -hFc -- "--- PASS: $name (" "$out"/*.log | awk '{n+=$1} END{print n}')" = 1
 done
 awk 'NF==3 && $1!="mode:" {sizes[$1]=$2;if($3>0)hits[$1]=$2}
  END{for(i in sizes){n+=sizes[i];hit+=hits[i]}print "consent live",hit "/" n;if (!n||100*hit<85*n) exit 1}' "$out/before.out" "$out/after.out"
 
-for name in TestPurposeSplit TestMediaLookup TestLookupSend TestLookupExit TestLookupFence TestLookupRecovery; do test -s "$out/ssp-$name.out";done
+for name in TestDSPUncertain TestPurposeSplit TestMediaNoDisclosure TestMediaLookup TestLookupSend TestLookupExit TestLookupFence TestLookupRecovery; do test -s "$out/ssp-$name.out";done
 awk 'NF==3 && $1!="mode:" {sizes[$1]=$2;if($3>0)hits[$1]=$2}
  END{for(i in sizes){n+=sizes[i];hit+=hits[i]}print "SSP inbox",hit "/" n;if (!n||100*hit<85*n) exit 1}' "$out"/ssp-*.out
 
-test -s "$out/media-flow.out"
+test -s "$out/media-TestDSPUncertain.out"
+test -s "$out/media-TestMediaLookup.out"
+test -s "$out/media-TestMediaNoDisclosure.out"
 awk 'NF==3 && $1!="mode:" {sizes[$1]=$2;if($3>0)hits[$1]=$2}
  END{for(i in sizes){n+=sizes[i];hit+=hits[i]}print "SSP media",hit "/" n;if (!n||100*hit<85*n) exit 1}' "$out"/media-*.out
+
+test -s "$out/dsp-TestDSPUncertain.out"
+test -s "$out/dsp-TestDSPRecovery.out"
+test -s "$out/dsp-TestMediaLookup.out"
+test -s "$out/dsp-TestMediaNoDisclosure.out"
+awk 'NF==3 && $1!="mode:" {sizes[$1]=$2;if($3>0)hits[$1]=$2}
+ END{for(i in sizes){n+=sizes[i];hit+=hits[i]}print "DSP receiver",hit "/" n;if (!n||100*hit<85*n) exit 1}' "$out"/dsp-*.out
