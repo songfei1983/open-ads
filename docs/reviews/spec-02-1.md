@@ -37,13 +37,13 @@ identity 独占 tenant（ID、授权纪元）、organization（不可变 parent�
 
 ## 冻结场景登记
 
-本地合成 2/4。分别复跑 `sh console/scripts/synthetic/check.sh` 和 `sh console/scripts/synthetic/check.sh --agency`。实测 a8a3f3d，详见 [SPEC 02.4a、02.4j](../specs/commercialization/02-tenant-rbac.md)。两条命令均不代表完整门禁。
+本地合成 3/4。媒体主复跑 `sh ssp/scripts/synthetic/publisher.sh`，候选 67a06e7。前两项分别复跑 `sh console/scripts/synthetic/check.sh` 和 `sh console/scripts/synthetic/check.sh --agency`。实测 a8a3f3d，详见 [SPEC 02.4a、02.4j](../specs/commercialization/02-tenant-rbac.md)。两条命令均不代表完整门禁。
 
 |序号|场景|实测状态|
 |---|---|---|
 |1|所有者|TestFrozenOwner 通过，双管理员撤销所有者兼任的媒体角色，旧会话写失败|
 |2|代理商|通过，A/B 同 ID 并发上传发布、跨组织任务与缓存拒绝、独立活动审批、签名媒体竞价及失标回调、两类预算和审计。仅本地零费用失标|
-|3|媒体主|待完成，入队不计入归因隔离|
+|3|媒体主|通过，自有库存发布与审计、双租户签名点击和转化归因、浏览器越权拒绝与撤权|
 |4|财务|待完成，负向验证不计入冲正与审批|
 
 ### 02.4 场景 3 · 双租户胜出与曝光结算检查点（仍为 2/4）
@@ -54,3 +54,12 @@ identity 独占 tenant（ID、授权纪元）、organization（不可变 parent�
 - 两租户分别注入 DSP spend 插入失败，验证零实扣、零 billable 回执、两份预留各保持 60。再注入 SSP 标记 delivered 失败，验证发送中状态及已扣款，提前到期重领后 delivered 且无重复扣款。日志两次 `ack failure` 和末尾 `1644 retain synthetic delivery audit` 均为预期拒绝。未模拟进程崩溃。
 - `make coverage COVERAGE_FLAGS=--check` 默认核心 41/41 ≥85%，总 13469/16454（81.86%）。`pkgs=(./ssp/synthetic ./ssp/internal/ssp/adapter/http ./ssp/internal/ssp/ledger ./ssp/internal/ssp/control ./dsp/internal/dsp/adapter/http ./dsp/internal/dsp/control)`，zsh 下 `go vet -tags draftlive,inventorylive $pkgs`、`golangci-lint run --build-tags draftlive,inventorylive $pkgs`（修正初次 funlen 1、gocyclo 2 后 0 issues）、`make migration-check` 通过。无 schema 变更。
 - 本检查点未验收真实点击、归因、媒体只读与订单/出价/跨域导出拒绝，也未复验全量真实覆盖和原 16 E2E。场景 3、4 保持未通过。
+
+### 02.4 场景 3 · 媒体主本地合成通过（累计 3/4）
+
+点击 99ebf1b、签名转化 1653242、完整实测候选 `67a06e74bbddb0701badf0c9e57a5ee5cde0f43a`。运行 `sh ssp/scripts/synthetic/publisher.sh`，两个独立隔离阶段，Go race。固定检查 6 项均出现一次，无失败或跳过，只新增一个冻结场景。临时原始日志位于本机 $TMPDIR 下的 publisher-stage.8FrCqq2q 和 publisher-stage.VLY0KKjI。
+
+- TestPausedWorkerLive、TestPublisherWin（0.66s）、attribution/0 和 /1。隔离 IAM、SSP、DSP MariaDB、Valkey 和私有文件。同名同 ID 的两个媒体用真实库存 HTTP 读取和发布，错组织读写 404，错租户凭据 401，重复发布各一条对应 actor、epoch 和版本的审计回执。确认投影后复用批准的独立合成活动，走 SSP → DSP HTTP、签名胜出、曝光和每租户 60 micros 合成结算。沿用现有 FixtureDecisioner.DecideSingle 和真实预算适配器，未验证生产竞价服务部署。前一检查点的故障注入仍启用。
+- 从响应 iframe 取签名页面，解析真实链接，GET 点击 302，不跟随外部跳转。串用页面或点击令牌 404，错凭据 401，重放返回相同引用，账本无新增。撤权后 B 的库存、点击和曝光拒绝 503。广告主签名 HTTP 并发上报同订单号，错误租户签名 401，首次 202、重放 200、改绑 409。另一个带外租户点击的独立签名订单正常入库，不能获得本租户归因。按 deployments/demo/performance.sql 的七日窗口和最新版本规则，分两库读取实际 ssp_click、曝光、DSP billable、支出和 dsp_conversion，A/B 各归因一单，分别 100/101 micros。归因在测试中跨库核对，无跨库服务授权，未运行整份报表 SQL 或 ClickHouse 管道。
+- TestPublisherBrowser（1.42s）、TestInventoryBrowser（2.73s）。另一组独立三库、Chrome、TLS Console 和真实 SSP，两个上下文并发读各自库存。订单、出价、导出 GET 空响应，POST 及直达路径拒绝。A 发布单条回执，B 撤权后禁止发布并清空库存。浏览器不持有后端凭据。首测合法 frame 404，已补受限路由。浏览器首测误期望带查询参数的导出为 404，按 TLS 查询参数拒绝逻辑改为精确断言 403 和空响应体，其他未开放 GET 为 404 空响应。
+- `make coverage COVERAGE_FLAGS=--check` 默认核心 41/41 ≥85%，总 13469/16454。上节相同六包 vet、lint 通过。另运行 `go vet -tags consolelive,inventorylive,publisherbrowser ./console ./ssp/internal/ssp/control`、对应 `golangci-lint run --build-tags consolelive,inventorylive,publisherbrowser ./console ./ssp/internal/ssp/control`（0 issues）、`node --check console/scripts/publisher-browser.mjs`、`make migration-check` 均通过。复用隔离审计表，无生产迁移。原 16 E2E、全量真实集成覆盖和场景 4 本次未运行。
