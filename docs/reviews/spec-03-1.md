@@ -115,3 +115,9 @@ TestSignedMediaFlow 为上述五种用途分别发送携合成敏感标记的签
 ### 03.3 事件头纯校验
 
 TestMeasurementV1EventHeader 从 measurement-v1.json 合成金样验证 v1、tenant/source/event_id 三元键隔离与金额成对出现。此步约定 currency 仅校验三位大写 ASCII 形状，amount_micros 使用有符号 int64，允许零和负值，拒绝单边、null、小数、字符串及溢出。金额不改变去重键。首测缺 EventKey 和 MeasurementKey，补齐后 `go test -race -cover -count=1 ./identity` 通过（93.7%），`go vet ./identity` 与 `golangci-lint run ./identity` 通过。仅校验已解码字段，未接入生产、真库、实际去重或分类型校验，未验证冲正关联、事件投影及删除。新增 E2E 仍 1/4。
+
+### 03.3 阶段字段与退款契约
+
+UTC 候选 `9656b79313a6c9681c909d126f75be98a1876f9e` 初测缺 occurred_at 未被拒绝，补齐后 `go test -race -count=1 -run '^TestMeasurementV1Event' ./identity`、vet、lint 通过。两时间允许 Z 或 +00:00，不假定到达顺序。
+
+`6098e023b99f7f56477a1e2901544b56228c56f1` 初测 bid 缺 auction_id、config_version=false 未被拒绝。拆分阶段校验后 `go test -race -count=1 -cover ./identity` 95.9%，`go vet ./identity` 和 `golangci-lint run ./identity` 通过。合成 v1 将 SPEC 11 类映射为 opportunity、bid、win、loss、load、impression、viewable、click、billable、conversion、refund。impression 来自金样，win/billable 沿用 DSP SQL，loss/viewable 沿用已有结果名。缺少统一英文枚举的类别按 SPEC 语义给出本地映射，未声明外部兼容。机会要求 auction/imp、无 bid，出价到投递要求三个 ID。SSP 000005 点击可早于曝光，DSP 000008 转化只有点击引用，下游未关联时允许缺竞价 ID。synthetic 必须为布尔值，四个版本键必须显式存在，允许 null，非空策略版本为正整数，其余允许非空字符串或正整数。RefundOf 校验调用方解析的原转化键、同租户同来源同币种与单笔负增量，未计算累计退款差额或核销。
