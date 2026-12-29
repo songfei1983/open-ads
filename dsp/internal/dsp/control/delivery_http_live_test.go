@@ -50,7 +50,7 @@ func (c deliveryCase) openMedia(t *testing.T, p *workerProbe) *mediaFlow {
 	asset := m.Creatives[deliveryID(plan.Asset)]
 	a := asset.AssetMeta
 	creative := synthetic.Creative{ID: asset.ID, AssetRef: a.AssetRef, AssetSHA256: a.Hash, Width: a.Width, Height: a.Height, MIMEType: a.MIMEType, LandingURLHost: a.Host, LandingURL: a.LandingURL, Status: "active", ReviewState: "approved", Version: 1}
-	route := synthetic.Route{Tenant: tenant, Publisher: deliveryID(plan.Publisher), Placement: deliveryID(plan.Placement), Seat: deliveryID(plan.Seat), Origin: origin, Secret: secret, Creative: creative, CPM: plan.CPM}
+	route := synthetic.Route{Win: plan.Win, Tenant: tenant, Publisher: deliveryID(plan.Publisher), Placement: deliveryID(plan.Placement), Seat: deliveryID(plan.Seat), Origin: origin, Secret: secret, Creative: creative, CPM: plan.CPM}
 	supplyKey := rand.Text() + rand.Text()
 	if err := synthetic.Provision(ctx, p.supply, cache.Address, cache.Password, supplyKey, route); err != nil {
 		t.Fatal(err)
@@ -63,6 +63,7 @@ func (c deliveryCase) openMedia(t *testing.T, p *workerProbe) *mediaFlow {
 	}
 	server := httptest.NewServer(h)
 	t.Cleanup(server.Close)
+	flow.server, flow.key = server, supplyKey
 	flow.send = func(t *testing.T, token string, want int) {
 		t.Helper()
 		requestMedia(t, server, route.Placement, token, supplyKey, want)
@@ -97,6 +98,8 @@ func requestMedia(t *testing.T, srv *httptest.Server, placement, token, key stri
 }
 
 type mediaFlow struct {
+	server               *httptest.Server
+	key                  string
 	send                 func(*testing.T, string, int)
 	origin, secret, seat string
 	cache                *valkey.Client

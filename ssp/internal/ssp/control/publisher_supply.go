@@ -50,7 +50,7 @@ func NewRoutedSupply(identity, supply, demand *sql.DB, credentials map[string]rb
 		return nil, err
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /openrtb2/auction", func(w http.ResponseWriter, r *http.Request) {
+	serve := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		token, key, ok := supplyCredentials(r)
 		if !ok {
@@ -79,7 +79,19 @@ func NewRoutedSupply(identity, supply, demand *sql.DB, credentials map[string]rb
 			return
 		}
 		server.PublishedSupply(w, r, projection, route)
-	})
+	}
+	mux.HandleFunc("POST /openrtb2/auction", serve)
+	return mountEvents(mux, route, servers, supply, serve)
+}
+func mountEvents(mux *http.ServeMux, route *adapter.LossRoute, servers map[rbac.ID]*adapter.Server, supply *sql.DB, serve http.HandlerFunc) (http.Handler, error) {
+	if route != nil && route.Win {
+		for _, srv := range servers {
+			if err := srv.EnableSupplyEvents(supply, route.Tenant); err != nil {
+				return nil, err
+			}
+		}
+		mux.HandleFunc("POST /internal/v1/supply/impressions", serve)
+	}
 	return mux, nil
 }
 

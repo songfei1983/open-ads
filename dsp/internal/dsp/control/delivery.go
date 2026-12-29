@@ -20,6 +20,7 @@ import (
 // DeliveryPlan comes from trusted local provisioning, never from bid headers.
 // Each seat has one immutable assignment. Prices are synthetic USD micros.
 type DeliveryPlan struct {
+	Win                                                                          bool
 	Tenant, Publisher, Placement, Seat, Advertiser, Campaign, Line, Event, Asset rbac.ID
 	Digest                                                                       [32]byte
 	Epoch                                                                        uint64

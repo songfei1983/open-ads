@@ -45,7 +45,11 @@ func Provision(ctx context.Context, db *sql.DB, addr, password, key string, r Ro
 	if err != nil {
 		return err
 	}
-	slot, err := s.CreatePlacement(ctx, control.PlacementInput{PropertyID: site.ID, AuctionPolicyID: policy.ID, Name: "local", MediaType: "banner", Width: r.Creative.Width, Height: r.Creative.Height, FloorCPMMicros: r.CPM + 1000, Currency: "USD", PrivacyPolicy: "consent_required", AllowedOrigins: []string{"https://example.test"}})
+	floor := r.CPM + 1000
+	if r.Win {
+		floor = r.CPM
+	}
+	slot, err := s.CreatePlacement(ctx, control.PlacementInput{PropertyID: site.ID, AuctionPolicyID: policy.ID, Name: "local", MediaType: "banner", Width: r.Creative.Width, Height: r.Creative.Height, FloorCPMMicros: floor, Currency: "USD", PrivacyPolicy: "consent_required", AllowedOrigins: []string{"https://example.test"}})
 	if err != nil {
 		return err
 	}

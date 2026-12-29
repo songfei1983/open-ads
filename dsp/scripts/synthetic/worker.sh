@@ -43,6 +43,8 @@ original_addr=$PAUSED_ADDR
 ready
 export DELIVERY_ADDR="$PAUSED_ADDR"
 export PAUSED_ADDR="$original_addr"
-go test -tags draftlive,inventorylive -race -count=1 -v -run '^TestPausedWorkerRestart$' ../../internal/dsp/control
+case_name=TestPausedWorkerRestart
+if [ "${1:-}" = "--win" ]; then case_name=TestPublisherWin; fi
+go test -tags draftlive,inventorylive -race -count=1 -v -run "^${case_name}$" ../../internal/dsp/control
 if reason=$(apply_sql "$demand" 000004_delivery.down.sql 2>&1); then exit 1; fi
 printf '%s\n' "$reason" | grep '1644.*retain synthetic delivery audit'

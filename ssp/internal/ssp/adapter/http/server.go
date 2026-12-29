@@ -813,6 +813,10 @@ func (s *Server) handleSupplyImpression(w http.ResponseWriter, r *http.Request) 
 		writeAPIError(w, http.StatusServiceUnavailable, "config_unavailable", "no published SSP configuration", reqID)
 		return
 	}
+	s.publishedImpression(w, r, manifest, reqID)
+}
+
+func (s *Server) publishedImpression(w http.ResponseWriter, r *http.Request, manifest *snapshot.Manifest, reqID string) {
 	credential := strings.TrimSpace(r.Header.Get("X-Supply-Key"))
 	if credential == "" {
 		credential = bearerToken(r)
