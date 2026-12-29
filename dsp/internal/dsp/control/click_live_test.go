@@ -63,7 +63,7 @@ func (f *mediaFlow) visit(t *testing.T, media, path string, want int) string {
 	return link
 }
 
-func (f *mediaFlow) verifyClick(t *testing.T, p *workerProbe, c deliveryCase, path string) {
+func (f *mediaFlow) verifyClick(t *testing.T, p *workerProbe, c deliveryCase, path string) string {
 	t.Helper()
 	ref := f.visit(t, c.media, path, 302)
 	if f.visit(t, c.media, path, 302) != ref {
@@ -77,4 +77,5 @@ func (f *mediaFlow) verifyClick(t *testing.T, p *workerProbe, c deliveryCase, pa
 	}
 	checkSpend(t, p, plan, 1)
 	f.payable(t, p, plan, "delivered")
+	return ref
 }

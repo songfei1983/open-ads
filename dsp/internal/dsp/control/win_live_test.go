@@ -211,6 +211,7 @@ type winningResponse struct {
 }
 
 func verifyLinks(t *testing.T, p *workerProbe, pair [2]deliveryCase, flows [2]*mediaFlow, frames [2]string) (clicks [2]string) {
+	var refs [2]string
 	for i, c := range pair {
 		f := flows[i]
 		f.visit(t, c.media, frames[1-i], 404)
@@ -220,7 +221,9 @@ func verifyLinks(t *testing.T, p *workerProbe, pair [2]deliveryCase, flows [2]*m
 		f := flows[i]
 		f.visit(t, c.media, clicks[1-i], 404)
 		f.visit(t, pair[1-i].media, clicks[i], 401)
-		f.verifyClick(t, p, c, clicks[i])
+		f.visit(t, c.other, clicks[i], 401)
+		refs[i] = f.verifyClick(t, p, c, clicks[i])
 	}
+	verifyOrders(t, p, pair, refs)
 	return clicks
 }
