@@ -183,3 +183,9 @@ go test -race -count=1 -cover ./console ./identity/rbac、go vet -tags consoleli
 - sh dsp/scripts/synthetic/worker.sh（race）通过 Live 0.18s、Restart 0.10s。独立三库 MariaDB 13.1、Valkey 9.2 和 FileStore，双租户同广告主及活动 ID、相同图片与幂等键。覆盖 HTTP 上传发布、确认故障与重试、跨租户缓存污染、未分配与财务拒绝、容器和服务重启、冷缓存恢复、文件引用篡改、双管理员撤权后拒读及拒消费，旧事件未确认且无新增键。
 - sh dsp/scripts/synthetic/publication.sh 2/2，保留审计删除按预期报 1644。go vet -tags draftlive 和 golangci-lint run --build-tags draftlive 对 DSP control、identity/rbac、DSP valkey 通过，0 issues。go test -race -count=1 -cover 对上述包及 DSP assets 分别 87.2%、86.0%、90.5%、85.2%。
 - make migration-check 通过，无新表。make coverage COVERAGE_FLAGS=--check 默认 41/41 逐包 ≥85%。本机临时日志 $TMPDIR/spec02worker.32U98Q8y/{worker,pub,migration,default}。未重跑全量真实集成和原 16 项 E2E，竞价、回调和统一场景仍待验收。
+
+### 02.4e · 同 ID 竞价预算预留（场景 2 局部，仍 1/4）
+
+f5cf39a0e6c013cc57ae0b28d67ba0900877fece 仅新增 budgetprobe 测试及隔离脚本。sh dsp/scripts/synthetic/budget.sh 运行 TestTenantBidHolds（race）1/1，0.08s。独立合成行，不使用暂停投影。MariaDB 与 Valkey 中两个租户共用相同广告主、活动、行、租约请求、owner、预留 ID 和失标事件键。每个日及终身租约 80，ReserveForBid 各冻结 60，重复安装后再次超额申请均被拒。另一副本依次处理 A、B 零费用失标，直接读取两种租约 held_micros 均为 (60,60) → (0,60) → (0,0)，可用余额始终 (20,20)。
+
+首测 tenant 0 :daily available=20 want=80 err=<nil>。核对现有 Lua 失标仅扣 held，不向旧租约补额，修正断言并增加逐键检查。首轮 lint 三项复杂度报错已拆分，go vet -tags budgetprobe ./dsp/internal/dsp/lease 与 golangci-lint run --build-tags budgetprobe ./dsp/internal/dsp/lease 复验通过，0 issues。未改默认构建或迁移，默认覆盖沿用 02.4d 结果。此处直接调用预算及失标存储接口，未验收真实竞价入口、HTTP 回调认证和跨组织拒绝，也未覆盖并发统一场景。
