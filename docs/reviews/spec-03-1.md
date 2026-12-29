@@ -47,3 +47,15 @@
 - e4ba61dbc195b7be8b5e6bb46d0e67cab4427d08 固定 [v1 字节金样](../../identity/testdata/consent-v1.txt)。域分隔行 open-ads/consent/v1/Ed25519，字段顺序见 identity/consent_signature.go，单行 ASCII、十进制整数、UTC RFC3339Nano，每行含末尾 LF。分离式 Ed25519 原始签名。验签者按独立可信作用域的 key_id 查 DMP 公钥，禁止请求指定算法或公钥。测试先因缺少 SigningInput 和 VerifySignature 失败，添加实现后验证改签名、改字段、未知和截短密钥、错请求、错版本及过期拒绝。相同请求的重复验签不提供一次性消费保证。
 - 36d25d4bd7797d070b1fca47573fe0a91652ec3a 新增 DMP application/consent。仅 DMP 生成断言，拒绝原始标识，采用规范化 64 位小写十六进制受控引用。03.1 中 ephemeral-a 仅为共享格式示例，不可直接签发。签发期限取上游与 60 秒的较小值，授权检查结果未知则丢弃签名。先测缺少 Authority，后用注入的授权回调核验。将该包加入受控核心清单，原有 41/34 全部保留，扩展分母 42/35，阈值仍为 85%。
 - go test -race -count=1 -cover ./identity ./dmp/internal/dmp/application/consent 通过，分别 92.3% 和 100%。两包各自 vet 和 golangci-lint 通过。均未注册服务或启用生产密钥。验签不能取代 mTLS、实时检查和交付确认。
+
+### 03.2 · 隔离授权原型与撤回初始栅栏
+
+候选 `37bc3903dc940a0c746c98622b26d1eb01539aab`，仅 consentlive 标签装配。合成操作方预置每租户每个受控引用一份不可覆盖的精确请求许可。MariaDB synthetic_consent 存作用域字节、截止时间和 deny_epoch。DMP 持共享锁读取完全匹配的许可，复用 gate.Admit/Finalize 保护内部签发查询。签名在检查成功后才返回。此处未开放 HTTP 或生产路由。
+
+BeginDeny 先以单条 SQL 写入不可逆 tombstone、清除许可并仅首次推进 deny_epoch，再写共享 Valkey deny。SQL 未确认时不得返回成功，同主体重试。缓存失败时 SQL 仍阻止新签发，重试或 Recover 可修复漏写，重建时先写拒绝再发布运行期 gate epoch。两种 epoch 分别服务于主体撤回与缓存重建。合成 SQL 表只用于本实验，不能代替既有 ClickHouse 撤回事实与 journal，禁止在共享生产 keyspace 运行本恢复器。
+
+- `sh dmp/scripts/synthetic/consent.sh` 从空库运行 MariaDB 13.1、Valkey 9.2，随机回环端口、独立临时卷，结束自动清理。四项必测 race 全过，无跳过。TestConsentLive 两个独立连接与租户、精确请求绑定和拒绝覆盖。TestDenyOutage 通过不可达端口注入断联，另一个客户端仍拒签并修复共享拒绝。TestConsentFailures 检查 SQL 取消、短期限和在途撤回。TestConsentRestart 实际重启两容器，保留 SQL、清空易失缓存，重建拒绝且另一租户仍可签发。
+- 首次先测缺少 Synthetic，lint 首报未检查 rows.Close。修复后首轮三项通过但仅 66/85 条语句，门禁失败。补失败路径后已提交候选复跑，前后进程按同一语句块取并集 76/85（89.4%）。临时证据 `$TMPDIR/consent.E8bTLW70`，首次不足见 `$TMPDIR/consent.m1AAYYZi`。
+- 同候选 `go test -race -count=1 -cover ./identity ./dmp/internal/dmp/application/consent` 分别 92.3%、100%。两包 `go vet -tags consentlive`、`golangci-lint run --build-tags consentlive` 通过。test_core_coverage.py 3/3，`make coverage COVERAGE_FLAGS=--check` 默认 42/42。未重跑全量集成 35 包或既有 20 E2E，新增真实 0/4。
+
+BeginDeny 不代表撤回完成。当前仅覆盖签发时检查，同一进程内两客户端，未完成跨进程交付租约、未决排空、缓存断言每次出站重验、真实来源规范化摘要生成、mTLS、生产密钥轮换、单 imp schain 与入口最小化。已签断言在密码学上可重复验签，禁止据此单独放行。移除标签即可停用隔离适配器。
