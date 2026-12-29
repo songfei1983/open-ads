@@ -211,3 +211,11 @@ UTC 候选 `9656b79313a6c9681c909d126f75be98a1876f9e` 初测缺 occurred_at 未�
 - 先测旧实现未拒绝入队故障、无任务。最终 `sh dsp/scripts/synthetic/attribution.sh` 通过，原始日志 `$TMPDIR/attribution.42B2w7cg`。内含 `sh dmp/scripts/synthetic/withdrawal-live.sh`，独立 MariaDB/Valkey、两连接 race 4/4。触发器故障后保持旧快照和旧纪元但不可使用，跨租户同主体不受影响。并发首次撤回只增一次至 8，唯一任务。HTTP 提交后主动丢回复，人工设置 confirmed 测试重试不回退，未注入数据库 COMMIT 协议丢包。损坏许可或摘要拒绝入队，无绑定主体不生成任务。另复测未知交付两条均未排空，账本不变。
 - 初次联合运行独立 consentlive 覆盖 259/308 未达标。将摘要测试对齐实际编译标签并增加持久绑定反例后，原 19 项加 2 项通过，独立覆盖 267/308，联合 consent 315/357、synthetic 32/35，新 withdrawal.go 定向 27/31。原 SSP inbox 77/85、media 538/622、DSP receiver 428/501。独立 `sh dmp/scripts/synthetic/withdrawal-schema.sh` 通过。对 ./dsp/internal/dsp/control、./dmp/synthetic、./dmp/internal/dmp/application/consent 以 draftlive,inventorylive,reportlive,consentlive 执行 go vet 和 golangci-lint run 通过。
 - 任务仅入队。持续消费、可信执行回执、源去关联、动态导出撤权、连续水位尚待。隔离脚本清理不代表任务执行。冻结 #1/#4 未计，仍 2/4。
+
+### 03.4 合成删除任务单次认领与签名回执
+
+实测候选 `62deeddd831c329c87519ee77e91806de35ba749`。仅 consentlive、reportlive 装配。首测缺 executeErase。运行 `sh dsp/scripts/synthetic/attribution.sh`，原始记录 `$TMPDIR/attribution.mVbu9Uvz`。独立 MariaDB/Valkey 任务 7/7、TestEraseDelivery 1/1、原授权 21/21、检查点 4/4，带 race、零跳过。联合 consent 362/408、synthetic 32/35，新增 erase.go 47/51，独立 consentlive 267/308。另跑 `sh dmp/scripts/synthetic/withdrawal-schema.sh`、`go vet -tags consentlive,reportlive ./dmp/internal/dmp/application/consent` 和 `golangci-lint run --build-tags consentlive,reportlive ./dmp/internal/dmp/application/consent` 均通过。
+
+- DMP 检查 Drained，MariaDB 按全键、当前持久拒绝纪元且无 ready/sending 交付条件认领。仅首次写入 claim_id 的连接允许 POST，仍为 pending。两个连接并发仅一次发送。错租户、主体、scope、动作、实际存在的旧纪元记录及未知交付均不能认领，伪造签名不能确认。
+- 原 withdraw.inc 不再直接删除。独立 Go 测试接收进程使用固定合成活动绑定、双向 TLS 1.3 和单主体专用断网 ClickHouse。仅固定合成 USD v1 指标允许删除。目标先记意图，同步删除、回查零行后写入绑定全键摘要及本次认领标识的 Ed25519 回执。主动中止 POST 回复后，另一 DMP 连接经新接收进程 GET 回查。首次保存回执用触发器注入故障，第二次 GET 后确认，重复执行仅验本地签名。目标日志同一认领各一条 started、deleted，指标 1→0，交付记录和两租户支出、应付摘要未变。
+- 证据仅覆盖一次显式执行，未接持续调度。目标单实例串行，未验证多接收副本并发、密钥轮换或长期密钥恢复。认领后未发出、删除后未写回执等未知窗口只查回执，缺证据保持 pending，需后续核查。未验证源去关联、备份擦除、动态导出撤权或连续水位。冻结 #1/#4 不计，仍 2/4。
