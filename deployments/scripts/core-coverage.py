@@ -7,7 +7,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULES = ("dsp", "ssp", "dmp", "identity", "console")
-CORE = {"console", "identity", "identity/rbac", "identity/audience", "identity/requestauth", "identity/securehttp", "identity/vast"}
+CORE = {"console", "identity", "identity/rbac", "identity/schain", "identity/audience", "identity/requestauth", "identity/securehttp", "identity/vast"}
 for module, packages in {
     "dsp": "adapter/http assets control conversion decision domain lease prediction snapshot valkey",
     "ssp": "adapter/http auction control dmp domain ledger limiter netguard noticeoutbox render runtime snapshot token valkey",
