@@ -45,3 +45,12 @@ identity 独占 tenant（ID、授权纪元）、organization（不可变 parent�
 |2|代理商|通过，A/B 同 ID 并发上传发布、跨组织任务与缓存拒绝、独立活动审批、签名媒体竞价及失标回调、两类预算和审计。仅本地零费用失标|
 |3|媒体主|待完成，入队不计入归因隔离|
 |4|财务|待完成，负向验证不计入冲正与审批|
+
+### 02.4 场景 3 · 双租户胜出与曝光结算检查点（仍为 2/4）
+
+实测代码 `27881bbc145618857b5aab8560c97f000bf8c9bc`，起点 `55bdcb8`。补上 DSP 持久化断言后，旧传输复现 `signed win never reached DSP`。SSP 固定目的地和 DSP 合成路由仅支持竞价、失标，测试观察器还会挂起 GET。仅在显式 Win 计划下接入本机固定端口的签名胜出和计费，计费任务领取限定租户、席位、媒体、广告位、素材。保持独立审核活动、暂停投影和生产默认。两端 SQL 各自提交，跨库靠 outbox 重试和幂等收敛，Valkey 独立更新。
+
+- `sh dsp/scripts/synthetic/worker.sh --win` 成功。隔离 MariaDB、Valkey 和文件，draftlive,inventorylive 下 -race -count=1。TestPausedWorkerLive 与 TestPublisherWin（0.38s）通过。A/B 同 ID，实际 SSP → DSP HTTP 胜出重签重放后各 1 条 win。错误租户令牌 400，错误凭据 401，签名曝光 202、重放 200，撤权后 B 返回 503。每租户 SSP 应付 1 笔 60 micros，DSP 实扣 1 笔 60 micros，日和累计预算各记 60，两个 Valkey 预留均归零。仅合成金额。
+- 两租户分别注入 DSP spend 插入失败，验证零实扣、零 billable 回执、两份预留各保持 60。再注入 SSP 标记 delivered 失败，验证发送中状态及已扣款，提前到期重领后 delivered 且无重复扣款。日志两次 `ack failure` 和末尾 `1644 retain synthetic delivery audit` 均为预期拒绝。未模拟进程崩溃。
+- `make coverage COVERAGE_FLAGS=--check` 默认核心 41/41 ≥85%，总 13469/16454（81.86%）。`pkgs=(./ssp/synthetic ./ssp/internal/ssp/adapter/http ./ssp/internal/ssp/ledger ./ssp/internal/ssp/control ./dsp/internal/dsp/adapter/http ./dsp/internal/dsp/control)`，zsh 下 `go vet -tags draftlive,inventorylive $pkgs`、`golangci-lint run --build-tags draftlive,inventorylive $pkgs`（修正初次 funlen 1、gocyclo 2 后 0 issues）、`make migration-check` 通过。无 schema 变更。
+- 本检查点未验收真实点击、归因、媒体只读与订单/出价/跨域导出拒绝，也未复验全量真实覆盖和原 16 E2E。场景 3、4 保持未通过。
