@@ -55,23 +55,23 @@ run(){
 ready
 docker exec -i "$sql" sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -uprobe consent' <consent.sql
 echo 'CREATE TABLE lookup_receipt(ticket BINARY(64) PRIMARY KEY,matched BOOLEAN NOT NULL CHECK(matched=1)) ENGINE=InnoDB' | inbox_sql
-run before '^(TestMediaLookup|TestLookupSend|TestLookupExit|TestLookupFence|TestHandoffFaults|TestDelivery|TestLostReceipt|TestHandoffOrder|TestHandoffInvalid|TestConsentLive|TestConsentFailures|TestDenyOutage)$'
+run before '^(TestPurposeSplit|TestMediaLookup|TestLookupSend|TestLookupExit|TestLookupFence|TestHandoffFaults|TestDelivery|TestLostReceipt|TestHandoffOrder|TestHandoffInvalid|TestConsentLive|TestConsentFailures|TestDenyOutage)$'
 receipts=$(echo 'SELECT COUNT(*) FROM lookup_receipt' | inbox_sql)
 echo "independent SSP receipts $receipts"
-test "$receipts" = 3
+test "$receipts" = 4
 docker restart "$sql" "$cache" "$inbox" >/dev/null
 ready
 run after '^(TestLookupRecovery|TestConsentRestart|TestReceiptRestart)$'
 receipts=$(echo 'SELECT COUNT(*) FROM lookup_receipt' | inbox_sql)
 echo "independent SSP receipts $receipts"
-test "$receipts" = 3
-for name in TestMediaLookup TestLookupSend TestLookupExit TestLookupFence TestLookupRecovery TestHandoffFaults TestDelivery TestLostReceipt TestReceiptRestart TestHandoffOrder TestHandoffInvalid TestConsentLive TestConsentFailures TestDenyOutage TestConsentRestart;do
+test "$receipts" = 4
+for name in TestPurposeSplit TestMediaLookup TestLookupSend TestLookupExit TestLookupFence TestLookupRecovery TestHandoffFaults TestDelivery TestLostReceipt TestReceiptRestart TestHandoffOrder TestHandoffInvalid TestConsentLive TestConsentFailures TestDenyOutage TestConsentRestart;do
  test "$(grep -hFc -- "--- PASS: $name (" "$out"/*.log | awk '{n+=$1} END{print n}')" = 1
 done
 awk 'NF==3 && $1!="mode:" {sizes[$1]=$2;if($3>0)hits[$1]=$2}
  END{for(i in sizes){n+=sizes[i];hit+=hits[i]}print "consent live",hit "/" n;if (!n||100*hit<85*n) exit 1}' "$out/before.out" "$out/after.out"
 
-for name in TestMediaLookup TestLookupSend TestLookupExit TestLookupFence TestLookupRecovery; do test -s "$out/ssp-$name.out";done
+for name in TestPurposeSplit TestMediaLookup TestLookupSend TestLookupExit TestLookupFence TestLookupRecovery; do test -s "$out/ssp-$name.out";done
 awk 'NF==3 && $1!="mode:" {sizes[$1]=$2;if($3>0)hits[$1]=$2}
  END{for(i in sizes){n+=sizes[i];hit+=hits[i]}print "SSP inbox",hit "/" n;if (!n||100*hit<85*n) exit 1}' "$out"/ssp-*.out
 

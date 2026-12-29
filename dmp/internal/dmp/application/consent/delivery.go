@@ -93,5 +93,10 @@ func (o *Outbound) receipt(ctx context.Context, s identity.ConsentScope, method 
 	if res.Body.Close() != nil || res.StatusCode != http.StatusNoContent || len(ids) != 1 || ids[0] != id {
 		return ErrPending
 	}
+	// A recovered receipt proves delivery only. It cannot trigger a later
+	// disclosure, and an opaque ticket never proves label matching.
+	if o.lookup != nil && s.Purpose == "audience_lookup" && method == http.MethodPost {
+		return o.a.finish(ctx, s, "sending", "matched")
+	}
 	return o.a.finish(ctx, s, "sending", "delivered")
 }

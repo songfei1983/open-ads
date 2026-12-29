@@ -46,7 +46,7 @@ func (a *Synthetic) Issue(ctx context.Context, s identity.ConsentScope) (identit
 func (a *Synthetic) Provision(ctx context.Context, s identity.ConsentScope, end time.Time) error {
 	now := a.authority.now().UTC()
 	probe := identity.ConsentDecision{SchemaVersion: 1, ConsentScope: s, Issuer: "dmp", Decision: "allow", IssuedAt: now, ExpiresAt: now.Add(time.Second)}
-	if s.Tenant != a.authority.tenant || s.KeyID != a.authority.keyID || !end.After(now) || !validSubject(s.SubjectRef) || probe.SigningInput() == nil {
+	if s.Purpose != "audience_lookup" || s.Tenant != a.authority.tenant || s.KeyID != a.authority.keyID || !end.After(now) || !validSubject(s.SubjectRef) || probe.SigningInput() == nil {
 		return ErrDenied
 	}
 	data, err := json.Marshal(s)
@@ -64,10 +64,6 @@ func validSubject(s string) bool {
 // Hold the SQL grant lock through signature generation and the online lookup
 // check. Finalize here releases only an internal query, never a disclosure.
 func (a *Synthetic) active(ctx context.Context, s identity.ConsentScope, use func(time.Time) error) (result error) {
-	data, err := json.Marshal(s)
-	if err != nil {
-		return err
-	}
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -77,8 +73,7 @@ func (a *Synthetic) active(ctx context.Context, s identity.ConsentScope, use fun
 			result = ErrDenied
 		}
 	}()
-	var end time.Time
-	err = tx.QueryRowContext(ctx, `SELECT expires_at FROM synthetic_consent WHERE tenant=? AND subject_ref=? AND deny_epoch=? AND denied=0 AND scope_bytes=? AND expires_at>UTC_TIMESTAMP(6) LOCK IN SHARE MODE`, s.Tenant, s.SubjectRef, s.DenyEpoch, data).Scan(&end)
+	end, err := grantEnd(ctx, tx, s, false)
 	if err != nil {
 		return err
 	}
@@ -101,7 +96,7 @@ func (a *Synthetic) BeginDeny(ctx context.Context, subject string) error {
 		return ErrDenied
 	}
 	_, err := a.db.ExecContext(ctx, `INSERT INTO synthetic_consent(tenant,subject_ref,deny_epoch,denied)
- VALUES(?,?,1,1) ON DUPLICATE KEY UPDATE deny_epoch=deny_epoch+IF(denied=0,1,0),denied=1,scope_bytes=NULL,expires_at=NULL`, a.authority.tenant, subject)
+ VALUES(?,?,1,1) ON DUPLICATE KEY UPDATE deny_epoch=deny_epoch+IF(denied=0,1,0),denied=1,scope_bytes=NULL,expires_at=NULL,disclosure_bytes=NULL,disclosure_until=NULL,lookup_ticket=NULL`, a.authority.tenant, subject)
 	if err != nil {
 		return err
 	}

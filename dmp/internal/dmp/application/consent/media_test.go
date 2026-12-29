@@ -77,3 +77,40 @@ func runMedia(t *testing.T, handler http.Handler) {
 		t.Fatalf("media process: %v %s", err, result)
 	}
 }
+
+func TestPurposeSplit(t *testing.T) {
+	ctx := t.Context()
+	a, in, u := liveUse(t, "dual")
+	s := in.Scope
+	d := s
+	d.Purpose, d.Recipient = "audience_disclosure", "dsp-a"
+	d.ConsentRevision++
+	requireDenied(t, a, d)
+	wrong := d
+	wrong.RequestBinding = "other"
+	if a.ProvisionDisclosure(ctx, s, wrong, time.Now().Add(time.Minute)) == nil {
+		t.Fatal("cross request")
+	}
+	end := time.Now().Add(25 * time.Second)
+	must(t, a.ProvisionDisclosure(ctx, s, d, end))
+	requireDenied(t, a, d)
+	out := inbox(t, a, s, false)
+	must(t, a.Finalize(ctx, u))
+	must(t, out.Send(ctx, u))
+	signed, sig, err := a.Issue(ctx, d)
+	must(t, err)
+	if signed.ExpiresAt.After(end) {
+		t.Fatal("wrong expiry")
+	}
+	grant, err := a.Admit(ctx, d, signed, sig)
+	must(t, err)
+	must(t, a.Finalize(ctx, grant))
+	must(t, a.BeginDeny(ctx, s.SubjectRef))
+	requireDenied(t, a, d)
+	if a.transition(ctx, grant, true) == nil {
+		t.Fatal("revoked dispatch")
+	}
+	drained(t, a, s, false)
+	must(t, a.Cancel(ctx, d))
+	drained(t, a, s, true)
+}

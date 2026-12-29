@@ -112,13 +112,7 @@ func (a *Synthetic) transition(ctx context.Context, u Admission, start bool) (re
 
 func (a *Synthetic) lockGrant(ctx context.Context, tx *sql.Tx, u Admission) (time.Time, error) {
 	s := u.expected
-	raw, err := json.Marshal(s)
-	if err != nil {
-		return time.Time{}, err
-	}
-	var end time.Time
-	err = tx.QueryRowContext(ctx, `SELECT expires_at FROM synthetic_consent
- WHERE tenant=? AND subject_ref=? AND denied=0 AND deny_epoch=? AND scope_bytes=? AND expires_at>UTC_TIMESTAMP(6) FOR UPDATE`, s.Tenant, s.SubjectRef, s.DenyEpoch, raw).Scan(&end)
+	end, err := grantEnd(ctx, tx, s, true)
 	if err != nil || !a.valid(u, end) {
 		return time.Time{}, ErrDenied
 	}
@@ -148,7 +142,7 @@ func (a *Synthetic) finish(ctx context.Context, s identity.ConsentScope, from, t
 	}
 	var state string
 	err = a.db.QueryRowContext(ctx, "SELECT state FROM synthetic_handoff WHERE tenant=? AND subject_ref=? AND ticket=?", s.Tenant, s.SubjectRef, id).Scan(&state)
-	if err != nil || state != to {
+	if err != nil || (state != to && (state != "matched" || to != "delivered")) {
 		return ErrPending
 	}
 	return nil
