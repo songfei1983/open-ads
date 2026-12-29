@@ -25,7 +25,7 @@ grep '^PASS restricted read/export denied' "$out/withdraw.log"
 withdraw=$(awk '/^Synthetic objects /{sub(/^Synthetic objects /,"");print}' "$out/withdraw.log")
 run "$out/tasks.log" ../../../dmp/scripts/synthetic/withdrawal-live.sh
 grep '^--- PASS: TestEraseDelivery (' "$out/withdraw.log"
-for name in Claim Blocked Stale;do grep -q "^--- PASS: TestErase$name (" "$out/tasks.log";done
+for name in Claim Blocked Stale Queue;do grep -q "^--- PASS: TestErase$name (" "$out/tasks.log";done
 for name in Atomic LostReply Binding Concurrent;do grep -q "^--- PASS: TestWithdrawal$name (" "$out/tasks.log";done
 tasks=$(awk '/^Evidence /{sub(/^Evidence /,"");print}' "$out/tasks.log")
 run "$out/consent.log" ../../../dmp/scripts/synthetic/consent.sh
