@@ -129,3 +129,12 @@ UTC 候选 `9656b79313a6c9681c909d126f75be98a1876f9e` 初测缺 occurred_at 未�
 - `sh ssp/scripts/synthetic/projection.sh` 使用 MariaDB 13.1、ClickHouse 26.9-alpine 的独立容器和回环端口，带 race 的 ledger 包重启前 35 个顶层测试、两库重启后新进程重跑恢复测试 1 次，零跳过。覆盖并集 682/749（91.1%），projection.go 67/76（88.2%）。原始记录 `$TMPDIR/projection.ZiyN00CD`。同候选 `go test -race -count=1 -cover ./identity` 95.9%，`go vet -tags projectionlive ./identity ./ssp/internal/ssp/ledger` 和对应 golangci-lint run --build-tags projectionlive 通过。初测缺 Projector，扩展取消测试漏导入 context，修正后复验。
 - TestProjectionCommit 注入分析写入失败时，曝光、应付、计费队列、流序号均回滚。成功重放沿用原 event_id，只入队一次。TestProjectionQuarantine 验证未知版本、同键不同内容、摘要损坏、额外字段和缺金额对的隔离，阻塞后续水位。TestProjectionAckFence 使用相同 auction/bid/imp 和不同真实 event_id，验证两租户独立、分析服务不可达、确认事务失败后重放。TestProjectionRecovery 代理转发真实 INSERT 后丢回复，水位为 0。重启后读回同一份内容才推进到 1，物理记录仍为 1。核对 USD 2500 micros、策略 3。
 - SSP 只处理本租户连续下一行。以 tenant/source/event_id 查询并比较完整字节，确认后更新本地水位。跨库无原子提交保证。并发或未决远端写仍可能产生相同物理行，视图按键折叠相同内容并排除多值冲突，原始分析表不承担账本职责。隔离行无自动跳过或修复。仅验证受控合成输入，未认证任意外部事件或消费方。未完成 DSP 源、双租户完全相同 event_id、真实乱序迟到退款、下游权限与删除、报表双读或完整故障矩阵。冻结 #3、#1 未计通过，新增仍 1/4。本轮未重跑默认 43、真库 35 包和既有 20 E2E。
+
+### 03.3 DSP 转化与迟到退款投影
+
+实测代码 `f0f36ca7141c5e3e0723247eb5ab0ae294182752`。仅隔离合成库挂载 DSP 触发器，签名 HTTP 经原 conversion Handler 写入 dsp_conversion。同一事务维护订单最高版本与累计退款并追加 Outbox，SSP 和 DSP 复用 `projectionlive` 下的 identity/projection。首次观察记录毛额，退款只记录累计新增部分，关联原转化。迟到低版本保留在源表，不重复扣减。缺少独立退款发生时钟时按接收时刻记录。重放以已提交队列为准，按不同到达顺序重建可能改变退款拆分。
+
+- `sh ssp/scripts/synthetic/projection.sh` 串行使用两组隔离 MariaDB 和 ClickHouse，带 race。SSP 35/35、DSP 9/9 顶层测试通过，两端分别重启两库后由新进程复测恢复各 1/1，零跳过。原始日志及 atomic profiles 在 `$TMPDIR/projection.ycMERC4S/{ssp,dsp}/`。各包按语句并集计算，ledger 616/674（91.4%），conversion 67/69（97.1%），共享 projection 合并两端 94/107（87.9%）。
+- `go vet -tags projectionlive ./identity/projection ./dsp/internal/dsp/conversion ./ssp/internal/ssp/ledger` 和 `golangci-lint run --build-tags projectionlive ./identity/projection ./dsp/internal/dsp/conversion ./ssp/internal/ssp/ledger` 均通过，lint 0 issues。
+- 首次真库调试发现 BIGINT 被编码为 JSON 字符串，显式转有符号整数后通过。TestProjectionVersions 按 v2、v1、v4、v3 到达，同版重放 200，冲突与累计倒退 409。两租户相同转化 event_id，A 的 6000、-400、-600 净值 5000 micros 与源最新版本一致，B 独立为 6000。两条退款均链接 A 的转化。A 空库支出账本、预留结算和预算账户保持零行，未验证非空账本余额。
+- TestProjectionRollback 验证入队失败源事务回滚。TestProjectionQuarantine 验证未知版本、内容冲突、损坏和无关联退款阻塞水位。TestProjectionRecovery 验证远端写入丢回复、确认失败与重启后恢复。跨库无原子保证，沿用 SSP 逻辑去重限制。未覆盖独立资金冲正、完整下游授权与删除或全量对账。冻结 #3 尚未计通过，新增仍为 1/4。本轮未重跑默认 43、真库 35 或原 20 E2E。
