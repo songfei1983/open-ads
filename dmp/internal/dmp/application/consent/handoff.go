@@ -65,6 +65,10 @@ func (a *Synthetic) Finalize(ctx context.Context, u Admission) error {
 // Serialize with BeginDeny on the same primary and subject row. No network
 // delivery happens under this lock. A failed commit never authorizes sending.
 func (a *Synthetic) transition(ctx context.Context, u Admission, start bool) (result error) {
+	// Export requires a separate resource authority, disclosure policy and watermark.
+	if u.expected.Purpose == "export" {
+		return ErrDenied
+	}
 	if !a.valid(u, u.claims.ExpiresAt) {
 		return ErrDenied
 	}

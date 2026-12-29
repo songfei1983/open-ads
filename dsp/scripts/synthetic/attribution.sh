@@ -32,6 +32,8 @@ grep 'unlink A=2 B=0 orders retained=4 receipt recovered' "$out/withdraw.log"
 grep 'unlink rollback links=4 receipts=0 pending' "$out/unknown.log"
 run "$out/tasks.log" ../../../dmp/scripts/synthetic/withdrawal-live.sh
 grep '^--- PASS: TestEraseDelivery (' "$out/withdraw.log"
+grep '^--- PASS: TestExportPreflight (' "$out/tasks.log"
+grep '^--- PASS: TestExportExpiry (' "$out/tasks.log"
 for name in Claim Blocked Stale Queue;do grep -q "^--- PASS: TestErase$name (" "$out/tasks.log";done
 for name in Atomic LostReply Binding Concurrent;do grep -q "^--- PASS: TestWithdrawal$name (" "$out/tasks.log";done
 tasks=$(awk '/^Evidence /{sub(/^Evidence /,"");print}' "$out/tasks.log")

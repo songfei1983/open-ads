@@ -40,7 +40,7 @@ func (a *Synthetic) commitWithdrawal(ctx context.Context, subject string) (resul
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE synthetic_consent SET denied=1,deny_epoch=deny_epoch+1,
  scope_bytes=NULL,expires_at=NULL,measurement_bytes=NULL,measurement_scope=NULL,measurement_until=NULL,
- disclosure_bytes=NULL,disclosure_until=NULL,lookup_ticket=NULL WHERE tenant=? AND subject_ref=?`, tenant, subject)
+ export_bytes=NULL,export_until=NULL,disclosure_bytes=NULL,disclosure_until=NULL,lookup_ticket=NULL WHERE tenant=? AND subject_ref=?`, tenant, subject)
 	if err != nil {
 		return err
 	}

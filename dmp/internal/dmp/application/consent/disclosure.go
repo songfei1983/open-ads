@@ -48,6 +48,9 @@ func grantEnd(ctx context.Context, tx *sql.Tx, s identity.ConsentScope, exclusiv
 		return time.Time{}, err
 	}
 	query := `SELECT expires_at FROM synthetic_consent WHERE tenant=? AND subject_ref=? AND deny_epoch=? AND deny_requested=0 AND denied=0 AND scope_bytes=? AND expires_at>UTC_TIMESTAMP(6)`
+	if s.Purpose == "export" {
+		query = `SELECT export_until FROM synthetic_consent WHERE tenant=? AND subject_ref=? AND deny_epoch=? AND deny_requested=0 AND denied=0 AND export_bytes=? AND export_until>UTC_TIMESTAMP(6)`
+	}
 	if s.Purpose == "measurement" {
 		query = `SELECT measurement_until FROM synthetic_consent WHERE tenant=? AND subject_ref=? AND deny_epoch=? AND deny_requested=0 AND denied=0 AND measurement_bytes=? AND measurement_until>UTC_TIMESTAMP(6)`
 	}
