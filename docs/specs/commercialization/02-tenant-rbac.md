@@ -204,3 +204,15 @@ b4fba0b4d47cead25a208818344be87d7d0197d1，仅 budgetprobe。SSP auction.Engine.
 
 - sh dsp/scripts/synthetic/budget.sh（race）3/3，TestTenantHTTPBid 0.12s、TestSSPTenantLoss 0.05s、TestTenantBidHolds 0.04s。go vet -tags budgetprobe 和 golangci-lint run --build-tags budgetprobe 覆盖 ./ssp/budgetprobe ./dsp/internal/dsp/lease ./dsp/internal/dsp/adapter/http，修正首轮 QF1001 后 0 issues。make migration-check 通过，make coverage COVERAGE_FLAGS=--check 默认 41/41 ≥85%。本机日志 $TMPDIR/spec02ssp.uhZnKsKC/{budget,migration,default}。
 - 入口为 SSP 引擎，未经过媒体请求 HTTP。DSP FixtureDecisioner 使用单独注册的合成快照，素材与审核状态为测试预置，未加载真实发布链，未激活暂停投影。两租户共享隔离的 MariaDB 和 Valkey 实例。组织映射、同租户其他广告主和媒体组织拒绝、组织审计及统一并发上传发布与异步消费尚未贯通。未重跑原 16 项真实 E2E 或全量真实集成，不计场景 2。
+
+### 02.4h · 媒体请求与已确认库存（场景 2 局部，仍 1/4）
+
+3e1002fffc47a34eb4b0f83a0f2fe1385caee1ad。inventorylive 显式装配 NewPublisherSupply，仅 POST /openrtb2/auction。会话指定媒体主及租户，supply 栅栏内检查实时 membership、角色和 epoch，SQL 按租户加载已发布快照，拒绝未确认 outbox。供给密钥必须唯一且属于同一个媒体主，只保留该属性广告位。复用原 HTTP 供给签名、防重放、广告位、域名和拍卖处理函数。每租户独立 Server，不切换进程全局快照。库存读取权限仅允许无 DSP 的请求核验，含 DSP 端点返回 503。HTTP 200 nbr=2 表示无填充，不计竞价成功。授权事务结束后只进行只读请求核验。
+
+实测真实 MariaDB 三库、Valkey、HTTP。首测 HTTP 404 want 400，原因是未消费 outbox，缺少清单版本。改用 SQLStore.PublishPending 发布到隔离 Valkey 并确认。请求读取 SQL 投影。两租户同 ID、同名并发，草稿 400，待确认 503，已确认 200。错签名 401，混用租户、同租户其他已发布媒体主密钥、角色撤销 404，旧 epoch 503。初次 lint 构造器复杂度超限已拆分。go vet -tags inventorylive 和 golangci-lint run --build-tags inventorylive 对 SSP adapter/http、control 通过，go test -count=1 -race -cover 分别 86.0%、86.2%。原始日志 $TMPDIR/spec02media.AvdyEDkc，迁移回退保留审计按预期报 1644。
+
+### 02.4i · 代理商固定复跑入口（部分证据）
+
+962d9e7ad7b6da65ce2a69119eda7419239a55da。sh console/scripts/synthetic/check.sh --agency 校验干净工作区与固定 HEAD，依次调用已有委派、上传、发布、浏览器、worker、媒体、预算脚本，拒绝缺项、重复或跳过。真实双租户并发执行 HTTP 上传、独立审核、暂停发布，共用同一轮私有文件、数据库和缓存验证消费、故障、重启及撤权。七阶段共 13 个顶层测试通过，包括 TestPublicationBrowser 5.10s、TestPausedWorkerLive 0.15s、TestPublisherSupplyLive 0.24s 和两组 A/B 并发子测试。DSP control 的 draftlive vet、lint 通过。make migration-check 通过，make coverage COVERAGE_FLAGS=--check 默认 41/41。临时日志 $TMPDIR/spec02-agency.3WrRoVaj。
+
+各阶段独立重建环境。结束打印 agency PENDING，退出零仅表示部分检查成功。仍缺少获准的媒体到广告主投放映射、由真实审核和资产生成的独立可投放 DSP 快照、对应回调归属和审计。既有预算阶段使用合成快照，未串联实际媒体入口。禁止将暂停投影激活。未复验原 16 个真实 E2E 和全量真实集成。
