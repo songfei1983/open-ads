@@ -78,3 +78,114 @@ func TestMeasurementV1EventUTC(t *testing.T) {
 		fields[name] = original
 	}
 }
+
+func eventFields(t *testing.T, kind string) map[string]json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(measurementExample(t)["event"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	f["event_type"], err = json.Marshal(kind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestMeasurementV1Types(t *testing.T) {
+	for _, kind := range []string{"bid", "win", "loss", "load", "impression", "viewable", "billable"} {
+		f := eventFields(t, kind)
+		if _, ok := identity.MeasurementKey(f); !ok {
+			t.Fatal(kind)
+		}
+		for _, id := range []string{"auction_id", "imp_id", "bid_id"} {
+			bad := maps.Clone(f)
+			delete(bad, id)
+			if _, ok := identity.MeasurementKey(bad); ok {
+				t.Fatal(kind, id)
+			}
+		}
+	}
+	f := eventFields(t, "opportunity")
+	delete(f, "bid_id")
+	if _, ok := identity.MeasurementKey(f); !ok {
+		t.Fatal("pre-bid")
+	}
+	delete(f, "imp_id")
+	if _, ok := identity.MeasurementKey(f); ok {
+		t.Fatal("missing imp")
+	}
+	for _, bad := range []string{"", "null", "1", `""`, `"IMPRESSION"`, `"unknown"`} {
+		f := eventFields(t, "impression")
+		f["event_type"] = json.RawMessage(bad)
+		if _, ok := identity.MeasurementKey(f); ok {
+			t.Fatal(bad)
+		}
+	}
+}
+
+func TestMeasurementV1Nullable(t *testing.T) {
+	for _, name := range []string{"config_version", "policy_version", "model_version", "experiment_version"} {
+		f := eventFields(t, "impression")
+		f[name] = json.RawMessage("null")
+		if _, ok := identity.MeasurementKey(f); !ok {
+			t.Fatal(name)
+		}
+		for _, bad := range []string{"false", "{}", "0", `""`} {
+			f[name] = json.RawMessage(bad)
+			if _, ok := identity.MeasurementKey(f); ok {
+				t.Fatal(name, bad)
+			}
+		}
+		delete(f, name)
+		if _, ok := identity.MeasurementKey(f); ok {
+			t.Fatal("missing", name)
+		}
+	}
+	for _, name := range []string{"synthetic", "event_type"} {
+		f := eventFields(t, "impression")
+		delete(f, name)
+		if _, ok := identity.MeasurementKey(f); ok {
+			t.Fatal(name)
+		}
+	}
+}
+
+func TestMeasurementV1Refund(t *testing.T) {
+	f := eventFields(t, "click")
+	for _, id := range []string{"auction_id", "imp_id", "bid_id"} {
+		delete(f, id)
+	}
+	if _, ok := identity.MeasurementKey(f); !ok {
+		t.Fatal("unmatched click")
+	}
+	f["event_type"] = json.RawMessage(`"conversion"`)
+	f["amount_micros"] = json.RawMessage("6000")
+	f["currency"] = json.RawMessage(`"USD"`)
+	link, ok := identity.MeasurementKey(f)
+	if !ok {
+		t.Fatal("purchase")
+	}
+	r := maps.Clone(f)
+	r["event_type"] = json.RawMessage(`"refund"`)
+	r["amount_micros"] = json.RawMessage("-1000")
+	r["event_id"] = json.RawMessage(`"refund-a"`)
+	if !identity.RefundOf(r, f, link) || identity.RefundOf(r, f, identity.EventKey{}) {
+		t.Fatal("link")
+	}
+	for name, value := range map[string]string{"tenant": `"other"`, "source": `"other"`, "event_id": `"event-a"`, "currency": `"EUR"`, "amount_micros": "-6001", "bid_id": "42"} {
+		bad := maps.Clone(r)
+		bad[name] = json.RawMessage(value)
+		if identity.RefundOf(bad, f, link) {
+			t.Fatal(name)
+		}
+	}
+	r["amount_micros"] = json.RawMessage("1000")
+	if identity.RefundOf(r, f, link) {
+		t.Fatal("positive refund")
+	}
+}
