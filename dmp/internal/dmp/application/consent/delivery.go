@@ -8,15 +8,18 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/songfei1983/open-ads/identity"
 )
 
-// Outbound sends only opaque synthetic tickets. Endpoints and both identities
+// Outbound supports opaque receipts and one fixed synthetic lookup profile. Endpoints and both identities
 // are fixed by the local harness, never by a request or redirect.
 type Outbound struct {
+	lookup          *identity.ConsentScope
 	a               *Synthetic
 	recipient, base string
 	client          *http.Client
@@ -26,12 +29,27 @@ func (a *Synthetic) bind(recipient string, port int, server *x509.Certificate, c
 	roots := x509.NewCertPool()
 	roots.AddCert(server)
 	tr := &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, Certificates: []tls.Certificate{client}}}
-	return &Outbound{a, recipient, fmt.Sprintf("https://127.0.0.1:%d/", port), &http.Client{Transport: tr, Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	return &Outbound{nil, a, recipient, fmt.Sprintf("https://127.0.0.1:%d/", port), &http.Client{Transport: tr, Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+}
+
+// bindLookup binds one trusted SSP contract to one immutable request grant.
+// No caller-provided labels, consent strings or signatures are serialized.
+func (a *Synthetic) bindLookup(s identity.ConsentScope, port int, server *x509.Certificate, client tls.Certificate) (*Outbound, error) {
+	if s.Purpose != "audience_lookup" || s.Recipient != "ssp-a" || s.Tenant != a.authority.tenant || s.Provider != "partner" || s.Region != "test" {
+		return nil, ErrDenied
+	}
+	if server == nil || port < 1 || port > 65535 {
+		return nil, ErrDenied
+	}
+	o := a.bind(s.Recipient, port, server, client)
+	o.lookup = &s
+	o.base += "internal/v1/synthetic-lookup/"
+	return o, nil
 }
 
 func (o *Outbound) Send(ctx context.Context, u Admission) error {
 	s := u.expected
-	if s.Recipient != o.recipient {
+	if s.Recipient != o.recipient || (o.lookup != nil && s != *o.lookup) {
 		return ErrDenied
 	}
 	if err := o.a.transition(ctx, u, true); err != nil {
@@ -49,7 +67,7 @@ func (o *Outbound) Send(ctx context.Context, u Admission) error {
 
 // Reconcile permits only receipt lookup, even after withdrawal or expiry.
 func (o *Outbound) Reconcile(ctx context.Context, s identity.ConsentScope) error {
-	if s.Tenant != o.a.authority.tenant || s.Recipient != o.recipient || !validSubject(s.SubjectRef) {
+	if (o.lookup != nil && s != *o.lookup) || s.Tenant != o.a.authority.tenant || s.Recipient != o.recipient || !validSubject(s.SubjectRef) {
 		return ErrDenied
 	}
 	return o.receipt(ctx, s, http.MethodGet)
@@ -60,6 +78,12 @@ func (o *Outbound) receipt(ctx context.Context, s identity.ConsentScope, method 
 	req, err := http.NewRequestWithContext(ctx, method, o.base+id, nil)
 	if err != nil {
 		return ErrPending
+	}
+	if o.lookup != nil && method == http.MethodPost {
+		const label = `{"segments":[{"id":"synthetic-sports"}]}`
+		req.Header.Set("Content-Type", "application/json")
+		req.Body = io.NopCloser(strings.NewReader(label))
+		req.ContentLength = int64(len(label))
 	}
 	res, err := o.client.Do(req)
 	if err != nil {
