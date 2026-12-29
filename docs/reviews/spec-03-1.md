@@ -68,3 +68,12 @@ BeginDeny 不代表撤回完成。当前仅覆盖签发时检查，同一进程�
 - TestHandoffOrder 用两个独立 Go 测试进程，各自装配 DMP application 和独立连接池。验证先拒绝再登记、并发重复登记后撤回、撤回后拒发和重复取消。TestHandoffInvalid 覆盖错签、错范围、过期、epoch 改变。TestHandoffFaults 注入登记 SQL 失败、错误接收者和不受信客户端，日志中 TLS 握手失败符合预期。
 - TestDelivery 并发争用只产生一次 POST。TestLostReceipt 在接收方写入回执后断开，另一租户同引用独立过期和取消。TestReceiptRestart 重启后只用 GET 回查，重复确认无重发。仅回环 TLS 1.3 双向认证，传输不透明票据，接收方使用同一隔离库独立表。未验证独立接收方存储、生产服务进程、实际身份载荷或全部出口。没有可证回执的 sending 仍需后续人工核查机制。
 - `go test -race -count=1 -cover ./identity ./dmp/internal/dmp/application/consent` 分别 92.3%、100%。`go vet -tags consentlive ./dmp/internal/dmp/application/consent` 和 `golangci-lint run --build-tags consentlive ./dmp/internal/dmp/application/consent` 通过。仅测试标签与隔离脚本变动，未复跑默认 42、集成 35 和既有 20 E2E。新增冻结场景仍 0/4。
+
+### 03.2 单 imp 合成 HTTP 场景 #2（2026-12-29 19:19 JST）
+
+解析及核心清单 `de4b372ed7823907a198f67fcaa176a338067cc4`，实测代码 `861669d5aaf6dd80fe7ad6be072a52aabde6503b`。冻结新增 **1/4**，本次只计 #2。
+
+- `go test -tags measurementlive -race -count=1 -v -run '^TestSingleImpHTTP$' ./ssp/internal/ssp/adapter/http` 通过 10/10 子例，无跳过。工作区同一测试进程两个独立回环 HTTP 服务。签名 POST /openrtb2/auction 使用已激活合成清单，SSP 验签、核对供给和广告位，按 DSP ID 与 URL 限制扇出，重新签名 POST /openrtb2/bid。DSP 真实座席验签、解析、最小请求体逐字节比对，采用默认无出价处理。成功用例同时断言 DSP 收到一次并返回 200。没有实际投放、预算或账本操作。
+- 合法双节点顺序、大小写归一、可选字段剥离、缺失链、禁止透传、未列入合同的 sid、错误类型、错误版本、环路、长度越限与缺少上下文合同。另直接请求 DSP，未签名 401，合法签名附加 user 400。最小载荷仅新拍卖 ID、固定 imp ID、banner 宽高与可选精确授权链。未传 language。合成敏感值未在捕获的服务日志出现。04 可复用 `identity/schain.Read` 和测试金样，Origin 为 source.schain，Trust 始终 unknown，缺失链为 nil。域名采用 ASCII 多标签，sid 拒绝空白与控制字符，输入限 256 KiB、深度 32、节点 1–16。
+- `go test -tags measurementlive -race -count=1 -cover ./identity/schain ./ssp/internal/ssp/auction ./ssp/internal/ssp/adapter/http ./dsp/internal/dsp/adapter/http` 依次 95.2%、85.7%、86.6%、86.3%。上述包加 ./dsp/measurementtest 的 `go vet -tags measurementlive`、`golangci-lint run --build-tags measurementlive` 通过。首次缺解析器与 DSP 装配，lint 报复杂度等问题，拆分后通过。默认首轮 42/43，auction 84.88%，标签下 DSP HTTP 83.3%。补端点错配、签名后非最小请求与超限测试，候选 `make coverage COVERAGE_FLAGS=--check` 43/43（含新增 schain 72/74）。记录见 `$TMPDIR/measurement.imSo9upZ` 下 default.log、tagged.log、default-final.log、tagged-final.log、http.log。
+- 仅 measurementlive 显式组装，原默认入口保持兼容。此路径只测上下文 banner，身份一律关闭。未接入独立身份出口、训练或事件存储，未证明生产 mTLS、跨进程服务或完整日志链。#1 仍须独立接收服务、分用途实时门禁和逐出口验收，既有回环票据不计。未重跑真库 35、原 20 E2E 或其余 3 个新增场景，最终目标 24/24。
