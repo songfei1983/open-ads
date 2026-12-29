@@ -181,3 +181,11 @@ UTC 候选 `9656b79313a6c9681c909d126f75be98a1876f9e` 初测缺 occurred_at 未�
 - 实际购买恰在点击时，未改动的 deployments/demo/performance.sql 与 ClickHouse 一致，2 曝光、1 点击、成本 2000、净值 6000−1000=5000 micros，CTR 0.5、CPC 0.002 USD、ROAS 2.5。其余位置为只读时间偏移对照，旧查询仅替换订单视图，ClickHouse 使用相同偏移。−1、604799999999、604800000000 微秒对应 ROAS 0、2.5、0。未伪造三笔实际购买。零点击租户原 SQL 的 CPC 为 NULL，ClickHouse 零曝光、点击和成本分母均用表达式负控验证 NULL，未声称有实际零成本订单。
 - 带 race 的订单路径及原 19 项授权套件通过，按包汇总 synthetic 26/28、consent 264/303。`sh dsp/scripts/synthetic/worker.sh --report` 独立复测无订单双读与成熟度 0→1，日志 `$TMPDIR/tmp.H9OYXQlBBF`。对 ./dsp/internal/dsp/control、./dmp/synthetic、./dmp/internal/dmp/application/consent 执行 `go vet -tags draftlive,inventorylive,reportlive,consentlive` 与 `golangci-lint run --build-tags draftlive,inventorylive,reportlive,consentlive` 均通过。
 - 当前为本地离线核验，未验证连续水位、撤回删除、越权导出或生产接线。#1、#4 未计，新增仍 2/4。
+
+### 03.4 订单和分析许可撤回，专用分析库清理
+
+候选 `20c818e1cd29587d08a5fe53e9b47416369bd121`。执行 `sh dsp/scripts/synthetic/attribution.sh`（含 `worker.sh --withdraw`、独立未撤回双读及原 19 项 DMP 回归），race 通过，日志 `$TMPDIR/attribution.xeBvPzKx`。合并同包语句覆盖 synthetic 32/35（91.4%）、consent 266/304（87.5%）。对 ./dsp/internal/dsp/control、./dmp/synthetic、./dmp/internal/dmp/application/consent 执行 `go vet -tags draftlive,inventorylive,reportlive,consentlive` 与 `golangci-lint run --build-tags draftlive,inventorylive,reportlive,consentlive` 通过。
+
+- 先测缺 Prepare 和 Withdraw。拆开准入与实际发送，保留实时 finalize。真实订单与分析交付各成功一次后，另持两份已准入请求，连续撤回两次，SQL deny_epoch 从 1 到 2，两个用途的 scope 和到期字段清空，旧请求无法发送，新准入、重放和重新授权均拒绝，已完成票据保留。另一合成主体两次发送结果未知，撤回后两条 sending 仍在，未排空且未重发。
+- 首次尝试运行时建用户被 ClickHouse 拒绝，改为只在本次无外网容器启动时挂载无 SELECT 权限的 restricted 用户。分析行仍存在时，TSV 读取及 CSV 导出均返回 497 ACCESS_DENIED、零行输出。受限账号本来就无权限，未验证应用层动态 RBAC 或原有授权读者的撤权。
+- 隔离脚本对单主体专用 MergeTree 执行同步删除，合成 USD v1 可见行 1→0。前后两租户支出及应付行数、金额和交付记录状态、数量、票据校验和一致。已核对目标租户支出及应付各 2000 micros。此处为脚本清理，未实现持续删除传播、备份/磁盘物理擦除、源点击和订单去关联、跨副本恢复或完整导出流程。未运行全量门禁，冻结 #1/#4 均未计，仍为 2/4。
