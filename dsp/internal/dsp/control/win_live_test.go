@@ -14,16 +14,7 @@ import (
 )
 
 func paidPair(t *testing.T) (*workerProbe, [2]deliveryCase, [2]*mediaFlow, [2]string, [2]string) {
-	key := func() string { return rand.Text() + rand.Text() }
-	p := workerFixture(t, &delegation{openDraftProbe(t), key(), key(), key()})
-	a, _ := p.event(t, p.a)
-	if err := p.worker.Reconcile(t.Context(), p.owner, p.adv, a); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := p.worker.Next(t.Context(), p.agent, p.adv); err != nil {
-		t.Fatal(err)
-	}
-	pair := p.routes(t)
+	p, pair := preparedPair(t)
 	var flows [2]*mediaFlow
 	var events, frames [2]string
 	for i, c := range pair {
@@ -236,4 +227,19 @@ func verifyLinks(t *testing.T, p *workerProbe, pair [2]deliveryCase, flows [2]*m
 	}
 	verifyOrders(t, p, pair, refs)
 	return clicks
+}
+
+func preparedPair(t *testing.T) (*workerProbe, [2]deliveryCase) {
+	t.Helper()
+	key := func() string { return rand.Text() + rand.Text() }
+	p := workerFixture(t, &delegation{openDraftProbe(t), key(), key(), key()})
+	a, _ := p.event(t, p.a)
+	if err := p.worker.Reconcile(t.Context(), p.owner, p.adv, a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.worker.Next(t.Context(), p.agent, p.adv); err != nil {
+		t.Fatal(err)
+	}
+	pair := p.routes(t)
+	return p, pair
 }

@@ -3,6 +3,11 @@
 set -eu
 cd "$(dirname "$0")"
 . ../../../identity/rbac/synthetic-db.sh
+report=no
+if [ "${1:-}" = --report ]; then
+ report=yes
+ set -- --win
+fi
 measurement=no
 if [ "${1:-}" = --measurement ]; then
  measurement=yes
@@ -56,6 +61,7 @@ if [ "$measurement" = yes ]; then
  apply_sql "$supply" ../../../ssp/scripts/synthetic/projection.sql
  apply_sql "$demand" projection.sql
 fi
+if [ "$report" = yes ];then case_name=TestReportSource;fi
 set --
 if [ "$case_name" = TestPublisherWin ]; then
  profile="$PRIVATE_ASSETS/supply.out"
@@ -74,3 +80,4 @@ if reason=$(apply_sql "$demand" 000004_delivery.down.sql 2>&1); then exit 1; fi
 printf '%s\n' "$reason" | grep '1644.*retain synthetic delivery audit'
 
 if [ "$measurement" = yes ]; then . ./measurement.inc; fi
+if [ "$report" = yes ]; then . ./report.inc; fi
