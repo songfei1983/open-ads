@@ -138,3 +138,12 @@ UTC 候选 `9656b79313a6c9681c909d126f75be98a1876f9e` 初测缺 occurred_at 未�
 - `go vet -tags projectionlive ./identity/projection ./dsp/internal/dsp/conversion ./ssp/internal/ssp/ledger` 和 `golangci-lint run --build-tags projectionlive ./identity/projection ./dsp/internal/dsp/conversion ./ssp/internal/ssp/ledger` 均通过，lint 0 issues。
 - 首次真库调试发现 BIGINT 被编码为 JSON 字符串，显式转有符号整数后通过。TestProjectionVersions 按 v2、v1、v4、v3 到达，同版重放 200，冲突与累计倒退 409。两租户相同转化 event_id，A 的 6000、-400、-600 净值 5000 micros 与源最新版本一致，B 独立为 6000。两条退款均链接 A 的转化。A 空库支出账本、预留结算和预算账户保持零行，未验证非空账本余额。
 - TestProjectionRollback 验证入队失败源事务回滚。TestProjectionQuarantine 验证未知版本、内容冲突、损坏和无关联退款阻塞水位。TestProjectionRecovery 验证远端写入丢回复、确认失败与重启后恢复。跨库无原子保证，沿用 SSP 逻辑去重限制。未覆盖独立资金冲正、完整下游授权与删除或全量对账。冻结 #3 尚未计通过，新增仍为 1/4。本轮未重跑默认 43、真库 35 或原 20 E2E。
+
+### 03.3 同一分析端与非空账本联合核对
+
+实测代码 `47ec838907d54e27ca56160f43b48644f756949c`。运行 `sh dsp/scripts/synthetic/worker.sh --measurement`，复用 TestPausedWorkerLive 和 TestFrozenFinance，两个独立源库在计费前装载分析触发器，共用一个隔离 ClickHouse。带 race 的 TestJointProjection 在重启前后各通过一次。主日志 `$TMPDIR/tmp.cj5M1gfwKf` 记录子日志目录，1644 为既有保留交付审计的预期回退拒绝。
+
+- 两租户 SSP 应付按 source_event_id 核对各 60 micros。DSP 每笔原扣款 60，由原双人审批及资金执行器独立冲正 -20、-30，按 reverses_entry_id 关联，净额 40、30。重启前后对比两组原条目、冲正、曝光引用与金额摘要一致。
+- 同租户另经签名 HTTP 提交合成订单 v2 再 v1，同版重放 200、冲突 409。两租户转化 ID 相同，逐条核对 6000 和关联退款 -400，净额各 5600。订单独立于计费活动，未证明点击归因。资金冲正只在权威账本核对，未把它当作归因退款或新增资金执行器。
+- 两次退款写入后丢回复，重启双源与分析库，新进程恢复。首租户额外注入分析队列坏版本，重复隔离且水位保持 2，另一租户可恢复。未强制消费者在提交窗口崩溃，冻结 #3 暂不计通过，仍 1/4。
+- `sh ssp/scripts/synthetic/projection.sh` 复测通过，原始证据 `$TMPDIR/projection.OmFyPrTI`，ledger 616/674、conversion 67/69、共享 projection 94/107，均超过 85%。对 ./dsp/internal/dsp/conversion、./identity/projection 和 ./ssp/internal/ssp/ledger 执行 `go vet -tags projectionlive,financeprojection` 与 `golangci-lint run --build-tags projectionlive,financeprojection` 通过。未运行无关全量门禁。
