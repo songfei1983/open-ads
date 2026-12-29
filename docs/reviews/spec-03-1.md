@@ -156,3 +156,11 @@ UTC 候选 `9656b79313a6c9681c909d126f75be98a1876f9e` 初测缺 occurred_at 未�
 - 强杀后及两 MariaDB 和 ClickHouse 重启后 ack 仍为 1。新进程回查已有内容、本地确认到 2，每租户物理和逻辑行数均保持 3。按曝光 ID 核对应付 60，逐笔核对扣款 60 及关联冲正 -20、-30，净额 40、30。前后账本引用及金额摘要相同。独立转化 6000 与关联退款 -400 对应源净值 5600。
 - A 的下一条坏版本连续两次隔离，ack 保持 2。B 继续接收 v4、迟到 v3、重复 v4，累计退款 1000，只追加 -600，按原转化 ID 读取物理与逻辑退款明细均为 [-600,-400]，净值 5000，ack 3。
 - `sh ssp/scripts/synthetic/projection.sh` 带 race，覆盖独立丢回复、错误内容、回滚和重启，记录 `$TMPDIR/projection.3HDS0NEZ`。ledger 616/674、conversion 67/69、共享 projection 94/107。对 ./dsp/internal/dsp/conversion、./identity/projection、./ssp/internal/ssp/ledger 执行 `go vet -tags projectionlive,financeprojection` 和 `golangci-lint run --build-tags projectionlive,financeprojection` 通过。仅测试代码和隔离脚本变化。未验证任意并发写入下的物理唯一性，未宣称跨库原子、真实点击归因、生产上线或全量门禁通过。
+
+### 03.4 点击、支出与成熟度离线双读
+
+候选 `07f37ee1bf7f27bb6ae357832e654af5d2e1ebff`。实测 `sh dsp/scripts/synthetic/worker.sh --report`，带 race 的 TestPausedWorkerLive 与 TestReportSource 通过，零跳过。主日志 `$TMPDIR/tmp.63zCRxKFwg`，对照在 `$TMPDIR/spec02-publish.lzWD5VrU/{base,want,got}{0,1}`。1644 是预期的审计保留检查。初次仅跑通真实源，随后补齐离线脚本并拆分测试函数。`go vet -tags draftlive,inventorylive ./dsp/internal/dsp/control` 和 `golangci-lint run --build-tags draftlive,inventorylive ./dsp/internal/dsp/control` 通过。仅测试与隔离脚本，无新增核心包，未复跑全量覆盖门禁。
+
+- 合成审批活动走真实 HTTP 竞价、曝光和计费，每租户两笔 DSP 账本成本共 2000 micros。首租户实际点击并重放，去重后一次。两源停止写入后复制指定表到无外网的离线 MariaDB，运行未改动的 deployments/demo/performance.sql。以 SQL 匹配后的每曝光最小列在独立 ClickHouse 重算，不传 click_ref。混合视图 16 行含非合成标记、错误版本及 EUR 负控，按 v1、synthetic、USD 过滤，分租户、广告主、活动比较。
+- 本次以实际点击时刻固定两端 UTC 截止，Unix 微秒 1799162799988441、1799162799988442，分别为满七天前一微秒及满七天。两端成熟数从 0 变 1，CTR 0.5、CPC 0.002 USD。无点击租户 CTR 0，CPC 为未知。运行间点击时钟不同。仅静态快照，不代表连续水位或独立 ClickHouse 原始事件关联。
+- 当前授权仍拒绝 attribution，明确断言订单表为空。未关联购买 6000、退款 1000 或验证 ROAS 2.5。未覆盖购买窗口上下界、零曝光与零成本、删除及越权导出。冻结 #4 未通过，新增仍 2/4。
