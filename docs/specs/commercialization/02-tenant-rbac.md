@@ -197,3 +197,10 @@ f5cf39a0e6c013cc57ae0b28d67ba0900877fece 仅新增 budgetprobe 测试及隔离�
 - sh dsp/scripts/synthetic/budget.sh（race）TestTenantHTTPBid 0.12s、TestTenantBidHolds 0.04s，2/2。独立 MariaDB 和 Valkey。交换引用、错误密钥、重复 ref、错行各 403。双侧插入故障各 500，预留和回执不变。恢复后各 200，日及终身冻结额依次 (60,60) → (0,60) → (0,0)，每租户结算行 0 → 2。重建 HTTP 服务和 SQLBudgetStore 后重新签名重放仍各 2 行，未重启数据库或 Valkey。
 - go vet -tags budgetprobe 和 golangci-lint run --build-tags budgetprobe 对 ./dsp/internal/dsp/lease 与 ./dsp/internal/dsp/adapter/http 通过，首轮关闭错误检查与复杂度问题已修正。make migration-check 通过，make coverage COVERAGE_FLAGS=--check 默认 41/41 ≥85%（最后仅调整标签内测试库标记检查）。本机日志 $TMPDIR/spec02http.s15gV9IM/{http,migration,default}。
 - 仍需 SSP 发起真实竞价和回调、实际组织映射及跨组织拒绝、统一并发 E2E。错行测试仅覆盖预配边界。未验证计费、跨进程 nonce 或生产鉴权，未重跑原全量真实集成及 E2E。
+
+### 02.4g · SSP 引擎并发竞价及失标回调（场景 2 局部，仍 1/4）
+
+b4fba0b4d47cead25a208818344be87d7d0197d1，仅 budgetprobe。SSP auction.Engine.Run 以相同 auction、placement 和 seat ID 并发向两个本机 DSP POST /openrtb2/bid。引擎使用端点密钥签名，测试 RoundTripper 限定目标 IP、端口、方法及路由并填写固定席位头。交换密钥两侧均实测 401。合法报价均为 60000 CPM micros，通过 SSP 素材和回调检查。RejectWinner 后仅允许一条 LossExchangeFilter 通知，Engine.Notify 分别向各自响应 LURL 发送两次签名 GET，均 200。直接核对真实 Valkey 日及终身冻结额 (60,60) → (0,60) → (0,0)，MariaDB 结算行 (0,0) → (2,0) → (2,2)，两个租户 SUM(spent_micros) 始终为零。
+
+- sh dsp/scripts/synthetic/budget.sh（race）3/3，TestTenantHTTPBid 0.12s、TestSSPTenantLoss 0.05s、TestTenantBidHolds 0.04s。go vet -tags budgetprobe 和 golangci-lint run --build-tags budgetprobe 覆盖 ./ssp/budgetprobe ./dsp/internal/dsp/lease ./dsp/internal/dsp/adapter/http，修正首轮 QF1001 后 0 issues。make migration-check 通过，make coverage COVERAGE_FLAGS=--check 默认 41/41 ≥85%。本机日志 $TMPDIR/spec02ssp.uhZnKsKC/{budget,migration,default}。
+- 入口为 SSP 引擎，未经过媒体请求 HTTP。DSP FixtureDecisioner 使用单独注册的合成快照，素材与审核状态为测试预置，未加载真实发布链，未激活暂停投影。两租户共享隔离的 MariaDB 和 Valkey 实例。组织映射、同租户其他广告主和媒体组织拒绝、组织审计及统一并发上传发布与异步消费尚未贯通。未重跑原 16 项真实 E2E 或全量真实集成，不计场景 2。
