@@ -28,3 +28,6 @@ wait_db "$demand"
 ports
 joint after
 cmp "$PRIVATE_ASSETS/before.log.snap" "$PRIVATE_ASSETS/after.log.snap"
+test "$(grep -c 'SIGKILL confirmed' "$PRIVATE_ASSETS/before.log")" -eq 2
+test "$(grep -c 'ack=2 physical=3 logical=3 refund=1' "$PRIVATE_ASSETS/after.log")" -eq 2
+grep 'late cumulative refund=' "$PRIVATE_ASSETS/after.log"

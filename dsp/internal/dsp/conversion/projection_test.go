@@ -243,6 +243,11 @@ func TestProjectionRecovery(t *testing.T) {
 // Let the real ClickHouse endpoint finish the insert before losing its reply.
 func dropRefundReply(t *testing.T, db *sql.DB, tenant string) {
 	t.Helper()
+	refundProxy(t, db, tenant, func() {})
+}
+
+func refundProxy(t *testing.T, db *sql.DB, tenant string, onCommitted func()) {
+	t.Helper()
 	var written atomic.Bool
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, err := io.ReadAll(r.Body)
@@ -268,6 +273,7 @@ func dropRefundReply(t *testing.T, db *sql.DB, tenant string) {
 		}
 		if bytes.HasPrefix(b, []byte("INSERT ")) {
 			written.Store(true)
+			onCommitted()
 			panic(http.ErrAbortHandler)
 		}
 		if _, err := w.Write(data); err != nil {

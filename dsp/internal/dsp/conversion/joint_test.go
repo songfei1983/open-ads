@@ -36,14 +36,7 @@ func jointDB(t *testing.T, key, name string) *sql.DB {
 func TestJointProjection(t *testing.T) {
 	d := jointDB(t, "RBAC_DEMAND_ADDR", "dsp_db")
 	s := jointDB(t, "RBAC_SUPPLY_ADDR", "ssp_db")
-	var tenants string
-	if err := d.QueryRowContext(t.Context(), "SELECT GROUP_CONCAT(DISTINCT LOWER(HEX(tenant_id)) ORDER BY tenant_id) FROM advertiser_spend_audit WHERE amount_micros IN (-20,-30)").Scan(&tenants); err != nil {
-		t.Fatal(err)
-	}
-	pair := strings.Split(tenants, ",")
-	if len(pair) != 2 {
-		t.Fatal("missing finance tenants")
-	}
+	pair := financeTenants(t, d)
 	var purchase string
 	for _, id := range pair {
 		var entry, rev, imp string
@@ -70,10 +63,12 @@ func TestJointProjection(t *testing.T) {
 			post(2, 500, 409)
 			next(t, q)
 			next(t, p)
-			dropRefundReply(t, d, id)
+			killRefundConsumer(t, d, id)
 			continue
 		case "after":
+			verifyWindow(t, d, id, 1)
 			next(t, p)
+			verifyWindow(t, d, id, 2)
 		default:
 			t.Fatal("invalid phase")
 		}
@@ -90,6 +85,8 @@ func TestJointProjection(t *testing.T) {
 		t.Logf("payable=60 charge=60 correction=%d net=%d gross=6000 attribution_refund=-400", correction, 60+correction)
 		if id == pair[0] {
 			checkBadVersion(t, d, p, id)
+		} else {
+			checkLateRefund(t, d, p, id, purchase)
 		}
 	}
 }
@@ -122,4 +119,37 @@ func checkBadVersion(t *testing.T, d *sql.DB, p *projection.Projector, id string
 	if queryCH(t, "SELECT count() FROM synthetic_raw WHERE tenant='"+id+"'") != "3" {
 		t.Fatal("unexpected physical rows")
 	}
+}
+
+func checkLateRefund(t *testing.T, d *sql.DB, p *projection.Projector, id, purchase string) {
+	t.Helper()
+	post := liveSender(t, d, id)
+	post(4, 1000, 202)
+	post(3, 800, 202)
+	post(4, 1000, 200)
+	next(t, p)
+	if !errors.Is(p.Step(t.Context()), sql.ErrNoRows) {
+		t.Fatal("retroactive refund duplicated")
+	}
+	scalar(t, d, "SELECT ack FROM synthetic_stream WHERE tenant_id=UNHEX(?)", id, 3)
+	scalar(t, d, "SELECT gross_micros-refunded_micros FROM dsp_conversion WHERE tenant_id=UNHEX(?) AND event_version=4", id, 5000)
+	for _, table := range []string{"synthetic_raw", "synthetic_events"} {
+		if queryCH(t, "SELECT arraySort(groupArray(JSONExtractInt(payload,'amount_micros'))) FROM "+table+" WHERE tenant='"+id+"' AND source='dsp' AND JSONExtractString(payload,'conversion_event_id')='"+purchase+"'") != "[-600,-400]" {
+			t.Fatal("late refund mismatch", table)
+		}
+	}
+	t.Log("late cumulative refund=1000 deltas=-400,-600 net=5000 ack=3")
+}
+
+func financeTenants(t *testing.T, d *sql.DB) []string {
+	t.Helper()
+	var tenants string
+	if err := d.QueryRowContext(t.Context(), "SELECT GROUP_CONCAT(DISTINCT LOWER(HEX(tenant_id)) ORDER BY tenant_id) FROM advertiser_spend_audit WHERE amount_micros IN (-20,-30)").Scan(&tenants); err != nil {
+		t.Fatal(err)
+	}
+	pair := strings.Split(tenants, ",")
+	if len(pair) != 2 {
+		t.Fatal("missing finance tenants")
+	}
+	return pair
 }
