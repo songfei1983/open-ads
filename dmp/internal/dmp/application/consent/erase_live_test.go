@@ -117,8 +117,8 @@ func TestEraseDelivery(t *testing.T) {
 		t.Fatal("missing interrupted intent")
 	}
 	var n int
-	const pendingSQL = "SELECT COUNT(*) FROM synthetic_withdrawal_task WHERE state='pending' AND claim_id IS NOT NULL AND receipt IS NULL"
-	err := b.db.QueryRowContext(ctx, pendingSQL).Scan(&n)
+	const pendingSQL = "SELECT COUNT(*) FROM synthetic_withdrawal_task WHERE tenant=? AND subject_ref=? AND scope_digest=? AND deny_epoch=? AND action=? AND state='pending' AND claim_id IS NOT NULL AND receipt IS NULL"
+	err := b.db.QueryRowContext(ctx, pendingSQL, k.Tenant, k.SubjectRef, k.Scope, k.DenyEpoch, k.Action).Scan(&n)
 	if err != nil || n != 1 {
 		t.Fatal("missing pending claim")
 	}
@@ -130,7 +130,7 @@ func TestEraseDelivery(t *testing.T) {
 				t.Fatal("zero rows incorrectly confirmed")
 			}
 		}
-		must(t, b.db.QueryRowContext(ctx, pendingSQL).Scan(&n))
+		must(t, b.db.QueryRowContext(ctx, pendingSQL, k.Tenant, k.SubjectRef, k.Scope, k.DenyEpoch, k.Action).Scan(&n))
 		if n != 1 {
 			t.Fatal("unproven deletion lost pending claim")
 		}
