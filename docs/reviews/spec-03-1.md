@@ -77,3 +77,15 @@ BeginDeny 不代表撤回完成。当前仅覆盖签发时检查，同一进程�
 - 合法双节点顺序、大小写归一、可选字段剥离、缺失链、禁止透传、未列入合同的 sid、错误类型、错误版本、环路、长度越限与缺少上下文合同。另直接请求 DSP，未签名 401，合法签名附加 user 400。最小载荷仅新拍卖 ID、固定 imp ID、banner 宽高与可选精确授权链。未传 language。合成敏感值未在捕获的服务日志出现。04 可复用 `identity/schain.Read` 和测试金样，Origin 为 source.schain，Trust 始终 unknown，缺失链为 nil。域名采用 ASCII 多标签，sid 拒绝空白与控制字符，输入限 256 KiB、深度 32、节点 1–16。
 - `go test -tags measurementlive -race -count=1 -cover ./identity/schain ./ssp/internal/ssp/auction ./ssp/internal/ssp/adapter/http ./dsp/internal/dsp/adapter/http` 依次 95.2%、85.7%、86.6%、86.3%。上述包加 ./dsp/measurementtest 的 `go vet -tags measurementlive`、`golangci-lint run --build-tags measurementlive` 通过。首次缺解析器与 DSP 装配，lint 报复杂度等问题，拆分后通过。默认首轮 42/43，auction 84.88%，标签下 DSP HTTP 83.3%。补端点错配、签名后非最小请求与超限测试，候选 `make coverage COVERAGE_FLAGS=--check` 43/43（含新增 schain 72/74）。记录见 `$TMPDIR/measurement.imSo9upZ` 下 default.log、tagged.log、default-final.log、tagged-final.log、http.log。
 - 仅 measurementlive 显式组装，原默认入口保持兼容。此路径只测上下文 banner，身份一律关闭。未接入独立身份出口、训练或事件存储，未证明生产 mTLS、跨进程服务或完整日志链。#1 仍须独立接收服务、分用途实时门禁和逐出口验收，既有回环票据不计。未重跑真库 35、原 20 E2E 或其余 3 个新增场景，最终目标 24/24。
+
+### 03.2 冻结 #1 的单出口检查点（2026-12-29 19:26 JST）
+
+出口 `1b3049d94ea79162828d1329fc8b52bf385d3988`，收窄传输日志并复验 `1e93929710bc2407e8aa81aa79429428de74ffac`。仅 consentlive，新增 E2E 仍 **1/4**（#2）。
+
+DMP 按独立预置的 audience_lookup、ssp-a、测试地区与提供方绑定完整许可范围。签发和实时 Admit 后，另一 DMP application 测试进程可在相同授权主库 Finalize，发送副本在抢占时再次校验。TLS 1.3 双向认证 POST /internal/v1/synthetic-lookup/{ticket} 只携一枚固定合成标签。独立编译的 SSP 测试进程仅继承接收库地址和凭据，启动管道预绑定证书和用途隔离票据。SSP 严格校验载荷后使用现有 decodeSegments，独立 MariaDB 仅存唯一票据与匹配位。GET 仅确认回执。未向接收方传递授权签名或原始信号。
+
+- `sh dmp/scripts/synthetic/consent.sh` 两个独立 MariaDB 和 Valkey，race 11+3 必测全部通过。TestLookupExit、TestLookupFence、TestLookupSend、TestLookupRecovery 覆盖两个顺序、错签、过期、错接收方、未登记、缓存失联、无客户端证书、用途越权、回执丢失与重启。接收方已提交后断开，撤回保持待排空，重启三容器和进程后凭回执排空。前后各两条记录。标签覆盖按包同语句取并集，DMP 186/211（88.2%），SSP 单测 74.1%，加入独立服务进程后 77/85（90.6%）。证据 `$TMPDIR/consent.vfKbI3Eo`。
+- 两包 `go vet -tags consentlive` 和 `golangci-lint run --build-tags consentlive` 通过。`go test -race -cover -count=1 ./ssp/internal/ssp/dmp ./dmp/internal/dmp/application/consent` 默认分别 87.9%、100%。
+- 初测缺 bindLookup。首轮子进程因测试上下文先取消而被杀，改为关闭 stdin 后等待退出且硬限 30 秒。第二轮 SSP 71/85 未达标，补真实错误路径、方法和载荷。发现默认握手错误输出回环地址，已仅记录固定类别，成功运行的前后日志扫描未命中测试地址、标签、签名字段等指定模式。
+
+边界：新合成收件路由只验证接收和匹配，不允许标签再次使用。未接媒体请求触发的实际查询、DSP 身份披露、频控、计量、训练、导出或删除传播。其他用途只验证本出口拒绝装配，尚须逐个真实业务入口与事件检查。上下文降级沿用独立 #2 证据，未与本轮故障串联。未重跑默认 43、真库 35、原 20 E2E 或新增全量，最终目标 24/24。
