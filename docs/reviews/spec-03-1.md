@@ -93,3 +93,13 @@ DMP 按独立预置的 audience_lookup、ssp-a、测试地区与提供方绑定�
 ### 03.2 签名媒体触发查询
 
 候选 `f9df4fd32ca07d2c8daad293886d3540aeb0514c`，`sh dmp/scripts/synthetic/consent.sh` 在 `$TMPDIR/consent.jHDEcw56` 记录 15/15 race、DMP 201/229、SSP 收件 77/85、SSP HTTP 538/622。TestMediaLookup 启动独立 SSP 媒体测试进程，真实 POST /openrtb2/auction 验签、校验库存和来源后才触发双向 TLS 查询。只接受一种固定规范字节，SHA-256 输入为 synthetic-media/v1、NUL、已认证供给端 ID、NUL、signedSupplyBody，DMP 独立固定摘要 17cac85851be7b748ea019a3a82a8846e89e0c641c9aba9da30ef6935d28ff3e 及请求绑定 rtb-signed-1/1。该金样只表示合成操作方已登记的精确输入，未解析真实 CMP 信号。无签名 401，改 ID 或附加 user 只走匿名合同。两次重新签名的相同请求中首次匹配 SSP，另一个 DMP 实例撤回后第二次拒绝。四次合法供给均检查实际匿名 DSP 座席响应。尚无 DSP 标签披露，#1 未计通过。
+
+### 03.2 同一媒体请求的分用途披露检查点（2026-12-29 19:39 JST）
+
+许可 `957a9d0f2074918e1d0173f34f3ae3c5bc8490dd`，实测候选 `11feeba8e84dd02393ff57a1ee66856a0f104722`。冻结 #1 未计通过，新增仍 **1/4**。
+
+- 合成主库在同一主体撤回行上独立预置 audience_lookup → ssp-a 与 audience_disclosure → dsp-a。披露另有精确范围、修订、策略版本和截止时间。只在首次交付前允许预置。SSP 当场确认匹配后，DMP 才能按披露许可重新签发、验签、Admit、Finalize 并抢占独立交付。披露有效期取两份许可和本次匹配租约的最早截止，且受签发上限约束。普通票据与事后 GET 回执不能开启披露。两次提交共享 deny_epoch 和主体锁，各有唯一票据。
+- 真实签名媒体 POST /openrtb2/auction 触发 mTLS 查询和 SSP 独立匹配。DMP 直接向指定 DSP 独立接收进程 POST /internal/v1/synthetic-disclosure/{ticket}，只发送固定合成标签，使用固定客户端证书和独立短时 audience 签名。DSP 复用 trustedSegments，并在第三个 MariaDB 仅登记唯一回执。普通 /openrtb2/bid 仍只接受本测试的匿名最小请求，无披露许可、已撤回或丢回复时同样检查匿名响应。未把标签用于竞价决策。
+- `sh dmp/scripts/synthetic/consent.sh` 三个隔离 MariaDB、Valkey，race 必测 15+4 全过，无跳过。TestMediaLookup 正常送达一次后撤回，TestPurposeSplit 检查错绑定、先匹配、独立期限、撤回后拒发和取消，TestMediaNoDisclosure 证明仅有 SSP 匹配仍拒绝且不能追授。TestDSPUncertain 在 DSP 写入后断开，保持 pending，TestDSPRecovery 重启后只读回查两次并排空。全套重启前后均为 SSP 6 条、DSP 2 条（正常与丢回复各一）。检查合成服务日志与子进程退出状态，未启用生产事件、训练、广告投放或外部服务。
+- 同候选独立分包语句并集 DMP 235/266（88.3%），SSP 收件 77/85（90.6%），SSP HTTP 538/622（86.5%），DSP HTTP 428/501（85.4%）。接收包合并相应标签单测及独立进程覆盖，未借用默认覆盖。`make coverage COVERAGE_FLAGS=--check` 默认 43/43。consentlive 下 DMP consent、SSP dmp、DSP HTTP、identity/consenttest 及 measurementlive,medialive 下 SSP HTTP 均通过 go vet 和 golangci-lint run。证据 `$TMPDIR/consent.WlPfOh41`。最初 runner 漏列新测试被行数校验拦截，DSP 初次 420/501 未达标，补接收端拒绝、查询和未授权链路后复跑通过。
+- 仍为单个预绑定媒体金样、固定标签与测试进程。未证明通用 CMP 规范化、生产多副本、全部用途的真实业务出口及事件/训练/导出无泄漏、删除传播。未复跑全量真库 35 和既有 20 E2E，最终分母 24 不变。
