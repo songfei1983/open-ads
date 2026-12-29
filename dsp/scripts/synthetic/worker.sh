@@ -1,0 +1,36 @@
+#!/bin/sh
+# Dedicated primaries with independent ephemeral volumes and loopback ports.
+set -eu
+cd "$(dirname "$0")"
+. ../../../identity/rbac/synthetic-db.sh
+for file in ../../migrations/*.up.sql; do apply_sql "$demand" "$file"; done
+apply_sql "$demand" ../../../deployments/mariadb-init/03-seed-sandbox-tenant.sql
+apply_sql "$demand" 000001_campaign.up.sql
+for file in ../../../identity/migrations/00000[456]_*.up.sql; do apply_sql "$iam" "$file"; done
+apply_sql "$demand" 000002_upload.up.sql
+apply_sql "$demand" 000002_upload.down.sql
+apply_sql "$demand" 000002_upload.up.sql
+apply_sql "$demand" 000003_publication.up.sql
+apply_sql "$demand" 000003_publication.down.sql
+apply_sql "$demand" 000003_publication.up.sql
+PRIVATE_ASSETS=$(mktemp -d "${TMPDIR:-/tmp}/spec02-publish.XXXXXXXX")
+export PRIVATE_ASSETS
+echo "Synthetic objects $PRIVATE_ASSETS"
+vk=$(docker run --rm -d -p 127.0.0.1::6379 -e VALKEYCLI_AUTH="$RBAC_LIVE_PASSWORD" valkey/valkey:9.2-alpine sh -c 'exec valkey-server --save "" --appendonly no --requirepass "$VALKEYCLI_AUTH"')
+ids="$ids $vk"
+ready(){
+ n=0
+ until docker exec "$vk" valkey-cli ping 2>/dev/null | grep -q PONG; do
+ n=$((n+1)); [ "$n" -lt 60 ] || exit 1
+ sleep 1
+ done
+ PAUSED_ADDR=$(docker port "$vk" 6379/tcp)
+ export PAUSED_ADDR
+}
+ready
+go test -tags draftlive -race -count=1 -v -run '^TestPausedWorkerLive$' ../../internal/dsp/control
+for cid in $ids; do docker restart "$cid" >/dev/null; done
+for cid in "$iam" "$supply" "$demand"; do wait_db "$cid"; done
+ports
+ready
+go test -tags draftlive -race -count=1 -v -run '^TestPausedWorkerRestart$' ../../internal/dsp/control
