@@ -103,3 +103,11 @@ DMP 按独立预置的 audience_lookup、ssp-a、测试地区与提供方绑定�
 - `sh dmp/scripts/synthetic/consent.sh` 三个隔离 MariaDB、Valkey，race 必测 15+4 全过，无跳过。TestMediaLookup 正常送达一次后撤回，TestPurposeSplit 检查错绑定、先匹配、独立期限、撤回后拒发和取消，TestMediaNoDisclosure 证明仅有 SSP 匹配仍拒绝且不能追授。TestDSPUncertain 在 DSP 写入后断开，保持 pending，TestDSPRecovery 重启后只读回查两次并排空。全套重启前后均为 SSP 6 条、DSP 2 条（正常与丢回复各一）。检查合成服务日志与子进程退出状态，未启用生产事件、训练、广告投放或外部服务。
 - 同候选独立分包语句并集 DMP 235/266（88.3%），SSP 收件 77/85（90.6%），SSP HTTP 538/622（86.5%），DSP HTTP 428/501（85.4%）。接收包合并相应标签单测及独立进程覆盖，未借用默认覆盖。`make coverage COVERAGE_FLAGS=--check` 默认 43/43。consentlive 下 DMP consent、SSP dmp、DSP HTTP、identity/consenttest 及 measurementlive,medialive 下 SSP HTTP 均通过 go vet 和 golangci-lint run。证据 `$TMPDIR/consent.WlPfOh41`。最初 runner 漏列新测试被行数校验拦截，DSP 初次 420/501 未达标，补接收端拒绝、查询和未授权链路后复跑通过。
 - 仍为单个预绑定媒体金样、固定标签与测试进程。未证明通用 CMP 规范化、生产多副本、全部用途的真实业务出口及事件/训练/导出无泄漏、删除传播。未复跑全量真库 35 和既有 20 E2E，最终分母 24 不变。
+
+### 03.2 未启用用途的拒绝回归
+
+实测候选 `ce7acc77f988c93faa50e8c68dc54768c22f6e1b`，仅测试文件。TestMediaLookup 在成功匹配和披露后、撤回前确认 lookup 仍能签发。SSP 与 DSP 两个 mTLS 回执原路径 GET 均为 204，只返回各自回执头。以 frequency、measurement、attribution、training、export 逐一改用途，DMP 拒绝签发、复用 lookup 断言 admission 及变更范围回查。原票据附加用途参数的 2×5 次真实 GET 均为 403，正文为空且无回执头。
+
+TestSignedMediaFlow 为上述五种用途分别发送携合成敏感标记的签名请求。额外字段只能走独立匿名合同，DSP 按字节验证最小载荷，TestMediaLookup 的查询次数仍为 2。每次媒体进程开启 Debug 捕获 10 条 SSP auction、9 条 DSP bid 访问记录，检查用户、IP、同意串、回执标记、绑定摘要和固定标签均未出现。
+
+`sh dmp/scripts/synthetic/consent.sh` race 19/19，重启前后 SSP 6 条、DSP 2 条。DMP 235/266、SSP 收件 77/85、SSP HTTP 538/622、DSP HTTP 428/501，日志在 `$TMPDIR/consent.OhwgLJFN`。DMP consent（consentlive）和 SSP HTTP（measurementlive,medialive）的 go vet、golangci-lint run 通过。未运行全量门禁。只验证现有入口的拒绝与实际捕获日志，事件投影、删除及未接入的业务出口待后续验收。冻结 #1 未计通过，新增仍 1/4。
