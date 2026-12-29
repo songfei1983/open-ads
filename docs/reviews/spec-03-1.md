@@ -189,3 +189,10 @@ UTC 候选 `9656b79313a6c9681c909d126f75be98a1876f9e` 初测缺 occurred_at 未�
 - 先测缺 Prepare 和 Withdraw。拆开准入与实际发送，保留实时 finalize。真实订单与分析交付各成功一次后，另持两份已准入请求，连续撤回两次，SQL deny_epoch 从 1 到 2，两个用途的 scope 和到期字段清空，旧请求无法发送，新准入、重放和重新授权均拒绝，已完成票据保留。另一合成主体两次发送结果未知，撤回后两条 sending 仍在，未排空且未重发。
 - 首次尝试运行时建用户被 ClickHouse 拒绝，改为只在本次无外网容器启动时挂载无 SELECT 权限的 restricted 用户。分析行仍存在时，TSV 读取及 CSV 导出均返回 497 ACCESS_DENIED、零行输出。受限账号本来就无权限，未验证应用层动态 RBAC 或原有授权读者的撤权。
 - 隔离脚本对单主体专用 MergeTree 执行同步删除，合成 USD v1 可见行 1→0。前后两租户支出及应付行数、金额和交付记录状态、数量、票据校验和一致。已核对目标租户支出及应付各 2000 micros。此处为脚本清理，未实现持续删除传播、备份/磁盘物理擦除、源点击和订单去关联、跨副本恢复或完整导出流程。未运行全量门禁，冻结 #1/#4 均未计，仍为 2/4。
+
+### 03.4 撤回任务检查点纯契约
+
+实测 `01138f7e1f4995777cc617b7f155fd73f7e55688`。在 DMP consent 包先测缺类型，再运行 `go test -tags consentlive,reportlive -race -count=1 -covermode=atomic -coverprofile="$prof" -run '^TestCheckpoint' -v ./dmp/internal/dmp/application/consent`，3/3 通过，checkpoint.go 13/13 语句；本次定向整包 4.4%，未复验整包门禁。相同标签 go vet、golangci-lint 通过。已接入 attribution.sh 联合覆盖分母，单独运行新增片段通过，未启动真库。
+
+- 合成任务按 tenant、subject_ref、目标资源 scope 摘要、deny_epoch、action 全键隔离。仅允许分析删除或撤销导出。JSON 往返后仍 pending，未知结果不推进，已确认重放不回退。错租户、主体、范围、纪元、动作、损坏状态和资金或审计删除请求拒绝。
+- 后续由 BeginDeny 所在 MariaDB 事务写入 tombstone 与唯一任务，冲突不得覆盖已确认状态。适配器须核对当前锁定纪元、排空状态及可信目标回执，按全键条件更新。未知先查回执，不自动重发。纯状态转换不提供持久化、验签或实际删除。#1、#4 仍未计，新增 2/4。
