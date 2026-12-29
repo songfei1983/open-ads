@@ -33,11 +33,11 @@ run(){
 }
 ready
 docker exec -i "$sql" sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -uprobe consent' <consent.sql
-run before '^(TestConsentLive|TestConsentFailures|TestDenyOutage)$'
+run before '^(TestHandoffFaults|TestDelivery|TestLostReceipt|TestHandoffOrder|TestHandoffInvalid|TestConsentLive|TestConsentFailures|TestDenyOutage)$'
 docker restart "$sql" "$cache" >/dev/null
 ready
-run after '^TestConsentRestart$'
-for name in TestConsentLive TestConsentFailures TestDenyOutage TestConsentRestart;do
+run after '^(TestConsentRestart|TestReceiptRestart)$'
+for name in TestHandoffFaults TestDelivery TestLostReceipt TestReceiptRestart TestHandoffOrder TestHandoffInvalid TestConsentLive TestConsentFailures TestDenyOutage TestConsentRestart;do
  test "$(grep -hFc -- "--- PASS: $name (" "$out"/*.log | awk '{n+=$1} END{print n}')" = 1
 done
 awk 'NF==3 && $1!="mode:" {sizes[$1]=$2;if($3>0)hits[$1]=$2}

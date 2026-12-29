@@ -10,3 +10,14 @@ CREATE TABLE synthetic_consent (
  CHECK ((denied=0 AND scope_bytes IS NOT NULL AND expires_at IS NOT NULL)
      OR (denied=1 AND scope_bytes IS NULL AND expires_at IS NULL))
 ) ENGINE=InnoDB;
+
+CREATE TABLE synthetic_handoff (
+ tenant VARBINARY(64) NOT NULL,
+ subject_ref BINARY(64) NOT NULL,
+ ticket BINARY(32) NOT NULL,
+ deadline DATETIME(6) NOT NULL,
+ state ENUM('ready','sending','delivered','cancelled') NOT NULL,
+ PRIMARY KEY (tenant,subject_ref,ticket),
+ FOREIGN KEY (tenant,subject_ref) REFERENCES synthetic_consent(tenant,subject_ref)
+) ENGINE=InnoDB;
+CREATE TABLE synthetic_receipt (id BINARY(64) PRIMARY KEY) ENGINE=InnoDB;
