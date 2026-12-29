@@ -121,3 +121,11 @@ TestMeasurementV1EventHeader 从 measurement-v1.json 合成金样验证 v1、ten
 UTC 候选 `9656b79313a6c9681c909d126f75be98a1876f9e` 初测缺 occurred_at 未被拒绝，补齐后 `go test -race -count=1 -run '^TestMeasurementV1Event' ./identity`、vet、lint 通过。两时间允许 Z 或 +00:00，不假定到达顺序。
 
 `6098e023b99f7f56477a1e2901544b56228c56f1` 初测 bid 缺 auction_id、config_version=false 未被拒绝。拆分阶段校验后 `go test -race -count=1 -cover ./identity` 95.9%，`go vet ./identity` 和 `golangci-lint run ./identity` 通过。合成 v1 将 SPEC 11 类映射为 opportunity、bid、win、loss、load、impression、viewable、click、billable、conversion、refund。impression 来自金样，win/billable 沿用 DSP SQL，loss/viewable 沿用已有结果名。缺少统一英文枚举的类别按 SPEC 语义给出本地映射，未声明外部兼容。机会要求 auction/imp、无 bid，出价到投递要求三个 ID。SSP 000005 点击可早于曝光，DSP 000008 转化只有点击引用，下游未关联时允许缺竞价 ID。synthetic 必须为布尔值，四个版本键必须显式存在，允许 null，非空策略版本为正整数，其余允许非空字符串或正整数。RefundOf 校验调用方解析的原转化键、同租户同来源同币种与单笔负增量，未计算累计退款差额或核销。
+
+### 03.3 SSP 曝光事务到 ClickHouse（2026-12-30 00:05 JST）
+
+实测代码 `353a3fcef79dc1ddb19d54612038dcc7d8c28da8`。仅 `projectionlive` 和隔离脚本。在一次性供给库应用 SSP up 迁移后挂载 synthetic_enqueue，真实 Store.RecordImpression 写入 billable 应付行时，触发器按原曝光事件和实际策略版本在原事务内追加独立分析 Outbox。序号在同租户事务内分配，回滚不留空洞。仅写合成曝光，不复制预留令牌、回调或标签。原资金表、生产迁移和默认业务代码均未修改。
+
+- `sh ssp/scripts/synthetic/projection.sh` 使用 MariaDB 13.1、ClickHouse 26.9-alpine 的独立容器和回环端口，带 race 的 ledger 包重启前 35 个顶层测试、两库重启后新进程重跑恢复测试 1 次，零跳过。覆盖并集 682/749（91.1%），projection.go 67/76（88.2%）。原始记录 `$TMPDIR/projection.ZiyN00CD`。同候选 `go test -race -count=1 -cover ./identity` 95.9%，`go vet -tags projectionlive ./identity ./ssp/internal/ssp/ledger` 和对应 golangci-lint run --build-tags projectionlive 通过。初测缺 Projector，扩展取消测试漏导入 context，修正后复验。
+- TestProjectionCommit 注入分析写入失败时，曝光、应付、计费队列、流序号均回滚。成功重放沿用原 event_id，只入队一次。TestProjectionQuarantine 验证未知版本、同键不同内容、摘要损坏、额外字段和缺金额对的隔离，阻塞后续水位。TestProjectionAckFence 使用相同 auction/bid/imp 和不同真实 event_id，验证两租户独立、分析服务不可达、确认事务失败后重放。TestProjectionRecovery 代理转发真实 INSERT 后丢回复，水位为 0。重启后读回同一份内容才推进到 1，物理记录仍为 1。核对 USD 2500 micros、策略 3。
+- SSP 只处理本租户连续下一行。以 tenant/source/event_id 查询并比较完整字节，确认后更新本地水位。跨库无原子提交保证。并发或未决远端写仍可能产生相同物理行，视图按键折叠相同内容并排除多值冲突，原始分析表不承担账本职责。隔离行无自动跳过或修复。仅验证受控合成输入，未认证任意外部事件或消费方。未完成 DSP 源、双租户完全相同 event_id、真实乱序迟到退款、下游权限与删除、报表双读或完整故障矩阵。冻结 #3、#1 未计通过，新增仍 1/4。本轮未重跑默认 43、真库 35 包和既有 20 E2E。
