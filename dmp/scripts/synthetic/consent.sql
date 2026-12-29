@@ -26,3 +26,16 @@ CREATE TABLE synthetic_handoff (
  FOREIGN KEY (tenant,subject_ref) REFERENCES synthetic_consent(tenant,subject_ref)
 ) ENGINE=InnoDB;
 CREATE TABLE synthetic_receipt (id BINARY(64) PRIMARY KEY) ENGINE=InnoDB;
+
+-- Checkpoint storage only. The adapter must compare the locked tombstone's
+-- current epoch and authenticate the destination before confirming a task.
+CREATE TABLE synthetic_withdrawal_task (
+ tenant VARBINARY(64) NOT NULL CHECK (tenant REGEXP '^[a-z0-9-]{1,64}$'),
+ subject_ref BINARY(64) NOT NULL CHECK (subject_ref REGEXP '^[0-9a-f]{64}$'),
+ scope_digest VARBINARY(64) NOT NULL CHECK (scope_digest REGEXP '^[0-9a-f]{64}$'),
+ deny_epoch BIGINT UNSIGNED NOT NULL CHECK (deny_epoch > 0),
+ action VARBINARY(16) NOT NULL CHECK (action IN ('erase_metrics','revoke_export')),
+ state VARBINARY(9) NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','confirmed')),
+ PRIMARY KEY (tenant,subject_ref,scope_digest,deny_epoch,action),
+ FOREIGN KEY (tenant,subject_ref) REFERENCES synthetic_consent(tenant,subject_ref)
+) ENGINE=InnoDB;
