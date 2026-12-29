@@ -23,6 +23,11 @@ grep 'withdrawal epoch=2 delivered=2 spend=2000 payable=2000' "$out/withdraw.log
 grep 'pending=2 drained=false' "$out/withdraw.log"
 grep '^PASS restricted read/export denied' "$out/withdraw.log"
 withdraw=$(awk '/^Synthetic objects /{sub(/^Synthetic objects /,"");print}' "$out/withdraw.log")
+run "$out/unknown.log" worker.sh --withdraw-unknown
+grep '^--- PASS: TestEraseDelivery (' "$out/unknown.log"
+grep 'absent witness remains pending' "$out/unknown.log"
+for log in "$out/withdraw.log" "$out/unknown.log";do grep 'two consumers, one dispatch and one lookup' "$log";done
+unknown=$(awk '/^Synthetic objects /{sub(/^Synthetic objects /,"");print}' "$out/unknown.log")
 run "$out/tasks.log" ../../../dmp/scripts/synthetic/withdrawal-live.sh
 grep '^--- PASS: TestEraseDelivery (' "$out/withdraw.log"
 for name in Claim Blocked Stale Queue;do grep -q "^--- PASS: TestErase$name (" "$out/tasks.log";done
@@ -41,4 +46,4 @@ for name in TestCheckpointReplay TestCheckpointIsolation TestCheckpointInvalid T
  grep -q "^--- PASS: $name (" "$out/checkpoint.log"
 done
 gate '/dmp/synthetic/' "$orders/grant.out" "$withdraw/grant.out"
-gate '/dmp/internal/dmp/application/consent/' "$orders/grant.out" "$withdraw/grant.out" "$consent/before.out" "$consent/after.out" "$out/checkpoint.out" "$tasks/tasks.out" "$withdraw/erase.out"
+gate '/dmp/internal/dmp/application/consent/' "$orders/grant.out" "$withdraw/grant.out" "$consent/before.out" "$consent/after.out" "$out/checkpoint.out" "$tasks/tasks.out" "$withdraw/erase.out" "$unknown/erase.out"

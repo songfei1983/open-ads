@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -106,19 +107,44 @@ func TestEraseDelivery(t *testing.T) {
 	a, b := replica(t, s, key), replica(t, s, key)
 	client, server := leaf(t, x509.ExtKeyUsageClientAuth), leaf(t, x509.ExtKeyUsageServerAuth)
 	pub := server.Leaf.PublicKey.(ed25519.PublicKey)
-	first := startEraser(t, a, k, server, client)
-	if _, err := first.eraseExchange(ctx, strings.Repeat("0", 64), rand.Text(), true); err == nil {
-		t.Fatal("foreign sink accepted")
+	if !t.Run("two_processes", func(t *testing.T) { raceConsumers(t, a, k, server, client) }) {
+		t.FailNow()
 	}
-	if err := a.executeErase(ctx, k, pub, first.eraseExchange); !errors.Is(err, ErrPending) {
-		t.Fatalf("expected lost reply: %v", err)
+	journal := intentDB(t)
+	var missing int
+	must(t, journal.QueryRowContext(ctx, "SELECT count(*) FROM intents WHERE target=? AND receipt IS NULL", eraseID(k)).Scan(&missing))
+	if missing != 1 {
+		t.Fatal("missing interrupted intent")
 	}
 	var n int
-	err := b.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM synthetic_withdrawal_task WHERE state='pending' AND claim_id IS NOT NULL AND receipt IS NULL").Scan(&n)
+	const pendingSQL = "SELECT COUNT(*) FROM synthetic_withdrawal_task WHERE state='pending' AND claim_id IS NOT NULL AND receipt IS NULL"
+	err := b.db.QueryRowContext(ctx, pendingSQL).Scan(&n)
 	if err != nil || n != 1 {
 		t.Fatal("missing pending claim")
 	}
-	retry := startEraser(t, b, k, server, client)
+	retry := startEraser(t, b, k, server, client, false)
+	if os.Getenv("LOSE_WITNESS") == "yes" {
+		q := eraseQueue{b, k.SubjectRef, k.Scope, pub, retry.eraseExchange}
+		for range 2 {
+			if !errors.Is(q.step(ctx), ErrPending) {
+				t.Fatal("zero rows incorrectly confirmed")
+			}
+		}
+		must(t, b.db.QueryRowContext(ctx, pendingSQL).Scan(&n))
+		if n != 1 {
+			t.Fatal("unproven deletion lost pending claim")
+		}
+		t.Log("absent witness remains pending")
+		return
+	}
+	verifyReconciliation(t, a, b, k, pub, retry)
+}
+
+func verifyReconciliation(t *testing.T, a, b *Synthetic, k TaskKey, pub ed25519.PublicKey, retry *Outbound) {
+	t.Helper()
+	ctx := t.Context()
+	var err error
+	var n int
 	queries := 0
 	reconcile := func(ctx context.Context, target, id string, post bool) ([]byte, error) {
 		if post {

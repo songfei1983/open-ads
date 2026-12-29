@@ -21,9 +21,20 @@ for format in TSV CSV;do
  grep -q 'SELECT ON default.metrics.*ACCESS_DENIED' "$PRIVATE_ASSETS/$format.err"
 done
 echo "CREATE TABLE erase_journal(claim String,status String,proof String) ENGINE=MergeTree ORDER BY (claim,status)" | shadow
+INTENT_PASSWORD=$(openssl rand -hex 24)
+receiver=$(docker run --rm -d -p 127.0.0.1::3306 -e MARIADB_RANDOM_ROOT_PASSWORD=1 -e MARIADB_DATABASE=receiver -e MARIADB_USER=probe -e MARIADB_PASSWORD="$INTENT_PASSWORD" mariadb:13.1)
+ids="$ids $receiver"
+wait_db "$receiver"
+apply_sql "$receiver" receiver.sql
+INTENT_ADDR=$(docker port "$receiver" 3306/tcp)
+export INTENT_PASSWORD INTENT_ADDR
 export CONSENT_PASSWORD="$RBAC_LIVE_PASSWORD" CONSENT_SQL="$REPORT_DB" CONSENT_CACHE="$DELIVERY_ADDR"
 go test -tags consentlive,reportlive -race -count=1 -covermode=atomic -coverprofile="$PRIVATE_ASSETS/erase.out" -v -run '^TestEraseDelivery$' ../../../dmp/internal/dmp/application/consent
-test "$(echo "SELECT count(),uniqExact(claim),countIf(status='deleted') FROM erase_journal" | shadow)" = "$(printf '2\t1\t1')"
+expected=2
+receipts=1
+if [ "$LOSE_WITNESS" = yes ]; then expected=1;receipts=0;fi
+test "$(echo "SELECT count(),uniqExact(claim),countIf(status='applied') FROM erase_journal" | shadow)" = "$(printf '%s\t1\t%s' "$expected" "$receipts")"
+test "$(docker exec "$receiver" sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -uprobe -BN receiver -e "SELECT count(*),count(receipt) FROM intents"')" = "$(printf '1\t%s' "$receipts")"
 test "$(echo 'SELECT count() FROM metrics' | shadow)" = 0
 retained > "$PRIVATE_ASSETS/retained.after"
 cmp "$PRIVATE_ASSETS/retained.before" "$PRIVATE_ASSETS/retained.after"

@@ -3,6 +3,11 @@
 set -eu
 cd "$(dirname "$0")"
 . ../../../identity/rbac/synthetic-db.sh
+export LOSE_WITNESS=no
+if [ "${1:-}" = --withdraw-unknown ];then
+ export LOSE_WITNESS=yes
+ set -- --withdraw
+fi
 export REPORT_WITHDRAW=no
 if [ "${1:-}" = --withdraw ]; then
  export REPORT_WITHDRAW=yes

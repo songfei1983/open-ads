@@ -3,10 +3,12 @@
 package consent
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -18,7 +20,6 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -26,10 +27,11 @@ import (
 // Single dedicated sink, pinned by the isolated runner. No database, table,
 // filter, or resource identifier from the HTTP request reaches the SQL.
 type eraseReceiver struct {
-	container string
-	target    string
-	signing   ed25519.PrivateKey
-	mu        sync.Mutex
+	container                 string
+	target                    string
+	signing                   ed25519.PrivateKey
+	journal                   *sql.DB
+	pauseReceipt, loseWitness bool
 }
 
 func (r *eraseReceiver) query(ctx context.Context, q string) (string, error) {
@@ -45,6 +47,11 @@ func (r *eraseReceiver) erase(ctx context.Context, claim string) error {
 	if err != nil || before != "0\n1\n1" {
 		return ErrDenied
 	}
+	// Independent primaries for target intent and DMP claims. Only the
+	// successful INSERT may mutate this single-subject sink.
+	if _, err = r.journal.ExecContext(ctx, "INSERT INTO intents(target,claim) VALUES(?,?)", r.target, claim); err != nil {
+		return ErrPending
+	}
 	_, err = r.query(ctx, "INSERT INTO erase_journal VALUES ('"+claim+"','started','')")
 	if err != nil {
 		return err
@@ -56,8 +63,11 @@ func (r *eraseReceiver) erase(ctx context.Context, claim string) error {
 	if n, err := r.query(ctx, "SELECT count() FROM metrics"); err != nil || n != "0" {
 		return ErrPending
 	}
-	proof := ed25519.Sign(r.signing, deletionProof(r.target, claim))
-	_, err = r.query(ctx, "INSERT INTO erase_journal VALUES ('"+claim+"','deleted','"+hex.EncodeToString(proof)+"')")
+	if r.loseWitness {
+		return ErrPending
+	}
+	proof := ed25519.Sign(r.signing, mutationWitness(r.target, claim))
+	_, err = r.query(ctx, "INSERT INTO erase_journal VALUES ('"+claim+"','applied','"+hex.EncodeToString(proof)+"')")
 	return err
 }
 
@@ -69,17 +79,18 @@ func (r *eraseReceiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(403)
 		return
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	switch req.Method {
 	case http.MethodPost:
 		if err := r.erase(req.Context(), claim); err != nil {
 			w.WriteHeader(503)
 			return
 		}
-		panic(http.ErrAbortHandler) // committed; force receipt-only reconciliation
+		if r.pauseReceipt {
+			panic(http.ErrAbortHandler)
+		}
+		fallthrough
 	case http.MethodGet:
-		sig, err := r.query(req.Context(), "SELECT proof FROM erase_journal WHERE status='deleted' AND claim='"+claim+"'")
+		sig, err := r.receipt(req.Context(), claim)
 		if err != nil || len(sig) != 128 {
 			w.WriteHeader(404)
 			return
@@ -92,8 +103,9 @@ func (r *eraseReceiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 }
 
 type eraseConfig struct {
-	Server, Client, Seed []byte
-	Container, Target    string
+	Server, Client, Seed      []byte
+	Container, Target         string
+	PauseReceipt, LoseWitness bool
 }
 
 func TestIsolatedEraseReceiver(t *testing.T) {
@@ -115,7 +127,7 @@ func TestIsolatedEraseReceiver(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(cert)
 	key := ed25519.NewKeyFromSeed(cfg.Seed)
-	server := httptest.NewUnstartedServer(&eraseReceiver{container: cfg.Container, target: cfg.Target, signing: key})
+	server := httptest.NewUnstartedServer(&eraseReceiver{container: cfg.Container, target: cfg.Target, signing: key, journal: intentDB(t), pauseReceipt: cfg.PauseReceipt, loseWitness: cfg.LoseWitness})
 	server.TLS = &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots, Certificates: []tls.Certificate{{Certificate: [][]byte{cfg.Server}, PrivateKey: key}}}
 	server.StartTLS()
 	defer server.Close()
@@ -124,12 +136,12 @@ func TestIsolatedEraseReceiver(t *testing.T) {
 	must(t, err)
 }
 
-func startEraser(t *testing.T, a *Synthetic, k TaskKey, server, client tls.Certificate) *Outbound {
+func startEraser(t *testing.T, a *Synthetic, k TaskKey, server, client tls.Certificate, pause bool) *Outbound {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 40*time.Second)
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestIsolatedEraseReceiver$")
-	cmd.Env = []string{"ERASE_CHILD=yes"}
+	cmd.Env = []string{"ERASE_CHILD=yes", "INTENT_ADDR=" + os.Getenv("INTENT_ADDR"), "INTENT_PASSWORD=" + os.Getenv("INTENT_PASSWORD")}
 	for _, name := range []string{"PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "TMPDIR"} {
 		if v, ok := os.LookupEnv(name); ok {
 			cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", name, v))
@@ -152,10 +164,67 @@ func startEraser(t *testing.T, a *Synthetic, k TaskKey, server, client tls.Certi
 			t.Error(err)
 		}
 	})
-	must(t, json.NewEncoder(in).Encode(eraseConfig{server.Leaf.Raw, client.Leaf.Raw, server.PrivateKey.(ed25519.PrivateKey).Seed(), os.Getenv("REPORT_CH"), eraseID(k)}))
+	must(t, json.NewEncoder(in).Encode(eraseConfig{server.Leaf.Raw, client.Leaf.Raw, server.PrivateKey.(ed25519.PrivateKey).Seed(), os.Getenv("REPORT_CH"), eraseID(k), pause, os.Getenv("LOSE_WITNESS") == "yes"}))
 	var port int
 	must(t, json.NewDecoder(out).Decode(&port))
 	o := a.bind("local-analytics", port, server.Leaf, client)
 	o.client.Timeout = 10 * time.Second
 	return o
+}
+
+func mutationWitness(target, claim string) []byte {
+	return []byte("applied/v1/" + target + "/" + claim)
+}
+
+func intentDB(t *testing.T) *sql.DB {
+	t.Helper()
+	addr, pass := os.Getenv("INTENT_ADDR"), os.Getenv("INTENT_PASSWORD")
+	if !strings.HasPrefix(addr, "127.0.0.1:") || len(pass) != 48 {
+		t.Fatal("isolated intent store required")
+	}
+	db, err := sql.Open("mysql", "probe:"+pass+"@tcp("+addr+")/receiver")
+	must(t, err)
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return db
+}
+
+// Zero rows alone never authorize a receipt. Require the same target's
+// unique intent and its signed post-mutation witness from ClickHouse.
+func (r *eraseReceiver) receipt(ctx context.Context, claim string) (string, error) {
+	if r.pauseReceipt {
+		return "", ErrPending
+	}
+	var proof []byte
+	err := r.journal.QueryRowContext(ctx, "SELECT receipt FROM intents WHERE target=? AND claim=?", r.target, claim).Scan(&proof)
+	if err != nil {
+		return "", err
+	}
+	if proof != nil {
+		return hex.EncodeToString(proof), nil
+	}
+	sig, err := r.query(ctx, "SELECT proof FROM erase_journal WHERE status='applied' AND claim='"+claim+"'")
+	if err != nil {
+		return "", err
+	}
+	witness, err := hex.DecodeString(sig)
+	if err != nil || !ed25519.Verify(r.signing.Public().(ed25519.PublicKey), mutationWitness(r.target, claim), witness) {
+		return "", ErrPending
+	}
+	if n, err := r.query(ctx, "SELECT count() FROM metrics"); err != nil || n != "0" {
+		return "", ErrPending
+	}
+	proof = ed25519.Sign(r.signing, deletionProof(r.target, claim))
+	_, err = r.journal.ExecContext(ctx, "UPDATE intents SET receipt=? WHERE target=? AND claim=? AND receipt IS NULL", proof, r.target, claim)
+	if err != nil {
+		return "", err
+	}
+	var stored []byte
+	if err = r.journal.QueryRowContext(ctx, "SELECT receipt FROM intents WHERE target=? AND claim=?", r.target, claim).Scan(&stored); err != nil || !bytes.Equal(stored, proof) {
+		return "", ErrPending
+	}
+	return hex.EncodeToString(stored), nil
 }
