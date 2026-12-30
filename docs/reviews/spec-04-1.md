@@ -41,3 +41,15 @@ SSP 质量域拥有观察决定。入口只能消费已授权最小上下文和 
 - 临时目录 /tmp/oa04b.PbbLF2MK。red.log 与 http-red.log 为类型和入口未实现的预期失败；首次 lint 指出测试布尔条件可简化，已修正。http.log 首次退出因测试上下文先取消导致 bidder 被杀，调整为测试返回前显式关闭后通过。最终从 ssp 目录以 GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly 执行 go test -race -count=1 -v -cover ./internal/ssp/quality，final.log 13 个顶层通过、98.8%。go test -race -count=1 -tags measurementlive -v -run '^Test(SignedSellerShadow|SingleImpHTTP)$' ./internal/ssp/adapter/http 两项通过，原 10 子例全过。对应两包 go vet -tags measurementlive,medialive 和 golangci-lint run --build-tags measurementlive,medialive 均通过。
 - 根目录 sh dmp/scripts/synthetic/consent.sh 23 项通过。media.log 单独 SSP HTTP 83.8%，合并真实媒体进程 547/631，consent 295/343，SSP inbox 77/85，DSP receiver 428/501。sh ssp/scripts/synthetic/quality.sh 真库复验 replay.log 400/202/200，事件、应付、outbox 仍为 1/1/1，2500 micros。未见跳过，日常容器名单前后一致，用户 go.work.sum 原哈希保持。
 - 新增仍 0/4，C 缺品牌分类、适宜度差异及申诉。未重跑统一 44/36 和原 24 E2E。下一步 04.2 Web 采样。实际拦截、供应商、代表性自然流量和灰度仍关闭。
+
+## 04.2a · Web Banner 浏览器与持久观察
+
+2026-12-30 JST，采样契约 36587a23fdf3efeb5ddc6e095d043f90b20dd486，独立克隆实测 a42ce0d335abe9707735fe25fa21d57f89375659。只在 qualitylive 隔离站点使用第二个观察回调。原 renderShell 仍只传事件，生产布尔接口、记账与鉴权不变。没有生产迁移或供应商调用。
+
+- 浏览器执行原 render/viewability.js，观察依赖首次 HTTP 202，提交限状态、原因与现有合成事件令牌。脚本通过标准输入获得临时令牌，不写入表、URL 或测试日志。qualitylive 只对固定合成租户、站点、Web Banner 和政策 1 建立观察。源键由已验签的事件声明计算，要求对应 tenant/property 的真实 impression 已提交。measurement_id 来自分域源键摘要，关联实际 event_ref。服务端 UTC 记录接收时间，期限为源接收后 30 秒，属于本地合成契约。浏览器自报不认证真实性，不允许指定金额或修改原始账本。
+- TestWebObservation 通过 Playwright 驱动无头 Chrome 和两个回环源。实际 300×250 图片用 147px、150px 裁剪宽度，原生 IntersectionObserver 与墙钟分别在 5012ms 返回 not_viewable、1016ms 返回 viewable。真实跨源 iframe、禁用 API 和 970×600 单列 unmeasurable。仅支持 300×250 与 728×90 的普通横幅，此轮实际几何正例为 300×250。
+- 受控分组在 Chrome 内使用 Playwright 时钟、注入的 observer 样本与 document.hidden/visibilitychange。999ms 跌至 49% 不成立，连续 1000ms 成立。600ms 后中断重新到 1600ms 才成立。全程隐藏不可测，600ms 后隐藏 1200ms、恢复后另满 1000ms 才成立。切换无头标签或最小化窗口时本机仍报告 visible，未证实原生后台页生命周期；不将注入事件计作原生隐藏页证据。
+- 每个样本先 measurable 后终态，或直接不可测。真实 MariaDB 唯一键与条件写入防止终态覆盖。逐例重复终态 202、冲突 409、重复曝光 200。无效令牌 400、跨租户 403、未记账 422、服务端时钟前移一分钟的迟到提交 422。10 个唯一测量均核对政策、UTC 时间窗与源关联。可见率 4/6，测量率 6/10，零分母单测为 unknown。实际事件、应付、outbox、测量各 10 行，应付合计 25000 micros。合成单策略队列内查询，不声称多策略生产报表。
+- 原始证据 /tmp/oa04web.3zTxOCin，red.log 和 go-red.log 记录回调与类型未实现。首次真库联测 $TMPDIR/quality.jNSqd8sf 在清理阶段遇 FK 1451，已将测量行清理限定为本测试随机租户并先于源清理执行。runner 新增清理报错、缺项、跳过和适配器覆盖门禁。lint 首轮预分配提示已修正。
+- 最终在独立克隆 npm --prefix console ci --offline --ignore-scripts 后执行 npm --prefix console test，17/17。go -C ssp test -race -count=1 -cover ./internal/ssp/quality ./internal/ssp/render 分别 98.9%、85.3%。上述包及 ledger 的 qualitylive vet 和 lint 零问题。sh ssp/scripts/synthetic/quality.sh 通过，final.log、$TMPDIR/quality.t3nIRTSR 及 .unit/.out 保留。qualitylive 质量包单测 86.6%，仅 ledger 集成覆盖整个质量包 32.5%，其中新增 web_live.go 真库 24/26；同标签按语句合并 205/209。日常运行容器和用户 go.work.sum 哈希未变。
+- 冻结 B 暂不计，新增仍 0/4。待补原生隐藏和恢复证据，品牌分类及复核按后续步骤推进。未重跑原 24 E2E 或全量核心门禁，不含真实流量、外部验证、视频、移动、OM、自动拦截及生产灰度。
