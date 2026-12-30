@@ -44,6 +44,10 @@ func TestPaidBrand(t *testing.T) {
 		if event == ([16]byte{}) {
 			t.Fatal("missing source")
 		}
+		receipt := paidReceipt(t, plan, f)
+		if receipt != f.Digest() {
+			t.Fatal("receipt mismatch")
+		}
 	}
 }
 

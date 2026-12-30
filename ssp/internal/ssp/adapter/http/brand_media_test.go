@@ -4,20 +4,17 @@ package http_test
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/tls"
-	"crypto/x509"
+
 	"encoding/hex"
 	"encoding/json"
-	"io"
-	"net/http"
-	"net/url"
+
 	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/songfei1983/open-ads/identity"
+	"github.com/songfei1983/open-ads/identity/consenttest"
 	"github.com/songfei1983/open-ads/identity/requestauth"
 	"github.com/songfei1983/open-ads/identity/schain"
 	q "github.com/songfei1983/open-ads/ssp/internal/ssp/quality"
@@ -118,7 +115,7 @@ func TestSignedBrandMedia(t *testing.T) {
 	if out.Encode(pair[0].Auction) != nil {
 		t.Fatal("auction IPC")
 	}
-	post := brandPoster(t, in)
+	post := consenttest.BrandPoster(t, in)
 	syncPhase := func(phase string) {
 		var ack string
 		if out.Encode(phase) != nil || in.Decode(&ack) != nil || ack != phase {
@@ -135,50 +132,6 @@ func TestSignedBrandMedia(t *testing.T) {
 	post(pair[0], 403)
 	syncPhase("withdraw")
 	post(pair[0], 403)
-}
-
-func brandPoster(t *testing.T, in *json.Decoder) func(identity.BrandFrame, int) {
-	var cfg struct {
-		URL                string
-		Root, Client, Seed []byte
-	}
-	if in.Decode(&cfg) != nil {
-		t.Fatal("setup")
-	}
-	u, err := url.Parse(cfg.URL)
-	if err != nil || u.Scheme != "https" || u.Hostname() != "127.0.0.1" {
-		t.Fatal("endpoint")
-	}
-	root, err := x509.ParseCertificate(cfg.Root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	roots := x509.NewCertPool()
-	roots.AddCert(root)
-	cert := tls.Certificate{Certificate: [][]byte{cfg.Client}, PrivateKey: ed25519.NewKeyFromSeed(cfg.Seed)}
-	cl := http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, Certificates: []tls.Certificate{cert}}}}
-	t.Cleanup(cl.CloseIdleConnections)
-	post := func(f identity.BrandFrame, want int) {
-		t.Helper()
-		req, err := http.NewRequestWithContext(t.Context(), "POST", cfg.URL+"/brand", strings.NewReader(f.Digest()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		res, err := cl.Do(req)
-		if err != nil {
-			t.Fatal("transport")
-		}
-		defer func() {
-			if err := res.Body.Close(); err != nil {
-				t.Error(err)
-			}
-		}()
-		body, err := io.ReadAll(io.LimitReader(res.Body, 1))
-		if err != nil || len(body) != 0 || res.StatusCode != want {
-			t.Fatalf("status %d want %d", res.StatusCode, want)
-		}
-	}
-	return post
 }
 
 func checkBrandLogs(t *testing.T, ssp, dsp, digest string) {

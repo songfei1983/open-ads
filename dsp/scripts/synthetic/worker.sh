@@ -137,9 +137,14 @@ if [ "$case_name" = TestPublisherWin ]; then
 fi
 if [ "$brand" = yes ];then
  case_name=TestPaidBrand
+ . ./paid-brand.inc
  tags=$tags,qualitylive,consentlive
 fi
 go test "$@" -tags "$tags" -race -count=1 -v -run "^${case_name}$" ../../internal/dsp/control
+if [ "$brand" = yes ];then
+ test "$(echo "SELECT COUNT(*) FROM brand_receipt" | brand_sql)" = 2
+ test "$(echo "SELECT COUNT(*) FROM brand_receipt WHERE outcome='review'" | brand_sql)" = 2
+fi
 if [ "$case_name" = TestPublisherWin ] || [ "$brand" = yes ]; then
  awk 'NF == 3 && index($1,"github.com/songfei1983/open-ads/ssp/synthetic/")==1 {
    total += $2; if ($3 > 0) hit += $2
