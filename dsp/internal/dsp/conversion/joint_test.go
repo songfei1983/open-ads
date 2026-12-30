@@ -66,8 +66,12 @@ func TestJointProjection(t *testing.T) {
 			killRefundConsumer(t, d, id)
 			checkCut(t, s, d, id, 0)
 			continue
+		case "sealed":
+			verifyRestartSeal(t, d, id, id == pair[1])
+			continue
 		case "after":
 			recoverCut(t, s, d, p, id)
+			checkSeal(t, d, id)
 		default:
 			t.Fatal("invalid phase")
 		}
@@ -125,10 +129,27 @@ func checkBadVersion(t *testing.T, d *sql.DB, p *projection.Projector, id string
 func checkLateRefund(t *testing.T, d *sql.DB, p *projection.Projector, id, purchase string) {
 	t.Helper()
 	post := liveSender(t, d, id)
+	a := orderAuthority{d, id}
+	old := expectedSeal(id, 2, 2)
+	post(3, 300, 409)
+	if !a.current(t.Context(), old) {
+		t.Fatal("rejected revision invalidated seal")
+	}
 	post(4, 1000, 202)
+	if a.current(t.Context(), old) {
+		t.Fatal("late refund kept seal")
+	}
+	partial := expectedSeal(id, 3, 3)
+	if a.closeDay(t.Context(), partial) == nil {
+		t.Fatal("sealed unconfirmed refund")
+	}
+	next(t, p)
+	if a.closeDay(t.Context(), partial) == nil {
+		t.Fatal("missing v3 sealed")
+	}
 	post(3, 800, 202)
 	post(4, 1000, 200)
-	next(t, p)
+	revised := expectedSeal(id, 4, 3)
 	if !errors.Is(p.Step(t.Context()), sql.ErrNoRows) {
 		t.Fatal("retroactive refund duplicated")
 	}
@@ -138,6 +159,9 @@ func checkLateRefund(t *testing.T, d *sql.DB, p *projection.Projector, id, purch
 		if queryCH(t, "SELECT arraySort(groupArray(JSONExtractInt(payload,'amount_micros'))) FROM "+table+" WHERE tenant='"+id+"' AND source='dsp' AND JSONExtractString(payload,'conversion_event_id')='"+purchase+"'") != "[-600,-400]" {
 			t.Fatal("late refund mismatch", table)
 		}
+	}
+	if a.closeDay(t.Context(), old) == nil || a.closeDay(t.Context(), revised) != nil || !a.current(t.Context(), revised) {
+		t.Fatal("re-seal")
 	}
 	t.Log("late cumulative refund=1000 deltas=-400,-600 net=5000 ack=3")
 }

@@ -4,6 +4,11 @@ CREATE TABLE synthetic_stream (
  tenant_id BINARY(16) PRIMARY KEY,
  tail BIGINT UNSIGNED NOT NULL,
  ack BIGINT UNSIGNED NOT NULL DEFAULT 0,
+ revision BIGINT UNSIGNED NOT NULL DEFAULT 0,
+ sealed_start DATETIME(6) NULL,
+ sealed_end DATETIME(6) NULL,
+ sealed_revision BIGINT UNSIGNED NULL,
+ sealed_tail BIGINT UNSIGNED NULL,
  CHECK (ack<=tail)
 ) ENGINE=InnoDB;
 CREATE TABLE synthetic_event_outbox (
@@ -73,5 +78,8 @@ BEGIN
   UPDATE synthetic_order SET high_version=NEW.event_version,refunded=NEW.refunded_micros
    WHERE tenant_id=NEW.tenant_id AND conversion_id=purchase;
  END IF;
+ -- Invalidate even when a late lower version does not emit a new delta.
+ UPDATE synthetic_stream SET revision=revision+1, sealed_start=NULL, sealed_end=NULL,
+    sealed_revision=NULL, sealed_tail=NULL WHERE tenant_id=NEW.tenant_id;
 END//
 DELIMITER ;
