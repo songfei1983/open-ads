@@ -91,7 +91,8 @@ func (s *Server) TargetPreview(key tg.Edition, book *decision.PreviewBook, curre
 }
 
 type previewEnvelope struct {
-	ID  string `json:"id"`
+	ID  string   `json:"id"`
+	Cur []string `json:"cur,omitempty"`
 	Imp []struct {
 		ID     string `json:"id"`
 		Banner struct {
