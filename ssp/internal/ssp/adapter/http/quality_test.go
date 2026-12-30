@@ -57,7 +57,13 @@ func TestSignedSellerShadow(t *testing.T) {
 	at := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
 	path, release := sellerManifest(scope, at)
 	release.Exception = quality.Exception{Scope: scope, Version: 1, Ticket: quality.Ref{2}, Reason: "ownership_review", Until: at.Add(30 * time.Second)}
-	cache := quality.NewSite(scope, release.Host, path, func(context.Context) (quality.Release, error) { return release, nil })
+	var unavailable bool
+	cache := quality.NewSite(scope, release.Host, path, func(context.Context) (quality.Release, error) {
+		if unavailable {
+			return quality.Release{}, context.DeadlineExceeded
+		}
+		return release, nil
+	})
 	var offset atomic.Int64
 	observations := make(chan quality.Finding, 8)
 	h := qualityServer(t, dsp, func(r schain.Report) {
@@ -98,6 +104,11 @@ func TestSignedSellerShadow(t *testing.T) {
 		t.Fatal(err)
 	}
 	submit(body, permitted, release.AsOf, quality.Unauthorized)
+	unavailable = true
+	if cache.Refresh(t.Context(), release.AsOf) == nil {
+		t.Fatal("failed refresh accepted")
+	}
+	submit(body, permitted, release.AsOf, quality.Unverified)
 }
 
 func checkQualityDenials(t *testing.T, h *harness, signed *http.Request, body string, dsp *bidderProcess, ch chan quality.Finding) {
