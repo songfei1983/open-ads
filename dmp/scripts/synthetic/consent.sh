@@ -84,10 +84,11 @@ echo 'CREATE TABLE disclosure_receipt(ticket BINARY(64) PRIMARY KEY) ENGINE=Inno
 echo 'CREATE TABLE lookup_receipt(ticket BINARY(64) PRIMARY KEY,matched BOOLEAN NOT NULL CHECK(matched=1)) ENGINE=InnoDB' | inbox_sql
 if [ "$profile" = consentlive,qualitylive ];then
  echo "CREATE TABLE brand_receipt(ticket BINARY(64) PRIMARY KEY,outcome VARBINARY(8) NOT NULL CHECK(outcome IN ('allow','review','block'))) ENGINE=InnoDB" | dsp_sql
- run brand '^TestBrand(Grant|Binding|Delivery|Revoked|Expired|Drop|Untrusted|Media)$'
- test "$(echo "SELECT COUNT(*) FROM brand_receipt" | dsp_sql)" = 3
- test "$(echo "SELECT COUNT(*) FROM brand_receipt WHERE outcome='review'" | dsp_sql)" = 3
- for name in Grant Binding Delivery Revoked Expired Drop Untrusted Media; do grep -q "^--- PASS: TestBrand$name (" "$out/brand.log" || exit 1;done
+ export BRAND_FIXTURE_END=$(( $(date +%s) + 300 ))
+ run brand '^TestBrand(Grant|Binding|Delivery|Revoked|Expired|Drop|Untrusted|Media|Uncertain)$'
+ test "$(echo "SELECT COUNT(*) FROM brand_receipt" | dsp_sql)" = 4
+ test "$(echo "SELECT COUNT(*) FROM brand_receipt WHERE outcome='review'" | dsp_sql)" = 4
+ for name in Grant Binding Delivery Revoked Expired Drop Untrusted Media Uncertain; do grep -q "^--- PASS: TestBrand$name (" "$out/brand.log" || exit 1;done
 fi
 run before '^(TestCheckpointScopeDigest|TestWithdrawalHandoffLock|TestStoredOrderBinding|TestStoredWithdrawalBinding|TestDSPUncertain|TestPurposeSplit|TestMediaNoDisclosure|TestMediaLookup|TestLookupSend|TestLookupExit|TestLookupFence|TestHandoffFaults|TestDelivery|TestLostReceipt|TestHandoffOrder|TestHandoffInvalid|TestConsentLive|TestConsentFailures|TestDenyOutage)$'
 receipts=$(echo 'SELECT COUNT(*) FROM lookup_receipt' | inbox_sql)
@@ -98,6 +99,13 @@ echo "independent DSP disclosures $disclosures"
 test "$disclosures" = 2
 docker restart "$sql" "$cache" "$inbox" "$dsp" >/dev/null
 ready
+if [ "$profile" = consentlive,qualitylive ];then
+ run brand-recovery '^TestBrandRecovery$'
+ grep -q '^--- PASS: TestBrandRecovery (' "$out/brand-recovery.log"
+ test -s "$out/dsp-TestBrandRecovery.out"
+ test "$(echo "SELECT COUNT(*) FROM brand_receipt" | dsp_sql)" = 4
+ test "$(echo "SELECT COUNT(*) FROM brand_receipt WHERE outcome='review'" | dsp_sql)" = 4
+fi
 run after '^(TestDSPRecovery|TestLookupRecovery|TestConsentRestart|TestReceiptRestart)$'
 receipts=$(echo 'SELECT COUNT(*) FROM lookup_receipt' | inbox_sql)
 echo "independent SSP receipts $receipts"
@@ -130,7 +138,7 @@ awk 'NF==3 && $1!="mode:" {sizes[$1]=$2;if($3>0)hits[$1]=$2}
 
 if [ "$profile" = consentlive,qualitylive ];then
  test -s "$out/media-TestBrandMedia.out"
- for name in Delivery Revoked Expired Drop Untrusted Media;do test -s "$out/dsp-TestBrand$name.out";done
+ for name in Delivery Revoked Expired Drop Untrusted Media Uncertain;do test -s "$out/dsp-TestBrand$name.out";done
  for path in 'brand.go' 'brand_inbox.go';do
   awk -v file="/$path:" 'NF==3 && index($1,file){size[$1]=$2;if($3>0)hits[$1]=$2}
    END{for(i in size){n+=size[i];h+=hits[i]}print file,h "/" n;if(!n||100*h<85*n)exit 1}' "$out/brand.out" "$out"/dsp-*.out
