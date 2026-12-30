@@ -17,7 +17,7 @@ func brandFixture(t *testing.T, name string) (*Synthetic, *Synthetic, Brand, ide
 	s.Tenant = "brand-" + name
 	a, b := replica(t, s, key), replica(t, s, key)
 	must(t, a.Recover(ctx))
-	item := Brand{Auction: [16]byte{1}, Imp: [16]byte{2}, Advertiser: [16]byte{3}, Property: [16]byte{4}, Content: 1, Classification: 2, Policy: 3, Revision: 4, Epoch: 5, Outcome: "review", Until: time.Now().UTC().Add(30 * time.Second)}
+	item := Brand{Auction: [16]byte{1}, Imp: [16]byte{2}, Advertiser: [16]byte{3}, Property: [16]byte{4}, Supply: 1, Content: 1, Classification: 2, Policy: 3, Revision: 4, Epoch: 5, Outcome: "review", Until: time.Now().UTC().Add(30 * time.Second)}
 	scope, err := a.BrandScope(item)
 	must(t, err)
 	return a, b, item, scope
@@ -72,7 +72,7 @@ func TestBrandBinding(t *testing.T) {
 	for _, change := range []func(*Brand){
 		func(x *Brand) { x.Auction[0]++ }, func(x *Brand) { x.Imp[0]++ },
 		func(x *Brand) { x.Property[0]++ }, func(x *Brand) { x.Advertiser[0]++ },
-		func(x *Brand) { x.Classification++ }, func(x *Brand) { x.Content++ }, func(x *Brand) { x.Policy++ },
+		func(x *Brand) { x.Supply++ }, func(x *Brand) { x.Classification++ }, func(x *Brand) { x.Content++ }, func(x *Brand) { x.Policy++ },
 	} {
 		other := item
 		change(&other)

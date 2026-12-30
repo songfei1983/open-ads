@@ -15,10 +15,10 @@ import (
 // Brand is an immutable trusted single-imp snapshot, never decoded from a
 // media request. It has no user or audience identifier.
 type Brand struct {
-	Auction, Imp, Advertiser, Property               [16]byte
-	Content, Classification, Policy, Revision, Epoch uint64
-	Outcome                                          string
-	Until                                            time.Time
+	Auction, Imp, Advertiser, Property                       [16]byte
+	Content, Classification, Supply, Policy, Revision, Epoch uint64
+	Outcome                                                  string
+	Until                                                    time.Time
 }
 
 func (b Brand) body() string {
@@ -43,12 +43,12 @@ func (a *Synthetic) BrandScope(b Brand) (identity.ConsentScope, error) {
 			return s, ErrDenied
 		}
 	}
-	if b.Content == 0 || b.Classification == 0 || b.Policy == 0 || b.Revision == 0 || b.Epoch == 0 || b.body() == "" || b.Until.IsZero() {
+	if b.Supply == 0 || b.Content == 0 || b.Classification == 0 || b.Policy == 0 || b.Revision == 0 || b.Epoch == 0 || b.body() == "" || b.Until.IsZero() {
 		return s, ErrDenied
 	}
 	s = identity.ConsentScope{Tenant: a.authority.tenant, Provider: "synthetic", Region: "test", Recipient: "dsp-brand-a", Purpose: "brand_disclosure", KeyID: a.authority.keyID, PolicyVersion: b.Policy, ConsentRevision: b.Revision, DenyEpoch: b.Epoch}
 	s.SubjectRef = brandHash("opportunity", fmt.Sprintf("%s/%x/%x/%x", s.Tenant, b.Auction, b.Imp, b.Advertiser))
-	s.RequestBinding = brandHash("request", fmt.Sprintf("%s/%s/%s/%x/%d/%d/%d/%d", s.Purpose, s.Recipient, s.SubjectRef, b.Property, b.Content, b.Classification, b.Policy, b.Until.UTC().UnixMicro()))
+	s.RequestBinding = brandHash("request", fmt.Sprintf("%s/%s/%s/%x/%d/%d/%d/%d/%d", s.Purpose, s.Recipient, s.SubjectRef, b.Property, b.Content, b.Classification, b.Supply, b.Policy, b.Until.UTC().UnixMicro()))
 	s.NormalizedDigest = brandHash("result", s.RequestBinding+"/"+b.body())
 	return s, nil
 }

@@ -31,11 +31,21 @@ func trustedRef(t *testing.T, raw string) (id quality.Ref) {
 
 func qualityServer(t *testing.T, dsp *bidderProcess, observe func(schain.Report)) *harness {
 	t.Helper()
+	return shadowServer(t, dsp, io.Discard, observe, nil)
+}
+func shadowServer(t *testing.T, dsp *bidderProcess, logs io.Writer, observe func(schain.Report), after func(string, schain.Report)) *harness {
+	t.Helper()
 	digest := sha256Hex([]byte("synthetic"))
 	activateTestManifest(t, dsp.URL, snapshot.Creative{ID: testCreative, AssetRef: "as:" + testTenant + ":" + digest, AssetSHA256: digest, Width: 728, Height: 90, MIMEType: "image/png", LandingURLHost: "publisher.test", LandingURL: "https://publisher.test/landing", Status: snapshot.StatusActive, Version: 1})
 	cfg := &config.Config{ServiceName: "ssp", AuctionTimeout: 150 * time.Millisecond, DSPTimeout: 100 * time.Millisecond, AllowPrivateCallbacks: true, RequireSupplySignature: true, RequestSignatureTTL: time.Minute, DSPBidSigningSecret: strings.Repeat("k", 32)}
-	srv := adapter.NewServer(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	ts := httptest.NewServer(srv.SyntheticObservedContext(testSupply, testDSP, dsp.URL+"/openrtb2/bid", permitted, observe))
+	srv := adapter.NewServer(cfg, slog.New(slog.NewTextHandler(logs, nil)))
+	var handler http.Handler
+	if after != nil {
+		handler = srv.SyntheticAuctionContext(testSupply, testDSP, dsp.URL+"/openrtb2/bid", permitted, after)
+	} else {
+		handler = srv.SyntheticObservedContext(testSupply, testDSP, dsp.URL+"/openrtb2/bid", permitted, observe)
+	}
+	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 	return &harness{ts: ts}
 }
@@ -45,11 +55,7 @@ func TestSignedSellerShadow(t *testing.T) {
 	defer dsp.finish(t)
 	scope := quality.Scope{Tenant: trustedRef(t, testTenant), Property: trustedRef(t, testProperty)}
 	at := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
-	// Independent trusted path and documents. Never derive the allowlist from a request.
-	path := []schain.Node{{ASI: "a.test", SID: "one", HP: 1}, {ASI: "b.test", SID: "two", HP: 0}}
-	release := quality.Release{Scope: scope, Host: "publisher.test", Version: 1, Evidence: quality.Ref{1}, AsOf: at, ExpiresAt: at.Add(time.Minute), Ads: "a.test,one,DIRECT", Sellers: map[string]string{
-		"a.test": `{"sellers":[{"seller_id":"one","seller_type":"PUBLISHER"}]}`,
-		"b.test": `{"sellers":[{"seller_id":"two","seller_type":"INTERMEDIARY"}]}`}}
+	path, release := sellerManifest(scope, at)
 	release.Exception = quality.Exception{Scope: scope, Version: 1, Ticket: quality.Ref{2}, Reason: "ownership_review", Until: at.Add(30 * time.Second)}
 	cache := quality.NewSite(scope, release.Host, path, func(context.Context) (quality.Release, error) { return release, nil })
 	var offset atomic.Int64
@@ -157,4 +163,13 @@ func TestSignedBrandShadow(t *testing.T) {
 	}
 	elapsed.Store(int64(time.Minute))
 	submit(missing)
+}
+
+func sellerManifest(scope quality.Scope, at time.Time) ([]schain.Node, quality.Release) {
+	// Independent trusted path and documents. Never derive the allowlist from a request.
+	path := []schain.Node{{ASI: "a.test", SID: "one", HP: 1}, {ASI: "b.test", SID: "two", HP: 0}}
+	release := quality.Release{Scope: scope, Host: "publisher.test", Version: 1, Evidence: quality.Ref{1}, AsOf: at, ExpiresAt: at.Add(time.Minute), Ads: "a.test,one,DIRECT", Sellers: map[string]string{
+		"a.test": `{"sellers":[{"seller_id":"one","seller_type":"PUBLISHER"}]}`,
+		"b.test": `{"sellers":[{"seller_id":"two","seller_type":"INTERMEDIARY"}]}`}}
+	return path, release
 }

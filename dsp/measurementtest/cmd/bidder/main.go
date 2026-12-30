@@ -20,6 +20,7 @@ import (
 )
 
 type observation struct {
+	Auction string
 	Status  []int
 	Reports []schain.Report
 }
@@ -54,6 +55,7 @@ func run(in io.Reader, out, logs io.Writer) error {
 			http.Error(w, "overflow", http.StatusTooManyRequests)
 			return
 		}
+		seen.Auction = r.Header.Get("X-Request-ID")
 		handler.ServeHTTP(response{w, func(code int) { seen.Status = append(seen.Status, code) }}, r)
 	}))
 	defer server.Close()

@@ -29,8 +29,10 @@ go -C "$dsp_module" test -tags "$profile" -race -count=1 -covermode=atomic -cove
 go -C "$dsp_module" test -tags "$profile" -race -covermode=atomic -cover -c -o "$DSP_INBOX_BIN" "$dsp_pkg"
 MEDIA_BIN="$out/media"
 export MEDIA_BIN
-test_ssp -tags measurementlive -race -count=1 -covermode=atomic -coverprofile="$out/media-unit.out" ./internal/ssp/adapter/http
-test_ssp -tags measurementlive,medialive -race -cover -covermode=atomic -c -o "$MEDIA_BIN" ./internal/ssp/adapter/http
+media=measurementlive
+if [ "$profile" = consentlive,qualitylive ];then media=measurementlive,consentlive,qualitylive;fi
+test_ssp -tags $media -race -count=1 -covermode=atomic -coverprofile="$out/media-unit.out" ./internal/ssp/adapter/http
+test_ssp -tags $media,medialive -race -cover -covermode=atomic -c -o "$MEDIA_BIN" ./internal/ssp/adapter/http
 ssp_pkg=./internal/ssp/dmp
 test_ssp -tags consentlive -race -count=1 -covermode=atomic -coverprofile="$out/ssp-unit.out" "$ssp_pkg"
 test_ssp -tags consentlive -race -covermode=atomic -cover -c -o "$SSP_INBOX_BIN" "$ssp_pkg"
@@ -82,10 +84,10 @@ echo 'CREATE TABLE disclosure_receipt(ticket BINARY(64) PRIMARY KEY) ENGINE=Inno
 echo 'CREATE TABLE lookup_receipt(ticket BINARY(64) PRIMARY KEY,matched BOOLEAN NOT NULL CHECK(matched=1)) ENGINE=InnoDB' | inbox_sql
 if [ "$profile" = consentlive,qualitylive ];then
  echo "CREATE TABLE brand_receipt(ticket BINARY(64) PRIMARY KEY,outcome VARBINARY(8) NOT NULL CHECK(outcome IN ('allow','review','block'))) ENGINE=InnoDB" | dsp_sql
- run brand '^TestBrand(Grant|Binding|Delivery|Revoked|Expired|Drop|Untrusted)$'
- test "$(echo "SELECT COUNT(*) FROM brand_receipt" | dsp_sql)" = 2
- test "$(echo "SELECT COUNT(*) FROM brand_receipt WHERE outcome='review'" | dsp_sql)" = 2
- for name in Grant Binding Delivery Revoked Expired Drop Untrusted; do grep -q "^--- PASS: TestBrand$name (" "$out/brand.log" || exit 1;done
+ run brand '^TestBrand(Grant|Binding|Delivery|Revoked|Expired|Drop|Untrusted|Media)$'
+ test "$(echo "SELECT COUNT(*) FROM brand_receipt" | dsp_sql)" = 3
+ test "$(echo "SELECT COUNT(*) FROM brand_receipt WHERE outcome='review'" | dsp_sql)" = 3
+ for name in Grant Binding Delivery Revoked Expired Drop Untrusted Media; do grep -q "^--- PASS: TestBrand$name (" "$out/brand.log" || exit 1;done
 fi
 run before '^(TestCheckpointScopeDigest|TestWithdrawalHandoffLock|TestStoredOrderBinding|TestStoredWithdrawalBinding|TestDSPUncertain|TestPurposeSplit|TestMediaNoDisclosure|TestMediaLookup|TestLookupSend|TestLookupExit|TestLookupFence|TestHandoffFaults|TestDelivery|TestLostReceipt|TestHandoffOrder|TestHandoffInvalid|TestConsentLive|TestConsentFailures|TestDenyOutage)$'
 receipts=$(echo 'SELECT COUNT(*) FROM lookup_receipt' | inbox_sql)
@@ -127,7 +129,8 @@ awk 'NF==3 && $1!="mode:" {sizes[$1]=$2;if($3>0)hits[$1]=$2}
  END{for(i in sizes){n+=sizes[i];hit+=hits[i]}print "DSP receiver",hit "/" n;if (!n||100*hit<85*n) exit 1}' "$out"/dsp-*.out
 
 if [ "$profile" = consentlive,qualitylive ];then
- for name in Delivery Revoked Expired Drop Untrusted;do test -s "$out/dsp-TestBrand$name.out";done
+ test -s "$out/media-TestBrandMedia.out"
+ for name in Delivery Revoked Expired Drop Untrusted Media;do test -s "$out/dsp-TestBrand$name.out";done
  for path in 'brand.go' 'brand_inbox.go';do
   awk -v file="/$path:" 'NF==3 && index($1,file){size[$1]=$2;if($3>0)hits[$1]=$2}
    END{for(i in size){n+=size[i];h+=hits[i]}print file,h "/" n;if(!n||100*h<85*n)exit 1}' "$out/brand.out" "$out"/dsp-*.out
