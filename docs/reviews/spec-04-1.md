@@ -18,3 +18,14 @@
 ## 边界
 
 SSP 质量域拥有观察决定。入口只能消费已授权最小上下文和 03.2 的规范化 DTO。ledger/store.go 在重复键时回滚并查询原事件，ledger/click.go 同样处理重复，复用权威结果，不根据请求自报去重。render/viewability.js 的观察与曝光受理分离，不改动计费。无主体字段、原始同意串、设备指纹或身份用途。涉及身份的未来信号须重新通过 DMP 独立用途门禁。视频、移动、OM 属 15，多 imp 属 13，资金调整属 07。
+
+## 04.1 首个可复验切片 · 2026-12-30 JST
+
+契约 d6b47e95dbdaa76a2ecb84af2aa4798bac15be93。实测代码 f93ead458a202165034c5a8e7200cf4b1877dd20。开发执行由 SSP 质量域承担，评审由监督员复核，真实数据、供应商与灰度须由相应业务及安全负责人单独批准。没有新增数据库迁移、对外 API 或生产配置。回退时移除合成装配即可，默认进程没有接入观察者。
+
+- Shadow.Evaluate 只处理受信事件结果。重复直接返回 replay，不计 GIVT/SIVT。已知机器人给出假设 block，协议或卖方异常给出 review。离线异常单独列出，每个事件每类至多计一次，允许两类同时命中，计算并集必须按事件去重。有效期取观察时间加五分钟与清单到期的较早者，边界不含到期点。版本、站点、事件、证据引用均来自内部调用者。没有自动拦截或新身份证据来源。
+- NewSnapshot 仅接受同一租户、站点的离线规范化合成配置。固定有序路径与完整节点逐项匹配，首跳须在 ads.txt 授权对中，全部节点须在对应 sellers.json 平台卖方对中。仅观察完整单 imp 链，不修改 schain.Report 的 unknown 自报状态。缺清单、过期、跨范围、缺链均 unknown。快照只读，更新需由受信装配整体替换。未实现公网下载、原始文件解析、刷新调度、例外或真实多路径授权。VerificationProvider 仅验证合成提供方的请求绑定、状态、原因、证据与时间，未接 JS 采样器。
+- 首次 TDD 因 Event 等缺失编译失败，首次 lint 报 Verify 与 Check 圈复杂度，拆分测量校验并把清单关联移到装配期。首次真库测试编译发现 int64 与 domain.Micros 不匹配，显式同单位转换后通过。失败记录 /tmp/oa04.pHdY16VX/red.log 与 $TMPDIR/quality.PS3337aT。临时复验目录 /tmp/oa04.pHdY16VX，含 sha、status、各项 .cmd/.log/.time 与 integration.sh。
+- 独立克隆 make coverage COVERAGE_FLAGS=--check 核心 44/44，make coverage-integration COVERAGE_FLAGS=--check 核心 36/36，隔离 Compose 集成 race 628 顶层通过，零失败、零跳过。新增 quality 两轮均 69/70。该包自身是纯契约，集成命令中的单测不单独证明真库业务。go test -race -count=1 -cover -v ./internal/ssp/quality ./internal/ssp/render 分别 98.6%、85.3%。go vet -tags qualitylive 与 golangci-lint run --build-tags qualitylive 对 quality、ledger 通过。核心清单脚本单测 3/3。
+- 从仓库根运行 sh ssp/scripts/synthetic/quality.sh，日志 $TMPDIR/quality.KGGSJuxx。仅 qualitylive 测试把观察者装到真实 Tracker 与 ledger.Store 之间，回环 POST /sdk/v1/impressions 和独立 MariaDB 13.1 空库应用 SSP 全部向上迁移。令牌无效 400、有效 202、重复 200。自报 duplicate 不影响首次记账。已知机器人是受控合成标志，首次影子 block，重放无风险命中。真实事件、应付、outbox 各 1 行，唯一应付 2500 micros。未发送资金通知。测试容器清理后原运行容器名单一致。
+- 既有 24 E2E 本次未重跑，新增 0/4。站点例外与可信清单时效管理待补，随后按 04.2–04.4 验证 Web 采样、内容分类、工单和性能回退。真实自然率、标注样本及统计功效未知，自动拦截、第三方认证、灰度与 R0 仍 blocked。
