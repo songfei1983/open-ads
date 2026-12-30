@@ -45,6 +45,11 @@ ports(){
   export RBAC_LIVE_ADDR RBAC_SUPPLY_ADDR RBAC_DEMAND_ADDR
 }
 ports
+if [ "${1:-}" = ticket ]; then
+  apply_sql "$iam" ticket.sql
+  go test -tags 'qualitylive rbaclive fencecheck' -race -count=1 -covermode=atomic -coverprofile="${2:?coverage path required}" -v -run '^TestTicketIAM$' .
+  exit 0
+fi
 go test -tags 'rbaclive fencecheck' -race -count=1 -v -run '^TestFenceBeforeRestart$' .
 for cid in $ids; do docker restart "$cid" >/dev/null; done
 for cid in $ids; do wait_db "$cid"; done

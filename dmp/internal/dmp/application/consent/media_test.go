@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"github.com/songfei1983/open-ads/identity"
 	"log"
 	"net/http"
@@ -106,6 +107,9 @@ func TestPurposeSplit(t *testing.T) {
 	d := s
 	d.Purpose, d.Recipient = "audience_disclosure", "dsp-a"
 	d.ConsentRevision++
+	if out, err := a.bindLookup(s, 443, nil, tls.Certificate{}); out != nil || !errors.Is(err, ErrDenied) {
+		t.Fatal("accepted missing receiver certificate")
+	}
 	requireDenied(t, a, d)
 	wrong := d
 	wrong.RequestBinding = "other"
@@ -114,8 +118,21 @@ func TestPurposeSplit(t *testing.T) {
 	}
 	end := time.Now().Add(25 * time.Second)
 	must(t, a.ProvisionDisclosure(ctx, s, d, end))
+	replacement := d
+	replacement.PolicyVersion++
+	if err := a.ProvisionDisclosure(ctx, s, replacement, end); !errors.Is(err, ErrDenied) {
+		t.Fatal("replaced existing disclosure")
+	}
+	requireDenied(t, a, replacement)
+
 	requireDenied(t, a, d)
 	out := inbox(t, a, s, false)
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/internal/v1/media-lookup", nil)
+	rec := httptest.NewRecorder()
+	out.MediaGate().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || rec.Body.Len() != 0 {
+		t.Fatal("media lookup without mTLS")
+	}
 	must(t, a.Finalize(ctx, u))
 	must(t, out.Send(ctx, u))
 	signed, sig, err := a.Issue(ctx, d)

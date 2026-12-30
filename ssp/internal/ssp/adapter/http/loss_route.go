@@ -15,12 +15,14 @@ import (
 	"time"
 
 	"github.com/songfei1983/open-ads/identity/requestauth"
+	"github.com/songfei1983/open-ads/identity/schain"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/snapshot"
 )
 
 // LossRoute comes from a separately approved tenant-specific delivery plan.
 // Never accept a bidder URL, creative, or secret from the incoming media request.
 type LossRoute struct {
+	Observe                                            func(string, schain.Report)
 	Win                                                bool
 	Tenant, Publisher, Placement, Seat, Origin, Secret string
 	Creative                                           snapshot.Creative
@@ -52,6 +54,11 @@ func (l localSeat) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	r := req.Clone(req.Context())
 	r.Header.Set(requestauth.HeaderSeatID, l.seat)
+	if l.win && !l.billing && r.URL.Path == "/openrtb2/bid" {
+		if obs, ok := req.Context().Value(observationKey{}).(*supplyObservation); ok && obs.emit != nil {
+			obs.emit(r.Header.Get("X-Request-ID"))
+		}
+	}
 	return l.base.RoundTrip(r)
 }
 
@@ -84,6 +91,19 @@ func (s *Server) PinLoss(route LossRoute) error {
 	client, err := localClient(route, false)
 	if err != nil {
 		return err
+	}
+	if route.Observe != nil {
+		s.project = func(body []byte, _ string, req *supplyRequest) int {
+			report, err := schain.Read(body)
+			if err == nil && req.Imp[0].ID == "1" && req.Imp[0].Video == nil {
+				req.lookup = func(ctx context.Context) {
+					if obs, ok := ctx.Value(observationKey{}).(*supplyObservation); ok {
+						obs.emit = func(id string) { route.Observe(id, report) }
+					}
+				}
+			}
+			return 0
+		}
 	}
 	s.engine.Client = client
 	s.engine.NoticeClient = client

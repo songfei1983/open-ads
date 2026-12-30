@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"github.com/songfei1983/open-ads/identity/rbac"
+	"github.com/songfei1983/open-ads/ssp/synthetic"
 )
 
 type deliveryCase struct {
+	observe                     func(*synthetic.Route)
 	d                           *SyntheticDelivery
 	media, actor, review, other string
 }

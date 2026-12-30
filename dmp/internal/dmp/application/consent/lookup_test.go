@@ -28,44 +28,13 @@ import (
 // The SSP binary inherits neither the authority environment nor its signing seed.
 func inbox(t *testing.T, a *Synthetic, s identity.ConsentScope, drop bool) *Outbound {
 	t.Helper()
-	server, client := leaf(t, x509.ExtKeyUsageServerAuth), leaf(t, x509.ExtKeyUsageClientAuth)
-	// t.Context is cancelled before cleanup. Allow the child to flush its race
-	// and coverage results after closing stdin, still with a hard time bound.
-	ctx2 := context.WithoutCancel(t.Context())
-	ctx, cancel := context.WithTimeout(ctx2, 30*time.Second)
-	t.Cleanup(cancel)
 	role := "SSP"
 	audienceKey := ""
 	if s.Purpose == "audience_disclosure" {
 		role = "DSP"
 		audienceKey = rand.Text() + rand.Text()
 	}
-	bin := os.Getenv(role + "_INBOX_BIN")
-	cmd := exec.CommandContext(ctx, bin, "-test.run=^Test"+role+"Inbox$", "-test.coverprofile="+filepath.Join(filepath.Dir(bin), strings.ToLower(role)+"-"+t.Name()+".out"))
-	cmd.Env = []string{"INBOX_SQL=" + os.Getenv(role+"_SQL"), "INBOX_PASSWORD=" + os.Getenv(role+"_PASSWORD")}
-	cmd.Stderr = os.Stderr
-	in, err := cmd.StdinPipe()
-	must(t, err)
-	out, err := cmd.StdoutPipe()
-	must(t, err)
-	must(t, cmd.Start())
-	t.Cleanup(func() {
-		if err := in.Close(); err != nil {
-			t.Error(err)
-		}
-		if _, err := io.Copy(io.Discard, out); err != nil {
-			t.Error(err)
-		}
-		if err := cmd.Wait(); err != nil {
-			t.Error(err)
-		}
-	})
-	must(t, json.NewEncoder(in).Encode(map[string]any{
-		"Client": client.Leaf.Raw, "Server": server.Leaf.Raw, "Key": server.PrivateKey.(ed25519.PrivateKey).Seed(),
-		"Ticket": hex.EncodeToString(ticket(s)), "Drop": drop, "AudienceKey": audienceKey, "Tenant": s.Tenant,
-	}))
-	var port int
-	must(t, json.NewDecoder(out).Decode(&port))
+	port, server, client := startPeer(t, s, drop, role, role, audienceKey)
 	if role == "DSP" {
 		o := a.bind(s.Recipient, port, server.Leaf, client)
 		o.lookup = &s
@@ -196,4 +165,41 @@ func rejectOtherInputs(t *testing.T, out *Outbound, s identity.ConsentScope) {
 			t.Fatal("unexpected receipt")
 		}
 	}
+}
+
+func startPeer(t *testing.T, s identity.ConsentScope, drop bool, role, testName, audienceKey string) (int, tls.Certificate, tls.Certificate) {
+	t.Helper()
+	server, client := leaf(t, x509.ExtKeyUsageServerAuth), leaf(t, x509.ExtKeyUsageClientAuth)
+	// t.Context is cancelled before cleanup. Allow the child to flush its race
+	// and coverage results after closing stdin, still with a hard time bound.
+	ctx2 := context.WithoutCancel(t.Context())
+	ctx, cancel := context.WithTimeout(ctx2, 30*time.Second)
+	t.Cleanup(cancel)
+	bin := os.Getenv(role + "_INBOX_BIN")
+	cmd := exec.CommandContext(ctx, bin, "-test.run=^Test"+testName+"Inbox$", "-test.coverprofile="+filepath.Join(filepath.Dir(bin), strings.ToLower(role)+"-"+t.Name()+".out"))
+	cmd.Env = []string{"INBOX_SQL=" + os.Getenv(role+"_SQL"), "INBOX_PASSWORD=" + os.Getenv(role+"_PASSWORD")}
+	cmd.Stderr = os.Stderr
+	in, err := cmd.StdinPipe()
+	must(t, err)
+	out, err := cmd.StdoutPipe()
+	must(t, err)
+	must(t, cmd.Start())
+	t.Cleanup(func() {
+		if err := in.Close(); err != nil {
+			t.Error(err)
+		}
+		if _, err := io.Copy(io.Discard, out); err != nil {
+			t.Error(err)
+		}
+		if err := cmd.Wait(); err != nil {
+			t.Error(err)
+		}
+	})
+	must(t, json.NewEncoder(in).Encode(map[string]any{
+		"Client": client.Leaf.Raw, "Server": server.Leaf.Raw, "Key": server.PrivateKey.(ed25519.PrivateKey).Seed(),
+		"Ticket": hex.EncodeToString(ticket(s)), "Drop": drop, "AudienceKey": audienceKey, "Tenant": s.Tenant,
+	}))
+	var port int
+	must(t, json.NewDecoder(out).Decode(&port))
+	return port, server, client
 }

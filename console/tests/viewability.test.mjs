@@ -87,3 +87,18 @@ test("unsupported, abandoned, unsampled and unbooked impressions have no verdict
     assert.equal(f.requests[0][0], "/sdk/v1/impressions");
   }
 });
+
+test("opt-in measurement reports only after a new booking", async () => {
+  for (const status of [202, 200, 400]) {
+    const observations = [];
+    const document = {querySelector: () => ({complete: true, naturalWidth: 300, width: 300, height: 250})};
+    const window = {};
+    window.top = window;
+    vm.runInNewContext(code + '({event_token:"test"}, report)', {
+      document, window, report: (state, reason) => observations.push([state, reason]),
+      async fetch() { return {status}; }
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(observations, status === 202 ? [["unmeasurable", "observer_unavailable"]] : []);
+  }
+});

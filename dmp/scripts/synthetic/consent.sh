@@ -3,6 +3,8 @@ set -eu
 export GOWORK=off
 cd "$(dirname "$0")"
 umask 077
+profile=consentlive
+if [ "${1:-}" = --brand ];then profile=consentlive,qualitylive;fi
 out=$(mktemp -d "${TMPDIR:-/tmp}/consent.XXXXXXXX")
 echo "Evidence $out"
 CONSENT_PASSWORD=$(openssl rand -hex 24)
@@ -23,12 +25,14 @@ test_ssp(){
  go -C "$ssp" test "$@"
 }
 dsp_pkg=./internal/dsp/adapter/http
-go -C "$dsp_module" test -tags consentlive -race -count=1 -covermode=atomic -coverprofile="$out/dsp-unit.out" "$dsp_pkg"
-go -C "$dsp_module" test -tags consentlive -race -covermode=atomic -cover -c -o "$DSP_INBOX_BIN" "$dsp_pkg"
+go -C "$dsp_module" test -tags "$profile" -race -count=1 -covermode=atomic -coverprofile="$out/dsp-unit.out" "$dsp_pkg"
+go -C "$dsp_module" test -tags "$profile" -race -covermode=atomic -cover -c -o "$DSP_INBOX_BIN" "$dsp_pkg"
 MEDIA_BIN="$out/media"
 export MEDIA_BIN
-test_ssp -tags measurementlive -race -count=1 -covermode=atomic -coverprofile="$out/media-unit.out" ./internal/ssp/adapter/http
-test_ssp -tags measurementlive,medialive -race -cover -covermode=atomic -c -o "$MEDIA_BIN" ./internal/ssp/adapter/http
+media=measurementlive
+if [ "$profile" = consentlive,qualitylive ];then media=measurementlive,consentlive,qualitylive;fi
+test_ssp -tags $media -race -count=1 -covermode=atomic -coverprofile="$out/media-unit.out" ./internal/ssp/adapter/http
+test_ssp -tags $media,medialive -race -cover -covermode=atomic -c -o "$MEDIA_BIN" ./internal/ssp/adapter/http
 ssp_pkg=./internal/ssp/dmp
 test_ssp -tags consentlive -race -count=1 -covermode=atomic -coverprofile="$out/ssp-unit.out" "$ssp_pkg"
 test_ssp -tags consentlive -race -covermode=atomic -cover -c -o "$SSP_INBOX_BIN" "$ssp_pkg"
@@ -65,7 +69,7 @@ ready(){
  export DSP_SQL SSP_SQL CONSENT_SQL CONSENT_CACHE
 }
 run(){
- if ! go test -tags consentlive -race -count=1 -v -covermode=atomic -coverprofile="$out/$1.out" -run "$2" ../../internal/dmp/application/consent >"$out/$1.log" 2>&1;then
+ if ! go test -tags "$profile" -race -count=1 -v -covermode=atomic -coverprofile="$out/$1.out" -run "$2" ../../internal/dmp/application/consent >"$out/$1.log" 2>&1;then
   tail -25 "$out/$1.log";exit 1
  fi
  if grep -Eq '127[.]0[.]0[.]1|synthetic-sports|subject_ref|[Ss]ignature|[Cc]onsentRevision|[[:xdigit:]]{64}' "$out/$1.log";then
@@ -78,6 +82,14 @@ ready
 docker exec -i "$sql" sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -uprobe consent' <consent.sql
 echo 'CREATE TABLE disclosure_receipt(ticket BINARY(64) PRIMARY KEY) ENGINE=InnoDB' | dsp_sql
 echo 'CREATE TABLE lookup_receipt(ticket BINARY(64) PRIMARY KEY,matched BOOLEAN NOT NULL CHECK(matched=1)) ENGINE=InnoDB' | inbox_sql
+if [ "$profile" = consentlive,qualitylive ];then
+ echo "CREATE TABLE brand_receipt(ticket BINARY(64) PRIMARY KEY,outcome VARBINARY(8) NOT NULL CHECK(outcome IN ('allow','review','block'))) ENGINE=InnoDB" | dsp_sql
+ export BRAND_FIXTURE_END=$(( $(date +%s) + 300 ))
+ run brand '^TestBrand(Grant|Binding|Delivery|Revoked|Expired|Drop|Untrusted|Media|Uncertain)$'
+ test "$(echo "SELECT COUNT(*) FROM brand_receipt" | dsp_sql)" = 4
+ test "$(echo "SELECT COUNT(*) FROM brand_receipt WHERE outcome='review'" | dsp_sql)" = 4
+ for name in Grant Binding Delivery Revoked Expired Drop Untrusted Media Uncertain; do grep -q "^--- PASS: TestBrand$name (" "$out/brand.log" || exit 1;done
+fi
 run before '^(TestCheckpointScopeDigest|TestWithdrawalHandoffLock|TestStoredOrderBinding|TestStoredWithdrawalBinding|TestDSPUncertain|TestPurposeSplit|TestMediaNoDisclosure|TestMediaLookup|TestLookupSend|TestLookupExit|TestLookupFence|TestHandoffFaults|TestDelivery|TestLostReceipt|TestHandoffOrder|TestHandoffInvalid|TestConsentLive|TestConsentFailures|TestDenyOutage)$'
 receipts=$(echo 'SELECT COUNT(*) FROM lookup_receipt' | inbox_sql)
 echo "independent SSP receipts $receipts"
@@ -87,6 +99,13 @@ echo "independent DSP disclosures $disclosures"
 test "$disclosures" = 2
 docker restart "$sql" "$cache" "$inbox" "$dsp" >/dev/null
 ready
+if [ "$profile" = consentlive,qualitylive ];then
+ run brand-recovery '^TestBrandRecovery$'
+ grep -q '^--- PASS: TestBrandRecovery (' "$out/brand-recovery.log"
+ test -s "$out/dsp-TestBrandRecovery.out"
+ test "$(echo "SELECT COUNT(*) FROM brand_receipt" | dsp_sql)" = 4
+ test "$(echo "SELECT COUNT(*) FROM brand_receipt WHERE outcome='review'" | dsp_sql)" = 4
+fi
 run after '^(TestDSPRecovery|TestLookupRecovery|TestConsentRestart|TestReceiptRestart)$'
 receipts=$(echo 'SELECT COUNT(*) FROM lookup_receipt' | inbox_sql)
 echo "independent SSP receipts $receipts"
@@ -98,7 +117,7 @@ for name in TestCheckpointScopeDigest TestWithdrawalHandoffLock TestStoredOrderB
  test "$(grep -hFc -- "--- PASS: $name (" "$out"/*.log | awk '{n+=$1} END{print n}')" = 1
 done
 awk 'NF==3 && $1!="mode:" {sizes[$1]=$2;if($3>0)hits[$1]=$2}
- END{for(i in sizes){n+=sizes[i];hit+=hits[i]}print "consent live",hit "/" n;if (!n||100*hit<85*n) exit 1}' "$out/before.out" "$out/after.out"
+ END{for(i in sizes){n+=sizes[i];hit+=hits[i]}print "consent live",hit "/" n;if (!n||100*hit<85*n) exit 1}' "$out/after.out" "$out"/b*.out
 
 for name in TestDSPUncertain TestPurposeSplit TestMediaNoDisclosure TestMediaLookup TestLookupSend TestLookupExit TestLookupFence TestLookupRecovery; do test -s "$out/ssp-$name.out";done
 awk 'NF==3 && $1!="mode:" {sizes[$1]=$2;if($3>0)hits[$1]=$2}
@@ -116,3 +135,12 @@ test -s "$out/dsp-TestMediaLookup.out"
 test -s "$out/dsp-TestMediaNoDisclosure.out"
 awk 'NF==3 && $1!="mode:" {sizes[$1]=$2;if($3>0)hits[$1]=$2}
  END{for(i in sizes){n+=sizes[i];hit+=hits[i]}print "DSP receiver",hit "/" n;if (!n||100*hit<85*n) exit 1}' "$out"/dsp-*.out
+
+if [ "$profile" = consentlive,qualitylive ];then
+ test -s "$out/media-TestBrandMedia.out"
+ for name in Delivery Revoked Expired Drop Untrusted Media Uncertain;do test -s "$out/dsp-TestBrand$name.out";done
+ for path in 'brand.go' 'brand_inbox.go';do
+  awk -v file="/$path:" 'NF==3 && index($1,file){size[$1]=$2;if($3>0)hits[$1]=$2}
+   END{for(i in size){n+=size[i];h+=hits[i]}print file,h "/" n;if(!n||100*h<85*n)exit 1}' "$out/brand.out" "$out"/dsp-*.out
+ done
+fi

@@ -21,6 +21,7 @@ import (
 )
 
 type bidderBatch struct {
+	Auction string
 	Status  []int
 	Reports []schain.Report
 }

@@ -1,4 +1,4 @@
-(function (event) {
+(function (event, observe) {
   const image = document.querySelector("img");
   if (!image) return;
 
@@ -11,6 +11,22 @@
 
   function loaded() {
     const booked = post("impressions", {...event, measure_viewability: true});
+    // Only the isolated observer supplies a callback. The regular renderer
+    // still uses the existing boolean endpoint and sends no new fields.
+    function report(state, reason) {
+      booked.then(ok => { if (ok) observe(state, reason); });
+    }
+    if (observe) {
+      if (window.top !== window) {
+        try { void window.top.location.origin; }
+        catch { return report("unmeasurable", "cross_origin"); }
+        return report("unmeasurable", "unknown");
+      }
+      if (!["300x250", "728x90"].includes(image.width + "x" + image.height))
+        return report("unmeasurable", "unsupported_size");
+      if (typeof IntersectionObserver !== "function")
+        return report("unmeasurable", "observer_unavailable");
+    }
     if (typeof IntersectionObserver !== "function") return;
     const deadline = performance.now() + 5000;
     let timer, done = false, sampled = false, since = null;
@@ -28,6 +44,10 @@
       observer.disconnect();
       document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("pagehide", abandon);
+      if (observe) {
+        if (visible === null) return report("unmeasurable", document.hidden ? "hidden" : "unknown");
+        return report(visible ? "viewable" : "not_viewable", "sample");
+      }
       if (visible !== null) booked.then(ok => {
         if (ok) post("viewability", {event_token: event.event_token, visible});
       });
@@ -43,6 +63,9 @@
       if (done || document.hidden) return;
       for (const entry of entries) {
         if (entry.time > deadline) break;
+        if (observe && !(entry.boundingClientRect.width > 0 && entry.boundingClientRect.height > 0))
+          return finish(null);
+        if (observe && !sampled) report("measurable", "sample");
         sampled = true;
         if (entry.isIntersecting && entry.intersectionRatio >= 0.5 &&
             entry.boundingClientRect.width > 0 && entry.boundingClientRect.height > 0) {

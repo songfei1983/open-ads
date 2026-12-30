@@ -79,7 +79,7 @@ func checkStatus(t *testing.T, req *http.Request, want int) {
 		t.Fatalf("status %d error %v", resp.StatusCode, err)
 	}
 }
-func verifyReceipt(t *testing.T, dsp *bidderProcess, code int, want string) {
+func verifyReceipt(t *testing.T, dsp *bidderProcess, code int, want string) string {
 	t.Helper()
 	batch := dsp.read(t)
 	statuses, received := batch.Status, batch.Reports
@@ -87,7 +87,7 @@ func verifyReceipt(t *testing.T, dsp *bidderProcess, code int, want string) {
 		if len(statuses) != 0 || len(received) != 0 {
 			t.Fatal("rejected supply escaped")
 		}
-		return
+		return ""
 	}
 	if len(statuses) != 1 || statuses[0] != 200 || len(received) != 1 {
 		t.Fatal("expected one authenticated successful DSP request")
@@ -100,6 +100,7 @@ func verifyReceipt(t *testing.T, dsp *bidderProcess, code int, want string) {
 	if e != nil || r.Trust != "unknown" || r.Origin != "source.schain" || string(b) != want {
 		t.Fatal("unexpected DSP payload")
 	}
+	return batch.Auction
 }
 func checkDirect(t *testing.T, url, key string) {
 	t.Helper()
