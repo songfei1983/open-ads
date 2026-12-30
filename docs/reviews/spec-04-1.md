@@ -128,3 +128,9 @@ SSP 质量域拥有观察决定。入口只能消费已授权最小上下文和 
 - GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，sh dmp/scripts/synthetic/consent.sh --brand，/tmp/oa04h.M4JSCi77/run.log 与 $TMPDIR/consent.72SoKACd。隔离三 MariaDB 和 Valkey，race 8 品牌 + 19 原有 + 4 重启共 31/31，无 skip，子进程不另计。按语句块联合 DMP 339/388、SSP inbox 77/85、SSP media 553/637（measurement.go 29/29）、DSP HTTP 452/528，brand.go 32/34、brand_inbox.go 24/27。media 单测与子进程均启用 measurementlive,consentlive,qualitylive，子进程另启用 medialive 测试入口。
 - 同目录 red.log 为 BrandFrame 未定义的初始失败，frame.log 为 TestFrameBinding 通过。lint-red.log 为函数长度、复杂度及 Wait 错误处理，另修正响应关闭与上下文传递。lint.log、bidder.log 记录 go test -race -count=1 -cover（identity 双标签 96.9%，DSP measurementtest/cmd/bidder 用 measurementlive 86.1%）。go vet -tags 和 golangci-lint run --build-tags 对上述两包、双标签 DMP consent 与 DSP adapter/http、四标签 SSP adapter/http 通过。
 - 未把同拍卖接入 TLS 工单、申诉及原账本对账，重启四项未覆盖该品牌票据。未重跑全量，冻结仍 1/4。无生产入口或外部品牌提供者。
+
+### 04.3i 品牌票据跨进程回查
+
+- 代码 7f1a7a7ca35ff0b682642ca630c87b0e3010f9fd。TestBrandUncertain 使用独立合成机会和真实 GrantBrand、Issue、Admit、Finalize。独立 DSP 落库后丢失 POST 确认，发送返回 pending，BeginDeny 后不能重用 admission，尚未排空。三 MariaDB 与 Valkey 重启，TestBrandRecovery 以新进程、新密钥和新 mTLS 证书重建同一票据作用域。仅测试截止时间由 runner 传递。恢复时仍拒绝签发且未排空，错 binding 无网络请求，两次真实回查仅 GET，随后排空，原范围重新授权与签发均失败。品牌表前后均为 4 条 review，新增用例占 1 条。
+- GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，sh dmp/scripts/synthetic/consent.sh --brand，/tmp/oa04i.pQkxQ61l/run.log、$TMPDIR/consent.6ySaMRvt。race 9+19+1+4 共 33/33 无 skip。联合语句 DMP 340/388、SSP inbox 77/85、SSP media 553/637、DSP HTTP 452/528，brand.go 33/34、brand_inbox.go 24/27。DMP consent 与 DSP adapter/http 的 go vet -tags qualitylive,consentlive 和 golangci-lint run --build-tags qualitylive,consentlive 均通过，见 check.log。
+- 验证受控丢确认及进程更替，未注入强杀。04.3h 签名媒体链另行回归，本次重启票据独立于该媒体拍卖。未串联同拍卖 TLS 工单与源账本，冻结仍 1/4。未改生产行为。
