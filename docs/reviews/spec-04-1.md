@@ -160,3 +160,8 @@ SSP 质量域拥有观察决定。入口只能消费已授权最小上下文和 
   - go -C dsp build -race -tags measurementlive -o "$d/bidder" ./measurementtest/cmd/bidder。ssp 下 MEASUREMENT_BIDDER="$d/bidder" go test -race -count=1 -v -tags measurementlive,medialive,qualitylive,consentlive -run '^TestSigned(BrandReviewScope|SellerShadow|BrandShadow)$' ./internal/ssp/adapter/http，signed-final.log 3/3。签名链另测伪造、未授权、过期、清单刷新超时后不沿用旧值，分类缺失/过期和广告主策略差异。verified-lint.log 逐项列出 go vet -tags 与 golangci-lint run --build-tags 的模块、标签和包，五组均通过。
 - red.log、ticket-red.log 为先写的测试缺接点。lint-first.log 为函数长度及复杂度，拆出启动与胜出解析。authority-first.log 首轮接收器未开启覆盖，不能使用 -test.coverprofile，改以 -cover -covermode=atomic 编译后通过。
 - 仍是批准的本地合成计划与原 FixtureDecisioner.DecideSingle，实际签名 HTTP、真实 MariaDB/Valkey 与隔离回环证书。非生产竞价部署、真实供应商或自动拦截。负控另跑，SPEC-04 §4 C 要求的原 16 E2E 尚未在该候选复验，不提前计 C，冻结仍 1/4。未运行全仓门禁。
+
+### 04.3m C 同候选补验（本地合成累计 B、C 2/4）
+
+- 候选 1c6d9809a8611d8533fb042d3bd208ef41e1528d，d=/tmp/oa04m.oPihvmFz。独立克隆执行 python3 console/scripts/run-e2e.py --revision HEAD --label q04mopih --subnet 10.247.137.0/24 --output "$d/e2e-run" --check-scenarios。e2e.log、e2e-run/execution.log 和 e2e-run/summary.json，后者 SHA-256 b69f6f231c337cddea9321cd32f8144bd128f27176a2cddaae0523024dee6812。revision 与候选相同，passed=true，passed_ids 1–16 全部，mandatory_missing=[]，browser_tests=3，api_substitutes=false。
+- 同 SHA，沿用 04.3l 离线环境及 MEASUREMENT_BIDDER 编译命令。go -C ssp test -race -count=1 -v -tags measurementlive,medialive,qualitylive,consentlive -run '^TestSigned(BrandReviewScope|SellerShadow|BrandShadow)$' ./internal/ssp/adapter/http，c-signed.log 3/3。sh dsp/scripts/synthetic/worker.sh --brand-win，c-paid.log，TestPausedWorkerLive 与 TestPaidBrand 通过，无跳过，ssp/synthetic 67/74。签名负控与同拍卖双租户胜出、许可、申诉、账本对照合计一项 C。无公网清单、真实第三方分类或生产拦截验收。
