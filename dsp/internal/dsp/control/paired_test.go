@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 	"os/exec"
 	"regexp"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -335,11 +337,7 @@ func lostReceiver(t *testing.T, a, b *pairedFixture, db *sql.DB) func(func(conte
 		if string(data) != "0.5\t0.002\t2.5\n" {
 			t.Fatal("unexpected aggregate")
 		}
-		cmd := exec.CommandContext(ctx, "docker", "exec", "-i", id, "sh", "-c", `clickhouse-client --user probe --password "$CLICKHOUSE_PASSWORD" --query "INSERT INTO paired_metrics FORMAT TSV"`)
-		cmd.Stdin = bytes.NewReader(append([]byte(receiptHash(ticket)+"\t"), data...))
-		if err := cmd.Run(); err != nil {
-			t.Fatal(err)
-		}
+		crashAfterWrite(ctx, t, receiptHash(ticket), data)
 		return errors.New("lost acknowledgment")
 	})
 	return func(send func(context.Context) error) {
@@ -442,4 +440,77 @@ func checkEraseBoundary(t *testing.T, db *sql.DB, a *pairedFixture) {
 		t.Fatal("spend changed", err)
 	}
 	t.Log("A pending erase matched pre-deny scope, no B task, spend unchanged")
+}
+
+// The child receives only the row digest and canonical aggregate over stdin.
+// It blocks after ClickHouse commits, before emitting any delivery receipt.
+func TestPairedWriterProcess(t *testing.T) {
+	if os.Getenv("PAIRED_CHILD") != "yes" {
+		return
+	}
+	id := os.Getenv("PAIRED_RECEIVER")
+	if !regexp.MustCompile("^[a-f0-9]{64}$").MatchString(id) {
+		t.Fatal("bad receiver")
+	}
+	info, err := exec.CommandContext(t.Context(), "docker", "inspect", "--format", `{{.HostConfig.NetworkMode}} {{index .Config.Labels "openads.withdrawal"}}`, id).Output()
+	if err != nil || string(info) != "none isolated-paired-v1\n" {
+		t.Fatal("untrusted sink")
+	}
+	const body = "0.5\t0.002\t2.5\n"
+	row := make([]byte, 65+len(body))
+	if _, err := io.ReadFull(os.Stdin, row); err != nil || !regexp.MustCompile("^[a-f0-9]{64}$").Match(row[:64]) || string(row[64:]) != "\t"+body {
+		t.Fatal("invalid row")
+	}
+	cmd := exec.CommandContext(t.Context(), "docker", "exec", "-i", id, "sh", "-c", `clickhouse-client --user probe --password "$CLICKHOUSE_PASSWORD" --query "INSERT INTO paired_metrics FORMAT TSV"`)
+	cmd.Stdin = bytes.NewReader(row)
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	fmt.Print("committed")
+	if _, err = io.Copy(io.Discard, os.Stdin); err != nil {
+		t.Error(err)
+	}
+}
+
+func crashAfterWrite(ctx context.Context, t *testing.T, key string, data []byte) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPairedWriterProcess$")
+	cmd.Env = []string{"PAIRED_CHILD=yes"}
+	for _, name := range []string{"PAIRED_RECEIVER", "HOME", "PATH", "TMPDIR", "DOCKER_CONFIG", "DOCKER_HOST", "DOCKER_CONTEXT"} {
+		if v, ok := os.LookupEnv(name); ok {
+			cmd.Env = append(cmd.Env, name+"="+v)
+		}
+	}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := in.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+			t.Error(err)
+		}
+	}()
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = in.Write(append([]byte(key+"\t"), data...)); err != nil {
+		t.Fatal(err)
+	}
+	marker := make([]byte, len("committed"))
+	if _, err = io.ReadFull(out, marker); err != nil || string(marker) != "committed" {
+		t.Fatal("missing post-insert barrier", err)
+	}
+	if err = cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Wait(); err == nil || cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+		t.Fatal("child survived")
+	}
+	t.Log("isolated writer killed at post-insert barrier")
 }

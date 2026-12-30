@@ -112,8 +112,18 @@ if [ "$admission" = yes ];then
  . ./admission.inc
  if [ "$paired" = yes ];then
   case_name=TestPairedAdmission
-  export PAIRED_RECEIVER="$projector"
-  echo 'CREATE TABLE paired_metrics(receipt_hash FixedString(64),ctr Decimal(9,6),cpc_usd Decimal(9,6),roas Decimal(9,6)) ENGINE=MergeTree ORDER BY tuple()' | project_sql
+  ch=$(docker run --rm -d --network none --label openads.withdrawal=isolated-paired-v1 -e CLICKHOUSE_USER=probe -e CLICKHOUSE_PASSWORD="$RBAC_LIVE_PASSWORD" clickhouse/clickhouse-server:26.9-alpine)
+  ids="$ids $ch"
+  export PAIRED_RECEIVER="$ch"
+  paired_sql(){
+   docker exec -i "$ch" sh -c 'clickhouse-client --user probe --password "$CLICKHOUSE_PASSWORD" --multiquery'
+  }
+  n=0
+  until echo 'SELECT 1' | paired_sql >/dev/null 2>&1;do
+   n=$((n+1));test "$n" -lt 60 || exit 1
+   sleep 1
+  done
+  echo 'CREATE TABLE paired_metrics(receipt_hash FixedString(64),ctr Decimal(9,6),cpc_usd Decimal(9,6),roas Decimal(9,6)) ENGINE=MergeTree ORDER BY tuple()' | paired_sql
   apply_sql "$supply" ../../../ssp/scripts/synthetic/seal.sql
   for side in "$supply" "$demand";do apply_sql "$side" paired.sql;done
   set -- -covermode=atomic -coverprofile="$PRIVATE_ASSETS/paired.out" -coverpkg=github.com/songfei1983/open-ads/identity/watermark/cohort,github.com/songfei1983/open-ads/dmp/synthetic,github.com/songfei1983/open-ads/dmp/internal/dmp/application/consent
