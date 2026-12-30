@@ -93,3 +93,10 @@ SSP 质量域拥有观察决定。入口只能消费已授权最小上下文和 
 - 以下均 GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，d=/tmp/oa04iam.tqC93E3Y。两次先红见 red.log、store-red.log。identity/rbac 下 sh fence-live.sh ticket "$d/ticket.out"（run.log，1/1，单次整包 10.3%，ticket_live.go 31/33）；sh live.sh（live.log，31 项，728/806）。不同标签按相同文件和语句块取并集 760/839，仅为补充口径。go vet -tags 'qualitylive rbaclive fencecheck' . 与 golangci-lint run --build-tags qualitylive,rbaclive,fencecheck . 通过。
 - ssp 下 sh scripts/synthetic/ticket-iam.sh "$d"（store-final.log）。首轮 store.log 业务通过但 21/25 未达标，补回滚和负控后真库 1/1，ticket_live.go 23/25。相同标签 quality 单测 81.7%、定向真库整包 9.3%，按块合并 269/301。上述两模块测试脚本均含 race。go vet -tags 'qualitylive inventorylive' ./internal/ssp/{control,quality} 与 golangci-lint run --build-tags qualitylive,inventorylive ./internal/ssp/{control,quality} 通过，已修测试过长和 errorlint。
 - 未验证真实 HTTP 工单链、独立提交回查接口、丢提交回复重启、并发撤权、完整回执冲突矩阵或 DSP 许可消费。未跑全量，不计 C，累计 1/4。
+
+### 04.3e 工单并发与丢回复恢复
+
+- 并发检查点 9c1a20115299ecd8fd42b252b6e723eee56014a1。最终代码 18d357e22e843788214557d2f0406bbe01acd983。ssp 下 GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，d=/tmp/oa04e.tmHO2yBG/final，sh scripts/synthetic/ticket-iam.sh "$d"。日志 run.log、ticket.log 及 unit.out、store.out 在该目录。上级 red.log 为 LookupTicketReceipt 未实现的预期编译失败，first.log 仅跑旧入口，不计新增。
+- 三个隔离 MariaDB 13.1，inventorylive + qualitylive，race 6/6 顶层无跳过，ReceiptMatrix 的五个子例不另计。真实行锁加 PROCESSLIST 确认语句到达，轮询超时仅判失败。Concurrent 同版本不同键仅一个成功。WriteFirst 已准入事务持有共享锁，IAM 夹具同语句撤许可并推进 epoch，实际 Fence.Recover 排空后旧会话拒绝，新 epoch 重新授予也不能读取旧回执。RevokeFirst 栅栏先更新，旧写零动作，新会话须重新授权才可写。Supply 复测审计失败全回滚。
+- LookupTicketReceipt 与写入口共用授权和资源锁，缺失或冲突不插入。按租户、票号、请求键定位，核对主体、成员、epoch、证据、结果和阶段版本（固定状态机中动作与版本一一对应）。另测同 actor 换成员、换 actor 及新 epoch 均先确认通过实时 IAM 再拒绝冲突。LostResponse 以测试控制管道确认提交后强杀写进程，未向业务调用者交付回执；新进程重连并重新授权，两次只查与精确重放成功，禁止插入触发器在场。撤许可后再起进程，查询和写入均拒绝。始终版本 2、动作 1 条。仅覆盖业务回复丢失，不含数据库 COMMIT 协议断线或 HTTP 传输。
+- 同标签 quality 单测 81.2%、真库定向 9.9%，按语句块并集 271/303（89.4%），ticket_live.go 真库 25/27（92.6%）。go vet -tags 'inventorylive qualitylive' ./internal/ssp/{quality,control} 和 golangci-lint run --build-tags inventorylive,qualitylive ./internal/ssp/{quality,control} 通过。未跑全量。工单 HTTP、DSP 独立许可下的最小结果消费待接，冻结 C 未计，累计 1/4。
