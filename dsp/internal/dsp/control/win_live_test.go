@@ -173,7 +173,10 @@ func (f *mediaFlow) retryCharge(t *testing.T, p *workerProbe, plan DeliveryPlan)
 	checkSpend(t, p, plan, 0)
 	f.payable(t, p, plan, "pending")
 	due := func(status string) {
-		r, err := p.supply.ExecContext(ctx, "UPDATE ssp_billable_outbox SET next_attempt_at=UTC_TIMESTAMP(6) WHERE tenant_id=? AND status=? AND published_at IS NULL", plan.Tenant[:], status)
+		// ClaimDue compares against the sender's host clock. Make the test
+		// lease unambiguously due even if the container clock runs ahead.
+		expired := time.Now().UTC().Add(-time.Second)
+		r, err := p.supply.ExecContext(ctx, "UPDATE ssp_billable_outbox SET next_attempt_at=? WHERE tenant_id=? AND status=? AND published_at IS NULL", expired, plan.Tenant[:], status)
 		if err != nil {
 			t.Fatal(err)
 		}
