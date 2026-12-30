@@ -27,7 +27,7 @@ fi
 grep '^--- PASS: TestQualityReplay (' "$log"
 grep 'event/payable/outbox 1/1/1' "$log"
 grep '^--- PASS: TestWebObservation (' "$log"
-grep 'event/payable/outbox/sample 10/10/10/10 amount=25000' "$log"
+grep 'event/payable/outbox/sample 11/11/11/11 amount=27500' "$log"
 
 if grep -Eq -- '--- (FAIL|SKIP):|cleanup .*Error' "$log";then exit 1;fi
 awk 'NF==3&&index($1,"/quality/web_live.go:"){n+=$2;if($3>0)h+=$2}END{print "web_live",h "/" n;if(!n||100*h<85*n)exit 1}' "$log.out"

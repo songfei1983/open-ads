@@ -1,3 +1,4 @@
+import { nativeTab } from './native-tab.mjs'
 // Only the qualitylive runner supplies sealed, disposable events over stdin.
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
@@ -102,6 +103,7 @@ async function run([name,want,reason='sample'],token){
 }
 
 try{
-  assert.equal(tokens.length,cases.length)
+  assert.equal(tokens.length,cases.length+1)
   for(const [index,item] of cases.entries())await run(item,tokens[index])
+  await nativeTab(origin,script,tokens.at(-1))
 }finally{await browser.close()}

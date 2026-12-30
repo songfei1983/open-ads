@@ -63,8 +63,8 @@ func (h webReceiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func webTokens(t *testing.T, codec *token.Codec, tenant string, imp ledger.Impression) []string {
 	t.Helper()
-	tokens := make([]string, 0, 10)
-	for range 10 {
+	tokens := make([]string, 0, 11)
+	for range 11 {
 		c := token.EventClaims{TenantID: tenant, PropertyID: imp.PropertyID, PublisherID: imp.PublisherID, PlacementID: imp.PlacementID,
 			AuctionID: randomID(t), BidID: randomID(t), ImpID: imp.ImpID, CreativeID: imp.CreativeID, DSPEndpointID: imp.DSPID,
 			Reservation: randomID(t), BillableMicros: int64(imp.AmountMicros), Currency: imp.Currency, BURLTarget: imp.BURLTarget, ExpiresAt: time.Now().Add(3 * time.Minute)}
@@ -165,22 +165,22 @@ func checkWeb(t *testing.T, s quality.WebStore, codec *token.Codec, raw string) 
 	}
 	checkStored(t, s)
 	counts, err := s.Report(t.Context())
-	if err != nil || counts != (quality.Counts{Booked: 10, Measured: 6, Viewed: 4}) {
+	if err != nil || counts != (quality.Counts{Booked: 11, Measured: 7, Viewed: 5}) {
 		t.Fatal(counts, err)
 	}
 	v, m := counts.Rates()
-	t.Logf("viewability=4/6 %.4f measurement=6/10 %.4f", *v, *m)
+	t.Logf("viewability=5/7 %.4f measurement=7/11 %.4f", *v, *m)
 	for _, table := range []string{"ssp_delivery_event", "ssp_billable_outbox", "publisher_payable_ledger", "synthetic_web_sample"} {
 		var n int
-		if err := s.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM "+table+" WHERE tenant_id=?", s.Scope.Tenant[:]).Scan(&n); err != nil || n != 10 {
+		if err := s.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM "+table+" WHERE tenant_id=?", s.Scope.Tenant[:]).Scan(&n); err != nil || n != 11 {
 			t.Fatal(table, n, err)
 		}
 	}
 	var amount int
-	if err := s.DB.QueryRowContext(t.Context(), "SELECT SUM(amount_micros) FROM publisher_payable_ledger WHERE tenant_id=?", s.Scope.Tenant[:]).Scan(&amount); err != nil || amount != 25000 {
+	if err := s.DB.QueryRowContext(t.Context(), "SELECT SUM(amount_micros) FROM publisher_payable_ledger WHERE tenant_id=?", s.Scope.Tenant[:]).Scan(&amount); err != nil || amount != 27500 {
 		t.Fatal("payable", amount, err)
 	}
-	t.Log("event/payable/outbox/sample 10/10/10/10 amount=25000")
+	t.Log("event/payable/outbox/sample 11/11/11/11 amount=27500")
 }
 
 func rejectUnbound(t *testing.T, url, unbooked, foreign string) {
@@ -213,7 +213,7 @@ func checkStored(t *testing.T, s quality.WebStore) {
  WHERE q.tenant_id=? AND q.property_id=? AND q.policy_version=1 AND q.observed_at>=e.received_at
  AND q.observed_at<q.expires_at AND q.expires_at=DATE_ADD(e.received_at, INTERVAL 30 SECOND)
  AND q.state IN ('viewable','not_viewable','unmeasurable')`, s.Scope.Tenant[:], s.Scope.Property[:]).Scan(&matched)
-	if err != nil || matched != 10 {
+	if err != nil || matched != 11 {
 		t.Fatal("terminal event bindings", matched, err)
 	}
 }
