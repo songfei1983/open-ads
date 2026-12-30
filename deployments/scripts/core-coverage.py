@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MODULES = ("dsp", "ssp", "dmp", "identity", "console")
 CORE = {"console", "identity", "identity/rbac", "identity/schain", "identity/audience", "identity/requestauth", "identity/securehttp", "identity/vast"}
 for module, packages in {
-    "dsp": "adapter/http assets control conversion decision domain lease prediction snapshot valkey",
+    "dsp": "adapter/http assets control conversion decision domain lease prediction snapshot targeting valkey",
     "ssp": "adapter/http auction control dmp domain ledger limiter netguard noticeoutbox quality render runtime snapshot token valkey",
     "dmp": "adapter/http application/consent authn control domain gate internalapi retention revocation snapshot valkey",
 }.items():
