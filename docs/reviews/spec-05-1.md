@@ -1,0 +1,27 @@
+# SPEC-05.1 上下文定向（Draft）
+
+基线 1697b2ca286dfe83dcfe0dfc8162f0aceda9cb97，Roadmap B D3。03、04 已合入本地范围，真实数据、生产权限和独立机未验收。沿用默认 44、真库 36 逐包 ≥85%，新增 DSP targeting 后为 45、37。保留原 24 和 04 的 A–D（本地 B/C，真实 A/D 未过），05 新增以下 3 个业务场景，总分母 31，当前新增 0/3。单测和重复运行不计场景。
+
+|场景|开工冻结判据|
+|---|---|
+|A|05.2 以种子 5001 生成 100、1000、10000 条规则，每档 1000 请求逐个比较全扫与索引候选精筛、赢家和无出价。固定同分顺序，含缺失 geo、排除、跨午夜、IANA 错误、23/25 小时与重复墙钟。|
+|B|05.3 DSP 唯一权威，双副本 20 并发 cap=3。按稳定 advertiser/campaign/line 与所有触及日窗原子预占，发布不重置。正常每次准入 committed+active+uncertain≤当时 cap。未知过期仍占并冻结，第 4 次拒绝，只有 SSP 终态或完整水位证明才 fenced release。有效期内接受的迟报按实际窗提交一次，截止后首报拒绝。错误释放后发现有效接受事实必须记 4、overage=1、冻结、重放仍 4 并对账。含跨午夜、降额、TTL 丢失、重启、旧 fence、异租户、撤回、故障恢复与预算双成功或补偿，未知先回查。|
+|C|05.1 旧 JSON 与发布兼容。05.2 真实签名入口验证未经授权 Geo/Subject 不进缓存或训练，05.4 同硬件同负载比较候选数、匹配延迟、cap 拒绝与 unknown，按 SPEC01 与 release-gate 原阈值。独立机 300 QPS × 30min，预热另计，本机 ≤10min。|
+
+## 05.1 边界
+
+DSP control 拥有 tenant、line 和 targeting_version。000001 的 line_item_targeting_version 主键含三者。control/dto.go 的 Targeting 严格解码旧字段，sql_store.go 编码，published.go 取最新版本映射 domain.LineItem，snapshot/index.go 召回，decision/fixture_decisioner.go 过滤域名、路径、尺寸和受众后才可进入后续决策。保持默认行为与旧读者，禁止把扩展写入旧 JSON 后静默忽略。新增上下文仅作为旧条件的附加 AND。未配置沿用旧行为，配置非法不得降级为无约束。后续先扩展存储及发布能力，再按租户启用，回退须暂停受限活动或恢复明确旧配置，不解除隐私和频控。
+
+独立 v1 JSON 只允许 version、zone、include.<维度> 与 exclude.<维度>。同维 OR、跨维 AND、任一排除优先，仅排除也要求有效信号。版本为格式号，非发布序号。daypart 以开始日和当地墙钟 [start,end) 判断，跨午夜归开始日，跳时缺口没有瞬间，回拨两次均匹配。只认合成受信来源、同租户与同一机会，天气要求预先取得、区域相符且在有效期内。禁收坐标、原始 IP 和身份。独立来源授权由可信装配提供，客户端不能自报。03 DMP 仍是身份用途唯一权威，未许可不读写身份状态。纯函数无存储、日志、网络或训练出口。05.2 才接 HTTP 归一化、异步快照和索引，05.3 才接 frequency，05.4 做管理预览、灰度、回退和性能。真实供应商、精确位置与生产启用须另批。
+
+### v1 合成字典与接线
+
+- ff598e0533eb1474edd761bb258f4b9b49a6acea 引入独立 DSP targeting 包、兼容负控和核心清单，fc607a4a3d68abaf039adddaa9421fbeba9c475d 将输入绑定私有化，只在 targetinglive 标签提供 MatchSynthetic。调用者传受信 Scope（Tenant、Line、Revision 均非零）、机会和服务端时钟；编译器拒绝无约束扩展、重复键/值、未知字段、无效版本、额外 JSON、超过 16 KiB 或单组超过 64 值，统一 ErrPolicy。策略不持有原始字节。未匹配只返回 false，无权限授予、计费、持久化或隐式回退。
+- 示例 `{"version":1,"zone":"America/New_York","include.country":["US","JP"],"exclude.region":["US-NY"],"include.daypart":["Sat 22:00-02:00"]}`。zone 仅随 daypart 出现，接受 UTC 或可加载的带斜线 IANA 名；周日到周六 Sun–Sat，HH:MM，起止相同非法。只使用固定测试值 US/JP、US-CA/US-NY/JP-13、mobile/desktop/tablet、ios/android/linux、精确 OS 版本 ios/17.1、android/14、linux/6、en/ja/zh、test-a/test-b、rain/clear/snow。字段分别为 country、region、device、os、version、language、carrier、weather。未支持范围比较或全球码表。
+- 逐次检查可信预授权回调成功后才读进程内快照，按规则去重并排序最少字段，天气需 region 和 country，version 需 os。来源仅 synthetic，绑定租户、机会、时效及地区。daypart 单独使用时无需读取信号。预授权与读回调由测试装配提供，未实现真实授权协调或撤回排空，不能把来源字符串当凭证。无身份字段或缓存训练出口，尚未验证实际 HTTP 到全部出口。旧 DTO 未知字段产生 ErrUnsupportedTargeting，实际 POST /admin/v1/line-items 在解码层返回 400 invalid_request，禁止当作旧空策略接受。
+
+### 验证记录
+
+- 实测代码 fc607a4a3d68abaf039adddaa9421fbeba9c475d，原始目录 /tmp/oa05a.xsHonexG。red.log、live-red.log 首测缺类型和方法，lint.log 初测复杂度超限后拆分；legacy-red.log 初始预期 422，复核 handler.go 的解码分支后修正测试为 400 并断言错误码。source-red.log 证明首版公开输入可直接反序列化伪造来源，私有化后拒绝。期间未接生产。
+- GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，在克隆 dsp 内 go test -tags targetinglive -count=1 -race -v -coverprofile="$d/final.out" ./internal/dsp/targeting，final.log 9/9、121/124。覆盖 DST 23/25 小时、回拨双实例、跨午夜、缺失、排除、变更原始字节、错误范围、天气过期及撤权后零新增读取。相同标签 go vet 和 golangci-lint run --build-tags targetinglive 均通过。compat.log 以 go test -count=1 -race -v -run '^Test(LegacyTargetingJSON|AudienceTargeting|PublishProjectionPipeline|FixtureDecisionerTargeting|TargetingPrecedence)$' ./internal/dsp/control ./internal/dsp/decision 通过 5/5。另对 control、decision、snapshot、targeting 默认 vet/lint 和核心清单脚本单测 3/3 通过。
+- 克隆使用自身 go.work，独立 Compose q05axsho、临时卷和回环随机端口。make coverage COVERAGE_FLAGS=--check 与 make coverage-integration COVERAGE_FLAGS=--check 两项 status 为 0，默认 45/45、真库 37/37 核心逐包 ≥85%，targeting 两轮均 102/104。integration race 顶层 650 次，零失败零跳过，含 TestPublishedProjectionSurvivesStaleDraft 与 TestPublishedProjectionTenantBoundary。真库验证旧管理和投影路径，新谓词仍为纯计算。运行容器 before/after 一致。未运行全部业务 E2E、生产热路径、真实外部提供方或频控。下一步 05.2，冻结 A/B/C 仍 0/3。
