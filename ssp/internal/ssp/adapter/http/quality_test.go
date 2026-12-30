@@ -105,3 +105,56 @@ func checkQualityDenials(t *testing.T, h *harness, signed *http.Request, body st
 		t.Fatal("denied request reached observer")
 	}
 }
+
+func TestSignedBrandShadow(t *testing.T) {
+	dsp := startBidder(t, permitted)
+	defer dsp.finish(t)
+	at := time.Now().UTC()
+	key := quality.ContentKey{Scope: quality.Scope{Tenant: trustedRef(t, testTenant), Property: trustedRef(t, testProperty)}, Host: "publisher.test", Version: 1}
+	c := quality.Classification{Key: key, Taxonomy: "3.0", Category: "1", Risk: quality.Moderate, Revision: 1, From: at, Until: at.Add(time.Minute)}
+	policy := quality.Suitability{Tenant: key.Scope.Tenant, Advertiser: quality.Ref{1}, Version: 1, AllowedHost: key.Host, MaxRisk: quality.Low}
+	putA, a := quality.BrandSlot(key, policy)
+	policy.Advertiser = quality.Ref{2}
+	policy.MaxRisk = quality.Moderate
+	putB, b := quality.BrandSlot(key, policy)
+	foreign := key
+	foreign.Scope.Tenant[0] ^= 1
+	var elapsed atomic.Int64
+	type result [3]quality.Outcome
+	seen := make(chan result, 8)
+	h := qualityServer(t, dsp, func(schain.Report) {
+		now := at.Add(time.Duration(elapsed.Load()))
+		seen <- result{a(key, quality.Ref{1}, now), b(key, quality.Ref{2}, now), b(foreign, quality.Ref{2}, now)}
+	})
+	body := strings.TrimSuffix(signedSupplyBody, "}") + `,"source":{"schain":` + permitted + "}}"
+	submit := func(want result) *http.Request {
+		req := signedSupplyRequest(t, h, body)
+		checkStatus(t, req, 200)
+		verifyReceipt(t, dsp, 200, permitted)
+		select {
+		case got := <-seen:
+			if got != want {
+				t.Fatalf("%v want %v", got, want)
+			}
+		default:
+			t.Fatal("missing brand observation")
+		}
+		return req
+	}
+	missing := result{quality.Unknown, quality.Unknown, quality.Unknown}
+	submit(missing)
+	if !putA(c) || !putB(c) {
+		t.Fatal("publication")
+	}
+	signed := submit(result{quality.Review, quality.Allow, quality.Unknown})
+	replay := signedSupplyRequest(t, h, body)
+	replay.Header = signed.Header.Clone()
+	checkStatus(t, replay, 401)
+	checkStatus(t, signedSupplyRequest(t, h, strings.Replace(body, "publisher.test", "other.test", 1)), 403)
+	verifyReceipt(t, dsp, 403, "")
+	if len(seen) != 0 {
+		t.Fatal("unauthorized observation")
+	}
+	elapsed.Store(int64(time.Minute))
+	submit(missing)
+}
