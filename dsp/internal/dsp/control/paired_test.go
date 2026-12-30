@@ -1,0 +1,237 @@
+//go:build draftlive && inventorylive && consentlive && reportlive && projectionlive && financeprojection
+
+package control
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http/httptest"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/songfei1983/open-ads/dmp/synthetic"
+	"github.com/songfei1983/open-ads/dsp/internal/dsp/conversion"
+	"github.com/songfei1983/open-ads/identity/projection"
+	"github.com/songfei1983/open-ads/identity/watermark"
+	"github.com/songfei1983/open-ads/identity/watermark/cohort"
+)
+
+type pairedFixture struct {
+	p                  *workerProbe
+	src                cohort.Sources
+	click              [16]byte
+	grant, measurement *synthetic.Attribution
+	plan               DeliveryPlan
+	batch              []byte
+}
+
+func TestPairedAdmission(t *testing.T) {
+	start := time.Now().UTC().Truncate(time.Second)
+	p, pair, late := reportFlows(t, true)
+	db := authorityDB(t)
+	a := newPaired(t, p, pair[0], db, start)
+	b := newPaired(t, p, pair[1], db, start)
+	if a.click == b.click {
+		t.Fatal("tenant click collision")
+	}
+	for _, f := range []*pairedFixture{a, b} {
+		if err := f.grant.Send(t.Context(), f.batch); err != nil {
+			t.Fatal(err)
+		}
+		verifyRevenue(t, p, f.plan, hex.EncodeToString(f.click[:]), 5000)
+		f.check(t, 3, 3, 202, "maturity")
+	}
+	checkReport(t, orderReceiver(t, a.measurement.PairedAdmission(b.src, b.src.Manifest.Pin(3, 3))), "/report", 403, "unknown", "")
+	late[0]()
+	a.check(t, 3, 3, 202, "seal")
+	b.check(t, 3, 3, 202, "maturity")
+	a.advanceSSP(t)
+	a.check(t, 3, 3, 202, "seal")
+	a.check(t, 4, 3, 202, "maturity")
+	a.check(t, 4, 4, 403, "")
+	a.withdrawDuringRead(t)
+	a.check(t, 4, 3, 403, "")
+	b.check(t, 3, 3, 202, "maturity")
+	var n int
+	if err := db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM synthetic_handoff").Scan(&n); err != nil || n != 2 {
+		t.Fatal("unexpected report handoff", err, n)
+	}
+	t.Log("A/B isolated; late click resealed; revoked A; B stable; no report bodies or new handoffs")
+}
+
+func newPaired(t *testing.T, p *workerProbe, c deliveryCase, db *sql.DB, start time.Time) *pairedFixture {
+	t.Helper()
+	plan := c.d.plan
+	var orders [3]conversion.Purchase
+	if err := json.Unmarshal(orderBatch(t, p, plan), &orders); err != nil {
+		t.Fatal(err)
+	}
+	orders[2] = orders[1]
+	orders[2].Version = 3
+	body, err := json.Marshal(orders)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := cohort.Manifest{Tenant: plan.Tenant, Publisher: plan.Publisher, Placement: plan.Placement, Seat: plan.Seat, Creative: plan.Asset, Advertiser: plan.Advertiser, Campaign: plan.Campaign, Line: plan.Line, Start: start, Batch: sha256.Sum256(body)}
+	f := &pairedFixture{p: p, plan: plan, batch: body, src: cohort.Sources{Supply: p.supply, Demand: p.demand, Manifest: m}}
+	if n, err := hex.Decode(f.click[:], []byte(orders[0].Click)); err != nil || n != 16 {
+		t.Fatal("click binding")
+	}
+	srv, key := orderEndpoint(t, p, c)
+	send := func(in []byte) error {
+		if sha256.Sum256(in) != m.Batch {
+			return errors.New("wrong batch")
+		}
+		f.revise(t, srv, key, orders)
+		return nil
+	}
+	ctx := t.Context()
+	f.grant, err = synthetic.NewAttribution(ctx, db, os.Getenv("DELIVERY_ADDR"), os.Getenv("RBAC_LIVE_PASSWORD"), deliveryID(plan.Tenant), deliveryID(plan.Advertiser), send)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeResource(f.grant) })
+	if err = f.grant.Grant(ctx, body); err != nil {
+		t.Fatal(err)
+	}
+	f.measurement = f.grant.Measurement(deliveryID(plan.Campaign), func([]byte) error { t.Fatal("report dispatched"); return nil })
+	f.check(t, 3, 2, 403, "")
+	binding := m.Binding()
+	if err = f.measurement.Grant(ctx, binding[:]); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func (f *pairedFixture) check(t *testing.T, s, d uint64, code int, reason string) {
+	t.Helper()
+	state := "pending"
+	if code == 403 {
+		state = "unknown"
+	}
+	h := f.measurement.PairedAdmission(f.src, f.src.Manifest.Pin(s, d))
+	checkReport(t, orderReceiver(t, h), "/report", code, state, reason)
+}
+
+func (f *pairedFixture) revise(t *testing.T, srv *httptest.Server, key [32]byte, orders [3]conversion.Purchase) {
+	t.Helper()
+	ctx := t.Context()
+	m := f.src.Manifest
+	prior := m.Pin(3, 2)
+	for _, o := range orders[:2] {
+		postOrder(t, srv, f.plan, key, o, 202)
+	}
+	f.drain(t, "ssp", 3)
+	<-time.After(time.Until(m.Start.Add(cohort.Duration)))
+	if m.Close(ctx, f.p.demand, prior.Demand, f.click) == nil {
+		t.Fatal("unconfirmed order sealed")
+	}
+	f.drain(t, "dsp", 2)
+	f.check(t, 3, 2, 202, "seal")
+	wrong := f.click
+	wrong[0] ^= 1
+	if m.Close(ctx, f.p.supply, prior.Supply, wrong) == nil {
+		t.Fatal("wrong click sealed")
+	}
+	if err := m.Close(ctx, f.p.supply, prior.Supply, f.click); err != nil {
+		t.Fatal("supply", err)
+	}
+	f.check(t, 3, 2, 202, "seal")
+	if err := m.Close(ctx, f.p.demand, prior.Demand, f.click); err != nil {
+		t.Fatal("demand", err)
+	}
+	if f.src.Check(ctx, prior) != watermark.Confirmed {
+		t.Fatal("missing pair")
+	}
+	during := f.src
+	during.Supply = &betweenReads{Reader: f.p.supply, change: func() { postOrder(t, srv, f.plan, key, orders[2], 202) }}
+	if during.Check(ctx, prior) != watermark.Pending {
+		t.Fatal("mid-read revision missed")
+	}
+	if f.src.Check(ctx, prior) != watermark.Pending {
+		t.Fatal("old seal survived")
+	}
+	revised := m.Pin(3, 3)
+	if m.Close(ctx, f.p.demand, prior.Demand, f.click) == nil {
+		t.Fatal("old revision accepted")
+	}
+	if err := m.Close(ctx, f.p.demand, revised.Demand, f.click); err != nil {
+		t.Fatal("revision", err)
+	}
+	if f.src.Check(ctx, prior) != watermark.Pending || f.src.Check(ctx, revised) != watermark.Confirmed {
+		t.Fatal("revision-only fence")
+	}
+	t.Log("DSP revision 2 -> 3 at unchanged tail 2; old pair rejected")
+}
+
+func (f *pairedFixture) advanceSSP(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	m := f.src.Manifest
+	revised := m.Pin(4, 3)
+	if m.Close(ctx, f.p.supply, revised.Supply, f.click) == nil {
+		t.Fatal("late click sealed before ack")
+	}
+	f.drain(t, "ssp", 1)
+	if err := m.Close(ctx, f.p.supply, revised.Supply, f.click); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *pairedFixture) drain(t *testing.T, src string, count int) {
+	t.Helper()
+	db := f.p.supply
+	if src == "dsp" {
+		db = f.p.demand
+	}
+	q, err := projection.New(db, deliveryID(f.plan.Tenant), src, os.Getenv("PROJECTION_CH"), os.Getenv("RBAC_LIVE_PASSWORD"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range count {
+		if err := q.Step(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The second supply query starts after both first-pass seals have been read.
+// All results still come from the real SQL primary.
+type betweenReads struct {
+	watermark.Reader
+	calls  int
+	change func()
+}
+
+func (b *betweenReads) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	b.calls++
+	if b.calls == 2 {
+		b.change()
+	}
+	return b.Reader.QueryRowContext(ctx, query, args...)
+}
+
+func (f *pairedFixture) withdrawDuringRead(t *testing.T) {
+	t.Helper()
+	during := f.src
+	done := make(chan bool, 1)
+	during.Supply = &betweenReads{Reader: f.p.supply, change: func() {
+		drained, err := f.grant.Withdraw(t.Context())
+		done <- drained && err == nil
+	}}
+	h := f.measurement.PairedAdmission(during, during.Manifest.Pin(4, 3))
+	checkReport(t, orderReceiver(t, h), "/report", 403, "unknown", "")
+	select {
+	case ok := <-done:
+		if !ok {
+			t.Fatal("withdrawal failed")
+		}
+	default:
+		t.Fatal("missing in-flight withdrawal")
+	}
+}

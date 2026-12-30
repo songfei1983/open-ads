@@ -13,6 +13,11 @@ if [ "${1:-}" = --withdraw ]; then
  export REPORT_WITHDRAW=yes
  set -- --attribution
 fi
+paired=no
+if [ "${1:-}" = --paired ];then
+ paired=yes
+ set -- --admission
+fi
 admission=no
 if [ "${1:-}" = --admission ];then
  admission=yes
@@ -105,6 +110,12 @@ if [ "$admission" = yes ];then
  case_name=TestReportAdmission
  tags=$tags,projectionlive,financeprojection
  . ./admission.inc
+ if [ "$paired" = yes ];then
+  case_name=TestPairedAdmission
+  apply_sql "$supply" ../../../ssp/scripts/synthetic/seal.sql
+  for side in "$supply" "$demand";do apply_sql "$side" paired.sql;done
+  set -- -covermode=atomic -coverprofile="$PRIVATE_ASSETS/paired.out" -coverpkg=github.com/songfei1983/open-ads/identity/watermark/cohort,github.com/songfei1983/open-ads/dmp/synthetic
+ fi
 fi
 if [ "$case_name" = TestPublisherWin ]; then
  profile="$PRIVATE_ASSETS/supply.out"
@@ -125,6 +136,9 @@ printf '%s\n' "$reason" | grep '1644.*retain synthetic delivery audit'
 if [ "$measurement" = yes ]; then . ./measurement.inc; fi
 if [ "$report" = yes ]; then . ./report.inc; fi
 if [ "$REPORT_WITHDRAW" = yes ];then . ./withdraw.inc
+elif [ "$paired" = yes ];then
+ . ./check-paired.inc
+ awk 'NF==3 && index($1,"/watermark/cohort/"){n+=$2;if($3>0)h+=$2} END{print "paired",h "/" n;if(!n||100*h<85*n)exit 1}' "$PRIVATE_ASSETS/paired.out"
 elif [ "$admission" = yes ];then
  awk 'NF==3 && index($1,"/dmp/synthetic/admission.go:"){n+=$2;if($3>0)h+=$2} END{print "report admission",h "/" n;if(!n||100*h<85*n)exit 1}' "$PRIVATE_ASSETS/grant.out"
 elif [ "$grant" = yes ];then . ./metrics.inc;fi

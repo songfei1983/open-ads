@@ -15,7 +15,11 @@ func TestReportSource(t *testing.T) {
 }
 func reportSources(t *testing.T, both bool) (*workerProbe, [2]deliveryCase) {
 	t.Helper()
-
+	p, pair, _ := reportFlows(t, both)
+	return p, pair
+}
+func reportFlows(t *testing.T, both bool) (*workerProbe, [2]deliveryCase, [2]func()) {
+	var late [2]func()
 	p, pair := preparedPair(t)
 	for i, c := range pair {
 		plan := c.d.plan
@@ -31,17 +35,17 @@ func reportSources(t *testing.T, both bool) (*workerProbe, [2]deliveryCase) {
 		pair[i] = c
 		f := c.openMedia(t, p)
 		for n := range 2 {
-			reportAuction(t, f, c, n, (both || i == 0) && n == 0)
+			late[i] = reportAuction(t, f, c, n, (both || i == 0) && n == 0)
 		}
 		var count, cost int
 		if err := p.demand.QueryRowContext(t.Context(), "SELECT COUNT(*),SUM(amount_micros) FROM advertiser_spend_ledger WHERE tenant_id=? AND campaign_id=? AND currency='USD'", plan.Tenant[:], plan.Campaign[:]).Scan(&count, &cost); err != nil || count != 2 || cost != 2000 {
 			t.Fatalf("charges %d cost %d err %v", count, cost, err)
 		}
 	}
-	return p, pair
+	return p, pair, late
 }
 
-func reportAuction(t *testing.T, f *mediaFlow, c deliveryCase, n int, click bool) {
+func reportAuction(t *testing.T, f *mediaFlow, c deliveryCase, n int, click bool) func() {
 	t.Helper()
 	plan := c.d.plan
 	body := fmt.Sprintf(`{"id":"report-%d","imp":[{"id":"1","tagid":"%s","banner":{"w":8,"h":2}}],"site":{"domain":"example.test"}}`, n, deliveryID(plan.Placement))
@@ -65,11 +69,15 @@ func reportAuction(t *testing.T, f *mediaFlow, c deliveryCase, n int, click bool
 	if count, err := f.drain(); err != nil || count != 1 {
 		t.Fatalf("charge %d %v", count, err)
 	}
-	if click {
+	follow := func() {
 		path := f.visit(t, c.media, framePath(t, bid.Adm), 200)
 		ref := f.visit(t, c.media, path, 302)
 		if ref == "" || f.visit(t, c.media, path, 302) != ref {
 			t.Fatal("unstable click")
 		}
 	}
+	if click {
+		follow()
+	}
+	return follow
 }
