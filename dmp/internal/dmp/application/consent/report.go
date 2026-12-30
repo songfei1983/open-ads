@@ -5,7 +5,10 @@ package consent
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"fmt"
 	"github.com/songfei1983/open-ads/identity"
 	"time"
 )
@@ -82,4 +85,14 @@ func (a *Synthetic) Unlink(ctx context.Context, s identity.ConsentScope, key ed2
 
 func OrderTarget(s identity.ConsentScope) string {
 	return eraseID(TaskKey{s.Tenant, s.SubjectRef, orderScope(s), s.DenyEpoch + 1, UnlinkOrder})
+}
+
+// MeasurementReceipt exposes only a GET closure for the pinned test receiver.
+// Recovery proves a prior send, never a new grant or a fresh dispatch.
+func (a *Synthetic) MeasurementReceipt(s identity.ConsentScope, port int, server *x509.Certificate, client tls.Certificate) (string, func(context.Context) error, error) {
+	if s.Purpose != "measurement" || s.Recipient != "local-analytics" || s.Tenant != a.authority.tenant || s.Provider != "synthetic" || s.Region != "test" || server == nil || port < 1 || port > 65535 || len(client.Certificate) == 0 {
+		return "", nil, ErrDenied
+	}
+	out := a.bind(s.Recipient, port, server, client)
+	return fmt.Sprintf("%x", ticket(s)), func(ctx context.Context) error { return out.Reconcile(ctx, s) }, nil
 }

@@ -113,10 +113,10 @@ if [ "$admission" = yes ];then
  if [ "$paired" = yes ];then
   case_name=TestPairedAdmission
   export PAIRED_RECEIVER="$projector"
-  echo 'CREATE TABLE paired_metrics(ctr Decimal(9,6),cpc_usd Decimal(9,6),roas Decimal(9,6)) ENGINE=MergeTree ORDER BY tuple()' | project_sql
+  echo 'CREATE TABLE paired_metrics(receipt_hash FixedString(64),ctr Decimal(9,6),cpc_usd Decimal(9,6),roas Decimal(9,6)) ENGINE=MergeTree ORDER BY tuple()' | project_sql
   apply_sql "$supply" ../../../ssp/scripts/synthetic/seal.sql
   for side in "$supply" "$demand";do apply_sql "$side" paired.sql;done
-  set -- -covermode=atomic -coverprofile="$PRIVATE_ASSETS/paired.out" -coverpkg=github.com/songfei1983/open-ads/identity/watermark/cohort,github.com/songfei1983/open-ads/dmp/synthetic
+  set -- -covermode=atomic -coverprofile="$PRIVATE_ASSETS/paired.out" -coverpkg=github.com/songfei1983/open-ads/identity/watermark/cohort,github.com/songfei1983/open-ads/dmp/synthetic,github.com/songfei1983/open-ads/dmp/internal/dmp/application/consent
  fi
 fi
 if [ "$case_name" = TestPublisherWin ]; then

@@ -13,6 +13,6 @@ SQL
 done
 cmp "$PRIVATE_ASSETS/synthetic_raw.counts" "$PRIVATE_ASSETS/synthetic_events.counts"
 echo "PASS paired ClickHouse counts and amounts"
-echo 'SELECT * FROM paired_metrics FORMAT TSV' | project_sql >"$PRIVATE_ASSETS/receipt.tsv"
+echo 'SELECT ctr,cpc_usd,roas FROM paired_metrics FORMAT TSV' | project_sql >"$PRIVATE_ASSETS/receipt.tsv"
 awk 'NF!=3 || $1!=0.5 || $2!=0.002 || $3!=2.5 {exit 1} END{if(NR!=1)exit 1}' "$PRIVATE_ASSETS/receipt.tsv"
 echo 'PASS one internal aggregate'

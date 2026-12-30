@@ -5,6 +5,8 @@ package synthetic
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"github.com/songfei1983/open-ads/dmp/internal/dmp/application/consent"
 	"github.com/songfei1983/open-ads/identity/watermark"
@@ -80,4 +82,13 @@ func aggregate(ctx context.Context, s cohort.Sources) ([]byte, error) {
 		return nil, consent.ErrDenied
 	}
 	return fmt.Appendf(nil, "%g\t%g\t%g\n", float64(clicks)/float64(imps), float64(cost)/1e6/float64(clicks), float64(net)/float64(cost)), nil
+}
+
+// PairedReceipt pins the independent GET channel at synthetic assembly time.
+func (g *Attribution) PairedReceipt(m cohort.Manifest, port int, server *x509.Certificate, client tls.Certificate) (string, func(context.Context) error, error) {
+	if g.scope.Tenant != m.Pin(3, 3).Supply.Tenant || g.scope.RequestBinding != fmt.Sprintf("metrics/v1/USD/7d/order/%x/%x", m.Advertiser, m.Campaign) {
+		return "", nil, consent.ErrDenied
+	}
+	binding := PairedBinding(m)
+	return g.a.MeasurementReceipt(g.bound(binding[:]), port, server, client)
 }
