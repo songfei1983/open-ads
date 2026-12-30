@@ -4,6 +4,7 @@ package consent
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"strings"
@@ -26,6 +27,27 @@ func matchesPairedTarget(k TaskKey, s identity.ConsentScope, delivered []byte, r
 	if fmt.Sprintf("%x", subject) != s.SubjectRef || len(delivered) != sha256.Size || !bytes.Equal(ticket(s), delivered) {
 		return false
 	}
+	return rowHash == pairedHash(delivered)
+}
+func pairedHash(delivered []byte) string {
 	digest := sha256.Sum256([]byte(fmt.Sprintf("%x", delivered)))
-	return rowHash == fmt.Sprintf("%x", digest)
+	return fmt.Sprintf("%x", digest)
+}
+
+// pairedTarget resolves evidence only. Even after a lost reply, require the
+// current handoff to be delivered and every in-flight claim to have drained.
+func (a *Synthetic) pairedTarget(ctx context.Context, k TaskKey) (string, error) {
+	if _, err := NewCheckpoint(k); err != nil || k.Tenant != a.authority.tenant || k.Action != EraseMetrics {
+		return "", ErrDenied
+	}
+	var id []byte
+	var hash string
+	err := a.db.QueryRowContext(ctx, `SELECT w.paired_ticket,w.paired_hash FROM synthetic_withdrawal_task w
+ JOIN synthetic_handoff h ON h.tenant=w.tenant AND h.subject_ref=w.subject_ref AND h.ticket=w.paired_ticket`+drainedTask+`
+ AND w.state='pending' AND w.paired_state IN ('sending','delivered') AND h.state='delivered'`,
+		k.Tenant, k.SubjectRef, k.Scope, k.DenyEpoch, k.Action).Scan(&id, &hash)
+	if err != nil || hash != pairedHash(id) {
+		return "", ErrPending
+	}
+	return hash, nil
 }

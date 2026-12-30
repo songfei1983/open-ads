@@ -17,4 +17,13 @@ CONSENT_CACHE=$(docker port "$cache" 6379/tcp)
 export CONSENT_SQL CONSENT_CACHE
 out=$(mktemp -d "${TMPDIR:-/tmp}/withdrawal.XXXXXXXX")
 echo "Evidence $out"
-go test -race -tags consentlive,reportlive -count=1 -covermode=atomic -coverprofile="$out/tasks.out" -v -run '^Test(Export(Preflight|Expiry)|Withdrawal(Atomic|LostReply|Binding|Concurrent)|Erase(Claim|Blocked|Stale|Queue))$' ../../internal/dmp/application/consent
+go test -race -tags consentlive,reportlive -count=1 -covermode=atomic -coverprofile="$out/tasks.out" -v -run '^Test(Paired(Target|Mapping|Rollback|Isolation)|Checkpoint.*|Stored.*|Export(Preflight|Expiry)|Withdrawal(Atomic|LostReply|Binding|Concurrent)|Erase(Claim|Blocked|Stale|Queue))$' ../../internal/dmp/application/consent
+
+docker restart "$sql" >/dev/null
+n=0
+until docker exec "$sql" healthcheck.sh --connect --innodb_initialized >/dev/null 2>&1;do
+ n=$((n+1));test "$n" -lt 60 || exit 1
+ sleep 1
+done
+CONSENT_SQL=$(docker port "$sql" 3306/tcp)
+go test -race -tags consentlive,reportlive -count=1 -covermode=atomic -coverprofile="$out/restart.out" -v -run '^TestPairedRestart$' ../../internal/dmp/application/consent

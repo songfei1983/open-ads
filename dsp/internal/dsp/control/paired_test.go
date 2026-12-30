@@ -163,7 +163,7 @@ func newPaired(t *testing.T, p *workerProbe, c deliveryCase, db *sql.DB, start t
 	if _, err := f.grant.Measurement(deliveryID(plan.Campaign), nil).Prepare(ctx, binding[:]); err == nil {
 		t.Fatal("measurement without receiver")
 	}
-	if err = f.measurement.Grant(ctx, binding[:]); err != nil {
+	if err = f.measurement.GrantPaired(ctx, m); err != nil {
 		t.Fatal(err)
 	}
 	if f.measurement.Send(ctx, []byte("0.5\t0.002\t2.6\n")) == nil {
@@ -433,7 +433,7 @@ func checkEraseBoundary(t *testing.T, db *sql.DB, a *pairedFixture) {
 	}
 	a.withdrawDuringRead(t)
 	var total, matched int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*),SUM(tenant=? AND subject_ref=? AND scope_digest=? AND deny_epoch=? AND state='pending' AND receipt IS NULL AND claim_id IS NULL) FROM synthetic_withdrawal_task WHERE action='erase_metrics'`, tenant, subject, scope, epoch+1).Scan(&total, &matched); err != nil || total != 1 || matched != 1 {
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*),SUM(tenant=? AND subject_ref=? AND scope_digest=? AND deny_epoch=? AND state='pending' AND receipt IS NULL AND claim_id IS NULL AND paired_state='delivered' AND paired_hash=SHA2(LOWER(HEX(paired_ticket)),256)) FROM synthetic_withdrawal_task WHERE action='erase_metrics'`, tenant, subject, scope, epoch+1).Scan(&total, &matched); err != nil || total != 1 || matched != 1 {
 		t.Fatal("unexpected pending erase scope", err)
 	}
 	plan := a.plan

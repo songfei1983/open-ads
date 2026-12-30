@@ -14,7 +14,10 @@ import (
 
 // Re-check the permanent fence on both claim and acknowledgement. Once denied,
 // no new handoff can be registered for this subject.
-const eligibleErase = ` WHERE w.tenant=? AND w.subject_ref=? AND w.scope_digest=? AND w.deny_epoch=? AND w.action=?
+// Generic receiver must never consume the paired table assignment.
+const eligibleErase = drainedTask + " AND w.paired_ticket IS NULL"
+
+const drainedTask = ` WHERE w.tenant=? AND w.subject_ref=? AND w.scope_digest=? AND w.deny_epoch=? AND w.action=?
  AND EXISTS (SELECT 1 FROM synthetic_consent c WHERE c.tenant=w.tenant AND c.subject_ref=w.subject_ref
  AND c.deny_epoch=w.deny_epoch AND c.denied=1 AND c.deny_requested=1)
  AND NOT EXISTS (SELECT 1 FROM synthetic_handoff h WHERE h.tenant=w.tenant AND h.subject_ref=w.subject_ref

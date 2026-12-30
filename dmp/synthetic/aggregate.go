@@ -47,7 +47,7 @@ func (g *Attribution) PreparePaired(ctx context.Context, s cohort.Sources) (func
 	if err != nil || aggregateKey(m, body) != binding || s.Check(ctx, pin) != watermark.Confirmed {
 		return nil, consent.ErrDenied
 	}
-	send, err := g.a.PrepareReport(ctx, g.bound(binding[:]), func() error {
+	send, err := g.a.PreparePairedReport(ctx, g.bound(binding[:]), func() error {
 		if s.Check(ctx, pin) != watermark.Confirmed {
 			return consent.ErrPending
 		}
@@ -91,4 +91,14 @@ func (g *Attribution) PairedReceipt(m cohort.Manifest, port int, server *x509.Ce
 	}
 	binding := PairedBinding(m)
 	return g.a.MeasurementReceipt(g.bound(binding[:]), port, server, client)
+}
+
+// GrantPaired pins the grant to the synthetic paired receiver, independent
+// of the legacy metrics table. No caller-provided ticket or row key.
+func (g *Attribution) GrantPaired(ctx context.Context, m cohort.Manifest) error {
+	if g.scope.Tenant != m.Pin(3, 3).Supply.Tenant || g.scope.RequestBinding != fmt.Sprintf("metrics/v1/USD/7d/order/%x/%x", m.Advertiser, m.Campaign) {
+		return consent.ErrDenied
+	}
+	binding := PairedBinding(m)
+	return g.a.GrantPairedMeasurement(ctx, g.bound(binding[:]))
 }
