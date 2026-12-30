@@ -14,19 +14,13 @@ unset SSP_SQL INBOX_SQL
 DSP_PASSWORD=$(openssl rand -hex 24)
 DSP_INBOX_BIN="$out/dsp"
 export DSP_PASSWORD DSP_INBOX_BIN
-# Use local DSP test dependencies without modifying the workspace sums.
 ssp=../../../ssp
 dsp_module=../../../dsp
-cp "$ssp/go.mod" "$out/ssp.mod"
-cat "$ssp/go.sum" "$dsp_module/go.sum" >"$out/ssp.sum"
-go -C "$ssp" mod edit -modfile="$out/ssp.mod" -require=github.com/songfei1983/open-ads/dsp@v0.0.0 -replace=github.com/songfei1983/open-ads/dsp=../dsp
-for name in golang.org/x/image golang.org/x/sys golang.org/x/text;do
- version=$(awk -v name="$name" '$1==name {print $2}' "$dsp_module/go.mod")
- test -n "$version"
- go -C "$ssp" mod edit -modfile="$out/ssp.mod" -require="$name@$version"
-done
+# The media child receives no PATH. Keep its real bidder beside the test binary.
+export MEASUREMENT_BIDDER="$out/bidder$(go env GOEXE)"
+go -C "$dsp_module" build -race -tags measurementlive -o "$MEASUREMENT_BIDDER" ./measurementtest/cmd/bidder
 test_ssp(){
- go -C "$ssp" test -modfile="$out/ssp.mod" "$@"
+ go -C "$ssp" test "$@"
 }
 dsp_pkg=./internal/dsp/adapter/http
 go -C "$dsp_module" test -tags consentlive -race -count=1 -covermode=atomic -coverprofile="$out/dsp-unit.out" "$dsp_pkg"

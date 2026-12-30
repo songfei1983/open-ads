@@ -9,7 +9,6 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"log/slog"
-	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -18,9 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/songfei1983/open-ads/dsp/measurementtest"
 	"github.com/songfei1983/open-ads/identity/requestauth"
-	"github.com/songfei1983/open-ads/identity/schain"
 	adapter "github.com/songfei1983/open-ads/ssp/internal/ssp/adapter/http"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/config"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/snapshot"
@@ -53,11 +50,7 @@ func TestSignedMediaFlow(t *testing.T) {
 	logs := new(bytes.Buffer)
 	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	key := strings.Repeat("k", 32)
-	received := make(chan schain.Report, 8)
-	statuses := make(chan int, 8)
-	bidder := measurementtest.Bidder(logger, key, "", func(r schain.Report) { received <- r })
-	dsp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { bidder.ServeHTTP(observedResponse{w, statuses}, r) }))
-	defer dsp.Close()
+	dsp := startBidder(t, "")
 	digest := sha256Hex([]byte("synthetic"))
 	activateTestManifest(t, dsp.URL, snapshot.Creative{ID: testCreative, AssetRef: "as:" + testTenant + ":" + digest, AssetSHA256: digest, Width: 728, Height: 90, MIMEType: "image/png", LandingURLHost: "publisher.test", LandingURL: "https://publisher.test/landing", Status: snapshot.StatusActive, Version: 1})
 	cfg := &config.Config{ServiceName: "ssp", AuctionTimeout: 3 * time.Second, DSPTimeout: 100 * time.Millisecond, AllowPrivateCallbacks: true, RequireSupplySignature: true, RequestSignatureTTL: time.Minute, DSPBidSigningSecret: key}
@@ -70,10 +63,10 @@ func TestSignedMediaFlow(t *testing.T) {
 	checkStatus(t, unsigned, 401)
 	for _, body := range mediaBodies() {
 		checkStatus(t, signedSupplyRequest(t, h, body), 200)
-		verifyReceipt(t, received, statuses, 200, "")
+		verifyReceipt(t, dsp, 200, "")
 	}
 	ts.Close()
-	dsp.Close()
+	logs.WriteString(dsp.finish(t))
 	checkMediaLogs(t, logs.String(), binding)
 }
 

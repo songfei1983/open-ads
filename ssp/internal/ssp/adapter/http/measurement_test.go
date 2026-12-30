@@ -13,9 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/songfei1983/open-ads/dsp/measurementtest"
 	"github.com/songfei1983/open-ads/identity/requestauth"
-	"github.com/songfei1983/open-ads/identity/schain"
 	adapterHTTP "github.com/songfei1983/open-ads/ssp/internal/ssp/adapter/http"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/config"
 	"github.com/songfei1983/open-ads/ssp/internal/ssp/snapshot"
@@ -27,13 +25,7 @@ func TestSingleImpHTTP(t *testing.T) {
 	key := strings.Repeat("k", 32)
 	logs := new(bytes.Buffer)
 	logger := slog.New(slog.NewTextHandler(logs, nil))
-	received := make(chan schain.Report, 16)
-	bidder := measurementtest.Bidder(logger, key, permitted, func(r schain.Report) { received <- r })
-	statuses := make(chan int, 16)
-	dsp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		bidder.ServeHTTP(observedResponse{w, statuses}, r)
-	}))
-	t.Cleanup(dsp.Close)
+	dsp := startBidder(t, permitted)
 	digest := sha256Hex([]byte("synthetic"))
 	activateTestManifest(t, dsp.URL, snapshot.Creative{ID: testCreative, AssetRef: "as:" + testTenant + ":" + digest, AssetSHA256: digest, Width: 728, Height: 90, MIMEType: "image/png", LandingURLHost: "publisher.test", LandingURL: "https://publisher.test/landing", Status: snapshot.StatusActive, Version: 1})
 	cfg := &config.Config{ServiceName: "ssp", AuctionTimeout: 150 * time.Millisecond, DSPTimeout: 100 * time.Millisecond, AllowPrivateCallbacks: true, RequireSupplySignature: true, RequestSignatureTTL: time.Minute, DSPBidSigningSecret: key}
@@ -66,11 +58,11 @@ func TestSingleImpHTTP(t *testing.T) {
 			}
 			req := signedSupplyRequest(t, &harness{ts: ts}, raw+"}")
 			checkStatus(t, req, tc.code)
-			verifyReceipt(t, received, statuses, tc.code, tc.want)
+			verifyReceipt(t, dsp, tc.code, tc.want)
 		})
 	}
 	checkDirect(t, dsp.URL, key)
-	dsp.Close()
+	logs.WriteString(dsp.finish(t))
 	if strings.Contains(logs.String(), "secret") || strings.Contains(logs.String(), "192.0.2.1") {
 		t.Fatal("log leak")
 	}
@@ -87,18 +79,20 @@ func checkStatus(t *testing.T, req *http.Request, want int) {
 		t.Fatalf("status %d error %v", resp.StatusCode, err)
 	}
 }
-func verifyReceipt(t *testing.T, received chan schain.Report, statuses chan int, code int, want string) {
+func verifyReceipt(t *testing.T, dsp *bidderProcess, code int, want string) {
 	t.Helper()
+	batch := dsp.read(t)
+	statuses, received := batch.Status, batch.Reports
 	if code != 200 {
 		if len(statuses) != 0 || len(received) != 0 {
 			t.Fatal("rejected supply escaped")
 		}
 		return
 	}
-	if len(statuses) != 1 || <-statuses != 200 || len(received) != 1 {
+	if len(statuses) != 1 || statuses[0] != 200 || len(received) != 1 {
 		t.Fatal("expected one authenticated successful DSP request")
 	}
-	r := <-received
+	r := received[0]
 	b, e := json.Marshal(r.Chain)
 	if want == "" {
 		want = "null"
@@ -120,14 +114,4 @@ func checkDirect(t *testing.T, url, key string) {
 		}
 		checkStatus(t, req, status)
 	}
-}
-
-type observedResponse struct {
-	http.ResponseWriter
-	statuses chan int
-}
-
-func (w observedResponse) WriteHeader(code int) {
-	w.statuses <- code
-	w.ResponseWriter.WriteHeader(code)
 }
