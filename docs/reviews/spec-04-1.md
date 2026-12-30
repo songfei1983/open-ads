@@ -85,3 +85,11 @@ SSP 质量域拥有观察决定。入口只能消费已授权最小上下文和 
 - 20749e30cc1adc2bf81813dffda6b3a4c0f7feb7。判定、媒体申诉、关闭分别要求 quality.ticket.decide、quality.ticket.appeal、quality.ticket.close。库存读权限不能替代申诉许可，拒绝跨租户、错目标与服务账户。ssp/internal/ssp/quality 下 go test -race -count=1 -run 'Ticket' -v . 通过 3/3，go vet . 和 golangci-lint run . 通过。仅合成授权回调，未扩默认权限或接入真实 IAM。
 - 待接 identity/rbac/campaign.go 的 withGrant、authorize 和 fence.go 的 Fence.WithWrite("supply")。需先定义专属授权，不能借用 Inventory。参考 ssp/internal/ssp/control/publisher_supply.go 的事务回调和 inventory.go 的 property → publisher 归属查询，核对广告主、当前授权和已释放 epoch，在同一 supply 事务内更新工单并追加审计。
 - 恢复后以隔离真库验证并发撤权、旧会话拒绝、审计失败整笔回滚。提交丢回复后重启，重新授权，按租户、工单、请求键查 synthetic_ticket_action，比对完整命令、证据、操作者、成员和 epoch，精确重放仅返回原版本。以上未实测，冻结仍 1/4。
+
+### 04.3d 专属 IAM 与 supply 事务（仅 qualitylive）
+
+- IAM e4bc330ca8bc5da36787b5461473e929b5536090。隔离 IAM 表 synthetic_ticket_grant 按 tenant、role_binding、ticket、action、epoch 明确授予。CampaignAccess.Ticket 复用受信会话、authorize、Fence.WithWrite("supply")，不改通用 Eligible/withGrant，单有 reviewer、publisher_operator 或库存权限不能写工单。TestTicketIAM 覆盖三动作、未授权、错组织/工单/租户、过期、服务账户、撤销专属许可与角色。独立推进 epoch 2→3，恢复前后旧会话均拒绝，新会话必须有新纪元许可。撤回用隔离 SQL 夹具顺序验证，尚无工单授权管理 API 或并发撤回实证。
+- SSP 54373ec55c06d03b4333bb35e4dffa8be7b1e87c。TestTicketSupply 从 quality.ApplyTicket 调用，三座独立 MariaDB 13.1。事务内锁工单及已发布且有效的 property/publisher，按可信组织比对工单广告主或媒体。仅消费预置工单的广告主绑定，未查跨库活动归属。动作兼作追加审计回执，以租户、票号、请求键查原动作及主体，返回原版本。判定、申诉、关闭共三行，异租户同 ID 保持版本 1。测试同命令重放、关闭后旧回执、改证据、错广告主、站点失效、撤权后重放。故障触发器在 ticket_step 之后抛错，实查版本 1、动作零行。没有新资金执行或生产路由。
+- 以下均 GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，d=/tmp/oa04iam.tqC93E3Y。两次先红见 red.log、store-red.log。identity/rbac 下 sh fence-live.sh ticket "$d/ticket.out"（run.log，1/1，单次整包 10.3%，ticket_live.go 31/33）；sh live.sh（live.log，31 项，728/806）。不同标签按相同文件和语句块取并集 760/839，仅为补充口径。go vet -tags 'qualitylive rbaclive fencecheck' . 与 golangci-lint run --build-tags qualitylive,rbaclive,fencecheck . 通过。
+- ssp 下 sh scripts/synthetic/ticket-iam.sh "$d"（store-final.log）。首轮 store.log 业务通过但 21/25 未达标，补回滚和负控后真库 1/1，ticket_live.go 23/25。相同标签 quality 单测 81.7%、定向真库整包 9.3%，按块合并 269/301。上述两模块测试脚本均含 race。go vet -tags 'qualitylive inventorylive' ./internal/ssp/{control,quality} 与 golangci-lint run --build-tags qualitylive,inventorylive ./internal/ssp/{control,quality} 通过，已修测试过长和 errorlint。
+- 未验证真实 HTTP 工单链、独立提交回查接口、丢提交回复重启、并发撤权、完整回执冲突矩阵或 DSP 许可消费。未跑全量，不计 C，累计 1/4。
