@@ -79,3 +79,9 @@ SSP 质量域拥有观察决定。入口只能消费已授权最小上下文和 
 - abaabc6702d8ef5c87f1b60d45fc50d0f7eeab16。sh -n ssp/scripts/synthetic/ticket.sh 与 sh ssp/scripts/synthetic/ticket.sh 通过。仅使用本地 MariaDB 13.1 一次性断网容器，无端口、外部 DSN 或共享卷。未接生产迁移。
 - 以租户和工单为主键，版本 1 至 4 编码四阶段。动作行兼作追加审计和回执，绑定动作证据、操作者、成员、epoch、数据库 UTC。成功插入触发同事务条件推进，拒绝无对应动作的直接推进。9 项负控按错误码验证，跳步 1644、非法结果 4025、重复版本/请求键/操作者 1062、改删审计及改主记录证据/直接推进 1644。显式回滚后 a2,b1 共 1 行动作；同 ID 跨租户复用请求键和操作者后 a4,b2 共 4 行。
 - 仅验证普通 SQL DML 约束，不防数据库管理权限，不是权限来源。后续参考 control/publisher_supply.go 的 SPEC02 Fence 与 *sql.Tx、Principal 回调模式，另核工单专属许可和资源归属，事务内比对完整重放内容并接 IAM 审计；不可复用 inventory.read 代替授权。未测真实 IAM、并发和未知提交恢复。本轮仅 SQL 与 shell，未重跑 Go 或全量，冻结仍 1/4。
+
+### 04.3c 合成工单专属动作
+
+- 20749e30cc1adc2bf81813dffda6b3a4c0f7feb7。判定、媒体申诉、关闭分别要求 quality.ticket.decide、quality.ticket.appeal、quality.ticket.close。库存读权限不能替代申诉许可，拒绝跨租户、错目标与服务账户。ssp/internal/ssp/quality 下 go test -race -count=1 -run 'Ticket' -v . 通过 3/3，go vet . 和 golangci-lint run . 通过。仅合成授权回调，未扩默认权限或接入真实 IAM。
+- 待接 identity/rbac/campaign.go 的 withGrant、authorize 和 fence.go 的 Fence.WithWrite("supply")。需先定义专属授权，不能借用 Inventory。参考 ssp/internal/ssp/control/publisher_supply.go 的事务回调和 inventory.go 的 property → publisher 归属查询，核对广告主、当前授权和已释放 epoch，在同一 supply 事务内更新工单并追加审计。
+- 恢复后以隔离真库验证并发撤权、旧会话拒绝、审计失败整笔回滚。提交丢回复后重启，重新授权，按租户、工单、请求键查 synthetic_ticket_action，比对完整命令、证据、操作者、成员和 epoch，精确重放仅返回原版本。以上未实测，冻结仍 1/4。
