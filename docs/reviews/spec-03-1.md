@@ -274,3 +274,11 @@ b474bb70365e9077cb277bcd712aaa4d5b4a458b 在 identity 模块用 GOWORK=off、GOF
 - 真实签名 HTTP 冲突 409 回滚保留旧证明。B 的 v4 累计退款 1000 立即使旧证明失效。未确认时拒绝重封，确认后缺 v3 仍拒绝。补齐 v3、重复 v4 不重复扣减，按 revision=4、tail=3 重封。ClickHouse 退款增量 -400、-600，净额 5000。A 的坏版本保持阻断。DSP MariaDB 再重启后两租户旧证明都无效，仅 B 新证明有效，三阶段账本快照一致。
 - 环境 `GOWORK=off GOFLAGS=-mod=readonly GOPROXY=off`。运行 `sh dsp/scripts/synthetic/worker.sh --measurement`，日志 $TMPDIR/tmp.3cTamgbOIi、$TMPDIR/spec02-publish.IuYCiIIZ。race 联合投影 before/after/sealed 3/3、边界 4/4，未见跳过。预期拒绝删除审计的 SQL 1644 保持。初版新增文件 26/34，补故障验证后 33/36。最终 conversion 真库场景 84/105，合并同标签请求校验和写失败测试 100/105；watermark 联合 19/19。分别在 dsp 和 identity 模块运行同标签 go vet、golangci-lint run，目标 ./internal/dsp/conversion、./watermark，通过。
 - 只覆盖这份源侧固定清单。尚未验证 SSP 点击封闭、双源封闭一致性、线上来源授权、成熟报表成功放行及导出，未重跑全量。下一步接 SSP 点击和曝光的源事务失效与重封。冻结仍 2/4。
+
+### 03.4 SSP 单源曝光与点击封闭
+
+实测 f7dc5af837c92775daa15fb6fd175d34725611fd，仅隔离 SSP runner 追加 seal.sql。固定 UTC [2026-01-02, 2026-01-03) 合成日，调用实际 Store.RecordImpression、Store.RecordClick。测试连接固定点击时钟，未改服务器时钟。独立清单按修订 1、2、3 分别规定首笔曝光、关联点击、第二笔曝光。真实曝光插入和点击插入各在源事务锁同一租户 stream 行，增加修订、清空旧证明。曝光序号仍由应付触发器推进，点击单独入队随机事件 ID，无金额、click_ref 或竞价标识。
+
+- 显式 CloseSyntheticDay 核验真实曝光及匹配点击、窗口、清单和已确认连续前缀。未确认不能重封，确认也不自动封闭。旧修订、错范围、未匹配点击、额外 click_ref 或 bid_id 拒绝。重复曝光及点击不改证明，真实入队故障回滚不破坏旧证明，封闭写故障无残留。首笔应付 2500 micros，点击前后不变；第二笔合法曝光后两条共 5000，数据库重启后金额、笔数和修订 3 保持，修订 1、2 无效。
+- GOWORK=off GOFLAGS=-mod=readonly GOPROXY=off。运行 `sh ssp/scripts/synthetic/projection.sh`，日志 $TMPDIR/projection.ucIYP2aV。race SSP 重启前 38、重启后 2，DSP 9、1，零跳过。ledger 649/708、seal.go 33/34、共享 projection 102/115、DSP conversion 67/69。运行 `sh dsp/scripts/synthetic/worker.sh --measurement`，日志 $TMPDIR/spec02-publish.BHVBxzje，三阶段通过，watermark 19/20、DSP seal 33/36、conversion 联合 100/105。两模块 go vet 和 golangci-lint run 通过，标签 projectionlive,financeprojection，SSP ./internal/ssp/ledger 与 identity ./projection ./watermark。
+- 尚未在同一租户和同一批数据上联合签发双源证明，单日封闭不证明 7 天成熟，未启用报表成功返回或导出。未跑全量，冻结仍 2/4。
