@@ -57,6 +57,9 @@ func (c *ticketClient) post(t *testing.T, token, route, key, body string, status
 	if res.Body.Close() != nil || err != nil {
 		t.Fatal("read")
 	}
+	if status == 503 && res.Header.Get("Ticket-Recovery") != "lookup-only" {
+		t.Fatal("unknown commit must require receipt lookup")
+	}
 	want := ""
 	if version > 0 {
 		want = fmt.Sprintf(`{"version":%d}`, version)

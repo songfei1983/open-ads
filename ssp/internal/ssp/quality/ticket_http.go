@@ -42,8 +42,10 @@ func TicketHandler(access *rbac.CampaignAccess) http.Handler {
 				w.WriteHeader(401)
 			case errors.Is(err, rbac.ErrHidden):
 				w.WriteHeader(404)
+			case errors.Is(err, rbac.ErrCommitUnknown):
+				w.Header().Set("Ticket-Recovery", "lookup-only")
+				w.WriteHeader(503)
 			case err != nil:
-				// Even a lost COMMIT reply must only lead to a receipt check.
 				w.WriteHeader(503)
 			default:
 				w.Header().Set("Content-Type", "application/json")

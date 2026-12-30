@@ -10,12 +10,12 @@ go test -tags 'inventorylive qualitylive' -race -count=1 -covermode=atomic -cove
 unset OA_TICKET_CHILD
 if ! go test -tags 'inventorylive qualitylive' -race -count=1 -v -covermode=atomic \
  -coverpkg=github.com/songfei1983/open-ads/ssp/internal/ssp/quality -coverprofile="$out/store.out" \
- -run '^TestTicket(Supply|Concurrent|WriteFirst|RevokeFirst|ReceiptMatrix|LostResponse|HTTP|HTTPRecovery)$' ../../internal/ssp/control >"$out/ticket.log" 2>&1; then
+ -run '^TestTicket(Supply|Concurrent|WriteFirst|RevokeFirst|ReceiptMatrix|LostResponse|HTTP|HTTPRecovery|Commit)$' ../../internal/ssp/control >"$out/ticket.log" 2>&1; then
  cat "$out/ticket.log"
  exit 1
 fi
 cat "$out/ticket.log"
-for name in Supply Concurrent WriteFirst RevokeFirst ReceiptMatrix LostResponse HTTP HTTPRecovery; do
+for name in Supply Concurrent WriteFirst RevokeFirst ReceiptMatrix LostResponse HTTP HTTPRecovery Commit; do
  grep -q "^--- PASS: TestTicket$name (" "$out/ticket.log" || exit 1
 done
 if grep -q -- '--- SKIP:' "$out/ticket.log"; then exit 1; fi
