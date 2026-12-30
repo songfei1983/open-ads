@@ -29,13 +29,18 @@ func (g *Attribution) PairedAdmission(src cohort.Sources, pin watermark.Pair) ht
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		state := src.Check(ctx, pin)
+		cut, state := src.Snapshot(ctx, pin)
 		if _, err := g.Prepare(ctx, binding[:]); err != nil || state == watermark.Unknown {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		reason := "seal"
 		if state == watermark.Confirmed {
+			window := watermark.Window{Cut: cut, Click: m.Click, AsOf: pin.Supply.End, SupplyThrough: pin.Supply.End, DemandThrough: pin.Demand.End}
+			if window.Check(cut, true) != watermark.Pending {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
 			reason = "maturity"
 		}
 		h.Set("Report-State", "pending")

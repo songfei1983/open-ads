@@ -77,7 +77,7 @@ func newPaired(t *testing.T, p *workerProbe, c deliveryCase, db *sql.DB, start t
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := cohort.Manifest{Tenant: plan.Tenant, Publisher: plan.Publisher, Placement: plan.Placement, Seat: plan.Seat, Creative: plan.Asset, Advertiser: plan.Advertiser, Campaign: plan.Campaign, Line: plan.Line, Start: start, Batch: sha256.Sum256(body)}
+	m := cohort.Manifest{Tenant: plan.Tenant, Publisher: plan.Publisher, Placement: plan.Placement, Seat: plan.Seat, Creative: plan.Asset, Advertiser: plan.Advertiser, Campaign: plan.Campaign, Line: plan.Line, Start: start, Click: orders[0].PurchasedAt.UTC(), Batch: sha256.Sum256(body)}
 	f := &pairedFixture{p: p, plan: plan, batch: body, src: cohort.Sources{Supply: p.supply, Demand: p.demand, Manifest: m}}
 	if n, err := hex.Decode(f.click[:], []byte(orders[0].Click)); err != nil || n != 16 {
 		t.Fatal("click binding")

@@ -58,12 +58,12 @@ func (m Manifest) complete(ctx context.Context, tx *sql.Tx, v watermark.SealBind
 func (m Manifest) inventory(ctx context.Context, tx *sql.Tx, v watermark.SealBinding, click [16]byte) bool {
 	var ok bool
 	err := tx.QueryRowContext(ctx, `SELECT COUNT(*)=2 AND COUNT(c.click_ref)=?
- AND COUNT(CASE WHEN c.clicked_at>=i.occurred_at AND c.clicked_at<? AND c.click_ref=? THEN 1 END)=1
+ AND COUNT(CASE WHEN c.clicked_at>=i.occurred_at AND c.clicked_at<? AND c.clicked_at=? AND c.click_ref=? THEN 1 END)=1
  AND COUNT(CASE WHEN c.clicked_at>=? THEN 1 END)=?
  FROM ssp_delivery_event i LEFT JOIN ssp_click c ON c.tenant_id=i.tenant_id AND c.impression_key=i.source_event_key
  WHERE i.tenant_id=? AND i.publisher_id=? AND i.placement_id=? AND i.dsp_id=? AND i.creative_id=?
  AND i.event_type='impression' AND i.occurred_at>=? AND i.occurred_at<? AND i.schema_version=1
- AND i.currency='USD' AND i.amount_micros=1000`, v.Revision-2, v.End, click[:], v.End, v.Revision-3, m.Tenant[:], m.Publisher[:], m.Placement[:], m.Seat[:], m.Creative[:], v.Start, v.End).Scan(&ok)
+ AND i.currency='USD' AND i.amount_micros=1000`, v.Revision-2, v.End, m.Click, click[:], v.End, v.Revision-3, m.Tenant[:], m.Publisher[:], m.Placement[:], m.Seat[:], m.Creative[:], v.Start, v.End).Scan(&ok)
 	return err == nil && ok
 }
 
@@ -73,7 +73,7 @@ func (m Manifest) orders(ctx context.Context, tx *sql.Tx, v watermark.SealBindin
  (SELECT COUNT(*) FROM advertiser_spend_ledger l JOIN dsp_delivery_event e ON l.tenant_id=e.tenant_id AND l.source_event_id=e.event_id
  WHERE l.tenant_id=? AND l.advertiser_id=? AND l.campaign_id=? AND e.line_item_id=? AND l.currency='USD' AND l.amount_micros=1000 AND l.entry_type='billable')=2
  FROM dsp_conversion WHERE tenant_id=? AND advertiser_id=? AND order_key=UNHEX(REPEAT('b',64)) AND click_ref=?
- AND purchased_at>=? AND purchased_at<? AND gross_micros=6000 AND currency='USD'
- AND event_version BETWEEN 1 AND ? AND refunded_micros=IF(event_version=1,0,1000)`, v.Revision, m.Tenant[:], m.Advertiser[:], m.Campaign[:], m.Line[:], m.Tenant[:], m.Advertiser[:], click[:], v.Start, v.End, v.Revision).Scan(&ok)
+ AND purchased_at=? AND purchased_at>=? AND purchased_at<? AND gross_micros=6000 AND currency='USD'
+ AND event_version BETWEEN 1 AND ? AND refunded_micros=IF(event_version=1,0,1000)`, v.Revision, m.Tenant[:], m.Advertiser[:], m.Campaign[:], m.Line[:], m.Tenant[:], m.Advertiser[:], click[:], m.Click, v.Start, v.End, v.Revision).Scan(&ok)
 	return err == nil && ok
 }

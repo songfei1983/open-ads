@@ -21,7 +21,7 @@ const Duration = 6 * time.Second
 // pinned before traffic and the exact consent-bound signed order batch.
 type Manifest struct {
 	Tenant, Publisher, Placement, Seat, Creative, Advertiser, Campaign, Line [16]byte
-	Start                                                                    time.Time
+	Start, Click                                                             time.Time
 	Batch                                                                    [32]byte
 }
 
@@ -44,7 +44,7 @@ func (m Manifest) Pin(ssp, dsp uint64) watermark.Pair {
 
 func (m Manifest) accepts(p watermark.Pair) bool {
 	s, d := p.Supply.Revision, p.Demand.Revision
-	return (s == 3 || s == 4) && (d == 2 || d == 3) && p == m.Pin(s, d) && m.Start.Location() == time.UTC && m.Start.Nanosecond() == 0 && !m.Start.IsZero() && m.Batch != [32]byte{} && m.Binding() != [32]byte{}
+	return m.Click.Location() == time.UTC && !m.Click.Before(m.Start) && m.Click.Before(p.Supply.End) && (s == 3 || s == 4) && (d == 2 || d == 3) && p == m.Pin(s, d) && m.Start.Location() == time.UTC && m.Start.Nanosecond() == 0 && !m.Start.IsZero() && m.Batch != [32]byte{} && m.Binding() != [32]byte{}
 }
 
 type Sources struct {
@@ -54,21 +54,26 @@ type Sources struct {
 
 var errOpen = errors.New("unconfirmed synthetic cohort")
 
-// Check brackets the contiguous-prefix read with independent current reads
-// of both monotonic streams. No shared transaction or reusable permission.
 func (s Sources) Check(ctx context.Context, p watermark.Pair) watermark.State {
+	_, state := s.Snapshot(ctx, p)
+	return state
+}
+
+// Snapshot brackets the contiguous-prefix read with independent current reads
+// of both monotonic streams. No shared transaction or reusable permission.
+func (s Sources) Snapshot(ctx context.Context, p watermark.Pair) (watermark.Cut, watermark.State) {
 	if !s.Manifest.accepts(p) || s.Supply == nil || s.Demand == nil {
-		return watermark.Unknown
+		return watermark.Cut{}, watermark.Unknown
 	}
 	first := s.current(ctx)
 	if first != p {
-		return watermark.Pending
+		return watermark.Cut{}, watermark.Pending
 	}
 	cut, status := watermark.Read(ctx, s.Supply, s.Demand, p.Supply.Tenant)
 	if status != watermark.Confirmed {
-		return watermark.Pending
+		return watermark.Cut{}, watermark.Pending
 	}
-	return p.Check(cut, s.current(ctx))
+	return cut, p.Check(cut, s.current(ctx))
 }
 
 func (s Sources) current(ctx context.Context) watermark.Pair {
