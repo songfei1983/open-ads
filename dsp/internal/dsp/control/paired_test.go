@@ -31,11 +31,13 @@ type pairedFixture struct {
 }
 
 func TestPairedAdmission(t *testing.T) {
-	start := time.Now().UTC().Truncate(time.Second)
-	p, pair, late := reportFlows(t, true)
+	// Isolated connection clocks fix click at +1s and purchase/refund receipt
+	// at +2s. Authentication and both sealing connections retain real UTC.
+	start := time.Now().UTC().Truncate(24 * time.Hour).Add(-8 * 24 * time.Hour)
+	p, pair, late := reportAt(t, true, start)
 	db := authorityDB(t)
-	a := newPaired(t, p, pair[0], db, start)
-	b := newPaired(t, p, pair[1], db, start)
+	a := newPaired(t, p, pair[0], db, start, cohort.Week)
+	b := newPaired(t, p, pair[1], db, start, cohort.Week-time.Microsecond)
 	if a.click == b.click {
 		t.Fatal("tenant click collision")
 	}
@@ -44,7 +46,11 @@ func TestPairedAdmission(t *testing.T) {
 			t.Fatal(err)
 		}
 		verifyRevenue(t, p, f.plan, hex.EncodeToString(f.click[:]), 5000)
-		f.check(t, 3, 3, 202, "maturity")
+		if f == a {
+			f.check(t, 3, 3, 204, "delivery-disabled")
+		} else {
+			f.check(t, 3, 3, 202, "maturity")
+		}
 	}
 	checkReport(t, orderReceiver(t, a.measurement.PairedAdmission(b.src, b.src.Manifest.Pin(3, 3))), "/report", 403, "unknown", "")
 	late[0]()
@@ -52,7 +58,7 @@ func TestPairedAdmission(t *testing.T) {
 	b.check(t, 3, 3, 202, "maturity")
 	a.advanceSSP(t)
 	a.check(t, 3, 3, 202, "seal")
-	a.check(t, 4, 3, 202, "maturity")
+	a.check(t, 4, 3, 204, "delivery-disabled")
 	a.check(t, 4, 4, 403, "")
 	a.withdrawDuringRead(t)
 	a.check(t, 4, 3, 403, "")
@@ -61,10 +67,10 @@ func TestPairedAdmission(t *testing.T) {
 	if err := db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM synthetic_handoff").Scan(&n); err != nil || n != 2 {
 		t.Fatal("unexpected report handoff", err, n)
 	}
-	t.Log("A/B isolated; late click resealed; revoked A; B stable; no report bodies or new handoffs")
+	t.Log("A 7d ready 204; B 7d-1us pending 202; A/B isolated; late click resealed; revoked A; B stable; no report bodies or new handoffs")
 }
 
-func newPaired(t *testing.T, p *workerProbe, c deliveryCase, db *sql.DB, start time.Time) *pairedFixture {
+func newPaired(t *testing.T, p *workerProbe, c deliveryCase, db *sql.DB, start time.Time, observation time.Duration) *pairedFixture {
 	t.Helper()
 	plan := c.d.plan
 	var orders [3]conversion.Purchase
@@ -77,12 +83,12 @@ func newPaired(t *testing.T, p *workerProbe, c deliveryCase, db *sql.DB, start t
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := cohort.Manifest{Tenant: plan.Tenant, Publisher: plan.Publisher, Placement: plan.Placement, Seat: plan.Seat, Creative: plan.Asset, Advertiser: plan.Advertiser, Campaign: plan.Campaign, Line: plan.Line, Start: start, Click: orders[0].PurchasedAt.UTC(), Batch: sha256.Sum256(body)}
+	m := cohort.Manifest{Tenant: plan.Tenant, Publisher: plan.Publisher, Placement: plan.Placement, Seat: plan.Seat, Creative: plan.Asset, Advertiser: plan.Advertiser, Campaign: plan.Campaign, Line: plan.Line, Start: start, Observation: observation, Click: orders[0].PurchasedAt.UTC(), Batch: sha256.Sum256(body)}
 	f := &pairedFixture{p: p, plan: plan, batch: body, src: cohort.Sources{Supply: p.supply, Demand: p.demand, Manifest: m}}
 	if n, err := hex.Decode(f.click[:], []byte(orders[0].Click)); err != nil || n != 16 {
 		t.Fatal("click binding")
 	}
-	srv, key := orderEndpoint(t, p, c)
+	srv, key := orderOn(t, draftClockDB(t, "RBAC_DEMAND_ADDR", "dsp_db", start.Add(2*time.Second)), c)
 	send := func(in []byte) error {
 		if sha256.Sum256(in) != m.Batch {
 			return errors.New("wrong batch")
@@ -117,6 +123,9 @@ func newPaired(t *testing.T, p *workerProbe, c deliveryCase, db *sql.DB, start t
 func (f *pairedFixture) check(t *testing.T, s, d uint64, code int, reason string) {
 	t.Helper()
 	state := "pending"
+	if code == 204 {
+		state = "ready"
+	}
 	if code == 403 {
 		state = "unknown"
 	}
@@ -133,7 +142,7 @@ func (f *pairedFixture) revise(t *testing.T, srv *httptest.Server, key [32]byte,
 		postOrder(t, srv, f.plan, key, o, 202)
 	}
 	f.drain(t, "ssp", 3)
-	<-time.After(time.Until(m.Start.Add(cohort.Duration)))
+
 	if m.Close(ctx, f.p.demand, prior.Demand, f.click) == nil {
 		t.Fatal("unconfirmed order sealed")
 	}
@@ -150,6 +159,11 @@ func (f *pairedFixture) revise(t *testing.T, srv *httptest.Server, key [32]byte,
 	f.check(t, 3, 2, 202, "seal")
 	if err := m.Close(ctx, f.p.demand, prior.Demand, f.click); err != nil {
 		t.Fatal("demand", err)
+	}
+	wrongEnd := prior.Demand
+	wrongEnd.End = wrongEnd.End.Add(time.Microsecond)
+	if m.Close(ctx, f.p.demand, wrongEnd, f.click) == nil {
+		t.Fatal("extended source interval")
 	}
 	if f.src.Check(ctx, prior) != watermark.Confirmed {
 		t.Fatal("missing pair")

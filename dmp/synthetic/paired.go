@@ -10,8 +10,8 @@ import (
 	"github.com/songfei1983/open-ads/identity/watermark/cohort"
 )
 
-// PairedAdmission checks only a server-pinned synthetic cohort. Even a closed
-// cohort covers seconds, not a mature attribution window. Never finalize.
+// PairedAdmission checks only a server-pinned synthetic cohort. Ready describes
+// event-time coverage only. Never finalize or return a report body.
 func (g *Attribution) PairedAdmission(src cohort.Sources, pin watermark.Pair) http.Handler {
 	m := src.Manifest
 	binding := m.Binding()
@@ -37,11 +37,18 @@ func (g *Attribution) PairedAdmission(src cohort.Sources, pin watermark.Pair) ht
 		reason := "seal"
 		if state == watermark.Confirmed {
 			window := watermark.Window{Cut: cut, Click: m.Click, AsOf: pin.Supply.End, SupplyThrough: pin.Supply.End, DemandThrough: pin.Demand.End}
-			if window.Check(cut, true) != watermark.Pending {
+			switch window.Check(cut, true) {
+			case watermark.Ready:
+				h.Set("Report-State", "ready")
+				h.Set("Report-Reason", "delivery-disabled")
+				w.WriteHeader(http.StatusNoContent)
+				return
+			case watermark.Pending:
+				reason = "maturity"
+			default:
 				w.WriteHeader(http.StatusForbidden)
 				return
 			}
-			reason = "maturity"
 		}
 		h.Set("Report-State", "pending")
 		h.Set("Report-Reason", reason)

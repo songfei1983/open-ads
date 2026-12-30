@@ -4,6 +4,7 @@ package control
 
 import (
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,9 @@ import (
 )
 
 func (c deliveryCase) openMedia(t *testing.T, p *workerProbe) *mediaFlow {
+	return c.openMediaOn(t, p, p.supply)
+}
+func (c deliveryCase) openMediaOn(t *testing.T, p *workerProbe, writer *sql.DB) *mediaFlow {
 	t.Helper()
 	ctx := t.Context()
 	plan := c.d.plan
@@ -63,7 +67,7 @@ func (c deliveryCase) openMedia(t *testing.T, p *workerProbe) *mediaFlow {
 			t.Fatal(err)
 		}
 	}
-	h, err := synthetic.Supply(p.iam, p.supply, p.demand, sessions, route)
+	h, err := synthetic.Supply(p.iam, writer, p.demand, sessions, route)
 	if err != nil {
 		t.Fatal(err)
 	}

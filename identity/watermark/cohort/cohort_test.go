@@ -40,3 +40,20 @@ func TestScope(t *testing.T) {
 		t.Fatal("campaign alias")
 	}
 }
+
+func TestWeek(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	m := Manifest{Start: start, Click: start.Add(time.Second), Batch: [32]byte{1}, Observation: Week}
+	p := m.Pin(3, 2)
+	if !m.accepts(p) || p.Supply.End != m.Click.Add(168*time.Hour) {
+		t.Fatal("week boundary")
+	}
+	m.Observation = Week - time.Microsecond
+	if m.accepts(p) || !m.accepts(m.Pin(3, 2)) {
+		t.Fatal("different source close")
+	}
+	m.Observation = Week + time.Second
+	if m.accepts(m.Pin(3, 2)) {
+		t.Fatal("untrusted range")
+	}
+}

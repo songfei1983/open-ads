@@ -15,11 +15,13 @@ import (
 	"github.com/songfei1983/open-ads/identity/watermark"
 )
 
+const Week = 7 * 24 * time.Hour
 const Duration = 6 * time.Second
 
 // Manifest is built by the trusted fixture from the approved plan, a start
 // pinned before traffic and the exact consent-bound signed order batch.
 type Manifest struct {
+	Observation                                                              time.Duration
 	Tenant, Publisher, Placement, Seat, Creative, Advertiser, Campaign, Line [16]byte
 	Start, Click                                                             time.Time
 	Batch                                                                    [32]byte
@@ -36,6 +38,9 @@ func (m Manifest) Binding() [32]byte {
 func (m Manifest) Pin(ssp, dsp uint64) watermark.Pair {
 	id := hex.EncodeToString(m.Tenant[:])
 	end := m.Start.Add(Duration)
+	if m.Observation != 0 {
+		end = m.Click.Add(m.Observation)
+	}
 	return watermark.Pair{
 		Supply: watermark.SealBinding{Tenant: id, Source: "ssp", Start: m.Start, End: end, Tail: ssp, Revision: ssp},
 		Demand: watermark.SealBinding{Tenant: id, Source: "dsp", Start: m.Start, End: end, Tail: 2, Revision: dsp},
@@ -44,7 +49,11 @@ func (m Manifest) Pin(ssp, dsp uint64) watermark.Pair {
 
 func (m Manifest) accepts(p watermark.Pair) bool {
 	s, d := p.Supply.Revision, p.Demand.Revision
-	return m.Click.Location() == time.UTC && !m.Click.Before(m.Start) && m.Click.Before(p.Supply.End) && (s == 3 || s == 4) && (d == 2 || d == 3) && p == m.Pin(s, d) && m.Start.Location() == time.UTC && m.Start.Nanosecond() == 0 && !m.Start.IsZero() && m.Batch != [32]byte{} && m.Binding() != [32]byte{}
+	return m.scheduled() && m.Click.Location() == time.UTC && !m.Click.Before(m.Start) && m.Click.Before(p.Supply.End) && (s == 3 || s == 4) && (d == 2 || d == 3) && p == m.Pin(s, d) && m.Start.Location() == time.UTC && m.Start.Nanosecond() == 0 && !m.Start.IsZero() && m.Batch != [32]byte{} && m.Binding() != [32]byte{}
+}
+
+func (m Manifest) scheduled() bool {
+	return m.Observation == 0 || ((m.Observation == Week || m.Observation == Week-time.Microsecond) && m.Click.Equal(m.Start.Add(time.Second)))
 }
 
 type Sources struct {

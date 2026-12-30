@@ -19,8 +19,15 @@ func reportSources(t *testing.T, both bool) (*workerProbe, [2]deliveryCase) {
 	return p, pair
 }
 func reportFlows(t *testing.T, both bool) (*workerProbe, [2]deliveryCase, [2]func()) {
+	return reportAt(t, both, time.Time{})
+}
+func reportAt(t *testing.T, both bool, start time.Time) (*workerProbe, [2]deliveryCase, [2]func()) {
 	var late [2]func()
 	p, pair := preparedPair(t)
+	writer := p.supply
+	if !start.IsZero() {
+		writer = draftClockDB(t, "RBAC_SUPPLY_ADDR", "ssp_db", start.Add(time.Second))
+	}
 	for i, c := range pair {
 		plan := c.d.plan
 		plan.Win, plan.CPM, plan.Limit = true, 1000000, 10000
@@ -33,9 +40,9 @@ func reportFlows(t *testing.T, both bool) (*workerProbe, [2]deliveryCase, [2]fun
 		}
 		c.d = d
 		pair[i] = c
-		f := c.openMedia(t, p)
+		f := c.openMediaOn(t, p, writer)
 		for n := range 2 {
-			late[i] = reportAuction(t, f, c, n, (both || i == 0) && n == 0)
+			late[i] = reportAuction(t, f, c, n, (both || i == 0) && n == 0, start)
 		}
 		var count, cost int
 		if err := p.demand.QueryRowContext(t.Context(), "SELECT COUNT(*),SUM(amount_micros) FROM advertiser_spend_ledger WHERE tenant_id=? AND campaign_id=? AND currency='USD'", plan.Tenant[:], plan.Campaign[:]).Scan(&count, &cost); err != nil || count != 2 || cost != 2000 {
@@ -45,7 +52,7 @@ func reportFlows(t *testing.T, both bool) (*workerProbe, [2]deliveryCase, [2]fun
 	return p, pair, late
 }
 
-func reportAuction(t *testing.T, f *mediaFlow, c deliveryCase, n int, click bool) func() {
+func reportAuction(t *testing.T, f *mediaFlow, c deliveryCase, n int, click bool, start time.Time) func() {
 	t.Helper()
 	plan := c.d.plan
 	body := fmt.Sprintf(`{"id":"report-%d","imp":[{"id":"1","tagid":"%s","banner":{"w":8,"h":2}}],"site":{"domain":"example.test"}}`, n, deliveryID(plan.Placement))
@@ -65,7 +72,11 @@ func reportAuction(t *testing.T, f *mediaFlow, c deliveryCase, n int, click bool
 	case <-time.After(time.Second):
 		t.Fatal("win not completed")
 	}
-	f.impression(t, c.media, bid.Ext.Openads.Token, 202)
+	if start.IsZero() {
+		f.impression(t, c.media, bid.Ext.Openads.Token, 202)
+	} else {
+		f.report(t, c.media, "/internal/v1/supply/impressions", fmt.Sprintf(`{"event_token":%q,"occurred_at":%q}`, bid.Ext.Openads.Token, start.Format(time.RFC3339)), 202, nil)
+	}
 	if count, err := f.drain(); err != nil || count != 1 {
 		t.Fatalf("charge %d %v", count, err)
 	}

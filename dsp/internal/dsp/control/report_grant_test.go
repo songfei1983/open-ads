@@ -81,11 +81,14 @@ func runReport(t *testing.T, p *workerProbe, c deliveryCase, control bool) {
 	verifyReportGrant(t, p, c.d.plan, db, srv, key, os.Getenv("RBAC_LIVE_PASSWORD"), control)
 }
 func orderEndpoint(t *testing.T, p *workerProbe, c deliveryCase) (*httptest.Server, [32]byte) {
+	return orderOn(t, p.demand, c)
+}
+func orderOn(t *testing.T, db *sql.DB, c deliveryCase) (*httptest.Server, [32]byte) {
 	plan := c.d.plan
 	var key [32]byte
 	rand.Read(key[:])
 	tenant, adv := deliveryID(plan.Tenant), deliveryID(plan.Advertiser)
-	h, err := conversion.New(p.demand, tenant, adv, hex.EncodeToString(key[:]))
+	h, err := conversion.New(db, tenant, adv, hex.EncodeToString(key[:]))
 	if err != nil {
 		t.Fatal(err)
 	}

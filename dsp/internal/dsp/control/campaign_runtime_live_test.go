@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -25,7 +26,13 @@ type draftProbe struct {
 
 func draftDB(t *testing.T, env, name string) *sql.DB {
 	t.Helper()
+	return draftClockDB(t, env, name, time.Time{})
+}
+func draftClockDB(t *testing.T, env, name string, at time.Time) *sql.DB {
 	cfg := mysql.NewConfig()
+	if !at.IsZero() {
+		cfg.Params = map[string]string{"timestamp": strconv.FormatInt(at.Unix(), 10)}
+	}
 	cfg.Net, cfg.Addr, cfg.DBName = "tcp", os.Getenv(env), name
 	cfg.ParseTime = true
 	cfg.User, cfg.Passwd = "probe", os.Getenv("RBAC_LIVE_PASSWORD")
