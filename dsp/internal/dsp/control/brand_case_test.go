@@ -70,7 +70,7 @@ func (c *paidCase) grants(t *testing.T, p *workerProbe, sessions map[string]rbac
 	}
 }
 
-func reviewPaid(t *testing.T, p *workerProbe, flows [2]*mediaFlow, cases [2]paidCase) {
+func reviewPaid(t *testing.T, p *workerProbe, flows [2]*mediaFlow, cases [2]paidCase, retire [2]func() bool) {
 	sessions := map[string]rbac.Session{}
 	var before [2]string
 	for i, c := range cases {
@@ -104,6 +104,9 @@ func reviewPaid(t *testing.T, p *workerProbe, flows [2]*mediaFlow, cases [2]paid
 	for i, c := range cases {
 		c.review(t, srv, cases[1-i].keys)
 		c.audit(t, p)
+		if retire[i] == nil || !retire[i]() || retire[i]() {
+			t.Fatal("expected one shadow withdrawal")
+		}
 	}
 	for i, c := range cases {
 		flows[i].payable(t, p, c.plan, "delivered")
@@ -153,15 +156,18 @@ func (c paidCase) review(t *testing.T, s *httptest.Server, foreign [3]string) {
 
 func (c paidCase) audit(t *testing.T, p *workerProbe) {
 	var rows, actors int
-	err := p.supply.QueryRowContext(t.Context(), `SELECT COUNT(*),COUNT(DISTINCT a.actor) FROM synthetic_ticket q
+	var elapsed int64
+	err := p.supply.QueryRowContext(t.Context(), `SELECT COUNT(*),COUNT(DISTINCT a.actor),
+ TIMESTAMPDIFF(MICROSECOND,MAX(IF(a.version=2,a.observed_at,NULL)),MAX(IF(a.version=4,a.observed_at,NULL))) FROM synthetic_ticket q
  JOIN synthetic_ticket_action a USING(tenant_id,ticket_id)
  JOIN ssp_delivery_event e ON q.tenant_id=e.tenant_id AND q.ticket_id=e.event_id
  JOIN publisher_payable_ledger l ON l.tenant_id=e.tenant_id AND l.source_event_id=e.event_id
  WHERE q.tenant_id=? AND q.ticket_id=? AND q.publisher_id=? AND q.property_id=? AND q.advertiser_id=? AND q.version=4
  AND q.rule_version=? AND q.policy_version=? AND a.epoch=? AND a.actor=a.membership
  AND q.evidence=UNHEX(LEFT(SHA2(CONCAT('open-ads/review/v1/',?,HEX(e.event_id),HEX(l.entry_id),HEX(e.source_event_key)),256),32))`,
-		c.plan.Tenant[:], c.event[:], c.plan.Publisher[:], c.frame.Property[:], c.plan.Advertiser[:], c.frame.Supply, c.frame.Policy, c.plan.Epoch, c.receipt).Scan(&rows, &actors)
-	if err != nil || rows != 3 || actors != 3 {
+		c.plan.Tenant[:], c.event[:], c.plan.Publisher[:], c.frame.Property[:], c.plan.Advertiser[:], c.frame.Supply, c.frame.Policy, c.plan.Epoch, c.receipt).Scan(&rows, &actors, &elapsed)
+	if err != nil || rows != 3 || actors != 3 || elapsed < 0 {
 		t.Fatal("ticket audit", rows, actors, err)
 	}
+	t.Logf("synthetic decision to closure %d us", elapsed)
 }

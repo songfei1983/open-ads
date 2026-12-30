@@ -14,15 +14,20 @@ const brandChain = `{"schain":{"ver":"1.0","complete":1,"nodes":[{"asi":"a.test"
 
 func TestPaidBrand(t *testing.T) {
 	var cases [2]paidCase
-	var observed [2]chan identity.BrandFrame
+	var retire [2]func() bool
+	type observation struct {
+		frame    identity.BrandFrame
+		rollback func() bool
+	}
+	var observed [2]chan observation
 	p, pair, flows, _, _ := paidPairWith(t, brandChain, func(i int, p *workerProbe, plan DeliveryPlan, r *synthetic.Route) {
-		observed[i] = make(chan identity.BrandFrame, 2)
+		observed[i] = make(chan observation, 2)
 		foreign := *r
 		foreign.Publisher = "ffffffffffffffffffffffffffffffff"
-		if synthetic.ObserveBrand(t.Context(), p.supply, &foreign, plan.Advertiser, func(identity.BrandFrame) {}) == nil {
+		if synthetic.ObserveBrand(t.Context(), p.supply, &foreign, plan.Advertiser, func(identity.BrandFrame, func() bool) {}) == nil {
 			t.Fatal("foreign publisher")
 		}
-		err := synthetic.ObserveBrand(t.Context(), p.supply, r, plan.Advertiser, func(f identity.BrandFrame) { observed[i] <- f })
+		err := synthetic.ObserveBrand(t.Context(), p.supply, r, plan.Advertiser, func(f identity.BrandFrame, rollback func() bool) { observed[i] <- observation{f, rollback} })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -36,7 +41,9 @@ func TestPaidBrand(t *testing.T) {
 		if len(observed[i]) != 1 {
 			t.Fatal("expected one trusted observation")
 		}
-		f := <-observed[i]
+		o := <-observed[i]
+		retire[i] = o.rollback
+		f := o.frame
 		plan := c.d.plan
 		if f.Tenant != plan.Tenant || f.Advertiser != plan.Advertiser || f.Outcome != "review" || f.Supply != 1 || f.Classification != 2 || f.Policy != 3 {
 			t.Fatal("snapshot mismatch")
@@ -51,7 +58,7 @@ func TestPaidBrand(t *testing.T) {
 		}
 		cases[i] = paidCase{plan: plan, event: event, frame: f, bid: flows[i].winner, receipt: receipt}
 	}
-	reviewPaid(t, p, flows, cases)
+	reviewPaid(t, p, flows, cases, retire)
 }
 
 func paidEvent(t *testing.T, p *workerProbe, plan DeliveryPlan, bid string, f identity.BrandFrame) [16]byte {

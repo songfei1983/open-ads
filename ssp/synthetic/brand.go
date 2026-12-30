@@ -16,7 +16,7 @@ import (
 
 // ObserveBrand installs an immutable local test release for a published route.
 // The callback observes a bid attempt only. Billing still requires a signed impression.
-func ObserveBrand(ctx context.Context, db *sql.DB, r *Route, advertiser [16]byte, emit func(identity.BrandFrame)) error {
+func ObserveBrand(ctx context.Context, db *sql.DB, r *Route, advertiser [16]byte, emit func(identity.BrandFrame, func() bool)) error {
 	var tenant, property []byte
 	err := db.QueryRowContext(ctx, `SELECT p.tenant_id,p.property_id FROM property p JOIN placement l ON l.tenant_id=p.tenant_id AND l.property_id=p.property_id
  WHERE p.tenant_id=UNHEX(?) AND l.placement_id=UNHEX(?) AND p.publisher_id=UNHEX(?) AND p.external_id='example.test'
@@ -38,6 +38,9 @@ func ObserveBrand(ctx context.Context, db *sql.DB, r *Route, advertiser [16]byte
 	if !publish(classification) {
 		return errors.New("invalid local classification")
 	}
+	// Pin a separate observation-only rule revision. Its withdrawal cannot
+	// change the immutable brand frame or the authorization and billing paths.
+	trial := q.NewTrial(scope, q.Shadow{Version: 1, Supply: site}, q.Shadow{Version: 2, Supply: site}, now, until)
 	r.Observe = func(id string, report schain.Report) {
 		var auction [16]byte
 		at := time.Now().UTC()
@@ -47,7 +50,12 @@ func ObserveBrand(ctx context.Context, db *sql.DB, r *Route, advertiser [16]byte
 		if e != nil || n != 16 || finding.State != q.Authorized || outcome == q.Unknown {
 			return
 		}
-		emit(identity.BrandFrame{Tenant: scope.Tenant, Property: scope.Property, Advertiser: advertiser, Auction: auction, Imp: [16]byte{15: 1}, Content: key.Version, Supply: finding.Version, Policy: policy.Version, Classification: classification.Revision, Until: until, Outcome: string(outcome)})
+		trial.Observe(q.Event{Scope: scope, EventRef: auction, Evidence: finding.Evidence, ObservedAt: at, Status: "accepted", Supply: report}, at)
+		rollback := func() bool {
+			_, current := trial.Counts()
+			return current == (q.TrialCounts{Seen: 1}) && trial.Withdraw(scope, 2)
+		}
+		emit(identity.BrandFrame{Tenant: scope.Tenant, Property: scope.Property, Advertiser: advertiser, Auction: auction, Imp: [16]byte{15: 1}, Content: key.Version, Supply: finding.Version, Policy: policy.Version, Classification: classification.Revision, Until: until, Outcome: string(outcome)}, rollback)
 	}
 	return nil
 }
