@@ -53,3 +53,10 @@ SSP 质量域拥有观察决定。入口只能消费已授权最小上下文和 
 - 原始证据 /tmp/oa04web.3zTxOCin，red.log 和 go-red.log 记录回调与类型未实现。首次真库联测 $TMPDIR/quality.jNSqd8sf 在清理阶段遇 FK 1451，已将测量行清理限定为本测试随机租户并先于源清理执行。runner 新增清理报错、缺项、跳过和适配器覆盖门禁。lint 首轮预分配提示已修正。
 - 最终在独立克隆 npm --prefix console ci --offline --ignore-scripts 后执行 npm --prefix console test，17/17。go -C ssp test -race -count=1 -cover ./internal/ssp/quality ./internal/ssp/render 分别 98.9%、85.3%。上述包及 ledger 的 qualitylive vet 和 lint 零问题。sh ssp/scripts/synthetic/quality.sh 通过，final.log、$TMPDIR/quality.t3nIRTSR 及 .unit/.out 保留。qualitylive 质量包单测 86.6%，仅 ledger 集成覆盖整个质量包 32.5%，其中新增 web_live.go 真库 24/26；同标签按语句合并 205/209。日常运行容器和用户 go.work.sum 哈希未变。
 - 冻结 B 暂不计，新增仍 0/4。待补原生隐藏和恢复证据，品牌分类及复核按后续步骤推进。未重跑原 24 E2E 或全量核心门禁，不含真实流量、外部验证、视频、移动、OM、自动拦截及生产灰度。
+
+### 04.2b 原生后台标签恢复，冻结 B 本地合成通过（累计 1/4）
+
+- 实测 a2dce175bdf2e49bc3cd12462e2f9d13b773603b。GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，从根目录 sh ssp/scripts/synthetic/quality.sh。先加第 11 个账本样本，旧 runner 断言 11 !== 10（$TMPDIR/quality.243jnEEM）。接入后两次通过，提交后日志 $TMPDIR/quality.p5KTNTln。
+- 需已有 mcr.microsoft.com/playwright:v1.66.1-noble 镜像。禁止拉取、断网、独立 Xvfb 和有界生命周期，Chromium 新标签打开再关闭，未使用 CDP、时钟替换或伪造 visibilitychange。performance.now 实际单调时间 ms 依次为 measurable 61.4、hidden 682.3、visible 2006.3、viewable 3012.8。两次变更均 isTrusted=true。可见 620.9ms 后隐藏 1324ms，恢复后另计 1006.5ms。原生几何 49% 在 5004ms 不可见，50% 在 1008ms 可见。999/1000ms 精确边界、全程隐藏及比例中断仍使用受控样本。跨域、缺 API、大尺寸分别不可测。
+- 第 11 项使用容器回环 HTTP，标准流仅桥接固定路径到真实隔离 Tracker 和观察入口。首次曝光、可测、可见、终态重放均 202，重复曝光 200。包含原迟到、冲突与跨租户负控。MariaDB 13.1 的曝光、应付、outbox、唯一终态各 11，合成应付 27500 micros。可见率 5/7，可测率 7/11。TestQualityReplay 和 TestWebObservation 均通过，未遗留运行容器。
+- npm --prefix console test 17/17。ssp 下 go test -race -cover -count=1 ./internal/ssp/{quality,render} 98.9% 和 85.3%，qualitylive race 单测 86.6%，web_live.go 真库 24/26，合并 205/209。quality、render、ledger 带 qualitylive 的 go vet 及 golangci-lint run 均通过。未重跑全量门禁。仅合成自报观察，无第三方认证、生产拦截或真实资金。品牌分类与申诉仍待。
