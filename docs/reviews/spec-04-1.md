@@ -66,3 +66,10 @@ SSP 质量域拥有观察决定。入口只能消费已授权最小上下文和 
 - 代码 1dd107e3c5a4e3bbb32d4600bc7b6b4eb8e50b28。BrandSlot 将受信离线发布与只读观察分开。按租户、站点、精确 .test 域名、内容版本绑定，每个广告主策略版本独立装配。仅支持 IAB Content Taxonomy 3.0 的 1 Automotive。风险为本地低、中、高，非 IAB 分类推断。有效期最长 24h。缺失、过期、错范围、未支持均 unknown，同范围更高无效版本清空旧结果，实例内拒绝回退。白名单外或高风险超过上限为 block 候选，中风险超过上限 review，其余匹配 allow。均不控制投放。
 - 先跑 TestBrandScope 因缺类型失败。lint 首次复杂度超限，拆分验证后修正 QF1001。ssp 下 GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，go test -race -count=1 -cover ./internal/ssp/quality 99.0%，含异步更新与过期、错租户、错版本等负控。go test -race -count=1 -tags measurementlive -v -run '^TestSigned(Brand|Seller)Shadow$' ./internal/ssp/adapter/http 2/2。两包 go vet -tags measurementlive,medialive 和 golangci-lint run --build-tags measurementlive,medialive 通过。
 - 实际签名 SSP 入口经授权后仅由测试观察者读取控制面配置，同一内容两广告主 review/allow，异租户查询 unknown，到期均 unknown。重放 401、错域 403 无观察。独立 DSP 助手核对原请求语义，未向 DSP 下发品牌信息。无后台调度、持久化、真实分类提供者、人工申诉或生产拦截。未复跑全量，冻结 C 不计，累计 1/4。
+
+### 04.3a 合成工单领域契约
+
+- 3b9e6deafaec7c8b860b619e6680a7c803fa4516。待审版本 1，判定、申诉、关闭顺序追加到私有定长记录。绑定租户、站点、媒体与广告主组织、工单和证据引用、规则及策略版本。每步保留提交证据引用、结果、操作者、成员、epoch、UTC 和幂等键。判定及关闭的 Allow/Block 仅是复核结论，不写底账、不触发拦截或解除安全拒绝。
+- 可信侧注入 TicketAuthority，每次包括重放需额外的工单动作许可。SPEC02 Principal 与 Eligible 仅检查角色前提，不扩大原 IAM 授权。媒体限本组织，初审、申诉、终审三位 actor 互异。测试中为同一独立终审人并发提交两个不同键，仅一个成功。精确重放返回原版本，冲突、错版本、换租户、错组织、错误角色、服务账户及失去许可均拒绝。
+- 首跑 TestReviewTicket 缺领域类型，首次 lint 提示测试过长，已拆分。ssp/internal/ssp/quality 下 GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，go test -race -count=1 -coverprofile="$TMPDIR/ticket04.out" . 通过 99.2%，go tool cover -func 显示 ticket.go 五个函数语句覆盖均 100%。go vet .、golangci-lint run . 通过。
+- 仅单进程内存，使用合成授权回调；尚无真实工单权限绑定和所有权查询、数据库防改审计或证据内容完整性证明。后续需实时撤权栅栏、条件版本更新与审计回执同事务，验证故障回滚、重启、签名供应链和经许可的 DSP 最小结果。未重跑全量，冻结 C 不计，累计 1/4。
