@@ -16,6 +16,7 @@ const (
 )
 
 type Finding struct {
+	Exception       Exception
 	Scope           Scope
 	State           Trust
 	Version         uint64
@@ -57,6 +58,11 @@ func NewSnapshot(m Manifest) SupplyCache {
 	if len(m.Path) == 0 || len(m.Path) > 16 || len(m.Ads) == 0 || len(m.Sellers) == 0 {
 		return snapshot{}
 	}
+	return verifiedSnapshot(m)
+}
+
+// verifiedSnapshot accepts empty matches only after complete source reads.
+func verifiedSnapshot(m Manifest) SupplyCache {
 	f := Finding{Scope: m.Scope, Version: m.Version, Evidence: m.Evidence, AsOf: m.AsOf, ExpiresAt: m.ExpiresAt, State: Authorized}
 	for i, n := range m.Path {
 		seller := Seller{n.ASI, n.SID}

@@ -120,6 +120,8 @@ func (d *Decision) classify(e Event) {
 		d.Outcome, d.Reason = Review, d.GIVT[0]
 	case len(d.SIVT) > 0:
 		d.Outcome, d.Reason = Review, "offline"
+	case d.Supply.Exception != (Exception{}):
+		d.Outcome, d.Reason = Review, "ownership_review"
 	case d.Supply.State == Authorized:
 		d.Outcome, d.Reason = Allow, "verified_path"
 	default:
