@@ -265,3 +265,12 @@ UTC 候选 `9656b79313a6c9681c909d126f75be98a1876f9e` 初测缺 occurred_at 未�
 ### 03.4 单源封闭元数据契约
 
 b474bb70365e9077cb277bcd712aaa4d5b4a458b 在 identity 模块用 GOWORK=off、GOFLAGS=-mod=readonly、GOPROXY=off 复验。运行 `go test -race -count=1 -tags projectionlive,financeprojection -v ./watermark`，TestSealBinding、TestWindow 2/2，通过同标签 go vet 和 golangci-lint。仅校验租户、来源、UTC 区间、tail 及非零修订一致性，不证明来源已封闭。
+
+### 03.4 DSP 单源购买日显式封闭
+
+候选 55f589cdbaf38908e297b15440906703160d533f。仅 projectionlive + financeprojection 下的隔离源操作。固定 UTC [2026-01-02, 2026-01-03) 合成购买日、单广告主、单订单、USD、6000 micros。源侧显式调用 closeDay，在同一租户 stream 行锁下校验独立规定的订单版本及累计退款清单、连续已确认前缀，再持久化时间区间、修订与 tail。来源固定 DSP。没有按时间最大值推断封闭。
+
+- 每次成功插入订单快照都在同一事务递增修订并清空旧封闭，即使迟到低版本不产生新的退款增量。两租户 ack=2 时均须显式封闭。拒绝错租户、来源、窗口、修订及 tail，取消、缺流和封闭写故障均不留下有效证明。
+- 真实签名 HTTP 冲突 409 回滚保留旧证明。B 的 v4 累计退款 1000 立即使旧证明失效。未确认时拒绝重封，确认后缺 v3 仍拒绝。补齐 v3、重复 v4 不重复扣减，按 revision=4、tail=3 重封。ClickHouse 退款增量 -400、-600，净额 5000。A 的坏版本保持阻断。DSP MariaDB 再重启后两租户旧证明都无效，仅 B 新证明有效，三阶段账本快照一致。
+- 环境 `GOWORK=off GOFLAGS=-mod=readonly GOPROXY=off`。运行 `sh dsp/scripts/synthetic/worker.sh --measurement`，日志 $TMPDIR/tmp.3cTamgbOIi、$TMPDIR/spec02-publish.IuYCiIIZ。race 联合投影 before/after/sealed 3/3、边界 4/4，未见跳过。预期拒绝删除审计的 SQL 1644 保持。初版新增文件 26/34，补故障验证后 33/36。最终 conversion 真库场景 84/105，合并同标签请求校验和写失败测试 100/105；watermark 联合 19/19。分别在 dsp 和 identity 模块运行同标签 go vet、golangci-lint run，目标 ./internal/dsp/conversion、./watermark，通过。
+- 只覆盖这份源侧固定清单。尚未验证 SSP 点击封闭、双源封闭一致性、线上来源授权、成熟报表成功放行及导出，未重跑全量。下一步接 SSP 点击和曝光的源事务失效与重封。冻结仍 2/4。
