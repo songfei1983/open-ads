@@ -36,6 +36,9 @@ func ticketSessions(t *testing.T, p *inventoryProbe, id quality.Ref) *rbac.Campa
 		run("INSERT INTO synthetic_ticket_grant(tenant_id,binding_id,ticket_id,action_key,epoch) VALUES (?,?,?,?,1)", p.a[:], subject.Membership[:], id[:], action)
 		sessions[key] = rbac.Session{Subject: subject, Grants: []rbac.Binding{{Role: role, Scope: subject.Kind, Target: subject.Organization}}, Expires: time.Now().Add(time.Minute)}
 	}
+	expired := sessions[parentID]
+	expired.Expires = time.Now().Add(-time.Minute)
+	sessions["expired-synthetic-credential-000001"] = expired
 	f, err := rbac.NewFence(p.iam, p.supply, p.demand)
 	if err != nil {
 		t.Fatal(err)
@@ -96,6 +99,10 @@ func TestTicketSupply(t *testing.T) {
 
 func verifyTicketFailure(t *testing.T, p *inventoryProbe, access *rbac.CampaignAccess, id quality.Ref, cmd quality.Transition) {
 	t.Helper()
+	var before int
+	if err := p.supply.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM synthetic_ticket_action").Scan(&before); err != nil {
+		t.Fatal(err)
+	}
 	other := quality.Ref{42}
 	buyer := rbac.ID{88}
 	inventorySQL(t, p.supply, "INSERT INTO synthetic_ticket SELECT tenant_id,?,property_id,publisher_id,?,'source',1,2,1 FROM property WHERE tenant_id=?", other[:], buyer[:], p.a[:])
@@ -108,9 +115,9 @@ func verifyTicketFailure(t *testing.T, p *inventoryProbe, access *rbac.CampaignA
 		t.Fatal("audit failure", err)
 	}
 	inventorySQL(t, p.supply, "DROP TRIGGER fail_receipt")
-	var version, count int
-	err := p.supply.QueryRowContext(t.Context(), "SELECT version,(SELECT COUNT(*) FROM synthetic_ticket_action) FROM synthetic_ticket WHERE tenant_id=? AND ticket_id=?", p.a[:], id[:]).Scan(&version, &count)
-	if err != nil || version != 1 || count != 0 {
+	var version, count, total int
+	err := p.supply.QueryRowContext(t.Context(), "SELECT version,(SELECT COUNT(*) FROM synthetic_ticket_action WHERE tenant_id=? AND ticket_id=?),(SELECT COUNT(*) FROM synthetic_ticket_action) FROM synthetic_ticket WHERE tenant_id=? AND ticket_id=?", p.a[:], id[:], p.a[:], id[:]).Scan(&version, &count, &total)
+	if err != nil || version != 1 || count != 0 || total != before {
 		t.Fatal("rollback", version, count, err)
 	}
 }
