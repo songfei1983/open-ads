@@ -286,3 +286,11 @@ b474bb70365e9077cb277bcd712aaa4d5b4a458b 在 identity 模块用 GOWORK=off、GOF
 ### 03.4 双源元数据一致性
 
 61e6859a5608d6ec4f1e0479a07a72a23dfe9ede。Pair.Check 核对同租户、同 UTC 区间、各来源及其独立 tail 和修订。不同源无需同修订。迟到低版本只改修订也使旧绑定失效。结果至多 confirmed，不产生 ready。沿用上述离线模块环境，identity 下 `go test -race -count=1 -v -tags projectionlive,financeprojection ./watermark` 3/3、同标签 vet 和 lint 通过。重跑 `sh dsp/scripts/synthetic/worker.sh --measurement`，$TMPDIR/tmp.p7krNThL3j，三阶段通过，watermark 联合 25/26。Pair 仅纯契约，未把单源测试拼成双源实测。下一步需同一批数据、可信当前证明读取与失效复核，仍不开放报表正文和导出。
+
+### 03.4 同批双源封闭与真实报表拒绝
+
+d44672b811a1b3cabda1c54d82127126236738e8 首次跑通真实双源与报表拒绝。ca38f01a79af1d71d27aeed3c20a37711af2a89b 增加点击时刻与 7 天判断，两个入口通过但 DMP 联合覆盖 77/91 未达标。84d0f6e100bcf4a913a192b3ccb55be8c57cf3d7 补订单许可误用报表摘要及无接收者拒绝，原门槛复跑通过。
+
+- 使用 GOWORK=off GOFLAGS=-mod=readonly GOPROXY=off，运行 `sh dsp/scripts/synthetic/paired.sh`，证据 $TMPDIR/tmp.CKlb8gq5ja/{paired,admission}.log。DSP 离线单模块缺 workspace 内 DMP 映射，脚本使用临时 paired.mod 指向本地 ../dmp，未改仓库依赖。真实 race TestPairedAdmission 6.11s、TestReportAdmission 0.89s 均通过，无跳过。cohort 52/58（89.7%），dmp/synthetic 两次联合 79/91（86.8%）。标签 draftlive,inventorylive,consentlive,reportlive,projectionlive,financeprojection，identity 模块 go test -race -count=1 -v -tags "$tags" ./watermark/cohort 的 TestScope 通过。同标签三个模块分别对 ./watermark/cohort、./synthetic、./internal/dsp/control 执行 go vet -tags "$tags" 和 golangci-lint run --build-tags "$tags" 均通过，DSP 使用临时 modfile。
+- A/B 各自在真实媒体请求前固定 UTC 起点，绑定受控活动清单及签名订单批次。独立 MariaDB 流锁内核对事实、连续确认前缀、窗口及清单，双端证明在前缀读取前后均需匹配。DSP v3 累计退款未变，读间 revision 2→3、tail 仍为 2，旧证明拒绝，重封恢复。A 迟到点击使 SSP 3→4，未确认及旧证明拒绝，重封后 B 保持独立。ClickHouse 物理与逻辑统计均通过，A/B 各 2 曝光、成本 2000、购买 6000 减退款 1000 等于 5000 微美元，点击分别 2/1。双读仅核对稳定性，无跨库原子承诺。
+- mTLS /report 读前后均检查独立 measurement 权限，错租户、非法修订、读间撤回拒绝。两端核对本批次真实点击与购买同刻，6 秒封闭区间按 Window.Check 不足 7 天，返回 202 pending，无正文及新增报表 handoff。未证明完整 7 天封闭或成熟出报，未开放导出，未跑全量，冻结仍 2/4。
