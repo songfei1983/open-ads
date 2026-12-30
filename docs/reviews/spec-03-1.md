@@ -329,3 +329,18 @@ d275ff65634d218f3b303dc692f48a93504dc19f。DMP consent 包执行 `go test -race 
 
 - 沿用上节离线模块设置。withdrawal-schema.sh 通过。最终候选 withdrawal-live.sh 20/20，重启 MariaDB 后新测试进程 1/1。paired.sh 真实 race 4.33s、0.74s，两项通过，cohort 56/61、dmp/synthetic 126/144。旧 worker.sh --withdraw 双进程回归通过。定向 vet/lint 同上节，含单标签授权包。
 - consent.sh 初次 288/343 未过，新增单标签真实事务缺行及错票据测试后 23/23、295/343。临时 modfile 和 go -C 方法同上，日志 $TMPDIR/tmp.cMmlt4A3aj/{tasks,live,erase} 与 $TMPDIR/tmp.bYyve92FjS/{paired,admission}.log。consent 包按语句合并 before、after、tasks、restart、paired、旧 grant 和 erase 得 468/523。此步未删除 paired_metrics，冻结仍 2/4。
+
+### 03.4 接收进程强杀、持续删除及冻结 #1 / #4
+
+16dc786bcf7017f67383e8c9b8ce1045798b8198 将固定内部接收表移至独立、无网络、带专用标签的临时 ClickHouse。独立写入进程在数据库确认插入后发出同步标记，父进程在回执前 SIGKILL 并核对退出信号。原 DMP sending 到期限后仍不重发，只读 mTLS GET 两次恢复，表中仅 1 行。写入进程被强杀，GET 服务仍在，不主张整个接收集群同时失效。
+
+2ab93122f7bfe3dd685bf1aff75502e4d8324342 将 paired 与旧任务分流。专用队列从持久任务读取 epoch，认领、回查与确认都复核原交付、拒绝、排空及接收摘要。任务标识绑定完整任务键和票据摘要。独立接收进程核对容器标签、网络、固定配置、唯一摘要和三个数值。只删除该合成行，同步变更完成后持久化签名见证。首个接收进程中断回执，另一接收进程通过独立意图库和见证恢复，持续消费者只 GET，不再 POST。确认后队列空闲。账本逐租户行数和总额、交付状态和票据校验值前后相等。未改变原始账本或审计。
+
+**实测与修正**
+
+- 5348ee5f5ab4468da44d0cafc3f6b45913f982b9 对齐离线模块运行方式。最初白名单漏列必填 synthetic，11 行均被拒绝。172448e、4cfd8aa 拆分检查并恢复该字段，仍要求真值。诊断编辑误改删除后零行断言，引起脚本语法错误。994bc864ef58a4b757c36293309b0f546350902d 修复，相关 sh -n 全过。以上失败均未计通过。
+- 环境 GOWORK=off GOFLAGS=-mod=readonly GOPROXY=off。本地脚本只在临时目录映射现有模块。最终代码 994bc864ef58a4b757c36293309b0f546350902d 运行 `sh dsp/scripts/synthetic/paired.sh`，$TMPDIR/tmp.Uyghjp6Pp9。TestPairedAdmission 3.98s，TestPairedErase 2.80s，TestReportAdmission 0.69s。cohort 56/61，dmp/synthetic 126/144。实际接收行 0.5 / 0.002 / 2.5，删除 1→0，签名见证与认领各一份。
+- `sh dsp/scripts/synthetic/attribution.sh` 在 5348ee5 和 4cfd8aa 启动的两轮均通过，后者日志 $TMPDIR/attribution.QaxuaYal。相对 994bc86 唯一差异为该脚本不加载的 check-paired.inc。任务 21/21，授权 23/23，核心联合覆盖 consentlive 295/343、SSP inbox 77/85、媒体 538/622、DSP receiver 428/501、dmp/synthetic 39/42、consent 464/539、unlink 35/40。七份主日志合计 57 次顶层 PASS（含重复环境检查），无 FAIL/SKIP。两套真实 race 按相同源码语句位置联合统计 consent 484/539。改动 Go 包同上节标签 vet、lint 均通过。
+- **冻结 #1 本地合成通过。** 两副本同修订、错签名/作用域/过期/断联、撤回与 finalize 双顺序、未知交付及重启恢复均有实测。签名媒体入口与独立 SSP、DSP 接收进程覆盖 lookup 和 disclosure，十个跨用途复用负控，合成标记未进入竞价和捕获日志。真实投影原始表和去重表逐行核对字段集合、synthetic 真值、空授权引用及敏感标记。归因、计量使用独立许可，训练与导出仍拒绝。各出口用独立隔离套件验证，未接真实供应商。
+- **冻结 #4 本地合成通过。** 固定 UTC/USD，未改动 performance.sql 对真实点击和签名订单与 ClickHouse 双读一致。2 曝光、1 点击、2000 成本、6000 购买、1000 退款，CTR 0.5、CPC 0.002 USD、ROAS 2.5。购买窗上界与前后位置为只读视图偏移负控，零点击来自真实第二租户，零曝光与成本为 SQL 表达式负控。另用实际受控写入与双源封闭验证整 7 日及提前 1 微秒。混合版本、合成标志和币种隔离，撤回后源关联 A 清除 2 条、B 不变，保留 4 条订单，故障回滚及无见证 pending。两种隔离接收表的受限 TSV/CSV 均拒绝且零正文，导出预检不产生授权交付。
+- 本地新增场景累计 **4/4**，含此前分别验收的 #2、#3。本轮没有统一重跑 24/24、默认和全部真实核心门禁。无生产就绪、全域物理删除或跨库原子承诺。HTTP 报表正文、实际导出及生产入口继续关闭。
