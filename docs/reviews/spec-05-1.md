@@ -84,3 +84,9 @@ TestPublishedSlate 实际发布三行，含 v1/v2 同价及高价排除行。二
 原始目录 /tmp/oa053b.O03Yv7Sc。start 启动独立回环 MariaDB 13.1，空 frequency_live 导入 testdata/frequency.sql，FREQUENCY_DSN 指向该库。GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，在 dsp/internal/dsp/frequency 运行 go test -tags frequencylive -count=1 -race -v -coverprofile=$d/final.out .、go vet -tags frequencylive .、golangci-lint run --build-tags frequencylive .。red 缺接口，trial/check 的复杂度超限已拆分。verified 与提交后 final 均通过，final.log 12/12 无跳过（纯领域8、真库4），93.2%，store_live.go 74/84；final.vet、final.lint 通过。stopped 已停止临时实例。
 
 双独立连接池各限一连接，20 并发预占同一三层两日窗，3 成功、17 拒绝、18 分配。末层 trigger 1644 错误后 hold/分配 0/0。另验新连接等价回查、改 bid 冲突、到期未知仍 1/6、错租户、旧 fence、冻结、升版不重置、同事件跨 hold 1062。事件仅 SQL 唯一性负控，未验真实来源或持久结算。下一步补独立进程、COMMIT 丢回复只查证、重启恢复、可信 SSP 首次接受时间和截止上界、终态与异常纠正。未接 Valkey、DMP、预算或生产入口，不计 B，完整业务仍 0/3。
+
+### 05.3c 独立只读恢复
+
+代码 41ad2201ebc1c7fc9e41279625bf91d10020ec6c，frequencylive。inspect 单条一致性 SELECT 核对 tenant/subject/opportunity/auction/imp/bid、原版本/代次和当前 guard、策略与回执摘要、时间界限及逐层逐窗明细。只返回持久状态观察，缺失或不确定不授予重试、出价或释放权。实际 MariaDB 回滚后查无结果，另一个机会成功提交后主动丢弃应用返回值。五个新进程只带独立 SELECT 账号，依次核实 unknown、held、held、expired_pending、stale（最后为旧代查无可用结果）。同一已提交记录仍 1 hold/6 分配。另租户测试未提交不可见、提交可见、取消、篡改及缺行拒绝。未注入 COMMIT 协议丢包或 SIGKILL，未重启数据库。
+
+/tmp/oa053c.gPusdfjC 的 start/run/sha/stopped。隔离回环 MariaDB 13.1 的 frequency_live 空库导入 testdata/frequency.sql，observer 仅 SELECT。dsp/internal/dsp/frequency 内 GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，go test -tags frequencylive -count=1 -race -v -coverprofile=$d/final.out .、go vet -tags frequencylive .、golangci-lint run --build-tags frequencylive .。red 缺方法，trial 子进程覆盖未合入为 78.8%，增加独立父进程只读事务负控，check.lint 复杂度拆分后 verified、final 均通过。final.log 顶层 14/14（五个进程不另计），92.5%，store_live.go 105/119；final.vet 和 final.lint 通过。尚待真实协议故障与持久终态、授权及预算接线，B 不计。
