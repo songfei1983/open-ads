@@ -92,3 +92,28 @@ func TestStoredOrderBinding(t *testing.T) {
 		t.Fatal("unexpected source task", err)
 	}
 }
+
+// The consent-only build must also distinguish an absent handoff from
+// evidence belonging to another grant. This transaction never writes.
+func TestWithdrawalHandoffLock(t *testing.T) {
+	ctx := t.Context()
+	s, _, key := fixture(t)
+	s.Tenant, s.Provider, s.Purpose, s.Recipient = "lock-test", "synthetic", "measurement", "local-analytics"
+	s.RequestBinding = "metrics/v1/USD/7d/order/" + strings.Repeat("c", 32) + "/" + strings.Repeat("d", 32)
+	s.SubjectRef = fmt.Sprintf("%x", sha256.Sum256([]byte("fixture-report/v1/lock-test/"+strings.Repeat("c", 32))))
+	a := replica(t, s, key)
+	tx, err := a.db.BeginTx(ctx, nil)
+	must(t, err)
+	defer func() { must(t, tx.Rollback()) }()
+	data, err := json.Marshal(s)
+	must(t, err)
+	id := ticket(s)
+	phase, err := lockPairedHandoff(ctx, tx, s.Tenant, s.SubjectRef, data, id)
+	if err != nil || phase != "absent" {
+		t.Fatal("missing handoff incorrectly resolved", err)
+	}
+	id[0] ^= 1
+	if _, err = lockPairedHandoff(ctx, tx, s.Tenant, s.SubjectRef, data, id); err == nil {
+		t.Fatal("mismatched ticket accepted")
+	}
+}

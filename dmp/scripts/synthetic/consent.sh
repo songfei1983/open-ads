@@ -69,7 +69,7 @@ ready
 docker exec -i "$sql" sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -uprobe consent' <consent.sql
 echo 'CREATE TABLE disclosure_receipt(ticket BINARY(64) PRIMARY KEY) ENGINE=InnoDB' | dsp_sql
 echo 'CREATE TABLE lookup_receipt(ticket BINARY(64) PRIMARY KEY,matched BOOLEAN NOT NULL CHECK(matched=1)) ENGINE=InnoDB' | inbox_sql
-run before '^(TestCheckpointScopeDigest|TestStoredOrderBinding|TestStoredWithdrawalBinding|TestDSPUncertain|TestPurposeSplit|TestMediaNoDisclosure|TestMediaLookup|TestLookupSend|TestLookupExit|TestLookupFence|TestHandoffFaults|TestDelivery|TestLostReceipt|TestHandoffOrder|TestHandoffInvalid|TestConsentLive|TestConsentFailures|TestDenyOutage)$'
+run before '^(TestCheckpointScopeDigest|TestWithdrawalHandoffLock|TestStoredOrderBinding|TestStoredWithdrawalBinding|TestDSPUncertain|TestPurposeSplit|TestMediaNoDisclosure|TestMediaLookup|TestLookupSend|TestLookupExit|TestLookupFence|TestHandoffFaults|TestDelivery|TestLostReceipt|TestHandoffOrder|TestHandoffInvalid|TestConsentLive|TestConsentFailures|TestDenyOutage)$'
 receipts=$(echo 'SELECT COUNT(*) FROM lookup_receipt' | inbox_sql)
 echo "independent SSP receipts $receipts"
 test "$receipts" = 6
