@@ -1,0 +1,37 @@
+-- Disposable frequency_live database only. One pre-provisioned hierarchy per subject.
+CREATE TABLE fc_guard (
+ tenant BINARY(16), subject_ref BINARY(32), gen BIGINT UNSIGNED NOT NULL,
+ policy_ver BIGINT UNSIGNED NOT NULL, config_hash BINARY(32) NOT NULL,
+ frozen BOOLEAN NOT NULL DEFAULT FALSE, PRIMARY KEY(tenant,subject_ref)
+) ENGINE=InnoDB;
+
+CREATE TABLE fc_hold (
+ tenant BINARY(16), opportunity BINARY(16), subject_ref BINARY(32) NOT NULL,
+ auction BINARY(16) NOT NULL, imp BINARY(16) NOT NULL, bid BINARY(16) NOT NULL,
+ gen BIGINT UNSIGNED NOT NULL, policy_ver BIGINT UNSIGNED NOT NULL,
+ receipt BINARY(32) NOT NULL, earliest BIGINT NOT NULL, deadline BIGINT NOT NULL,
+ pending_at BIGINT NOT NULL, phase VARCHAR(20) NOT NULL DEFAULT 'held',
+ CHECK(phase IN ('held','expired_pending','committed','released')),
+ CHECK(earliest<deadline AND deadline<=pending_at),
+ PRIMARY KEY(tenant,opportunity), UNIQUE(tenant,auction,imp,bid),
+ FOREIGN KEY(tenant,subject_ref) REFERENCES fc_guard(tenant,subject_ref),
+ INDEX(tenant,subject_ref,phase,pending_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE fc_allocation (
+ tenant BINARY(16), opportunity BINARY(16), lvl TINYINT, resource_id BINARY(16),
+ starts BIGINT, ends BIGINT NOT NULL, cap_count INT UNSIGNED NOT NULL,
+ CHECK(lvl BETWEEN 1 AND 3 AND starts<ends AND cap_count>0),
+ PRIMARY KEY(tenant,opportunity,lvl,starts),
+ FOREIGN KEY(tenant,opportunity) REFERENCES fc_hold(tenant,opportunity),
+ INDEX(tenant,lvl,resource_id,starts,ends)
+) ENGINE=InnoDB;
+
+-- Future authenticated SSP facts. No fact writer in this slice.
+CREATE TABLE fc_fact (
+ tenant BINARY(16), event_id BINARY(16), opportunity BINARY(16) NOT NULL,
+ kind VARCHAR(16) NOT NULL, source_digest BINARY(32) NOT NULL,
+ fact_at BIGINT NOT NULL, CHECK(kind IN ('accepted','no_acceptance')),
+ PRIMARY KEY(tenant,event_id), UNIQUE(tenant,opportunity,kind),
+ FOREIGN KEY(tenant,opportunity) REFERENCES fc_hold(tenant,opportunity)
+) ENGINE=InnoDB;
