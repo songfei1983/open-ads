@@ -62,3 +62,17 @@ TestPublishedSlate 实际发布三行，含 v1/v2 同价及高价排除行。二
 原始目录 /tmp/oa052d.raZceTa9，start/run/sha/stopped。red 缺接口，first 定向通过，trial.lint 首轮报错后修复资源关闭、预分配等。GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，dsp 下对 ./internal/dsp/{control,adapter/http,decision,targeting} 执行 go test -race -tags targetinglive -count=1 -v -coverprofile=$d/final.out、go vet -tags targetinglive、golangci-lint run --build-tags targetinglive，final.log 顶层 98 通过零跳过，四包 89.5/85.6/89.0/98.4%，改动文件 82/92、60/68、38/40，final.vet、final.lint 通过。
 
 冻结 A 本地算法判据满足。seed 5001 三档各 1000 请求，逐项一致 3000/3000，各 110 空候选，召回 36185/348977/3549173；同候选另过跨午夜、时区错误和 23/25 小时用例。真实成交 E2E 未计，新增完整业务仍 0/3。B/C 未验，未触预算、频控、外部数据、生产路由或全仓门禁。隔离容器已停止。
+
+### 05.3a DSP 频控纯领域检查点
+
+窗口计划 09dc4bd2884c85f16a6659755d80ba9c5368dae5，状态与容量实测 a414ba93875dd0ee7f3951589ea81a8dc2ac8d82。dsp/internal/dsp/frequency 未接任何路由。仅合成 calendar 日窗。稳定计数键含租户、opaque subject、层级、资源、UTC 起止，策略版本和 generation 固定于 hold，变更不重置计数。各层 hold 绑定 opportunity、auction、imp、bid。输入 ID 是合成定长值，真实外部字符串必须建立无碰撞映射。时区变更未迁移前暂停。按 [最早可能时间−偏差，最晚签名截止+偏差) 枚举，左闭右开，宽限仅延迟 pending。合成本步保守限制最多三层、两日窗、偏差 ≤1h、宽限 ≤24h，超界拒绝。只覆盖普通午夜及纽约 23/25 小时，未验证全部历史时区跳变、周窗或 rolling。
+
+仅纯计算，不能据此签发或投放。占用须有完整锁定快照，旧 fence、降额、不确定或缺失拒绝。expiredPending 仍占用，完整无接受水位证明方可释放，未实现 loss 快捷释放。SSP 有效迟到只在实际日各层增一次，已误释放也记账，原 cap=3、已有3时记4、超1并冻结。冲突必须隔离，外层需保留全部历史证明、跨 hold 唯一事件、全 scope 冻结及最新限额，不能用 reducer 最后一次输入代替耐久去重。未实现认证、存储、并发或 TTL 回收。
+
+接线阻塞与下一步：
+
+- identity/consent.go 的 frequency 只是合法用途名。dmp/internal/dmp/application/consent/handoff.go 的 Admit/Finalize 是唯一许可边界，需独立签发和实时核验租户、接收者、主体、用途、机会摘要、版本、撤回和有效期。未接前频控活动不得投放，不能借 audience/brand。
+- ssp/internal/ssp/adapter/http/server.go 胜出时才生成 EventTokenTTL 截止。须先约定并强制执行覆盖签发延迟的可信上界。render/tracker.go 的 token 校验使用服务 now，makeImpression 允许客户端 occurred_at；ledger/store.go 的 received_at 是写入另取时间。都不能直接当首个有效接受窗。需将校验用服务时间、签名截止和全键在首次有效曝光事务中固定，重复取原事实，生成可认证接受/无接受终态或完整水位。
+- DSP 独占频控。下一步隔离 MariaDB 以稳定键锁定所有窗，耐久 hold、全键幂等回执、事件去重、终态和重建 fence 同事务；先验证双副本、丢回复与恢复，Valkey 只做可重建原子热执行，失联与旧代不得补额度。decision/fixture_decisioner.go 的 ReserveForBid 保持预算独立，双成功前不出价，确定失败补偿、未知先查证。未改原资金或投放。
+
+原始日志 /tmp/oa053a.lqE341QO，red、state-red、cap-red 为缺类型/方法的初测，首轮 lint 复杂度超限后拆分。GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，在 dsp/internal/dsp/frequency 执行 go test -race -count=1 -v -coverprofile=$d/final.out .、go vet .、golangci-lint run .，final.log 8/8，97.8%，plan 47/49，transition 44/44，vet、lint 通过。后续统一门禁纳入新包，本轮未跑真库与全仓。B 未验，完整业务仍 0/3。
