@@ -25,3 +25,22 @@ DSP control 拥有 tenant、line 和 targeting_version。000001 的 line_item_ta
 - 实测代码 fc607a4a3d68abaf039adddaa9421fbeba9c475d，原始目录 /tmp/oa05a.xsHonexG。red.log、live-red.log 首测缺类型和方法，lint.log 初测复杂度超限后拆分；legacy-red.log 初始预期 422，复核 handler.go 的解码分支后修正测试为 400 并断言错误码。source-red.log 证明首版公开输入可直接反序列化伪造来源，私有化后拒绝。期间未接生产。
 - GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，在克隆 dsp 内 go test -tags targetinglive -count=1 -race -v -coverprofile="$d/final.out" ./internal/dsp/targeting，final.log 9/9、121/124。覆盖 DST 23/25 小时、回拨双实例、跨午夜、缺失、排除、变更原始字节、错误范围、天气过期及撤权后零新增读取。相同标签 go vet 和 golangci-lint run --build-tags targetinglive 均通过。compat.log 以 go test -count=1 -race -v -run '^Test(LegacyTargetingJSON|AudienceTargeting|PublishProjectionPipeline|FixtureDecisionerTargeting|TargetingPrecedence)$' ./internal/dsp/control ./internal/dsp/decision 通过 5/5。另对 control、decision、snapshot、targeting 默认 vet/lint 和核心清单脚本单测 3/3 通过。
 - 克隆使用自身 go.work，独立 Compose q05axsho、临时卷和回环随机端口。make coverage COVERAGE_FLAGS=--check 与 make coverage-integration COVERAGE_FLAGS=--check 两项 status 为 0，默认 45/45、真库 37/37 核心逐包 ≥85%，targeting 两轮均 102/104。integration race 顶层 650 次，零失败零跳过，含 TestPublishedProjectionSurvivesStaleDraft 与 TestPublishedProjectionTenantBoundary。真库验证旧管理和投影路径，新谓词仍为纯计算。运行容器 before/after 一致。未运行全部业务 E2E、生产热路径、真实外部提供方或频控。下一步 05.2，冻结 A/B/C 仍 0/3。
+
+### 05.2a 不可变索引与候选对照
+
+- 91edac5df06d1622e048366773aafc2fcb77954c，仅 targetinglive。CompilePreview 在控制面验证独立合成清单，使用 snapshot.buildIndex 的 CPM 降序、ID 升序。复制清单和素材白名单，逐行校验 tenant、line、非零 revision 及完整扩展，构建正负倒排位图。版本不可复用由受信发布方保证，目前未接耐久版本登记。按整版规则所需字段的排序去重并集一次授权、一次本地读取，授权失败不读，缺失使相应受限行失配，纯时段仍独立判断。请求不修改索引。精筛继续执行旧 eligible 与 choose，未配置 Reserver，首选行仅是候选，始终 NoBid。
+- 独立参照直接遍历原清单，自行按价格和 ID 排序，对每行重放内存值并执行 05.1 谓词与旧资格过滤，不读取倒排或其排名。精确比较所有有序合格行、首选 ID 和无候选状态。全扫包含逐行构造最小字段投影的成本，无远端调用。两侧共享谓词及旧资格语义，不能据此证明谓词本身无误。另测同价、缺失、版本、跨租户、拒绝后不读、并发、深拷贝、23/25 小时、跨午夜和无效时区。
+
+|种子 5001，每档 1000 请求|全扫行次|倒排召回|合格|无候选|索引均值|参照均值|
+|---|---:|---:|---:|---:|---:|---:|
+|100|100000|36185|25692|110|12.794 µs|38.924 µs|
+|1000|1000000|348977|255880|110|68.478 µs|260.127 µs|
+|10000|10000000|3549173|2569279|110|815.912 µs|2742.584 µs|
+
+以上是同机非 race 单次测试均值，无压力门禁结论。3000 次一致，未验证真实预算成交或把索引测试计作业务 E2E。
+
+### 05.2b 独立签名预览
+
+- 最终实测 06de3ffaa14aa7206bb66ea11bf8249cfcc51f08。仅合成回环 POST /openrtb2/bid，单独构造 TargetPreview，复用真实座席签名、nonce 和 decisionInput，未注册默认 Server.Handler。受信本地配置绑定座席、租户、版、机会、完整正文摘要、有效期及固定七字段组合。仅单 imp 1 的规范 JSON，设备 2/4/5，USA/JPN 与粗地区，OS/版本、语言和受控运营商。仅本地观察候选布尔值，响应无出价。无真实 geo/weather、外部身份、缓存或训练写入接口。撤回终审为本地二次检查，非跨进程授权 fence，不能替代 DMP 身份许可。
+- 回环 HTTP 验证正确签名，错误密钥和重放 401，错座席、租户、版、机会、过期、字段、摘要、撤权 403。含 user、自报许可或追加带 IP 和坐标的 device 拒绝 400，检查日志哨兵。初测机会不符返回 400，改为授权错误 403。withdraw-red 在读取后撤权仍观察到候选，已加终审复核。未验证任意 OpenRTB 变体、通用来源置信度、多服务缓存训练出口或真实撤权排空。
+- 原始目录 /tmp/oa052.MRhtfp8v。red、decision-red、http-red 为缺接口初测，http-first、withdraw-red 保留失败。GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，在 dsp 目录对 ./internal/dsp/{targeting,snapshot,decision,adapter/http} 执行 go test -race -tags targetinglive -count=1 -v -coverprofile="$d/verified.out"、go vet -tags targetinglive、golangci-lint run --build-tags targetinglive。verified.log 顶层 66 项无失败跳过，四包依次 98.4%、92.1%、88.8%、85.5%，新增文件 65/66、9/9、33/35、57/65。vet.log、lint.log 通过。go test -count=1 -tags targetinglive -run '^TestFrozenContext$' -v ./internal/dsp/decision 见 timing-final。未重跑全仓，新增业务场景仍 0/3。下一步先补实际受控清单发布版绑定与签名入口下的独立候选对照，再进入 05.3。
