@@ -60,3 +60,9 @@ SSP 质量域拥有观察决定。入口只能消费已授权最小上下文和 
 - 需已有 mcr.microsoft.com/playwright:v1.66.1-noble 镜像。禁止拉取、断网、独立 Xvfb 和有界生命周期，Chromium 新标签打开再关闭，未使用 CDP、时钟替换或伪造 visibilitychange。performance.now 实际单调时间 ms 依次为 measurable 61.4、hidden 682.3、visible 2006.3、viewable 3012.8。两次变更均 isTrusted=true。可见 620.9ms 后隐藏 1324ms，恢复后另计 1006.5ms。原生几何 49% 在 5004ms 不可见，50% 在 1008ms 可见。999/1000ms 精确边界、全程隐藏及比例中断仍使用受控样本。跨域、缺 API、大尺寸分别不可测。
 - 第 11 项使用容器回环 HTTP，标准流仅桥接固定路径到真实隔离 Tracker 和观察入口。首次曝光、可测、可见、终态重放均 202，重复曝光 200。包含原迟到、冲突与跨租户负控。MariaDB 13.1 的曝光、应付、outbox、唯一终态各 11，合成应付 27500 micros。可见率 5/7，可测率 7/11。TestQualityReplay 和 TestWebObservation 均通过，未遗留运行容器。
 - npm --prefix console test 17/17。ssp 下 go test -race -cover -count=1 ./internal/ssp/{quality,render} 98.9% 和 85.3%，qualitylive race 单测 86.6%，web_live.go 真库 24/26，合并 205/209。quality、render、ledger 带 qualitylive 的 go vet 及 golangci-lint run 均通过。未重跑全量门禁。仅合成自报观察，无第三方认证、生产拦截或真实资金。品牌分类与申诉仍待。
+
+### 04.2c 合成品牌适宜度影子
+
+- 代码 1dd107e3c5a4e3bbb32d4600bc7b6b4eb8e50b28。BrandSlot 将受信离线发布与只读观察分开。按租户、站点、精确 .test 域名、内容版本绑定，每个广告主策略版本独立装配。仅支持 IAB Content Taxonomy 3.0 的 1 Automotive。风险为本地低、中、高，非 IAB 分类推断。有效期最长 24h。缺失、过期、错范围、未支持均 unknown，同范围更高无效版本清空旧结果，实例内拒绝回退。白名单外或高风险超过上限为 block 候选，中风险超过上限 review，其余匹配 allow。均不控制投放。
+- 先跑 TestBrandScope 因缺类型失败。lint 首次复杂度超限，拆分验证后修正 QF1001。ssp 下 GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，go test -race -count=1 -cover ./internal/ssp/quality 99.0%，含异步更新与过期、错租户、错版本等负控。go test -race -count=1 -tags measurementlive -v -run '^TestSigned(Brand|Seller)Shadow$' ./internal/ssp/adapter/http 2/2。两包 go vet -tags measurementlive,medialive 和 golangci-lint run --build-tags measurementlive,medialive 通过。
+- 实际签名 SSP 入口经授权后仅由测试观察者读取控制面配置，同一内容两广告主 review/allow，异租户查询 unknown，到期均 unknown。重放 401、错域 403 无观察。独立 DSP 助手核对原请求语义，未向 DSP 下发品牌信息。无后台调度、持久化、真实分类提供者、人工申诉或生产拦截。未复跑全量，冻结 C 不计，累计 1/4。
