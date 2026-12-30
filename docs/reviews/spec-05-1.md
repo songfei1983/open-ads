@@ -76,3 +76,11 @@ TestPublishedSlate 实际发布三行，含 v1/v2 同价及高价排除行。二
 - DSP 独占频控。下一步隔离 MariaDB 以稳定键锁定所有窗，耐久 hold、全键幂等回执、事件去重、终态和重建 fence 同事务；先验证双副本、丢回复与恢复，Valkey 只做可重建原子热执行，失联与旧代不得补额度。decision/fixture_decisioner.go 的 ReserveForBid 保持预算独立，双成功前不出价，确定失败补偿、未知先查证。未改原资金或投放。
 
 原始日志 /tmp/oa053a.lqE341QO，red、state-red、cap-red 为缺类型/方法的初测，首轮 lint 复杂度超限后拆分。GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，在 dsp/internal/dsp/frequency 执行 go test -race -count=1 -v -coverprofile=$d/final.out .、go vet .、golangci-lint run .，final.log 8/8，97.8%，plan 47/49，transition 44/44，vet、lint 通过。后续统一门禁纳入新包，本轮未跑真库与全仓。B 未验，完整业务仍 0/3。
+
+### 05.3b 隔离真库预占
+
+代码 19cb145e75b50efd08d981a39ab3cc03d9f04302，仅 frequencylive 和 testdata/frequency.sql。合成实验中一个 tenant/subject 预配一个固定层级集合，fc_guard 是 DSP 内部串行锁，不能代替 DMP 授权。事务先核 generation、policy_version、配置摘要和冻结标志，再将超宽限的 held 转 expired_pending，未决时提交状态并暂停整个主体。按租户、主体、层级、资源和 UTC 窗口秒边界计数持久分配，版本不参与计数。fc_hold 的接受区间/宽限及 fc_fact 的时间均为 Unix 纳秒。tenant/opportunity 唯一，另约束 tenant/auction/imp/bid，等价 held 重放返回相同摘要，冲突拒绝，不授权再次出价。暂未接终态转换，所有分配保守计占。仅测试库结构，非生产迁移。
+
+原始目录 /tmp/oa053b.O03Yv7Sc。start 启动独立回环 MariaDB 13.1，空 frequency_live 导入 testdata/frequency.sql，FREQUENCY_DSN 指向该库。GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，在 dsp/internal/dsp/frequency 运行 go test -tags frequencylive -count=1 -race -v -coverprofile=$d/final.out .、go vet -tags frequencylive .、golangci-lint run --build-tags frequencylive .。red 缺接口，trial/check 的复杂度超限已拆分。verified 与提交后 final 均通过，final.log 12/12 无跳过（纯领域8、真库4），93.2%，store_live.go 74/84；final.vet、final.lint 通过。stopped 已停止临时实例。
+
+双独立连接池各限一连接，20 并发预占同一三层两日窗，3 成功、17 拒绝、18 分配。末层 trigger 1644 错误后 hold/分配 0/0。另验新连接等价回查、改 bid 冲突、到期未知仍 1/6、错租户、旧 fence、冻结、升版不重置、同事件跨 hold 1062。事件仅 SQL 唯一性负控，未验真实来源或持久结算。下一步补独立进程、COMMIT 丢回复只查证、重启恢复、可信 SSP 首次接受时间和截止上界、终态与异常纠正。未接 Valkey、DMP、预算或生产入口，不计 B，完整业务仍 0/3。
