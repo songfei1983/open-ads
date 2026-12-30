@@ -44,3 +44,11 @@ DSP control 拥有 tenant、line 和 targeting_version。000001 的 line_item_ta
 - 最终实测 06de3ffaa14aa7206bb66ea11bf8249cfcc51f08。仅合成回环 POST /openrtb2/bid，单独构造 TargetPreview，复用真实座席签名、nonce 和 decisionInput，未注册默认 Server.Handler。受信本地配置绑定座席、租户、版、机会、完整正文摘要、有效期及固定七字段组合。仅单 imp 1 的规范 JSON，设备 2/4/5，USA/JPN 与粗地区，OS/版本、语言和受控运营商。仅本地观察候选布尔值，响应无出价。无真实 geo/weather、外部身份、缓存或训练写入接口。撤回终审为本地二次检查，非跨进程授权 fence，不能替代 DMP 身份许可。
 - 回环 HTTP 验证正确签名，错误密钥和重放 401，错座席、租户、版、机会、过期、字段、摘要、撤权 403。含 user、自报许可或追加带 IP 和坐标的 device 拒绝 400，检查日志哨兵。初测机会不符返回 400，改为授权错误 403。withdraw-red 在读取后撤权仍观察到候选，已加终审复核。未验证任意 OpenRTB 变体、通用来源置信度、多服务缓存训练出口或真实撤权排空。
 - 原始目录 /tmp/oa052.MRhtfp8v。red、decision-red、http-red 为缺接口初测，http-first、withdraw-red 保留失败。GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，在 dsp 目录对 ./internal/dsp/{targeting,snapshot,decision,adapter/http} 执行 go test -race -tags targetinglive -count=1 -v -coverprofile="$d/verified.out"、go vet -tags targetinglive、golangci-lint run --build-tags targetinglive。verified.log 顶层 66 项无失败跳过，四包依次 98.4%、92.1%、88.8%、85.5%，新增文件 65/66、9/9、33/35、57/65。vet.log、lint.log 通过。go test -count=1 -tags targetinglive -run '^TestFrozenContext$' -v ./internal/dsp/decision 见 timing-final。未重跑全仓，新增业务场景仍 0/3。下一步先补实际受控清单发布版绑定与签名入口下的独立候选对照，再进入 05.3。
+
+### 05.2c 单行发布绑定与签名预览
+
+代码 945fbd45e8e652387e77d18451c32b884f52a1c9，仅 targetinglive。TestPublishedTargetPreview 走管理 handler 上传 PNG、发布活动/素材/行项目。锁定同租户 line_item 与实际 targeting_version 行、aggregate_version 相符的已发布投影和 manifest clock，在同事务读旧清单。独立合成审批表保存 tenant/line/config_generation 唯一摘要，绑定资源版本、定向修订、清单时钟和离线规则字节。相同输入允许重建，冲突不覆盖，撤回不可原代复活。批准输入和素材白名单来自可信测试装配，未接生产 IAM。仅支持单行完整清单，其他清单变化使旧版暂停，需重发并明确批准。真实回环签名绑定随机机会及原文。USD 合法命中，EUR 沿用原资格无候选，错机会、草稿更新、重发后旧请求、撤回返回 403。新 JP 策略不匹配 US。错租户/行/版本/空策略被拒绝。
+
+原始目录 /tmp/oa052c.3KY25gxp，start、run 为隔离脚本，独立 MariaDB 13.1 应用 dsp/migrations 全部 up，Valkey 9.2，测试后停止。red 缺接口，green 字段授权集合不符，green2 缺币种导致无候选，cur-red 证明原规范预览拒绝 cur，增加可选签名 cur 后 cur-green 通过。trial 新文件 37/44，补负控后 checked 与提交后 final 均 40/44 (90.9%)。dsp 下 GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，go test -race -tags targetinglive -count=1 -v -coverprofile=$d/final.out ./internal/dsp/{control,adapter/http}，final.log 顶层 72 通过无跳过，89.6%/85.5%。同包 go vet -tags targetinglive 和 golangci-lint run --build-tags targetinglive 通过，见 final.vet、final.lint、sha。
+
+索引本地只读，测试装配在预览前后查库复核审批，未证明无 I/O 热路径或跨进程原子切换。HTTP 只返回 no-bid，尚缺同一签名多行清单的独立全扫候选和排序对照，不计 A/B/C（0/3）。未接预算、频控、真实信号、缓存或训练，未复跑全仓。
