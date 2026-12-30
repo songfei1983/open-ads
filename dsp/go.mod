@@ -30,6 +30,7 @@ require (
 require (
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/google/uuid v1.6.0
+	github.com/songfei1983/open-ads/dmp v0.0.0
 	github.com/songfei1983/open-ads/identity v0.0.0
 	github.com/songfei1983/open-ads/ssp v0.0.0
 	go.opentelemetry.io/otel v1.47.0
@@ -39,3 +40,5 @@ require (
 replace github.com/songfei1983/open-ads/identity => ../identity
 
 replace github.com/songfei1983/open-ads/ssp => ../ssp
+
+replace github.com/songfei1983/open-ads/dmp => ../dmp

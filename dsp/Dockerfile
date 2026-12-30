@@ -4,8 +4,9 @@ ARG TARGETARCH
 WORKDIR /src/dsp
 COPY dsp/go.mod dsp/go.sum ./
 COPY identity/ /src/identity/
-# The tagged local delivery tests depend on SSP. Only module metadata is needed here.
+# Tagged tests need only sibling module metadata during dependency download.
 COPY ssp/go.mod /src/ssp/go.mod
+COPY dmp/go.mod /src/dmp/go.mod
 RUN GOWORK=off go mod download
 COPY dsp/ ./
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH GOWORK=off go build -trimpath -buildvcs=false -ldflags=-buildid= -o /dsp ./cmd/dsp
