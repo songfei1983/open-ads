@@ -36,6 +36,10 @@ var consentDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func (s ConsentScope) validIdentityScope() bool {
 	switch s.Purpose {
+	case "brand_disclosure":
+		if !s.validBrand() {
+			return false
+		}
 	case "export":
 		if !syntheticExport || s.Provider != "synthetic" || s.Region != "test" || s.Recipient != "local-export-preflight" {
 			return false
