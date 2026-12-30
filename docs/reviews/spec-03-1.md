@@ -282,3 +282,7 @@ b474bb70365e9077cb277bcd712aaa4d5b4a458b 在 identity 模块用 GOWORK=off、GOF
 - 显式 CloseSyntheticDay 核验真实曝光及匹配点击、窗口、清单和已确认连续前缀。未确认不能重封，确认也不自动封闭。旧修订、错范围、未匹配点击、额外 click_ref 或 bid_id 拒绝。重复曝光及点击不改证明，真实入队故障回滚不破坏旧证明，封闭写故障无残留。首笔应付 2500 micros，点击前后不变；第二笔合法曝光后两条共 5000，数据库重启后金额、笔数和修订 3 保持，修订 1、2 无效。
 - GOWORK=off GOFLAGS=-mod=readonly GOPROXY=off。运行 `sh ssp/scripts/synthetic/projection.sh`，日志 $TMPDIR/projection.ucIYP2aV。race SSP 重启前 38、重启后 2，DSP 9、1，零跳过。ledger 649/708、seal.go 33/34、共享 projection 102/115、DSP conversion 67/69。运行 `sh dsp/scripts/synthetic/worker.sh --measurement`，日志 $TMPDIR/spec02-publish.BHVBxzje，三阶段通过，watermark 19/20、DSP seal 33/36、conversion 联合 100/105。两模块 go vet 和 golangci-lint run 通过，标签 projectionlive,financeprojection，SSP ./internal/ssp/ledger 与 identity ./projection ./watermark。
 - 尚未在同一租户和同一批数据上联合签发双源证明，单日封闭不证明 7 天成熟，未启用报表成功返回或导出。未跑全量，冻结仍 2/4。
+
+### 03.4 双源元数据一致性
+
+61e6859a5608d6ec4f1e0479a07a72a23dfe9ede。Pair.Check 核对同租户、同 UTC 区间、各来源及其独立 tail 和修订。不同源无需同修订。迟到低版本只改修订也使旧绑定失效。结果至多 confirmed，不产生 ready。沿用上述离线模块环境，identity 下 `go test -race -count=1 -v -tags projectionlive,financeprojection ./watermark` 3/3、同标签 vet 和 lint 通过。重跑 `sh dsp/scripts/synthetic/worker.sh --measurement`，$TMPDIR/tmp.p7krNThL3j，三阶段通过，watermark 联合 25/26。Pair 仅纯契约，未把单源测试拼成双源实测。下一步需同一批数据、可信当前证明读取与失效复核，仍不开放报表正文和导出。
