@@ -3,6 +3,7 @@
 package control
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -11,6 +12,8 @@ import (
 	"errors"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"regexp"
 	"testing"
 	"time"
 
@@ -53,21 +56,64 @@ func TestPairedAdmission(t *testing.T) {
 		}
 	}
 	checkReport(t, orderReceiver(t, a.measurement.PairedAdmission(b.src, b.src.Manifest.Pin(3, 3))), "/report", 403, "unknown", "")
+	ctx := t.Context()
+	pin := a.src.Manifest.Pin(3, 3)
+	stale := deliverAggregate(t, a, b)
 	late[0]()
+	if stale(ctx) == nil || a.src.Check(ctx, pin) == watermark.Confirmed {
+		t.Fatal("stale snapshot")
+	}
+	if _, err := a.measurement.PreparePaired(ctx, a.src); err == nil {
+		t.Fatal("stale report")
+	}
 	a.check(t, 3, 3, 202, "seal")
 	b.check(t, 3, 3, 202, "maturity")
 	a.advanceSSP(t)
 	a.check(t, 3, 3, 202, "seal")
 	a.check(t, 4, 3, 204, "delivery-disabled")
 	a.check(t, 4, 4, 403, "")
+	if _, err := a.measurement.PreparePaired(ctx, a.src); err == nil {
+		t.Fatal("old grant on resealed data")
+	}
 	a.withdrawDuringRead(t)
+	if _, err := a.measurement.PreparePaired(ctx, a.src); err == nil {
+		t.Fatal("revoked measurement")
+	}
 	a.check(t, 4, 3, 403, "")
 	b.check(t, 3, 3, 202, "maturity")
-	var n int
-	if err := db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM synthetic_handoff").Scan(&n); err != nil || n != 2 {
+	var n, delivered int
+	if err := db.QueryRowContext(t.Context(), "SELECT COUNT(*),SUM(state='delivered') FROM synthetic_handoff").Scan(&n, &delivered); err != nil || n != 3 || delivered != 3 {
 		t.Fatal("unexpected report handoff", err, n)
 	}
-	t.Log("A 7d ready 204; B 7d-1us pending 202; A/B isolated; late click resealed; revoked A; B stable; no report bodies or new handoffs")
+	t.Log("A 7d ready 204; B 7d-1us pending 202; A/B isolated; late click resealed; revoked A; B stable; one internal aggregate, no HTTP body")
+}
+
+func deliverAggregate(t *testing.T, a, b *pairedFixture) func(context.Context) error {
+	t.Helper()
+	ctx := t.Context()
+	missing := a.grant.Measurement(deliveryID(a.plan.Campaign), nil)
+	if _, err := missing.PreparePaired(ctx, a.src); err == nil {
+		t.Fatal("missing receiver")
+	}
+	for _, bad := range []cohort.Sources{b.src, {Manifest: a.src.Manifest}} {
+		if _, err := a.measurement.PreparePaired(ctx, bad); err == nil {
+			t.Fatal("wrong scope or missing source")
+		}
+	}
+	if _, err := b.measurement.PreparePaired(ctx, b.src); err == nil {
+		t.Fatal("premature delivery")
+	}
+	send, err := a.measurement.PreparePaired(ctx, a.src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = send(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if send(ctx) == nil {
+		t.Fatal("duplicate delivery")
+	}
+	return send
 }
 
 func newPaired(t *testing.T, p *workerProbe, c deliveryCase, db *sql.DB, start time.Time, observation time.Duration) *pairedFixture {
@@ -105,9 +151,9 @@ func newPaired(t *testing.T, p *workerProbe, c deliveryCase, db *sql.DB, start t
 	if err = f.grant.Grant(ctx, body); err != nil {
 		t.Fatal(err)
 	}
-	f.measurement = f.grant.Measurement(deliveryID(plan.Campaign), func([]byte) error { t.Fatal("report dispatched"); return nil })
+	f.measurement = f.grant.Measurement(deliveryID(plan.Campaign), internalReceiver(t, observation))
 	f.check(t, 3, 2, 403, "")
-	binding := m.Binding()
+	binding := synthetic.PairedBinding(m)
 	if f.grant.Send(ctx, binding[:]) == nil {
 		t.Fatal("order grant accepted measurement binding")
 	}
@@ -116,6 +162,9 @@ func newPaired(t *testing.T, p *workerProbe, c deliveryCase, db *sql.DB, start t
 	}
 	if err = f.measurement.Grant(ctx, binding[:]); err != nil {
 		t.Fatal(err)
+	}
+	if f.measurement.Send(ctx, []byte("0.5\t0.002\t2.6\n")) == nil {
+		t.Fatal("wrong digest")
 	}
 	return f
 }
@@ -253,5 +302,25 @@ func (f *pairedFixture) withdrawDuringRead(t *testing.T) {
 		}
 	default:
 		t.Fatal("missing in-flight withdrawal")
+	}
+}
+
+func internalReceiver(t *testing.T, observation time.Duration) func([]byte) error {
+	ctx := t.Context()
+	return func(data []byte) error {
+		id := os.Getenv("PAIRED_RECEIVER")
+		if observation != cohort.Week || !regexp.MustCompile("^[a-f0-9]{64}$").MatchString(id) || string(data) != "0.5\t0.002\t2.5\n" {
+			t.Fatal("unexpected aggregate")
+		}
+		cmd := exec.CommandContext(ctx, "docker", "exec", "-i", id, "sh", "-c", `clickhouse-client --user probe --password "$CLICKHOUSE_PASSWORD" --query "INSERT INTO paired_metrics FORMAT TSV"`)
+		cmd.Stdin = bytes.NewReader(data)
+		if err := cmd.Run(); err != nil {
+			return err
+		}
+		ack, err := exec.CommandContext(ctx, "docker", "exec", id, "sh", "-c", `clickhouse-client --user probe --password "$CLICKHOUSE_PASSWORD" --query "SELECT count()=1 AND countIf(toFloat64(ctr)=0.5 AND toFloat64(cpc_usd)=0.002 AND toFloat64(roas)=2.5)=1 FROM paired_metrics"`).Output()
+		if err != nil || string(ack) != "1\n" {
+			return errors.New("receipt pending")
+		}
+		return nil
 	}
 }

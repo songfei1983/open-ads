@@ -14,7 +14,7 @@ import (
 // event-time coverage only. Never finalize or return a report body.
 func (g *Attribution) PairedAdmission(src cohort.Sources, pin watermark.Pair) http.Handler {
 	m := src.Manifest
-	binding := m.Binding()
+	binding := PairedBinding(m)
 	resource := "metrics/v1/USD/7d/order/" + hex.EncodeToString(m.Advertiser[:]) + "/" + hex.EncodeToString(m.Campaign[:])
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()

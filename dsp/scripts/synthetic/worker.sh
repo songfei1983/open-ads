@@ -112,6 +112,8 @@ if [ "$admission" = yes ];then
  . ./admission.inc
  if [ "$paired" = yes ];then
   case_name=TestPairedAdmission
+  export PAIRED_RECEIVER="$projector"
+  echo 'CREATE TABLE paired_metrics(ctr Decimal(9,6),cpc_usd Decimal(9,6),roas Decimal(9,6)) ENGINE=MergeTree ORDER BY tuple()' | project_sql
   apply_sql "$supply" ../../../ssp/scripts/synthetic/seal.sql
   for side in "$supply" "$demand";do apply_sql "$side" paired.sql;done
   set -- -covermode=atomic -coverprofile="$PRIVATE_ASSETS/paired.out" -coverpkg=github.com/songfei1983/open-ads/identity/watermark/cohort,github.com/songfei1983/open-ads/dmp/synthetic
