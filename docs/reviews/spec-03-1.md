@@ -303,3 +303,10 @@ d44672b811a1b3cabda1c54d82127126236738e8 首次跑通真实双源与报表拒绝
 - DSP 两次读之间 v3 同额退款仅改变修订，旧证明失效。A 第二曝光的点击在封闭后到达，其事件时间仍在窗口内。未确认禁止重封，确认后重封恢复 204。读间撤回 A 返回 403，B 仍为 202。仅有两个订单 handoff。ClickHouse 物理及逻辑统计一致，A/B 各两曝光、成本 2000、净购买 5000 微美元，点击 2/1。
 - 沿用上节离线环境和六个标签。初次 lint 报复杂度与时间比较，拆分时钟校验后通过。identity 下 `go test -race -count=1 -v -tags "$tags" ./watermark/cohort` 2/2，三模块同上节 vet 和 lint 均 0 问题。根目录 `sh dsp/scripts/synthetic/paired.sh`，$TMPDIR/tmp.9nwbF6OW7r/{paired,admission}.log，race TestPairedAdmission 1.78s、TestReportAdmission 0.84s，零跳过。cohort 56/61（91.8%），dmp/synthetic 联合 83/95（87.4%）。
 - ready 仅表示该批次时间覆盖达标。正文仍缺独立受控交付、最终授权与回执。实际导出关闭，未运行全量，冻结 #1/#4 未计，仍 2/4。
+
+### 03.4 固定合成接收方的单次内部聚合
+
+实测代码 `6fa0c584e5737c0f443450f6e1053b405b577fb3`。仅 paired 标签装配，A 的独立 measurement 许可预先绑定 local-analytics、活动、清单、SSP revision/tail 3/3、DSP 3/2、指标顺序和完整预期 TSV 字节摘要。实际在双源证明复核之间读取真实曝光、点击、广告主账本和对应订单 v3 累计退款，重算并比对摘要。派发前检查旧证明，复用 DMP PrepareReport、Finalize 和一次性 sending 认领，发送前再次读源。专用隔离 ClickHouse 表 paired_metrics 只收到一行 CTR 0.5、CPC 0.002 USD、ROAS 2.5。同步回查该唯一行后确认，两个订单和一份聚合共三条 delivered。无原始标识或支付明细出站。
+
+- 错摘要、跨租户、无接收方、缺源、B 未成熟、重复派发、迟到后旧证明及重封后旧授权均拒绝。读间撤回仍 403。mTLS /report 只返回状态，ready 不触发交付。内部接收适配器仅用隔离容器本地客户端。无跨库原子保证，未实测本次发送丢回复、接收确认前崩溃或这张表的持续删除，未知结果不自动重发。导出关闭，冻结仍 2/4。
+- 沿用上节离线模块、六标签和临时 modfile。拆分测试函数后，定向 race TestScope、TestWeek 2/2，三个模块对应 vet 和 lint 通过。根目录 `sh dsp/scripts/synthetic/paired.sh`，$TMPDIR/tmp.isVqrM9qkP/{paired,admission}.log。race TestPairedAdmission 2.04s、TestReportAdmission 0.77s，无跳过。原始及逻辑行对账和唯一接收行检查通过。cohort 56/61（91.8%），dmp/synthetic 两次联合 119/136（87.5%）。未跑全量。
