@@ -12,7 +12,7 @@ var scope = Scope{Tenant: ID{1}, Line: ID{2}, Revision: 3}
 var instant = time.Date(2026, 3, 8, 6, 30, 0, 0, time.UTC)
 
 func fixture() Input {
-	return Input{Scope: scope, At: instant, Opportunity: ID{4}, Signals: Snapshot{Tenant: scope.Tenant, Opportunity: ID{4}, Source: "synthetic", From: instant, Until: instant.Add(time.Minute), Values: map[string]string{"country": "US", "region": "US-CA", "device": "mobile", "os": "ios", "version": "ios/17.1", "language": "en", "carrier": "test-a"}, Weather: Forecast{Region: "US-CA", Profile: "rain", From: instant, Until: instant.Add(time.Minute)}}}
+	return Input{Scope: scope, At: instant, Opportunity: ID{4}, signals: Snapshot{Tenant: scope.Tenant, Opportunity: ID{4}, Source: "synthetic", From: instant, Until: instant.Add(time.Minute), Values: map[string]string{"country": "US", "region": "US-CA", "device": "mobile", "os": "ios", "version": "ios/17.1", "language": "en", "carrier": "test-a"}, Weather: Forecast{Region: "US-CA", Profile: "rain", From: instant, Until: instant.Add(time.Minute)}}}
 }
 func mustCompile(t *testing.T, json string) Policy {
 	t.Helper()
@@ -34,13 +34,13 @@ func TestScopeAndDimensions(t *testing.T) {
 	}
 	for _, key := range []string{"country", "region", "device", "os", "version", "language", "carrier"} {
 		in := fixture()
-		delete(in.Signals.Values, key)
+		delete(in.signals.Values, key)
 		if p.Match(in) {
 			t.Fatal(key)
 		}
 	}
 	for _, edit := range []func(*Input){
-		func(i *Input) { i.Scope.Revision++ }, func(i *Input) { i.Scope.Line[1] = 1 }, func(i *Input) { i.Signals.Tenant[0]++ }, func(i *Input) { i.Opportunity = ID{} }, func(i *Input) { i.Signals.Opportunity[1] = 1 }, func(i *Input) { i.Signals.Source = "client" }, func(i *Input) { i.Signals.Until = i.At }, func(i *Input) { i.Signals.From = i.At.Add(time.Second) }, func(i *Input) { i.Signals.Weather.Region = "JP-13" }, func(i *Input) { i.Signals.Weather.From = i.At.Add(time.Second) }, func(i *Input) { i.Signals.Weather.Until = i.At }, func(i *Input) { i.Signals.Values["language"] = "ja" },
+		func(i *Input) { i.Scope.Revision++ }, func(i *Input) { i.Scope.Line[1] = 1 }, func(i *Input) { i.signals.Tenant[0]++ }, func(i *Input) { i.Opportunity = ID{} }, func(i *Input) { i.signals.Opportunity[1] = 1 }, func(i *Input) { i.signals.Source = "client" }, func(i *Input) { i.signals.Until = i.At }, func(i *Input) { i.signals.From = i.At.Add(time.Second) }, func(i *Input) { i.signals.Weather.Region = "JP-13" }, func(i *Input) { i.signals.Weather.From = i.At.Add(time.Second) }, func(i *Input) { i.signals.Weather.Until = i.At }, func(i *Input) { i.signals.Values["language"] = "ja" },
 	} {
 		in := fixture()
 		edit(&in)
@@ -55,7 +55,7 @@ func TestExclusions(t *testing.T) {
 	if p.Match(in) {
 		t.Fatal("exclude")
 	}
-	in.Signals.Values["language"] = "ja"
+	in.signals.Values["language"] = "ja"
 	if !p.Match(in) {
 		t.Fatal("OR")
 	}
@@ -65,8 +65,8 @@ func TestExclusions(t *testing.T) {
 		if !p.Match(in) {
 			t.Fatal(key)
 		}
-		in.Signals.Values[key] = "unknown"
-		in.Signals.Weather.Profile = ""
+		in.signals.Values[key] = "unknown"
+		in.signals.Weather.Profile = ""
 		if p.Match(in) {
 			t.Fatal("unknown", key)
 		}

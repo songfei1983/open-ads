@@ -23,7 +23,7 @@ type Input struct {
 	Scope       Scope
 	Opportunity ID
 	At          time.Time
-	Signals     Snapshot
+	signals     Snapshot
 }
 
 func current(at, start, end time.Time) bool {
@@ -31,7 +31,7 @@ func current(at, start, end time.Time) bool {
 }
 
 func (i Input) value(dim string) string {
-	s := i.Signals
+	s := i.signals
 	if s.Source != "synthetic" || i.Opportunity == (ID{}) || s.Opportunity != i.Opportunity || s.Tenant != i.Scope.Tenant || !current(i.At, s.From, s.Until) {
 		return ""
 	}
