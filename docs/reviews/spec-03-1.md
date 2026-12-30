@@ -310,3 +310,11 @@ d44672b811a1b3cabda1c54d82127126236738e8 首次跑通真实双源与报表拒绝
 
 - 错摘要、跨租户、无接收方、缺源、B 未成熟、重复派发、迟到后旧证明及重封后旧授权均拒绝。读间撤回仍 403。mTLS /report 只返回状态，ready 不触发交付。内部接收适配器仅用隔离容器本地客户端。无跨库原子保证，未实测本次发送丢回复、接收确认前崩溃或这张表的持续删除，未知结果不自动重发。导出关闭，冻结仍 2/4。
 - 沿用上节离线模块、六标签和临时 modfile。拆分测试函数后，定向 race TestScope、TestWeek 2/2，三个模块对应 vet 和 lint 通过。根目录 `sh dsp/scripts/synthetic/paired.sh`，$TMPDIR/tmp.isVqrM9qkP/{paired,admission}.log。race TestPairedAdmission 2.04s、TestReportAdmission 0.77s，无跳过。原始及逻辑行对账和唯一接收行检查通过。cohort 56/61（91.8%），dmp/synthetic 两次联合 119/136（87.5%）。未跑全量。
+
+### 03.4 paired_metrics 丢确认只读恢复
+
+实现 bef75531aa9e092eb7af0de477a8f90191e06e10，最终测试候选 7855c3929a0d6d552976f66d8df7a3005fcec2fe 仅追加撤回检查。ClickHouse 同行保存一次性 ticket 的 SHA-256 与三个聚合值。ticket 覆盖完整 measurement scope 和原绑定摘要。写入成功后故意返回失败，缺行、错误回执、跨租户票据、未固定服务端证书均拒绝。MariaDB 复查真实 deadline 已过且仍 sending，重复派发失败。固定证书 mTLS GET 只读核对唯一行、票据摘要及规范 TSV，复用 Outbound.Reconcile 两次得到同一确认，未再次写入。A 撤回后仅一条 erase_metrics，匹配撤回前 DMP 资源摘要、主体、租户和新 epoch，pending 且未认领，B 无任务。A 原支出仍 2 笔合计 2000 微美元，三条交付记录仍 delivered，审计保护检查通过。
+
+- 沿用离线模块环境与六标签。定向 race TestScope、TestWeek 2/2，三模块 vet/lint 含 consent 均通过。`sh dsp/scripts/synthetic/paired.sh` 证据 $TMPDIR/tmp.RykB4n2ea7，TestPairedAdmission 4.14s、TestReportAdmission 0.77s，零跳过。cohort 56/61，dmp/synthetic 123/140。接收表仅一行 0.5、0.002、2.5。
+- DMP 授权补测日志 $TMPDIR/tmp.ZrgLbt1opO/{live,recheck,erase}。初次跨模块缺 DSP 测试映射及版本，使用 go -C 分模块运行 consent.sh，临时 SSP modfile 映射本地 DSP 并沿用 DSP 已有 sys/text/image 版本和校验和。bef7553 的 consentlive 22/22，284/330。孤立跑 StoredOrderBinding 缺端点失败，未计该轮。最终候选以 withdrawal-live.sh 扩展原过滤器加入 Checkpoint.*、Stored.* 后 16/16。worker.sh --withdraw 沿用临时 DSP modfile，跨模块调用改用 go -C ../../../dmp，TestEraseDelivery 双进程通过。consent 代码两 SHA 相同，按文件及语句区间合并 consent.gREOtIaQ/{before,after}.out、withdrawal.7nlDYxji/tasks.out、最终 paired.out、spec02-publish.mNle5wrp/{grant,erase}.out 得 424/480（88.3%）。这是跨测试联合覆盖。
+- 旧删除测试只涉及其专用 metrics 表。paired_metrics 仍需可信任务到接收行的持久映射、独立接收进程强崩溃及持续删除验证。此次为真实写入后注入确认失败，同进程 mTLS 回查。未验收跨库原子、全量或冻结 #1/#4，仍 2/4。HTTP 正文与导出关闭。
