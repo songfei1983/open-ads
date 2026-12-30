@@ -13,7 +13,7 @@ for format in TSV CSV;do
 done
 echo "CREATE TABLE erase_journal(claim String,status String,proof String) ENGINE=MergeTree ORDER BY (claim,status)" | shadow
 start_intent_store
-go test -tags consentlive,reportlive -race -count=1 -covermode=atomic -coverprofile="$PRIVATE_ASSETS/erase.out" -v -run '^TestEraseDelivery$' ../../../dmp/internal/dmp/application/consent
+GOFLAGS=-mod=readonly go -C ../../../dmp test -tags consentlive,reportlive -race -count=1 -covermode=atomic -coverprofile="$PRIVATE_ASSETS/erase.out" -v -run '^TestEraseDelivery$' ./internal/dmp/application/consent
 expected=2
 receipts=1
 if [ "$LOSE_WITNESS" = yes ]; then expected=1;receipts=0;fi

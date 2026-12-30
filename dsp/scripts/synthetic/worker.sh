@@ -112,7 +112,7 @@ if [ "$admission" = yes ];then
  . ./admission.inc
  if [ "$paired" = yes ];then
   case_name=TestPairedAdmission
-  ch=$(docker run --rm -d --network none --label openads.withdrawal=isolated-paired-v1 -e CLICKHOUSE_USER=probe -e CLICKHOUSE_PASSWORD="$RBAC_LIVE_PASSWORD" clickhouse/clickhouse-server:26.9-alpine)
+  ch=$(docker run --rm -d --network none --label openads.withdrawal=isolated-paired-v1 -v "$PWD/restricted.xml:/etc/clickhouse-server/users.d/restricted.xml:ro" -e RESTRICTED_PASSWORD="$(openssl rand -hex 24)" -e CLICKHOUSE_USER=probe -e CLICKHOUSE_PASSWORD="$RBAC_LIVE_PASSWORD" clickhouse/clickhouse-server:26.9-alpine)
   ids="$ids $ch"
   export PAIRED_RECEIVER="$ch"
   paired_sql(){

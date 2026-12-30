@@ -1,5 +1,12 @@
 # Isolated test observer. Never return analytics data on the HTTP listener.
 for table in synthetic_raw synthetic_events; do
+ test "$(project_sql <<SQL
+SELECT countIf(NOT JSONExtractBool(payload,'synthetic')
+ OR NOT arrayAll(k -> k IN ('schema_version','source','tenant','event_id','event_type','auction_id','imp_id','bid_id','currency','amount_micros','occurred_at','received_at','config_version','policy_version','model_version','experiment_version','consent_decision_ref','conversion_event_id'), JSONExtractKeys(payload))
+ OR JSONExtractRaw(payload,'consent_decision_ref')!='null'
+ OR multiSearchAny(payload,['synthetic-sports','secret@example.test','192.0.2.7','receipt-canary','consent-canary'])) FROM $table
+SQL
+)" = 0
  project_sql >"$PRIVATE_ASSETS/$table.counts" <<SQL
 SELECT countIf(source='ssp' AND JSONExtractString(payload,'event_type')='impression'),
  countIf(source='ssp' AND JSONExtractString(payload,'event_type')='click'),
@@ -16,6 +23,12 @@ echo "PASS paired ClickHouse counts and amounts"
 echo 'SELECT ctr,cpc_usd,roas FROM paired_metrics FORMAT TSV' | paired_sql >"$PRIVATE_ASSETS/receipt.tsv"
 awk 'NF!=3 || $1!=0.5 || $2!=0.002 || $3!=2.5 {exit 1} END{if(NR!=1)exit 1}' "$PRIVATE_ASSETS/receipt.tsv"
 echo 'PASS one internal aggregate'
+for format in TSV CSV;do
+ if docker exec "$PAIRED_RECEIVER" sh -c 'clickhouse-client --user restricted --password "$RESTRICTED_PASSWORD" --query "SELECT * FROM paired_metrics FORMAT $1"' check "$format" >"$PRIVATE_ASSETS/$format.rows" 2>"$PRIVATE_ASSETS/$format.err";then exit 1;fi
+ test ! -s "$PRIVATE_ASSETS/$format.rows"
+ grep -q 'SELECT ON default.paired_metrics.*ACCESS_DENIED' "$PRIVATE_ASSETS/$format.err"
+done
+echo 'PASS closed event fields and restricted aggregate'
 . ./erase-store.inc
 retained > "$PRIVATE_ASSETS/retained.before"
 echo "CREATE TABLE erase_journal(claim String,status String,proof String) ENGINE=MergeTree ORDER BY (claim,status)" | paired_sql

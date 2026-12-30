@@ -4,9 +4,7 @@ set -eu
 cd "$(dirname "$0")"
 export GOWORK=off GOPROXY=off
 tmp=$(mktemp -d)
-cp ../../go.mod "$tmp/paired.mod"
-cp ../../go.sum "$tmp/paired.sum"
-printf '\nrequire github.com/songfei1983/open-ads/dmp v0.0.0\nreplace github.com/songfei1983/open-ads/dmp => ../dmp\n' >> "$tmp/paired.mod"
+. ./local-dmp.inc
 export GOFLAGS="-mod=readonly -modfile=$tmp/paired.mod"
 echo "Evidence $tmp"
 run(){
@@ -15,6 +13,9 @@ run(){
  grep "^--- PASS: $2 (" "$tmp/$1.log"
 }
 run paired TestPairedAdmission
+grep 'isolated writer killed at post-insert barrier' "$tmp/paired.log"
+grep 'lost ack: sending through expiry' "$tmp/paired.log"
+grep 'PASS closed event fields and restricted aggregate' "$tmp/paired.log"
 grep 'PASS paired ClickHouse counts and amounts' "$tmp/paired.log"
 grep '^--- PASS: TestPairedErase (' "$tmp/paired.log"
 grep 'PASS isolated paired aggregate' "$tmp/paired.log"

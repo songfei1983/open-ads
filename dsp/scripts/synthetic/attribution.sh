@@ -1,14 +1,19 @@
 #!/bin/sh
 # Independent, disposable suites. Only the same DMP source package combines profiles.
 set -eu
+export GOWORK=off
 cd "$(dirname "$0")"
 umask 077
 out=$(mktemp -d "${TMPDIR:-/tmp}/attribution.XXXXXXXX")
 echo "Evidence $out"
+tmp=$out
+. ./local-dmp.inc
 run(){
  log=$1
  shift
- if ! sh "$@" >"$log" 2>&1;then tail -15 "$log";exit 1;fi
+ flags=-mod=readonly
+ if [ "$1" = worker.sh ]; then flags="$flags -modfile=$tmp/paired.mod";fi
+ if ! GOFLAGS="$flags" sh "$@" >"$log" 2>&1;then tail -15 "$log";exit 1;fi
  if grep -q -- '--- SKIP:' "$log";then exit 1;fi
 }
 run "$out/orders.log" worker.sh --attribution
@@ -45,7 +50,7 @@ gate(){
  awk -v pkg="$pkg" 'NF==3 && index($1,pkg){sizes[$1]=$2;if($3>0)hits[$1]=$2}
  END{for(i in sizes){n+=sizes[i];hit+=hits[i]}print pkg,hit "/" n;if(!n||100*hit<85*n)exit 1}' "$@"
 }
-go test -tags consentlive,reportlive -race -count=1 -covermode=atomic -coverprofile="$out/checkpoint.out" -run '^TestCheckpoint' -v ../../../dmp/internal/dmp/application/consent >"$out/checkpoint.log"
+go -C ../../../dmp test -tags consentlive,reportlive -race -count=1 -covermode=atomic -coverprofile="$out/checkpoint.out" -run '^TestCheckpoint' -v ./internal/dmp/application/consent >"$out/checkpoint.log"
 for name in TestCheckpointReplay TestCheckpointIsolation TestCheckpointInvalid TestCheckpointScopeDigest;do
  grep -q "^--- PASS: $name (" "$out/checkpoint.log"
 done

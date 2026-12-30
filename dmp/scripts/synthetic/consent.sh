@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+export GOWORK=off
 cd "$(dirname "$0")"
 umask 077
 out=$(mktemp -d "${TMPDIR:-/tmp}/consent.XXXXXXXX")
@@ -13,16 +14,30 @@ unset SSP_SQL INBOX_SQL
 DSP_PASSWORD=$(openssl rand -hex 24)
 DSP_INBOX_BIN="$out/dsp"
 export DSP_PASSWORD DSP_INBOX_BIN
-dsp_pkg=../../../dsp/internal/dsp/adapter/http
-go test -tags consentlive -race -count=1 -covermode=atomic -coverprofile="$out/dsp-unit.out" "$dsp_pkg"
-go test -tags consentlive -race -covermode=atomic -cover -c -o "$DSP_INBOX_BIN" "$dsp_pkg"
+# Use local DSP test dependencies without modifying the workspace sums.
+ssp=../../../ssp
+dsp_module=../../../dsp
+cp "$ssp/go.mod" "$out/ssp.mod"
+cat "$ssp/go.sum" "$dsp_module/go.sum" >"$out/ssp.sum"
+go -C "$ssp" mod edit -modfile="$out/ssp.mod" -require=github.com/songfei1983/open-ads/dsp@v0.0.0 -replace=github.com/songfei1983/open-ads/dsp=../dsp
+for name in golang.org/x/image golang.org/x/sys golang.org/x/text;do
+ version=$(awk -v name="$name" '$1==name {print $2}' "$dsp_module/go.mod")
+ test -n "$version"
+ go -C "$ssp" mod edit -modfile="$out/ssp.mod" -require="$name@$version"
+done
+test_ssp(){
+ go -C "$ssp" test -modfile="$out/ssp.mod" "$@"
+}
+dsp_pkg=./internal/dsp/adapter/http
+go -C "$dsp_module" test -tags consentlive -race -count=1 -covermode=atomic -coverprofile="$out/dsp-unit.out" "$dsp_pkg"
+go -C "$dsp_module" test -tags consentlive -race -covermode=atomic -cover -c -o "$DSP_INBOX_BIN" "$dsp_pkg"
 MEDIA_BIN="$out/media"
 export MEDIA_BIN
-go test -tags measurementlive -race -count=1 -covermode=atomic -coverprofile="$out/media-unit.out" ../../../ssp/internal/ssp/adapter/http
-go test -tags measurementlive,medialive -race -cover -covermode=atomic -c -o "$MEDIA_BIN" ../../../ssp/internal/ssp/adapter/http
-ssp_pkg=../../../ssp/internal/ssp/dmp
-go test -tags consentlive -race -count=1 -covermode=atomic -coverprofile="$out/ssp-unit.out" "$ssp_pkg"
-go test -tags consentlive -race -covermode=atomic -cover -c -o "$SSP_INBOX_BIN" "$ssp_pkg"
+test_ssp -tags measurementlive -race -count=1 -covermode=atomic -coverprofile="$out/media-unit.out" ./internal/ssp/adapter/http
+test_ssp -tags measurementlive,medialive -race -cover -covermode=atomic -c -o "$MEDIA_BIN" ./internal/ssp/adapter/http
+ssp_pkg=./internal/ssp/dmp
+test_ssp -tags consentlive -race -count=1 -covermode=atomic -coverprofile="$out/ssp-unit.out" "$ssp_pkg"
+test_ssp -tags consentlive -race -covermode=atomic -cover -c -o "$SSP_INBOX_BIN" "$ssp_pkg"
 sql=$(docker run --rm -d -p 127.0.0.1::3306 -e MARIADB_RANDOM_ROOT_PASSWORD=1 -e MARIADB_USER=probe -e MARIADB_DATABASE=consent -e MARIADB_PASSWORD="$CONSENT_PASSWORD" mariadb:13.1)
 cache=
 inbox=
@@ -85,7 +100,7 @@ test "$receipts" = 6
 disclosures=$(echo 'SELECT COUNT(*) FROM disclosure_receipt' | dsp_sql)
 echo "independent DSP disclosures $disclosures"
 test "$disclosures" = 2
-for name in TestCheckpointScopeDigest TestStoredOrderBinding TestStoredWithdrawalBinding TestDSPUncertain TestPurposeSplit TestMediaNoDisclosure TestMediaLookup TestLookupSend TestLookupExit TestLookupFence TestLookupRecovery TestHandoffFaults TestDelivery TestLostReceipt TestReceiptRestart TestHandoffOrder TestHandoffInvalid TestConsentLive TestConsentFailures TestDenyOutage TestConsentRestart TestDSPRecovery;do
+for name in TestCheckpointScopeDigest TestWithdrawalHandoffLock TestStoredOrderBinding TestStoredWithdrawalBinding TestDSPUncertain TestPurposeSplit TestMediaNoDisclosure TestMediaLookup TestLookupSend TestLookupExit TestLookupFence TestLookupRecovery TestHandoffFaults TestDelivery TestLostReceipt TestReceiptRestart TestHandoffOrder TestHandoffInvalid TestConsentLive TestConsentFailures TestDenyOutage TestConsentRestart TestDSPRecovery;do
  test "$(grep -hFc -- "--- PASS: $name (" "$out"/*.log | awk '{n+=$1} END{print n}')" = 1
 done
 awk 'NF==3 && $1!="mode:" {sizes[$1]=$2;if($3>0)hits[$1]=$2}
