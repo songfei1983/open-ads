@@ -1,12 +1,15 @@
 # Isolated test observer. Never return analytics data on the HTTP listener.
 for table in synthetic_raw synthetic_events; do
- test "$(project_sql <<SQL
-SELECT countIf(NOT JSONExtractBool(payload,'synthetic')
- OR NOT arrayAll(k -> k IN ('schema_version','source','tenant','event_id','event_type','auction_id','imp_id','bid_id','currency','amount_micros','occurred_at','received_at','config_version','policy_version','model_version','experiment_version','consent_decision_ref','conversion_event_id'), JSONExtractKeys(payload))
- OR JSONExtractRaw(payload,'consent_decision_ref')!='null'
- OR multiSearchAny(payload,['synthetic-sports','secret@example.test','192.0.2.7','receipt-canary','consent-canary'])) FROM $table
+ checks=$(project_sql <<SQL
+SELECT countIf(NOT JSONExtractBool(payload,'synthetic')),
+ countIf(NOT hasAll(['schema_version','source','tenant','event_id','event_type','auction_id','imp_id','bid_id','currency','amount_micros','occurred_at','received_at','config_version','policy_version','model_version','experiment_version','consent_decision_ref','conversion_event_id'], JSONExtractKeys(payload))),
+ countIf(NOT JSONHas(payload,'consent_decision_ref') OR toString(JSONType(payload,'consent_decision_ref'))!='Null'),
+ countIf(multiSearchAny(payload,['synthetic-sports','secret@example.test','192.0.2.7','receipt-canary','consent-canary'])) FROM $table
 SQL
-)" = 0
+ )
+ if [ "$checks" != "$(printf '0\t0\t0\t0')" ];then
+  echo "failed $table synthetic/keys/reference/canaries $checks";exit 1
+ fi
  project_sql >"$PRIVATE_ASSETS/$table.counts" <<SQL
 SELECT countIf(source='ssp' AND JSONExtractString(payload,'event_type')='impression'),
  countIf(source='ssp' AND JSONExtractString(payload,'event_type')='click'),
@@ -35,7 +38,10 @@ echo "CREATE TABLE erase_journal(claim String,status String,proof String) ENGINE
 start_intent_store
 export REPORT_CH="$PAIRED_RECEIVER"
 GOFLAGS=-mod=readonly go -C ../../../dmp test -tags consentlive,reportlive -race -count=1 -covermode=atomic -coverprofile="$PRIVATE_ASSETS/paired-erase.out" -v -run '^TestPairedErase$' ./internal/dmp/application/consent
-test "$(echo 'SELECT count() FROM paired_metrics' | paired_sql)" = 0
+test "$(echo 'SELECT count() FROM paired_metrics' | paired_sql )
+ if [ "$checks" != "$(printf '0\t0\t0\t0')" ];then
+  echo "failed $table synthetic/keys/reference/canaries $checks";exit 1
+ fi
 test "$(echo "SELECT count(),uniqExact(claim),countIf(status='applied') FROM erase_journal" | paired_sql)" = "$(printf '2\t1\t1')"
 retained > "$PRIVATE_ASSETS/retained.after"
 cmp "$PRIVATE_ASSETS/retained.before" "$PRIVATE_ASSETS/retained.after"
