@@ -40,8 +40,8 @@ type ticketEntry struct {
 }
 
 // TicketAuthority must check a dedicated quality action and live scope on
-// every call, including retries. Existing role eligibility alone is insufficient.
-type TicketAuthority func(context.Context, TicketSubject, Stage) (rbac.Principal, bool)
+// every call, including retries. Return the granted action key, or an empty string on denial.
+type TicketAuthority func(context.Context, TicketSubject, Stage) (rbac.Principal, string)
 
 type ticket struct {
 	mu        sync.Mutex
@@ -60,7 +60,23 @@ func NewTicket(s TicketSubject, auth TicketAuthority) *ticket {
 	return &ticket{subject: s, authorize: auth, version: 1}
 }
 
-func (s TicketSubject) eligible(p rbac.Principal, to Stage) bool {
+func (s TicketSubject) eligible(p rbac.Principal, to Stage, granted string) bool {
+	switch to {
+	case Appealed:
+		if granted != "quality.ticket.appeal" {
+			return false
+		}
+	case Decided:
+		if granted != "quality.ticket.decide" {
+			return false
+		}
+	case Closed:
+		if granted != "quality.ticket.close" {
+			return false
+		}
+	default:
+		return false
+	}
 	if p.Service || p.Tenant != rbac.ID(s.Scope.Tenant) {
 		return false
 	}
@@ -92,8 +108,8 @@ func (t *ticket) Apply(ctx context.Context, c Transition, at time.Time) (uint64,
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	p, ok := t.authorize(ctx, t.subject, c.To)
-	if !ok || ctx.Err() != nil || !t.subject.eligible(p, c.To) {
+	p, granted := t.authorize(ctx, t.subject, c.To)
+	if ctx.Err() != nil || !t.subject.eligible(p, c.To, granted) {
 		return 0, rbac.ErrHidden
 	}
 	return t.append(c, p, at.UTC())

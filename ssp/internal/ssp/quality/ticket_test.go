@@ -13,8 +13,11 @@ func TestReviewTicket(t *testing.T) {
 	media := rbac.Principal{Tenant: rbac.ID{1}, Actor: rbac.ID{9}, Organization: rbac.ID{3}, Kind: "publisher", Membership: rbac.ID{10}, Epoch: 1, ReadGrant: rbac.Binding{Role: "publisher_operator", Scope: "publisher", Target: rbac.ID{3}}}
 	actor := reviewer
 	permitted := false
-	ticket := NewTicket(subject, func(_ context.Context, s TicketSubject, to Stage) (rbac.Principal, bool) {
-		return actor, permitted && s == subject && to != Pending
+	ticket := NewTicket(subject, func(_ context.Context, s TicketSubject, to Stage) (rbac.Principal, string) {
+		if !permitted || s != subject {
+			return actor, ""
+		}
+		return actor, map[Stage]string{Decided: "quality.ticket.decide", Appealed: "quality.ticket.appeal", Closed: "quality.ticket.close"}[to]
 	})
 	at := time.Now().UTC()
 	decide := Transition{1, Decided, Block, Ref{11}, Ref{12}}
@@ -102,5 +105,31 @@ func TestMalformedTicket(t *testing.T) {
 	var absent *ticket
 	if _, err := absent.Apply(t.Context(), Transition{}, time.Now()); err == nil {
 		t.Fatal("missing ticket")
+	}
+}
+
+func TestTicketActionIsolation(t *testing.T) {
+	s := TicketSubject{Scope{Ref{1}, Ref{2}}, Ref{3}, Ref{4}, Ref{5}, Ref{6}, 1, 2}
+	p := rbac.Principal{Tenant: rbac.ID{1}, Actor: rbac.ID{9}, Organization: rbac.ID{3}, Kind: "publisher", Membership: rbac.ID{10}, Epoch: 1, ReadGrant: rbac.Binding{Role: "publisher_operator", Scope: "publisher", Target: rbac.ID{3}}}
+	const appeal = "quality.ticket.appeal"
+	if !s.eligible(p, Appealed, appeal) || s.eligible(p, Appealed, "inventory.read") || s.eligible(p, Appealed, "quality.ticket.close") {
+		t.Fatal("action mismatch")
+	}
+	if rbac.Eligible(p, p.ReadGrant, "publisher", p.Organization, appeal) {
+		t.Fatal("default grant expanded")
+	}
+	other := p
+	other.Tenant[0]++
+	if s.eligible(other, Appealed, appeal) {
+		t.Fatal("tenant")
+	}
+	other = p
+	other.ReadGrant.Target[0]++
+	if s.eligible(other, Appealed, appeal) {
+		t.Fatal("target")
+	}
+	p.Service = true
+	if s.eligible(p, Appealed, appeal) {
+		t.Fatal("service")
 	}
 }
