@@ -88,6 +88,11 @@ func TestBrandBinding(t *testing.T) {
 			t.Fatal("result alias")
 		}
 	}
+	missing := item
+	missing.Imp = [16]byte{}
+	if _, err := a.BrandScope(missing); err == nil {
+		t.Fatal("missing imp")
+	}
 	item.Outcome = "unknown"
 	if a.GrantBrand(t.Context(), item, item.Until) == nil {
 		t.Fatal("unknown result")

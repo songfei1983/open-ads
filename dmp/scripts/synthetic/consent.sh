@@ -81,8 +81,11 @@ docker exec -i "$sql" sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -uprobe conse
 echo 'CREATE TABLE disclosure_receipt(ticket BINARY(64) PRIMARY KEY) ENGINE=InnoDB' | dsp_sql
 echo 'CREATE TABLE lookup_receipt(ticket BINARY(64) PRIMARY KEY,matched BOOLEAN NOT NULL CHECK(matched=1)) ENGINE=InnoDB' | inbox_sql
 if [ "$profile" = consentlive,qualitylive ];then
- run brand '^TestBrand(Grant|Binding)$'
- for name in Grant Binding; do grep -q "^--- PASS: TestBrand$name (" "$out/brand.log" || exit 1;done
+ echo "CREATE TABLE brand_receipt(ticket BINARY(64) PRIMARY KEY,outcome VARBINARY(8) NOT NULL CHECK(outcome IN ('allow','review','block'))) ENGINE=InnoDB" | dsp_sql
+ run brand '^TestBrand(Grant|Binding|Delivery|Revoked|Expired|Drop|Untrusted)$'
+ test "$(echo "SELECT COUNT(*) FROM brand_receipt" | dsp_sql)" = 2
+ test "$(echo "SELECT COUNT(*) FROM brand_receipt WHERE outcome='review'" | dsp_sql)" = 2
+ for name in Grant Binding Delivery Revoked Expired Drop Untrusted; do grep -q "^--- PASS: TestBrand$name (" "$out/brand.log" || exit 1;done
 fi
 run before '^(TestCheckpointScopeDigest|TestWithdrawalHandoffLock|TestStoredOrderBinding|TestStoredWithdrawalBinding|TestDSPUncertain|TestPurposeSplit|TestMediaNoDisclosure|TestMediaLookup|TestLookupSend|TestLookupExit|TestLookupFence|TestHandoffFaults|TestDelivery|TestLostReceipt|TestHandoffOrder|TestHandoffInvalid|TestConsentLive|TestConsentFailures|TestDenyOutage)$'
 receipts=$(echo 'SELECT COUNT(*) FROM lookup_receipt' | inbox_sql)
@@ -122,3 +125,11 @@ test -s "$out/dsp-TestMediaLookup.out"
 test -s "$out/dsp-TestMediaNoDisclosure.out"
 awk 'NF==3 && $1!="mode:" {sizes[$1]=$2;if($3>0)hits[$1]=$2}
  END{for(i in sizes){n+=sizes[i];hit+=hits[i]}print "DSP receiver",hit "/" n;if (!n||100*hit<85*n) exit 1}' "$out"/dsp-*.out
+
+if [ "$profile" = consentlive,qualitylive ];then
+ for name in Delivery Revoked Expired Drop Untrusted;do test -s "$out/dsp-TestBrand$name.out";done
+ for path in 'brand.go' 'brand_inbox.go';do
+  awk -v file="/$path:" 'NF==3 && index($1,file){size[$1]=$2;if($3>0)hits[$1]=$2}
+   END{for(i in size){n+=size[i];h+=hits[i]}print file,h "/" n;if(!n||100*h<85*n)exit 1}' "$out/brand.out" "$out"/dsp-*.out
+ done
+fi

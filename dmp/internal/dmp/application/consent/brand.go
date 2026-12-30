@@ -5,6 +5,8 @@ package consent
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"github.com/songfei1983/open-ads/identity"
 	"time"
@@ -63,4 +65,23 @@ func (a *Synthetic) GrantBrand(ctx context.Context, b Brand, expiry time.Time) e
 		expiry = limit
 	}
 	return a.provision(ctx, s, expiry.UTC().Truncate(time.Microsecond))
+}
+
+// BindBrand is local configuration, not a network endpoint. The exact
+// immutable result must match the independently admitted decision.
+func (a *Synthetic) BindBrand(b Brand, port int, server *x509.Certificate, client tls.Certificate) (*Outbound, error) {
+	s, err := a.BrandScope(b)
+	if err != nil || server == nil || port < 1 || port > 65535 || len(client.Certificate) == 0 {
+		return nil, ErrDenied
+	}
+	o := a.bind(s.Recipient, port, server, client)
+	o.lookup = &s
+	o.base += "internal/v1/synthetic-brand/"
+	o.brandBody = func(expected identity.ConsentScope) string {
+		if s != expected {
+			return ""
+		}
+		return b.body()
+	}
+	return o, nil
 }

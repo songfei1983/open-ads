@@ -20,6 +20,7 @@ import (
 // Outbound supports opaque receipts and one fixed synthetic lookup profile. Endpoints and both identities
 // are fixed by the local harness, never by a request or redirect.
 type Outbound struct {
+	brandBody       func(identity.ConsentScope) string
 	next            *Outbound
 	audienceKey     string
 	lookup          *identity.ConsentScope
@@ -52,7 +53,7 @@ func (a *Synthetic) bindLookup(s identity.ConsentScope, port int, server *x509.C
 
 func (o *Outbound) Send(ctx context.Context, u Admission) error {
 	s := u.expected
-	if s.Recipient != o.recipient || (o.lookup != nil && s != *o.lookup) {
+	if !o.matches(s) {
 		return ErrDenied
 	}
 	if err := o.a.transition(ctx, u, true); err != nil {
@@ -70,8 +71,15 @@ func (o *Outbound) Send(ctx context.Context, u Admission) error {
 
 // Reconcile permits only receipt lookup, even after withdrawal or expiry.
 func (o *Outbound) Reconcile(ctx context.Context, s identity.ConsentScope) error {
-	if (o.lookup != nil && s != *o.lookup) || s.Tenant != o.a.authority.tenant || s.Recipient != o.recipient || !validSubject(s.SubjectRef) {
+	if !o.matches(s) || s.Tenant != o.a.authority.tenant || !validSubject(s.SubjectRef) {
 		return ErrDenied
+	}
+	if s.Purpose == "brand_disclosure" {
+		var one int
+		err := o.a.db.QueryRowContext(ctx, "SELECT 1 FROM synthetic_handoff WHERE tenant=? AND subject_ref=? AND ticket=? AND state IN ('sending','delivered')", s.Tenant, s.SubjectRef, ticket(s)).Scan(&one)
+		if err != nil {
+			return ErrDenied
+		}
 	}
 	return o.receipt(ctx, s, http.MethodGet)
 }
@@ -84,7 +92,10 @@ func (o *Outbound) receipt(ctx context.Context, s identity.ConsentScope, method 
 	}
 	if o.lookup != nil && method == http.MethodPost {
 		label := `{"segments":[{"id":"synthetic-sports"}]}`
-		if s.Purpose == "audience_disclosure" {
+		switch s.Purpose {
+		case "brand_disclosure":
+			label = o.brandBody(s)
+		case "audience_disclosure":
 			label = `{"data":[{"id":"openads-dmp","segment":[{"id":"synthetic-sports"}]}]}`
 			req.Header.Set(audience.Header, audience.Sign(o.audienceKey, s.Tenant, []byte(label), time.Now()))
 		}
@@ -106,4 +117,14 @@ func (o *Outbound) receipt(ctx context.Context, s identity.ConsentScope, method 
 		return o.a.finish(ctx, s, "sending", "matched")
 	}
 	return o.a.finish(ctx, s, "sending", "delivered")
+}
+
+func (o *Outbound) matches(s identity.ConsentScope) bool {
+	if s.Recipient != o.recipient || (o.lookup != nil && s != *o.lookup) {
+		return false
+	}
+	if s.Purpose == "brand_disclosure" {
+		return o.lookup != nil && o.brandBody != nil && o.brandBody(s) != ""
+	}
+	return o.brandBody == nil
 }
