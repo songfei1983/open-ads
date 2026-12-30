@@ -49,7 +49,7 @@ func reserve(ctx context.Context, db *sql.DB, r Request, now time.Time) (result 
 		}
 		return zero, errCapacity
 	}
-	id := sha256.Sum256(fmt.Appendf(nil, "hold/v1/%x/%v/%d/%d/%d/%d/%d", cfg, r.Bid, r.Generation, r.PolicyVersion, p.from.UnixNano(), p.until.UnixNano(), p.pending.UnixNano()))
+	id := receiptID(r, p)
 	replayed, err := lookup(ctx, tx, r, id)
 	if err != nil {
 		return zero, err
@@ -158,4 +158,68 @@ func rollback(tx *sql.Tx, result *[32]byte, failure *error) {
 		*result = [32]byte{}
 		*failure = errors.Join(*failure, err)
 	}
+}
+
+func receiptID(r Request, p Plan) [32]byte {
+	cfg := configHash(r)
+	return sha256.Sum256(fmt.Appendf(nil, "hold/v1/%x/%v/%d/%d/%d/%d/%d", cfg, r.Bid, r.Generation, r.PolicyVersion, p.from.UnixNano(), p.until.UnixNano(), p.pending.UnixNano()))
+}
+
+// inspect only reports a durable observation. Neither a match nor absence
+// authorizes a new hold, a release, or a bid. One consistent SELECT.
+func inspect(ctx context.Context, db *sql.DB, r Request) (string, error) {
+	p, err := Build(r)
+	if err != nil || p.pending.Year() > 2261 {
+		return "", ErrPlan
+	}
+	cfg, id := configHash(r), receiptID(r, p)
+	rows, err := db.QueryContext(ctx, `SELECT h.phase,a.lvl,a.resource_id,a.starts,a.ends,a.cap_count
+FROM fc_hold h JOIN fc_guard g USING(tenant,subject_ref)
+JOIN fc_allocation a ON a.tenant=h.tenant AND a.opportunity=h.opportunity
+WHERE h.tenant=? AND h.subject_ref=? AND h.opportunity=? AND h.auction=? AND h.imp=? AND h.bid=?
+AND h.gen=? AND h.policy_ver=? AND h.receipt=? AND h.earliest=? AND h.deadline=? AND h.pending_at=?
+AND g.gen=h.gen AND g.policy_ver=h.policy_ver AND g.config_hash=? AND g.frozen=0
+AND h.phase IN ('held','expired_pending') ORDER BY a.lvl,a.starts`,
+		r.Tenant[:], r.Subject[:], r.Opportunity[:], r.Auction[:], r.Imp[:], r.Bid.Bid[:], r.Generation, r.PolicyVersion, id[:], p.from.UnixNano(), p.until.UnixNano(), p.pending.UnixNano(), cfg[:])
+	if err != nil {
+		return "", err
+	}
+	return inspectRows(rows, p)
+}
+
+func inspectRows(rows *sql.Rows, p Plan) (status string, err error) {
+	defer func() {
+		if e := rows.Close(); e != nil {
+			status, err = "", e
+		}
+	}()
+	i := 0
+	for rows.Next() {
+		var level Level
+		var resource []byte
+		var start, end int64
+		var limit uint32
+		if err = rows.Scan(&status, &level, &resource, &start, &end, &limit); err != nil {
+			return "", err
+		}
+		if i >= len(p.holds) {
+			return "", ErrPlan
+		}
+		h := p.holds[i]
+		k := h.Key
+		if level != k.Level || !bytes.Equal(resource, k.Resource[:]) || start != k.Start.Unix() || end != k.End.Unix() || limit != h.Cap {
+			return "", ErrPlan
+		}
+		i++
+	}
+	if err = rows.Err(); err != nil {
+		return "", err
+	}
+	if i == 0 {
+		return "", sql.ErrNoRows
+	}
+	if i != len(p.holds) {
+		return "", ErrPlan
+	}
+	return status, nil
 }
