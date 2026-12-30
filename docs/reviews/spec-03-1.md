@@ -294,3 +294,12 @@ d44672b811a1b3cabda1c54d82127126236738e8 首次跑通真实双源与报表拒绝
 - 使用 GOWORK=off GOFLAGS=-mod=readonly GOPROXY=off，运行 `sh dsp/scripts/synthetic/paired.sh`，证据 $TMPDIR/tmp.CKlb8gq5ja/{paired,admission}.log。DSP 离线单模块缺 workspace 内 DMP 映射，脚本使用临时 paired.mod 指向本地 ../dmp，未改仓库依赖。真实 race TestPairedAdmission 6.11s、TestReportAdmission 0.89s 均通过，无跳过。cohort 52/58（89.7%），dmp/synthetic 两次联合 79/91（86.8%）。标签 draftlive,inventorylive,consentlive,reportlive,projectionlive,financeprojection，identity 模块 go test -race -count=1 -v -tags "$tags" ./watermark/cohort 的 TestScope 通过。同标签三个模块分别对 ./watermark/cohort、./synthetic、./internal/dsp/control 执行 go vet -tags "$tags" 和 golangci-lint run --build-tags "$tags" 均通过，DSP 使用临时 modfile。
 - A/B 各自在真实媒体请求前固定 UTC 起点，绑定受控活动清单及签名订单批次。独立 MariaDB 流锁内核对事实、连续确认前缀、窗口及清单，双端证明在前缀读取前后均需匹配。DSP v3 累计退款未变，读间 revision 2→3、tail 仍为 2，旧证明拒绝，重封恢复。A 迟到点击使 SSP 3→4，未确认及旧证明拒绝，重封后 B 保持独立。ClickHouse 物理与逻辑统计均通过，A/B 各 2 曝光、成本 2000、购买 6000 减退款 1000 等于 5000 微美元，点击分别 2/1。双读仅核对稳定性，无跨库原子承诺。
 - mTLS /report 读前后均检查独立 measurement 权限，错租户、非法修订、读间撤回拒绝。两端核对本批次真实点击与购买同刻，6 秒封闭区间按 Window.Check 不足 7 天，返回 202 pending，无正文及新增报表 handoff。未证明完整 7 天封闭或成熟出报，未开放导出，未跑全量，冻结仍 2/4。
+
+### 03.4 受控 UTC 七日双源准入
+
+实测代码 `a5bacd88f4b59ce256f0ac86f22e39dc9275e460`。仅在 paired 测试中，流量前固定 T 为八天前 UTC 零点。真实签名曝光请求携带 T，隔离 SSP 写连接使用 MariaDB 会话 timestamp 固定点击为 T+1s，签名购买的购买时间取自真实点击。独立 DSP 转化连接固定购买和退款接收时间为 T+2s，退款按累计版本及接收时间核对。未修改已写事实。认证、DMP 和封闭事务仍用实际时钟。
+
+- 两个租户分别从 T 封闭至点击后 168 小时和 168 小时减 1 微秒。两库各自锁定并核对清单、时间、确认前缀与 revision/tail，拒绝直接延长 1 微秒。mTLS GET /report 在独立 measurement 核权及双读后，A 返回 204 ready / delivery-disabled，B 返回 202 pending / maturity。均无正文。只验证两个受控合成区间，未实等七天，不提供跨库原子保证。
+- DSP 两次读之间 v3 同额退款仅改变修订，旧证明失效。A 第二曝光的点击在封闭后到达，其事件时间仍在窗口内。未确认禁止重封，确认后重封恢复 204。读间撤回 A 返回 403，B 仍为 202。仅有两个订单 handoff。ClickHouse 物理及逻辑统计一致，A/B 各两曝光、成本 2000、净购买 5000 微美元，点击 2/1。
+- 沿用上节离线环境和六个标签。初次 lint 报复杂度与时间比较，拆分时钟校验后通过。identity 下 `go test -race -count=1 -v -tags "$tags" ./watermark/cohort` 2/2，三模块同上节 vet 和 lint 均 0 问题。根目录 `sh dsp/scripts/synthetic/paired.sh`，$TMPDIR/tmp.9nwbF6OW7r/{paired,admission}.log，race TestPairedAdmission 1.78s、TestReportAdmission 0.84s，零跳过。cohort 56/61（91.8%），dmp/synthetic 联合 83/95（87.4%）。
+- ready 仅表示该批次时间覆盖达标。正文仍缺独立受控交付、最终授权与回执。实际导出关闭，未运行全量，冻结 #1/#4 未计，仍 2/4。
