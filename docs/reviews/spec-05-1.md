@@ -52,3 +52,13 @@ DSP control 拥有 tenant、line 和 targeting_version。000001 的 line_item_ta
 原始目录 /tmp/oa052c.3KY25gxp，start、run 为隔离脚本，独立 MariaDB 13.1 应用 dsp/migrations 全部 up，Valkey 9.2，测试后停止。red 缺接口，green 字段授权集合不符，green2 缺币种导致无候选，cur-red 证明原规范预览拒绝 cur，增加可选签名 cur 后 cur-green 通过。trial 新文件 37/44，补负控后 checked 与提交后 final 均 40/44 (90.9%)。dsp 下 GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，go test -race -tags targetinglive -count=1 -v -coverprofile=$d/final.out ./internal/dsp/{control,adapter/http}，final.log 顶层 72 通过无跳过，89.6%/85.5%。同包 go vet -tags targetinglive 和 golangci-lint run --build-tags targetinglive 通过，见 final.vet、final.lint、sha。
 
 索引本地只读，测试装配在预览前后查库复核审批，未证明无 I/O 热路径或跨进程原子切换。HTTP 只返回 no-bid，尚缺同一签名多行清单的独立全扫候选和排序对照，不计 A/B/C（0/3）。未接预算、频控、真实信号、缓存或训练，未复跑全仓。
+
+### 05.2d 完整清单与签名机会对照
+
+实测代码 c57af376b9842e65fb2095ae3c6122f136049a22。仅 targetinglive。沿用真实管理 handler、隔离 MariaDB 13.1、Valkey 9.2 和回环签名入口。控制面按行 ID 顺序锁定全量审批，行摘要绑定 tenant/line/version/targeting_version/config_generation/原策略摘要，整版另绑定 manifest clock 和有序摘要向量。重发一行可复用未变行审批。旧单行 v1 摘要与新 v2 不兼容，命中旧记录时暂停，须重新发布新代次，不覆盖旧审批。未发布草稿不参与清单，已发布行与草稿版本分叉则暂停。部分、重复、未知版本输入均失败，查表确认失败事务零残留。错租户、撤回、旧代次和原代复活被拒绝。
+
+TestPublishedSlate 实际发布三行，含 v1/v2 同价及高价排除行。二次授权复核后仅进程内观察，使用同一请求、时刻和规范化信号，独立逐行执行纯谓词与旧资格并按 CPM 降序/ID 升序排序。USD、EUR、缺国家依次 2、0、1 个候选，顺序/首选/无出价一致。缺国家时只有无地理限制的语言行保留；没有把空扩展当无限制。更新至 v3 后旧请求 403、新清单可用，再撤回 403。HTTP 始终不发真实 bid。签名测试仅三行，未将 3000 次内存对照算作 3000 笔 HTTP 或成交。前后控制面各一次整版查库，索引无远端调用，未证明分布式原子切换或整条链无同步 I/O。
+
+原始目录 /tmp/oa052d.raZceTa9，start/run/sha/stopped。red 缺接口，first 定向通过，trial.lint 首轮报错后修复资源关闭、预分配等。GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，dsp 下对 ./internal/dsp/{control,adapter/http,decision,targeting} 执行 go test -race -tags targetinglive -count=1 -v -coverprofile=$d/final.out、go vet -tags targetinglive、golangci-lint run --build-tags targetinglive，final.log 顶层 98 通过零跳过，四包 89.5/85.6/89.0/98.4%，改动文件 82/92、60/68、38/40，final.vet、final.lint 通过。
+
+冻结 A 本地算法判据满足。seed 5001 三档各 1000 请求，逐项一致 3000/3000，各 110 空候选，召回 36185/348977/3549173；同候选另过跨午夜、时区错误和 23/25 小时用例。真实成交 E2E 未计，新增完整业务仍 0/3。B/C 未验，未触预算、频控、外部数据、生产路由或全仓门禁。隔离容器已停止。
