@@ -73,3 +73,9 @@ SSP 质量域拥有观察决定。入口只能消费已授权最小上下文和 
 - 可信侧注入 TicketAuthority，每次包括重放需额外的工单动作许可。SPEC02 Principal 与 Eligible 仅检查角色前提，不扩大原 IAM 授权。媒体限本组织，初审、申诉、终审三位 actor 互异。测试中为同一独立终审人并发提交两个不同键，仅一个成功。精确重放返回原版本，冲突、错版本、换租户、错组织、错误角色、服务账户及失去许可均拒绝。
 - 首跑 TestReviewTicket 缺领域类型，首次 lint 提示测试过长，已拆分。ssp/internal/ssp/quality 下 GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，go test -race -count=1 -coverprofile="$TMPDIR/ticket04.out" . 通过 99.2%，go tool cover -func 显示 ticket.go 五个函数语句覆盖均 100%。go vet .、golangci-lint run . 通过。
 - 仅单进程内存，使用合成授权回调；尚无真实工单权限绑定和所有权查询、数据库防改审计或证据内容完整性证明。后续需实时撤权栅栏、条件版本更新与审计回执同事务，验证故障回滚、重启、签名供应链和经许可的 DSP 最小结果。未重跑全量，冻结 C 不计，累计 1/4。
+
+### 04.3b 隔离工单存储约束
+
+- abaabc6702d8ef5c87f1b60d45fc50d0f7eeab16。sh -n ssp/scripts/synthetic/ticket.sh 与 sh ssp/scripts/synthetic/ticket.sh 通过。仅使用本地 MariaDB 13.1 一次性断网容器，无端口、外部 DSN 或共享卷。未接生产迁移。
+- 以租户和工单为主键，版本 1 至 4 编码四阶段。动作行兼作追加审计和回执，绑定动作证据、操作者、成员、epoch、数据库 UTC。成功插入触发同事务条件推进，拒绝无对应动作的直接推进。9 项负控按错误码验证，跳步 1644、非法结果 4025、重复版本/请求键/操作者 1062、改删审计及改主记录证据/直接推进 1644。显式回滚后 a2,b1 共 1 行动作；同 ID 跨租户复用请求键和操作者后 a4,b2 共 4 行。
+- 仅验证普通 SQL DML 约束，不防数据库管理权限，不是权限来源。后续参考 control/publisher_supply.go 的 SPEC02 Fence 与 *sql.Tx、Principal 回调模式，另核工单专属许可和资源归属，事务内比对完整重放内容并接 IAM 审计；不可复用 inventory.read 代替授权。未测真实 IAM、并发和未知提交恢复。本轮仅 SQL 与 shell，未重跑 Go 或全量，冻结仍 1/4。
