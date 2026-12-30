@@ -38,10 +38,7 @@ echo "CREATE TABLE erase_journal(claim String,status String,proof String) ENGINE
 start_intent_store
 export REPORT_CH="$PAIRED_RECEIVER"
 GOFLAGS=-mod=readonly go -C ../../../dmp test -tags consentlive,reportlive -race -count=1 -covermode=atomic -coverprofile="$PRIVATE_ASSETS/paired-erase.out" -v -run '^TestPairedErase$' ./internal/dmp/application/consent
-test "$(echo 'SELECT count() FROM paired_metrics' | paired_sql )
- if [ "$checks" != "$(printf '0\t0\t0\t0')" ];then
-  echo "failed $table synthetic/keys/reference/canaries $checks";exit 1
- fi
+test "$(echo 'SELECT count() FROM paired_metrics' | paired_sql)" = 0
 test "$(echo "SELECT count(),uniqExact(claim),countIf(status='applied') FROM erase_journal" | paired_sql)" = "$(printf '2\t1\t1')"
 retained > "$PRIVATE_ASSETS/retained.after"
 cmp "$PRIVATE_ASSETS/retained.before" "$PRIVATE_ASSETS/retained.after"
