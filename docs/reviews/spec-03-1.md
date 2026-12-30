@@ -322,3 +322,10 @@ d44672b811a1b3cabda1c54d82127126236738e8 首次跑通真实双源与报表拒绝
 ### 03.4 接收行纯匹配
 
 d275ff65634d218f3b303dc692f48a93504dc19f。DMP consent 包执行 `go test -race -count=1 -tags consentlive,reportlive -run '^TestPairedTarget$' -coverprofile=target.out -v .`，1/1，paired_target.go 10/10 语句，单项包覆盖 4.3%，同标签 vet、lint 通过。验证完整任务键、主体派生、原授权与 ticket、接收行摘要。未接持久化或删除。
+
+### 03.4 paired_metrics 持久映射
+
+892904ea6e2628a5a72aebd4f69d360e1b07148f 实现，e5db44923aada1c8bde5d1bce5fd17c12dcc02e9 最终实测。独立授权时由 DMP 固定 paired_ticket。撤回在清空许可前锁定授权与对应 handoff，重算比对票据，同事务持久化新纪元、唯一任务、票据及当时状态，MariaDB 生成接收摘要。解析要求当前同租户/主体/作用域/纪元、已拒绝、排空和原票据 delivered。未发送或未知均不可删，旧接收器不认领。并发、重复、错票据、回滚后持久阻断、重试、跨租户及重启通过。未知转已确认的事务单测直接调用 finish，实际 mTLS GET 在 paired 测试中发生于撤回前。
+
+- 沿用上节离线模块设置。withdrawal-schema.sh 通过。最终候选 withdrawal-live.sh 20/20，重启 MariaDB 后新测试进程 1/1。paired.sh 真实 race 4.33s、0.74s，两项通过，cohort 56/61、dmp/synthetic 126/144。旧 worker.sh --withdraw 双进程回归通过。定向 vet/lint 同上节，含单标签授权包。
+- consent.sh 初次 288/343 未过，新增单标签真实事务缺行及错票据测试后 23/23、295/343。临时 modfile 和 go -C 方法同上，日志 $TMPDIR/tmp.cMmlt4A3aj/{tasks,live,erase} 与 $TMPDIR/tmp.bYyve92FjS/{paired,admission}.log。consent 包按语句合并 before、after、tasks、restart、paired、旧 grant 和 erase 得 468/523。此步未删除 paired_metrics，冻结仍 2/4。
