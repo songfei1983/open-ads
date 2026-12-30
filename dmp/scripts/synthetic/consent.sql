@@ -1,0 +1,56 @@
+-- Disposable isolated primary only. One immutable lookup and optional disclosure per subject.
+CREATE TABLE synthetic_consent (
+ tenant VARBINARY(64) NOT NULL,
+ subject_ref BINARY(64) NOT NULL,
+ deny_epoch BIGINT UNSIGNED NOT NULL CHECK (deny_epoch > 0),
+ deny_requested BOOLEAN NOT NULL DEFAULT FALSE,
+ denied BOOLEAN NOT NULL DEFAULT FALSE,
+ scope_bytes BLOB NULL,
+ export_bytes BLOB NULL,
+ export_until DATETIME(6) NULL,
+ CHECK ((export_bytes IS NULL) = (export_until IS NULL)),
+ measurement_bytes BLOB NULL,
+ measurement_scope VARBINARY(64) NULL,
+ paired_ticket BINARY(32) NULL,
+ CHECK (paired_ticket IS NULL OR measurement_bytes IS NOT NULL),
+ measurement_until DATETIME(6) NULL,
+ disclosure_bytes BLOB NULL,
+ disclosure_until DATETIME(6) NULL,
+ lookup_ticket BINARY(32) NULL,
+ expires_at DATETIME(6) NULL,
+ PRIMARY KEY (tenant,subject_ref),
+ CHECK ((measurement_bytes IS NULL) = (measurement_scope IS NULL)),
+ CHECK ((denied=0 AND scope_bytes IS NOT NULL AND expires_at IS NOT NULL)
+     OR (denied=1 AND scope_bytes IS NULL AND expires_at IS NULL))
+) ENGINE=InnoDB;
+
+CREATE TABLE synthetic_handoff (
+ tenant VARBINARY(64) NOT NULL,
+ subject_ref BINARY(64) NOT NULL,
+ ticket BINARY(32) NOT NULL,
+ deadline DATETIME(6) NOT NULL,
+ state ENUM('ready','sending','delivered','matched','cancelled') NOT NULL,
+ PRIMARY KEY (tenant,subject_ref,ticket),
+ FOREIGN KEY (tenant,subject_ref) REFERENCES synthetic_consent(tenant,subject_ref)
+) ENGINE=InnoDB;
+CREATE TABLE synthetic_receipt (id BINARY(64) PRIMARY KEY) ENGINE=InnoDB;
+
+-- Checkpoint storage only. The adapter must compare the locked tombstone's
+-- current epoch and authenticate the destination before confirming a task.
+CREATE TABLE synthetic_withdrawal_task (
+ tenant VARBINARY(64) NOT NULL CHECK (tenant REGEXP '^[a-z0-9-]{1,64}$'),
+ subject_ref BINARY(64) NOT NULL CHECK (subject_ref REGEXP '^[0-9a-f]{64}$'),
+ scope_digest VARBINARY(64) NOT NULL CHECK (scope_digest REGEXP '^[0-9a-f]{64}$'),
+ deny_epoch BIGINT UNSIGNED NOT NULL CHECK (deny_epoch > 0),
+ action VARBINARY(16) NOT NULL CHECK (action IN ('erase_metrics','unlink_order','revoke_export')),
+ paired_ticket BINARY(32) NULL UNIQUE,
+ paired_state ENUM('absent','ready','sending','delivered','cancelled') NULL,
+ paired_hash BINARY(64) AS (SHA2(LOWER(HEX(paired_ticket)),256)) PERSISTENT,
+ CHECK ((paired_ticket IS NULL) = (paired_state IS NULL)),
+ CHECK (paired_ticket IS NULL OR action='erase_metrics'),
+ claim_id VARBINARY(64) NULL,
+ receipt BINARY(64) NULL,
+ state VARBINARY(9) NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','confirmed')),
+ PRIMARY KEY (tenant,subject_ref,scope_digest,deny_epoch,action),
+ FOREIGN KEY (tenant,subject_ref) REFERENCES synthetic_consent(tenant,subject_ref)
+) ENGINE=InnoDB;

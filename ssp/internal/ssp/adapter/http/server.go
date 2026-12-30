@@ -36,6 +36,7 @@ import (
 
 // Server wraps the standard library http.Server for the SSP.
 type Server struct {
+	project         func([]byte, string, *supplyRequest) int
 	server          *http.Server
 	logger          *slog.Logger
 	cfg             *config.Config
@@ -237,8 +238,10 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 }
 
 type supplyRequest struct {
-	ID  string `json:"id"`
-	Imp []struct {
+	lookup     func(context.Context)
+	contextual *auction.ContextBid
+	ID         string `json:"id"`
+	Imp        []struct {
 		ID     string `json:"id"`
 		TagID  string `json:"tagid"`
 		Banner struct {
@@ -310,13 +313,16 @@ func (s *Server) servePublishedSupply(w http.ResponseWriter, r *http.Request, ma
 	if !ok {
 		return
 	}
+	if request.lookup != nil {
+		request.lookup(r.Context())
+	}
 	s.runSupplyAuction(w, r, manifest, placement, request, auction.Request{
 		MediaType: placement.MediaType, VideoMinSeconds: 1, VideoMaxSeconds: 120,
 		PlacementID: placement.ID, SupplyEndpointID: endpoint.ID,
 		SiteDomain: normalizeDomain(siteDomain), SitePage: sitePage,
 		Width: placement.Width, Height: placement.Height, Currency: placement.Currency,
 		FloorCPMMicros: placement.FloorCPMMicros, TMax: s.cfg.AuctionTimeout,
-		User: request.User, Device: request.Device, Regs: request.Regs,
+		ContextBid: request.contextual, User: request.User, Device: request.Device, Regs: request.Regs,
 	}, reqID)
 }
 
@@ -359,6 +365,12 @@ func (s *Server) decodeSupply(w http.ResponseWriter, r *http.Request, endpoint s
 	if err := json.Unmarshal(body, &request); err != nil || request.ID == "" || len(request.ID) > 128 || len(request.Imp) != 1 {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "a single valid OpenRTB impression is required", reqID)
 		return supplyRequest{}, false
+	}
+	if s.project != nil {
+		if code := s.project(body, endpoint.ID, &request); code != 0 {
+			w.WriteHeader(code)
+			return supplyRequest{}, false
+		}
 	}
 	return request, true
 }
@@ -420,6 +432,9 @@ func (s *Server) runSupplyAuction(w http.ResponseWriter, r *http.Request, manife
 		return
 	}
 	bid.AuctionID = auctionID
+	if bid.ContextBid != nil {
+		bid.SiteDomain, bid.SitePage = "", ""
+	}
 	if request.TMax > 0 {
 		bid.TMax = min(bid.TMax, time.Duration(request.TMax)*time.Millisecond)
 	}

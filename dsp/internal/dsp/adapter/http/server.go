@@ -42,6 +42,7 @@ type WinNoticeRecorder interface {
 
 // Server wraps the standard library http.Server for DSP.
 type Server struct {
+	checkContext      func([]byte) bool
 	shadow            *prediction.Model
 	conversionHandler http.Handler
 	server            *http.Server
@@ -227,6 +228,10 @@ func (s *Server) handleOpenRTBBid(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		seatID = authenticated
+	}
+	if s.checkContext != nil && !s.checkContext(body) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
 	}
 	if json.Unmarshal(body, &req) != nil || req.ID == "" || len(req.Imp) == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{
