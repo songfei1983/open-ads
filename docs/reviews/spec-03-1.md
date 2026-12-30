@@ -318,3 +318,7 @@ d44672b811a1b3cabda1c54d82127126236738e8 首次跑通真实双源与报表拒绝
 - 沿用离线模块环境与六标签。定向 race TestScope、TestWeek 2/2，三模块 vet/lint 含 consent 均通过。`sh dsp/scripts/synthetic/paired.sh` 证据 $TMPDIR/tmp.RykB4n2ea7，TestPairedAdmission 4.14s、TestReportAdmission 0.77s，零跳过。cohort 56/61，dmp/synthetic 123/140。接收表仅一行 0.5、0.002、2.5。
 - DMP 授权补测日志 $TMPDIR/tmp.ZrgLbt1opO/{live,recheck,erase}。初次跨模块缺 DSP 测试映射及版本，使用 go -C 分模块运行 consent.sh，临时 SSP modfile 映射本地 DSP 并沿用 DSP 已有 sys/text/image 版本和校验和。bef7553 的 consentlive 22/22，284/330。孤立跑 StoredOrderBinding 缺端点失败，未计该轮。最终候选以 withdrawal-live.sh 扩展原过滤器加入 Checkpoint.*、Stored.* 后 16/16。worker.sh --withdraw 沿用临时 DSP modfile，跨模块调用改用 go -C ../../../dmp，TestEraseDelivery 双进程通过。consent 代码两 SHA 相同，按文件及语句区间合并 consent.gREOtIaQ/{before,after}.out、withdrawal.7nlDYxji/tasks.out、最终 paired.out、spec02-publish.mNle5wrp/{grant,erase}.out 得 424/480（88.3%）。这是跨测试联合覆盖。
 - 旧删除测试只涉及其专用 metrics 表。paired_metrics 仍需可信任务到接收行的持久映射、独立接收进程强崩溃及持续删除验证。此次为真实写入后注入确认失败，同进程 mTLS 回查。未验收跨库原子、全量或冻结 #1/#4，仍 2/4。HTTP 正文与导出关闭。
+
+### 03.4 接收行纯匹配
+
+d275ff65634d218f3b303dc692f48a93504dc19f。DMP consent 包执行 `go test -race -count=1 -tags consentlive,reportlive -run '^TestPairedTarget$' -coverprofile=target.out -v .`，1/1，paired_target.go 10/10 语句，单项包覆盖 4.3%，同标签 vet、lint 通过。验证完整任务键、主体派生、原授权与 ticket、接收行摘要。未接持久化或删除。
