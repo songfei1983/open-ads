@@ -14,12 +14,22 @@ import (
 // A receipt is returned only after commit. On ErrCommitUnknown reconcile by
 // looking up the receipt under fresh authorization before retrying a write.
 func ApplyTicket(ctx context.Context, access *rbac.CampaignAccess, token string, id Ref, c Transition) (uint64, error) {
+	return ticketReceipt(ctx, access, token, id, c, false)
+}
+
+// LookupTicketReceipt reauthorizes the original command after a lost response.
+// Absence and conflict are indistinguishable. Neither permits another write.
+func LookupTicketReceipt(ctx context.Context, access *rbac.CampaignAccess, token string, id Ref, c Transition) (uint64, error) {
+	return ticketReceipt(ctx, access, token, id, c, true)
+}
+
+func ticketReceipt(ctx context.Context, access *rbac.CampaignAccess, token string, id Ref, c Transition, lookupOnly bool) (uint64, error) {
 	if access == nil || !c.valid() || c.Version+1 != uint64(c.To) {
 		return 0, rbac.ErrHidden
 	}
 	action := map[Stage]string{Decided: "quality.ticket.decide", Appealed: "quality.ticket.appeal", Closed: "quality.ticket.close"}[c.To]
 	err := access.Ticket(ctx, token, rbac.ID(id), action, func(ctx context.Context, tx *sql.Tx, p rbac.Principal) error {
-		return storeAction(ctx, tx, p, id, c)
+		return storeAction(ctx, tx, p, id, c, lookupOnly)
 	})
 	if err != nil {
 		return 0, err
@@ -27,7 +37,7 @@ func ApplyTicket(ctx context.Context, access *rbac.CampaignAccess, token string,
 	return c.Version + 1, nil
 }
 
-func storeAction(ctx context.Context, tx *sql.Tx, p rbac.Principal, id Ref, c Transition) error {
+func storeAction(ctx context.Context, tx *sql.Tx, p rbac.Principal, id Ref, c Transition, lookupOnly bool) error {
 	var version uint64
 	err := tx.QueryRowContext(ctx, `SELECT q.version FROM synthetic_ticket q
  JOIN property s ON s.tenant_id=q.tenant_id AND s.property_id=q.property_id AND s.publisher_id=q.publisher_id
@@ -57,7 +67,7 @@ func storeAction(ctx context.Context, tx *sql.Tx, p rbac.Principal, id Ref, c Tr
 		return rbac.ErrHidden
 	case !errors.Is(err, sql.ErrNoRows):
 		return rbac.ErrUnavailable
-	case version != c.Version:
+	case lookupOnly || version != c.Version:
 		return rbac.ErrHidden
 	}
 	// The action trigger advances the version atomically. Actor uniqueness

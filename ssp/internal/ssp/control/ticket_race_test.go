@@ -144,6 +144,13 @@ func TestTicketWriteFirst(t *testing.T) {
 	if err := <-p.write(t.Context(), 1); !errors.Is(err, rbac.ErrUnavailable) {
 		t.Fatal("old grant", err)
 	}
+	if v, err := quality.LookupTicketReceipt(t.Context(), p.access, parentID, p.id, p.cmd); v != 0 || !errors.Is(err, rbac.ErrUnavailable) {
+		t.Fatal("stale receipt", v, err)
+	}
+	fresh := p.reviewer(t, 30, 30, 2)
+	p.deniedReceipt(t, fresh, p.id, p.cmd)
+	p.allowDecision(t, p.id, 30, 2)
+	p.checkConflict(t, fresh)
 	p.checkRows(t, 1)
 }
 
@@ -163,4 +170,13 @@ func TestTicketRevokeFirst(t *testing.T) {
 		t.Fatal("old grant", err)
 	}
 	p.checkRows(t, 0)
+	fresh := p.reviewer(t, 30, 30, 2)
+	if _, err := quality.ApplyTicket(t.Context(), fresh, parentID, p.id, p.cmd); !errors.Is(err, rbac.ErrHidden) {
+		t.Fatal(err)
+	}
+	p.allowDecision(t, p.id, 30, 2)
+	if v, err := quality.ApplyTicket(t.Context(), fresh, parentID, p.id, p.cmd); v != 2 || err != nil {
+		t.Fatal(v, err)
+	}
+	p.checkRows(t, 1)
 }
