@@ -11,9 +11,13 @@ import (
 	"time"
 
 	"github.com/songfei1983/open-ads/identity/requestauth"
+	"github.com/songfei1983/open-ads/ssp/synthetic"
 )
 
 func paidPair(t *testing.T) (*workerProbe, [2]deliveryCase, [2]*mediaFlow, [2]string, [2]string) {
+	return paidPairWith(t, "", nil)
+}
+func paidPairWith(t *testing.T, source string, observe func(int, *workerProbe, DeliveryPlan, *synthetic.Route)) (*workerProbe, [2]deliveryCase, [2]*mediaFlow, [2]string, [2]string) {
 	p, pair := preparedPair(t)
 	var flows [2]*mediaFlow
 	var events, frames [2]string
@@ -28,19 +32,16 @@ func paidPair(t *testing.T) (*workerProbe, [2]deliveryCase, [2]*mediaFlow, [2]st
 			t.Fatal(err)
 		}
 		c.d = d
+		if observe != nil {
+			c.observe = func(r *synthetic.Route) { observe(i, p, plan, r) }
+		}
 		pair[i] = c
 		flows[i] = c.openMedia(t, p)
 		body := `{"id":"same","imp":[{"id":"1","tagid":"` + deliveryID(plan.Placement) + `","banner":{"w":8,"h":2}}],"site":{"domain":"example.test"}}`
-		var result winningResponse
-		flows[i].report(t, c.media, "/openrtb2/auction", body, 200, &result)
-		if len(result.SeatBid) != 1 || len(result.SeatBid[0].Bid) != 1 {
-			t.Fatal("missing winner")
+		if source != "" {
+			body = strings.TrimSuffix(body, "}") + `,"source":` + source + "}"
 		}
-		frames[i] = framePath(t, result.SeatBid[0].Bid[0].Adm)
-		events[i] = result.SeatBid[0].Bid[0].Ext.Openads.Token
-		if events[i] == "" {
-			t.Fatal("missing token")
-		}
+		frames[i], events[i] = flows[i].winningBid(t, c.media, body, plan)
 	}
 	for i, c := range pair {
 		f := flows[i]
@@ -198,10 +199,14 @@ func (f *mediaFlow) retryCharge(t *testing.T, p *workerProbe, plan DeliveryPlan)
 }
 
 type winningResponse struct {
+	BidID   string `json:"bidid"`
 	SeatBid []struct {
 		Bid []struct {
-			Adm string
-			Ext struct {
+			ID    string `json:"id"`
+			ImpID string `json:"impid"`
+			CrID  string `json:"crid"`
+			Adm   string
+			Ext   struct {
 				Openads struct {
 					Token string `json:"event_token"`
 				}
@@ -242,4 +247,24 @@ func preparedPair(t *testing.T) (*workerProbe, [2]deliveryCase) {
 	}
 	pair := p.routes(t)
 	return p, pair
+}
+
+func (f *mediaFlow) winningBid(t *testing.T, media, body string, plan DeliveryPlan) (string, string) {
+	t.Helper()
+	var result winningResponse
+	f.report(t, media, "/openrtb2/auction", body, 200, &result)
+	if len(result.SeatBid) != 1 || len(result.SeatBid[0].Bid) != 1 {
+		t.Fatal("missing winner")
+	}
+	winner := result.SeatBid[0].Bid[0]
+	if winner.ID == "" || winner.ID != result.BidID || winner.ImpID != "1" || winner.CrID != deliveryID(plan.Asset) {
+		t.Fatal("inconsistent winning bid")
+	}
+	f.winner = winner.ID
+	frame := framePath(t, winner.Adm)
+	event := winner.Ext.Openads.Token
+	if event == "" {
+		t.Fatal("missing token")
+	}
+	return frame, event
 }

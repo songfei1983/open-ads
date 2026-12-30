@@ -67,21 +67,14 @@ func (c deliveryCase) openMediaOn(t *testing.T, p *workerProbe, writer *sql.DB) 
 			t.Fatal(err)
 		}
 	}
+	if c.observe != nil {
+		c.observe(&route)
+	}
 	h, err := synthetic.Supply(p.iam, writer, p.demand, sessions, route)
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(h)
-	t.Cleanup(server.Close)
-	flow.server, flow.key = server, supplyKey
-	if plan.Win {
-		close(flow.resume)
-	}
-	flow.drain = func() (int, error) { return route.Drain(ctx, p.supply) }
-	flow.send = func(t *testing.T, token string, want int) {
-		t.Helper()
-		requestMedia(t, server, route.Placement, token, supplyKey, want)
-	}
+	flow.mount(t, h, supplyKey, route, p)
 	return flow
 }
 
@@ -112,6 +105,7 @@ func requestMedia(t *testing.T, srv *httptest.Server, placement, token, key stri
 }
 
 type mediaFlow struct {
+	winner               string
 	inventory            func(string, string, string, int)
 	drain                func() (int, error)
 	server               *httptest.Server
@@ -281,4 +275,20 @@ func (c deliveryCase) otherSeat(t *testing.T, cache *valkey.Client) *mediaFlow {
 	}
 	srv.Start()
 	return f
+}
+
+func (flow *mediaFlow) mount(t *testing.T, h http.Handler, supplyKey string, route synthetic.Route, p *workerProbe) {
+	t.Helper()
+	ctx := t.Context()
+	server := httptest.NewServer(h)
+	t.Cleanup(server.Close)
+	flow.server, flow.key = server, supplyKey
+	if route.Win {
+		close(flow.resume)
+	}
+	flow.drain = func() (int, error) { return route.Drain(ctx, p.supply) }
+	flow.send = func(t *testing.T, token string, want int) {
+		t.Helper()
+		requestMedia(t, server, route.Placement, token, supplyKey, want)
+	}
 }

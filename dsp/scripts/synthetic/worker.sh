@@ -3,6 +3,8 @@
 set -eu
 cd "$(dirname "$0")"
 . ../../../identity/rbac/synthetic-db.sh
+brand=no
+if [ "${1:-}" = --brand-win ];then brand=yes;set -- --win;fi
 export LOSE_WITNESS=no
 if [ "${1:-}" = --withdraw-unknown ];then
  export LOSE_WITNESS=yes
@@ -133,8 +135,12 @@ if [ "$case_name" = TestPublisherWin ]; then
  profile="$PRIVATE_ASSETS/supply.out"
  set -- -covermode=atomic -coverprofile="$profile" -coverpkg=github.com/songfei1983/open-ads/ssp/synthetic
 fi
+if [ "$brand" = yes ];then
+ case_name=TestPaidBrand
+ tags=$tags,qualitylive,consentlive
+fi
 go test "$@" -tags "$tags" -race -count=1 -v -run "^${case_name}$" ../../internal/dsp/control
-if [ "$case_name" = TestPublisherWin ]; then
+if [ "$case_name" = TestPublisherWin ] || [ "$brand" = yes ]; then
  awk 'NF == 3 && index($1,"github.com/songfei1983/open-ads/ssp/synthetic/")==1 {
    total += $2; if ($3 > 0) hit += $2
  } END {
