@@ -102,6 +102,12 @@ func newPaired(t *testing.T, p *workerProbe, c deliveryCase, db *sql.DB, start t
 	f.measurement = f.grant.Measurement(deliveryID(plan.Campaign), func([]byte) error { t.Fatal("report dispatched"); return nil })
 	f.check(t, 3, 2, 403, "")
 	binding := m.Binding()
+	if f.grant.Send(ctx, binding[:]) == nil {
+		t.Fatal("order grant accepted measurement binding")
+	}
+	if _, err := f.grant.Measurement(deliveryID(plan.Campaign), nil).Prepare(ctx, binding[:]); err == nil {
+		t.Fatal("measurement without receiver")
+	}
 	if err = f.measurement.Grant(ctx, binding[:]); err != nil {
 		t.Fatal(err)
 	}
