@@ -79,7 +79,7 @@ func TestPairedAdmission(t *testing.T) {
 	if _, err := a.measurement.PreparePaired(ctx, a.src); err == nil {
 		t.Fatal("old grant on resealed data")
 	}
-	a.withdrawDuringRead(t)
+	checkEraseBoundary(t, db, a)
 	if _, err := a.measurement.PreparePaired(ctx, a.src); err == nil {
 		t.Fatal("revoked measurement")
 	}
@@ -418,4 +418,28 @@ func checkForeign(ctx context.Context, t *testing.T, b *pairedFixture, srv *http
 	if resp.Body.Close() != nil || resp.StatusCode != 404 {
 		t.Fatal("cross-tenant receipt")
 	}
+}
+
+// Capture the authority-owned resource before withdrawal clears the grant.
+// A queued task does not prove that an adapter has erased the aggregate.
+func checkEraseBoundary(t *testing.T, db *sql.DB, a *pairedFixture) {
+	t.Helper()
+	ctx := t.Context()
+	tenant := deliveryID(a.plan.Tenant)
+	var subject, scope string
+	var epoch int64
+	if err := db.QueryRowContext(ctx, `SELECT subject_ref,measurement_scope,deny_epoch FROM synthetic_consent WHERE tenant=? AND measurement_bytes IS NOT NULL`, tenant).Scan(&subject, &scope, &epoch); err != nil {
+		t.Fatal(err)
+	}
+	a.withdrawDuringRead(t)
+	var total, matched int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*),SUM(tenant=? AND subject_ref=? AND scope_digest=? AND deny_epoch=? AND state='pending' AND receipt IS NULL AND claim_id IS NULL) FROM synthetic_withdrawal_task WHERE action='erase_metrics'`, tenant, subject, scope, epoch+1).Scan(&total, &matched); err != nil || total != 1 || matched != 1 {
+		t.Fatal("unexpected pending erase scope", err)
+	}
+	plan := a.plan
+	var count, cost int
+	if err := a.p.demand.QueryRowContext(ctx, "SELECT COUNT(*),SUM(amount_micros) FROM advertiser_spend_ledger WHERE tenant_id=? AND campaign_id=? AND currency='USD'", plan.Tenant[:], plan.Campaign[:]).Scan(&count, &cost); err != nil || count != 2 || cost != 2000 {
+		t.Fatal("spend changed", err)
+	}
+	t.Log("A pending erase matched pre-deny scope, no B task, spend unchanged")
 }
