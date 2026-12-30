@@ -51,7 +51,7 @@ func TestIsolatedConsumer(t *testing.T) {
 		}
 		return o.eraseExchange(ctx, target, id, post)
 	}
-	q := eraseQueue{a, k.SubjectRef, k.Scope, server.PublicKey.(ed25519.PublicKey), send}
+	q := eraseQueue{a, k.SubjectRef, k.Scope, server.PublicKey.(ed25519.PublicKey), send, false}
 	if !errors.Is(q.step(t.Context()), ErrPending) {
 		t.Fatal("unexpected completion before receipt")
 	}

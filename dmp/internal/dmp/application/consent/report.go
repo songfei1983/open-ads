@@ -93,7 +93,7 @@ func (a *Synthetic) Unlink(ctx context.Context, s identity.ConsentScope, key ed2
 	if scope == "" || s.Tenant != a.authority.tenant {
 		return ErrDenied
 	}
-	q := eraseQueue{a, s.SubjectRef, scope, key, exchange}
+	q := eraseQueue{a, s.SubjectRef, scope, key, exchange, false}
 	return q.stepAction(ctx, UnlinkOrder)
 }
 

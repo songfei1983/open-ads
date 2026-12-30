@@ -42,13 +42,19 @@ func (a *Synthetic) executeErase(ctx context.Context, k TaskKey, pub ed25519.Pub
 	if drained, err := a.Drained(ctx, k.SubjectRef); err != nil || !drained {
 		return ErrPending
 	}
-	return a.claimErase(ctx, k, pub, exchange)
+	return a.claimErase(ctx, k, pub, exchange, "")
 }
 
-func (a *Synthetic) claimErase(ctx context.Context, k TaskKey, pub ed25519.PublicKey, exchange exchangeErase) error {
+func (a *Synthetic) claimErase(ctx context.Context, k TaskKey, pub ed25519.PublicKey, exchange exchangeErase, hash string) error {
 	args := []any{k.Tenant, k.SubjectRef, k.Scope, k.DenyEpoch, k.Action}
+	where, target := eligibleErase, eraseID(k)
+	if hash != "" {
+		where = drainedTask + pairedCondition
+		args = append(args, hash)
+		target = pairedEraseID(k, hash)
+	}
 	candidate := rand.Text()
-	result, err := a.db.ExecContext(ctx, "UPDATE synthetic_withdrawal_task w SET claim_id=?"+eligibleErase+" AND state='pending' AND claim_id IS NULL", append([]any{candidate}, args...)...)
+	result, err := a.db.ExecContext(ctx, "UPDATE synthetic_withdrawal_task w SET claim_id=?"+where+" AND state='pending' AND claim_id IS NULL", append([]any{candidate}, args...)...)
 	if err != nil {
 		return ErrPending
 	}
@@ -58,27 +64,27 @@ func (a *Synthetic) claimErase(ctx context.Context, k TaskKey, pub ed25519.Publi
 	}
 	var claim, state string
 	var proof []byte
-	err = a.db.QueryRowContext(ctx, "SELECT claim_id,state,receipt FROM synthetic_withdrawal_task w"+eligibleErase, args...).Scan(&claim, &state, &proof)
+	err = a.db.QueryRowContext(ctx, "SELECT claim_id,state,receipt FROM synthetic_withdrawal_task w"+where, args...).Scan(&claim, &state, &proof)
 	if err != nil || claim == "" {
 		return ErrDenied
 	}
-	message := deletionProof(eraseID(k), claim)
+	message := deletionProof(target, claim)
 	if state == "confirmed" {
 		if !ed25519.Verify(pub, message, proof) {
 			return ErrDenied
 		}
 		return nil
 	}
-	proof, err = exchange(ctx, eraseID(k), claim, n == 1 && claim == candidate)
+	proof, err = exchange(ctx, target, claim, n == 1 && claim == candidate)
 	if err != nil || !ed25519.Verify(pub, message, proof) {
 		return ErrPending
 	}
-	return a.confirmErase(ctx, args, claim, proof)
+	return a.confirmErase(ctx, where, args, claim, proof)
 }
 
-func (a *Synthetic) confirmErase(ctx context.Context, args []any, claim string, proof []byte) error {
+func (a *Synthetic) confirmErase(ctx context.Context, where string, args []any, claim string, proof []byte) error {
 	params := append([]any{proof}, args...)
-	result, err := a.db.ExecContext(ctx, "UPDATE synthetic_withdrawal_task w SET receipt=?,state='confirmed'"+eligibleErase+" AND state='pending' AND claim_id=?", append(params, claim)...)
+	result, err := a.db.ExecContext(ctx, "UPDATE synthetic_withdrawal_task w SET receipt=?,state='confirmed'"+where+" AND state='pending' AND claim_id=?", append(params, claim)...)
 	if err != nil {
 		return ErrPending
 	}
@@ -106,4 +112,27 @@ func (o *Outbound) eraseExchange(ctx context.Context, target, claim string, firs
 		return nil, ErrPending
 	}
 	return hex.DecodeString(res.Header.Get("X-Deletion-Proof"))
+}
+
+// Recheck the same receipt binding at claim, lookup and confirmation.
+const pairedCondition = ` AND w.paired_hash=? AND w.paired_state IN ('sending','delivered')
+ AND EXISTS (SELECT 1 FROM synthetic_handoff h WHERE h.tenant=w.tenant AND h.subject_ref=w.subject_ref AND h.ticket=w.paired_ticket AND h.state='delivered')`
+
+func pairedEraseID(k TaskKey, hash string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte("paired-erase/v1/"+eraseID(k)+"/"+hash)))
+}
+
+// The resource is resolved by the authority, never from a deletion request.
+func (a *Synthetic) executePairedErase(ctx context.Context, k TaskKey, pub ed25519.PublicKey, exchange exchangeErase) error {
+	hash, err := a.pairedTarget(ctx, k)
+	if err != nil {
+		return err
+	}
+	if len(pub) != ed25519.PublicKeySize || exchange == nil {
+		return ErrDenied
+	}
+	if drained, err := a.Drained(ctx, k.SubjectRef); err != nil || !drained {
+		return ErrPending
+	}
+	return a.claimErase(ctx, k, pub, exchange, hash)
 }

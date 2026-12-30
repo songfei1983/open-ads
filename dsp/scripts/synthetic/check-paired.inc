@@ -16,3 +16,14 @@ echo "PASS paired ClickHouse counts and amounts"
 echo 'SELECT ctr,cpc_usd,roas FROM paired_metrics FORMAT TSV' | paired_sql >"$PRIVATE_ASSETS/receipt.tsv"
 awk 'NF!=3 || $1!=0.5 || $2!=0.002 || $3!=2.5 {exit 1} END{if(NR!=1)exit 1}' "$PRIVATE_ASSETS/receipt.tsv"
 echo 'PASS one internal aggregate'
+. ./erase-store.inc
+retained > "$PRIVATE_ASSETS/retained.before"
+echo "CREATE TABLE erase_journal(claim String,status String,proof String) ENGINE=MergeTree ORDER BY (claim,status)" | paired_sql
+start_intent_store
+export REPORT_CH="$PAIRED_RECEIVER"
+GOFLAGS=-mod=readonly go -C ../../../dmp test -tags consentlive,reportlive -race -count=1 -covermode=atomic -coverprofile="$PRIVATE_ASSETS/paired-erase.out" -v -run '^TestPairedErase$' ./internal/dmp/application/consent
+test "$(echo 'SELECT count() FROM paired_metrics' | paired_sql)" = 0
+test "$(echo "SELECT count(),uniqExact(claim),countIf(status='applied') FROM erase_journal" | paired_sql)" = "$(printf '2\t1\t1')"
+retained > "$PRIVATE_ASSETS/retained.after"
+cmp "$PRIVATE_ASSETS/retained.before" "$PRIVATE_ASSETS/retained.after"
+echo 'PASS isolated paired aggregate 1 -> 0 with ledger and handoffs retained'

@@ -1,14 +1,5 @@
 # Compare source amounts and delivery history without logging identifiers.
-retained(){
- docker exec -i "$report_db_id" sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -uprobe -BN consent' <<'SQL'
-SELECT state,COUNT(*),BIT_XOR(CRC32(ticket)) FROM synthetic_handoff GROUP BY state ORDER BY state;
-SQL
- for side in "$supply" "$demand";do
-  table=publisher_payable_ledger
-  if [ "$side" = "$demand" ];then table=advertiser_spend_ledger;fi
-  echo "SELECT COUNT(*),SUM(amount_micros) FROM $table GROUP BY tenant_id ORDER BY tenant_id" | docker exec -i "$side" sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -uprobe -BN "$MARIADB_DATABASE"'
- done
-}
+. ./erase-store.inc
 retained > "$PRIVATE_ASSETS/retained.before"
 # Require one fully drained tombstone and one unresolved control.
 state=$(docker exec "$report_db_id" sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -uprobe -BN consent -e "SELECT count(*) FROM synthetic_consent WHERE denied=1 AND deny_epoch=2 AND measurement_bytes IS NULL AND scope_bytes IS NULL"')
@@ -21,14 +12,7 @@ for format in TSV CSV;do
  grep -q 'SELECT ON default.metrics.*ACCESS_DENIED' "$PRIVATE_ASSETS/$format.err"
 done
 echo "CREATE TABLE erase_journal(claim String,status String,proof String) ENGINE=MergeTree ORDER BY (claim,status)" | shadow
-INTENT_PASSWORD=$(openssl rand -hex 24)
-receiver=$(docker run --rm -d -p 127.0.0.1::3306 -e MARIADB_RANDOM_ROOT_PASSWORD=1 -e MARIADB_DATABASE=receiver -e MARIADB_USER=probe -e MARIADB_PASSWORD="$INTENT_PASSWORD" mariadb:13.1)
-ids="$ids $receiver"
-wait_db "$receiver"
-apply_sql "$receiver" receiver.sql
-INTENT_ADDR=$(docker port "$receiver" 3306/tcp)
-export INTENT_PASSWORD INTENT_ADDR
-export CONSENT_PASSWORD="$RBAC_LIVE_PASSWORD" CONSENT_SQL="$REPORT_DB" CONSENT_CACHE="$DELIVERY_ADDR"
+start_intent_store
 go test -tags consentlive,reportlive -race -count=1 -covermode=atomic -coverprofile="$PRIVATE_ASSETS/erase.out" -v -run '^TestEraseDelivery$' ../../../dmp/internal/dmp/application/consent
 expected=2
 receipts=1

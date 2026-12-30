@@ -27,7 +27,7 @@ func TestEraseQueue(t *testing.T) {
 		}
 		return ed25519.Sign(key, deletionProof(target, claim)), nil
 	}
-	q := eraseQueue{a, k.SubjectRef, k.Scope, pub, exchange}
+	q := eraseQueue{a, k.SubjectRef, k.Scope, pub, exchange, false}
 	must(t, q.step(ctx))
 	must(t, b.BeginDeny(ctx, s.SubjectRef))
 	wrong := q

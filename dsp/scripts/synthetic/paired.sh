@@ -16,6 +16,8 @@ run(){
 }
 run paired TestPairedAdmission
 grep 'PASS paired ClickHouse counts and amounts' "$tmp/paired.log"
+grep '^--- PASS: TestPairedErase (' "$tmp/paired.log"
+grep 'PASS isolated paired aggregate' "$tmp/paired.log"
 run admission TestReportAdmission
 paired_out=$(awk '/^Synthetic objects /{print $3}' "$tmp/paired.log")
 base_out=$(awk '/^Synthetic objects /{print $3}' "$tmp/admission.log")

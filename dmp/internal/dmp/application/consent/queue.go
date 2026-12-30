@@ -17,6 +17,7 @@ type eraseQueue struct {
 	subject, scope string
 	key            ed25519.PublicKey
 	exchange       exchangeErase
+	paired         bool
 }
 
 func (q eraseQueue) step(ctx context.Context) error {
@@ -27,12 +28,15 @@ func (q eraseQueue) stepAction(ctx context.Context, action Action) error {
 	err := q.a.db.QueryRowContext(ctx, `SELECT w.deny_epoch FROM synthetic_withdrawal_task w
  JOIN synthetic_consent c USING (tenant,subject_ref,deny_epoch)
  WHERE w.tenant=? AND w.subject_ref=? AND w.scope_digest=? AND w.action=?
- AND w.state='pending' AND c.denied=1 AND c.deny_requested=1 LIMIT 1`, k.Tenant, k.SubjectRef, k.Scope, k.Action).Scan(&k.DenyEpoch)
+ AND (w.paired_ticket IS NOT NULL)=? AND w.state='pending' AND c.denied=1 AND c.deny_requested=1 LIMIT 1`, k.Tenant, k.SubjectRef, k.Scope, k.Action, q.paired).Scan(&k.DenyEpoch)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if q.paired {
+		return q.a.executePairedErase(ctx, k, q.key, q.exchange)
 	}
 	return q.a.executeErase(ctx, k, q.key, q.exchange)
 }

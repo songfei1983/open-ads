@@ -124,7 +124,7 @@ func TestEraseDelivery(t *testing.T) {
 	}
 	retry := startEraser(t, b, k, server, client, false)
 	if os.Getenv("LOSE_WITNESS") == "yes" {
-		q := eraseQueue{b, k.SubjectRef, k.Scope, pub, retry.eraseExchange}
+		q := eraseQueue{b, k.SubjectRef, k.Scope, pub, retry.eraseExchange, false}
 		for range 2 {
 			if !errors.Is(q.step(ctx), ErrPending) {
 				t.Fatal("zero rows incorrectly confirmed")
