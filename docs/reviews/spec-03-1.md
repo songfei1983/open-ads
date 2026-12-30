@@ -357,3 +357,17 @@ d275ff65634d218f3b303dc692f48a93504dc19f。DMP consent 包执行 `go test -race 
 - make lint、五模块 vet、扩展标签 vet/lint（tagvet.cmd 与 taglint.cmd）、migration-check、部署脚本 91 项、actionlint 1.7.12 四个安全工作流、DSP Linux 构建通过。Console npm test 16/16、make ui、UI 37/37、consoleui race、两端 npm audit 0。默认 govulncheck 1.8.0 用 Go 1.26 构建，源码扫描失败。用本地缓存按 CI 版本 1.10.0 重建，make vulnerability-check 五模块含测试和 E2E 四个二进制扫描均未报告漏洞。
 - **独立模块整理仍有缺口。** 五模块 go mod verify 通过。GOWORK=off GOPROXY=off go mod tidy -diff 在 identity、dmp、console 通过，SSP 缺本地 dsp/measurementtest，DSP 缺本地 dmp/synthetic。仅在临时 modfile 添加相对映射并整理后，两者 verify 和 tidy -diff 通过。SSP 需对齐 DSP 的 x/image、x/sys、x/text。仓库模块声明未改，不能将临时文件验证计作原始五模块 tidy 全绿。
 - 仅本地合成证据。HTTP 报表正文、实际导出和生产接入保持关闭。未验远端 CI、真实外部身份或资金、全域物理删除、独立机压测及发布审批，不标记生产 Verified 或 R0。
+
+### 2026-12-30 模块解耦与统一复验
+
+- 16b641c 给 DSP 增加仓库内 DMP 测试映射，Docker 构建只另复制 DMP 模块声明。独立 Linux 构建、control/conversion race、五模块 verify 通过，当时 tidy 4/5。日志 /tmp/oa03mod.0g5atN7b/final.log。临时反向引入 DSP 会改变 SSP Linux 二进制的 sys/text 版本，因此未采用。
+- 812ce55 的 measurementlive 独立 bidder 使用真实 DSP HTTP adapter。三项 race 覆盖 85.7%，vet、lint 通过。回环进程实测未签名 401、单次状态和空报告、再次读取排空及访问日志。该步尚未切换 SSP。
+- **统一实测候选 ff20b4a1d89b456b3a58b45b69546c39a88c4175**。相对 ca2c9e8 共 131 文件 +10774/−20。SSP 两个测试通过回环 HTTP 调用独立助手，保留请求签名、状态、次数、链结构与日志断言。consent.sh 在私有目录预构建助手，媒体子进程从自身文件旁启动，不再使用 SSP 临时 modfile。标准输入给定合成链和读取指令，标准输出限 128 KiB，日志限 64 KiB，超时或子进程异常退出均失败。
+- 15:58–16:06 JST 独立克隆与临时容器，原始目录 /tmp/oa03final.QERW2m6O，status 43 项命令均退出 0，含依赖准备及覆盖采样。按文件前缀查 .cmd、.time 和 .log，子日志由 Evidence 或 Synthetic objects 定位。原 go.work.sum SHA-256 仍为 8672f2dd8115983c4dba63ee0b0a885aeae967d330cf694199108ee62bf3dcec，运行容器名单前后一致。
+- modules.log 使用 GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly 对仓库原始五模块逐个 go mod tidy -diff 和 go mod verify，均 5/5。SSP、DSP 独立 CGO_ENABLED=0 GOOS=linux 构建成功。go version -m 的 SSP dep 行与变更前 Linux 基线逐行一致，未升级生产依赖。
+- make coverage 和 make coverage-integration 均带 COVERAGE_FLAGS=--check，逐包 85% 门槛 43/43、35/35，总计 13657/16650 和 12232/14696。GOFLAGS="-mod=readonly -count=1" make test 五模块 race 611 次顶层通过，84 项环境跳过按包和测试名核对，83 项在真实集成通过，1 项独立 Jaeger 通过，见 skips.tsv。真实集成 622 项零跳过。nonceprobe 两轮 10 次通过。RBAC live 31 项 728/806。
+- 原 16 项用 run-e2e.py --revision HEAD --check-scenarios，mandatory_missing 空，浏览器 3/3，api_substitutes=false。e2e-run/summary.json SHA-256 311c009d403091f48905bf6809af2768cf8b9452dfdf08178963b041b9b129b8。SPEC-02 owner、agency（7 阶段 13 顶层）、publisher、finance 四个 runner 全通过。
+- SPEC-03 #1、#4 使用 attribution.sh、paired.sh。$TMPDIR/attribution.l3q9tprm 和 $TMPDIR/tmp.1pB8fx8c3f 的 orders、withdraw、unknown、tasks、consent、paired、admission 日志分别 2/3/3/21/23/3/2 次顶层通过，无失败或跳过，含重复准备。真实写后强杀、一次插入两次 GET、撤回 1→0、留存文件 cmp、最小聚合 0.5/0.002/2.5 通过。#2 TestSingleImpHTTP 10/10 子例。#3 projection.sh 和 worker.sh --measurement 通过，两次 SIGKILL 后恢复，TestJointProjection 三阶段通过。**同一 SHA 本地合成 24/24**，复测和采样未重复计数。
+- 按上一轮相同语句块规则，只读汇总本轮真实 profile。RBAC 758/836，DMP control 692/732，DSP HTTP 479/559、control 1778/1974、decision 230/263、lease 1262/1363，SSP HTTP 614/718、control 1629/1839、ledger 622/674、synthetic 35/40。单独 measurementlive 的 SSP HTTP 83.4%，纳入对应媒体进程 538/622。DSP 接收 428/501、SSP 收件 77/85、consentlive 295/343、跨场景 consent 483/539、unlink 35/40、cohort 56/61、DMP synthetic 126/144、projection 102/115、watermark 25/26、conversion 100/105、投影 ledger 651/708。独立 DSP helper 85.7%。汇总脚本副本保存审批超时，以上数据从本轮 profile 直接复算。
+- make lint、五模块 vet、扩展标签 vet/lint、migration-check、部署脚本 91 项、actionlint 四工作流通过。Console 16/16、UI 37/37、consoleui race、两端 npm audit 0。govulncheck v1.10.0 五模块含测试及四个实际 E2E 二进制均未报告漏洞。
+- 本次仅本地合成。未验远端 CI、生产镜像、真实外部身份或资金、独立机压测、全域物理删除及发布审批。实际导出、HTTP 报表正文及生产入口保持关闭，未标记生产 Verified 或 R0。
