@@ -261,3 +261,7 @@ UTC 候选 `9656b79313a6c9681c909d126f75be98a1876f9e` 初测缺 occurred_at 未�
 
 - 独立合成 mTLS GET /report，固定租户、活动、计量用途及请求摘要。真实点击和签名订单后，未授计量许可、自报租户、缺来源均 403 unknown。独立许可后真实 SSP/DSP 待确认时 202 pending/sequence。两边各两条实际投影至 ClickHouse 后仍缺可信事件时间证明，202 pending/event-time。DMP 撤回排空后 403 unknown。六次响应均无正文，交付回调未触发，无新增 handoff（已有订单交付）。
 - 该入口仅做准入，不计算或导出。既有离线双读仅作静态对照，本次未重跑。未实现时间证明签发、成熟窗口成功放行或生产接入，冻结仍 2/4。
+
+### 03.4 单源封闭元数据契约
+
+b474bb70365e9077cb277bcd712aaa4d5b4a458b 在 identity 模块用 GOWORK=off、GOFLAGS=-mod=readonly、GOPROXY=off 复验。运行 `go test -race -count=1 -tags projectionlive,financeprojection -v ./watermark`，TestSealBinding、TestWindow 2/2，通过同标签 go vet 和 golangci-lint。仅校验租户、来源、UTC 区间、tail 及非零修订一致性，不证明来源已封闭。
