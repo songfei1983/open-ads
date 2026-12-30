@@ -13,6 +13,7 @@ import (
 const brandChain = `{"schain":{"ver":"1.0","complete":1,"nodes":[{"asi":"a.test","sid":"one","hp":1},{"asi":"b.test","sid":"two","hp":0}]}}`
 
 func TestPaidBrand(t *testing.T) {
+	var cases [2]paidCase
 	var observed [2]chan identity.BrandFrame
 	p, pair, flows, _, _ := paidPairWith(t, brandChain, func(i int, p *workerProbe, plan DeliveryPlan, r *synthetic.Route) {
 		observed[i] = make(chan identity.BrandFrame, 2)
@@ -48,7 +49,9 @@ func TestPaidBrand(t *testing.T) {
 		if receipt != f.Digest() {
 			t.Fatal("receipt mismatch")
 		}
+		cases[i] = paidCase{plan: plan, event: event, frame: f, bid: flows[i].winner, receipt: receipt}
 	}
+	reviewPaid(t, p, flows, cases)
 }
 
 func paidEvent(t *testing.T, p *workerProbe, plan DeliveryPlan, bid string, f identity.BrandFrame) [16]byte {

@@ -17,3 +17,5 @@ export CONSENT_SQL CONSENT_CACHE="$DELIVERY_ADDR" CONSENT_PASSWORD="$RBAC_LIVE_P
 export DSP_INBOX_BIN="$PRIVATE_ASSETS/inbox" PAID_AUTHORITY="$PRIVATE_ASSETS/authority"
 go test -tags qualitylive,consentlive -race -covermode=atomic -cover -c -o "$DSP_INBOX_BIN" ../../internal/dsp/adapter/http
 go -C ../../../dmp test -tags qualitylive,consentlive,paidbrand -race -c -o "$PAID_AUTHORITY" ./internal/dmp/application/consent
+apply_sql "$iam" ../../../identity/rbac/ticket.sql
+apply_sql "$supply" ../../../ssp/scripts/synthetic/ticket.sql
