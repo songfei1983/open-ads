@@ -2,7 +2,7 @@
 for table in synthetic_raw synthetic_events; do
  checks=$(project_sql <<SQL
 SELECT countIf(NOT JSONExtractBool(payload,'synthetic')),
- countIf(NOT hasAll(['schema_version','source','tenant','event_id','event_type','auction_id','imp_id','bid_id','currency','amount_micros','occurred_at','received_at','config_version','policy_version','model_version','experiment_version','consent_decision_ref','conversion_event_id'], JSONExtractKeys(payload))),
+ countIf(NOT hasAll(['synthetic','schema_version','source','tenant','event_id','event_type','auction_id','imp_id','bid_id','currency','amount_micros','occurred_at','received_at','config_version','policy_version','model_version','experiment_version','consent_decision_ref','conversion_event_id'], JSONExtractKeys(payload))),
  countIf(NOT JSONHas(payload,'consent_decision_ref') OR toString(JSONType(payload,'consent_decision_ref'))!='Null'),
  countIf(multiSearchAny(payload,['synthetic-sports','secret@example.test','192.0.2.7','receipt-canary','consent-canary'])) FROM $table
 SQL
