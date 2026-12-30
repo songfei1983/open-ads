@@ -36,6 +36,17 @@ func (g *ContextGrant) valid(key tg.Edition, seat string, body []byte, now time.
 // It reuses seat authorization, replay fencing and decision input conversion.
 // No result other than a no-bid is disclosed to a seat.
 func (s *Server) TargetPreview(key tg.Edition, book *decision.PreviewBook, current func() *ContextGrant, observe func(bool)) http.Handler {
+	return s.AuditPreview(key, book, current, func(_ decision.Request, _ tg.Query, _ tg.Snapshot, result decision.PreviewResult) {
+		if observe != nil {
+			observe(result.Winner.Candidate)
+		}
+	})
+}
+
+// PreviewAudit runs locally after the second grant check; never serialize inputs.
+type PreviewAudit func(decision.Request, tg.Query, tg.Snapshot, decision.PreviewResult)
+
+func (s *Server) AuditPreview(key tg.Edition, book *decision.PreviewBook, current func() *ContextGrant, observe PreviewAudit) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /openrtb2/bid", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -73,7 +84,7 @@ func (s *Server) TargetPreview(key tg.Edition, book *decision.PreviewBook, curre
 			return
 		}
 		q := tg.Query{Edition: key, Opportunity: g.Opportunity, At: now}
-		candidate, valid := preview(r, book, input, q, &g, body)
+		result, signals, valid := preview(r, book, input, q, &g, body)
 		if !valid {
 			w.WriteHeader(400)
 			return
@@ -83,7 +94,7 @@ func (s *Server) TargetPreview(key tg.Edition, book *decision.PreviewBook, curre
 			return
 		}
 		if observe != nil {
-			observe(candidate)
+			observe(input, q, signals, result)
 		}
 		writeJSON(w, 200, map[string]any{"id": input.ID, "nbr": 2})
 	})
@@ -132,22 +143,22 @@ func (g ContextGrant) parse(body []byte) (tg.Snapshot, bool) {
 	return tg.Snapshot{Source: "synthetic", Tenant: g.Tenant, Opportunity: g.Opportunity, From: g.From, Until: g.Until, Values: values}, true
 }
 
-func preview(r *http.Request, book *decision.PreviewBook, input decision.Request, q tg.Query, g *ContextGrant, body []byte) (bool, bool) {
+func preview(r *http.Request, book *decision.PreviewBook, input decision.Request, q tg.Query, g *ContextGrant, body []byte) (decision.PreviewResult, tg.Snapshot, bool) {
 	key := q.Edition
 	var allowed, valid bool
+	var signals tg.Snapshot
 	src := tg.Source{
 		Authorize: func(_ tg.Query, fields []string) bool {
 			allowed = strings.Join(fields, ",") == g.Fields
 			return allowed
 		},
 		Read: func(_ tg.Query, _ []string) (tg.Edition, tg.Snapshot) {
-			signals, parsed := g.parse(body)
-			valid = parsed
+			signals, valid = g.parse(body)
 			return key, signals
 		},
 	}
 	result, err := book.Preview(r.Context(), input, q, src)
-	return result.Winner.Candidate, err == nil && allowed && valid
+	return result, signals, err == nil && allowed && valid
 }
 
 func (g ContextGrant) stillCurrent(latest *ContextGrant) bool {

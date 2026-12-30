@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"github.com/songfei1983/open-ads/dsp/internal/dsp/decision"
 	"io"
 	"log/slog"
 	"net/http"
@@ -102,10 +103,14 @@ func TestPublishedTargetPreview(t *testing.T) {
 
 func signedPreview(t *testing.T, s *SQLStore, p *approvedPreview, currency string, wrong bool) func(int, bool) {
 	t.Helper()
+	return sendPreview(t, s, p, currency, wrong, "USA", nil)
+}
+func sendPreview(t *testing.T, s *SQLStore, p *approvedPreview, currency string, wrong bool, country string, audit adapter.PreviewAudit) func(int, bool) {
+	t.Helper()
 	const secret = "seat-a-secret-0123456789abcdefghijklmnopqrstuvwxyz"
 	var opportunity tg.ID
 	rand.Read(opportunity[:])
-	body := `{"id":"` + hex.EncodeToString(opportunity[:]) + `","cur":["` + currency + `"],"imp":[{"id":"1","banner":{"w":300,"h":250}}],"device":{"devicetype":4,"os":"iOS","osv":"17.1","language":"en","carrier":"test-a","geo":{"country":"USA","region":"CA"}}}`
+	body := `{"id":"` + hex.EncodeToString(opportunity[:]) + `","cur":["` + currency + `"],"imp":[{"id":"1","banner":{"w":300,"h":250}}],"device":{"devicetype":4,"os":"iOS","osv":"17.1","language":"en","carrier":"test-a","geo":{"country":"` + country + `","region":"CA"}}}`
 	server := adapter.NewServer(&config.Config{ServiceName: "dsp", BidTimeout: time.Second, InboundSignatureTTL: time.Minute, InboundSeats: []config.InboundSeat{{SeatID: "a", APIKey: secret}}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	now := time.Now().UTC()
 	grant := adapter.ContextGrant{Edition: p.key, Opportunity: opportunity, Digest: sha256.Sum256([]byte(body)), Seat: "a", From: now.Add(-time.Minute), Until: now.Add(time.Minute), Fields: "carrier,country,device,language,os,region,version"}
@@ -113,13 +118,16 @@ func signedPreview(t *testing.T, s *SQLStore, p *approvedPreview, currency strin
 		grant.Opportunity[0]++
 	}
 	var hits atomic.Int32
-	ts := httptest.NewServer(server.TargetPreview(p.key, p.book, func() *adapter.ContextGrant {
+	ts := httptest.NewServer(server.AuditPreview(p.key, p.book, func() *adapter.ContextGrant {
 		if !s.previewCurrent(t.Context(), p) {
 			return nil
 		}
 		return &grant
-	}, func(ok bool) {
-		if ok {
+	}, func(r decision.Request, q tg.Query, snap tg.Snapshot, result decision.PreviewResult) {
+		if audit != nil {
+			audit(r, q, snap, result)
+		}
+		if result.Winner.Candidate {
 			hits.Add(1)
 		}
 	}))
@@ -159,7 +167,7 @@ func rejectDrift(t *testing.T, s *SQLStore, a previewStamp, raw []byte) {
 		t.Fatal("empty targeting")
 	}
 	other := controlStore(t)
-	if other.withdrawPreview(ctx, &approvedPreview{stamp: a}) == nil {
+	if other.withdrawPreview(ctx, &approvedPreview{key: tg.Edition{Tenant: a.Tenant}}) == nil {
 		t.Fatal("foreign withdrawal")
 	}
 	for _, edit := range []func(*previewStamp){

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"iter"
 	"slices"
+	"time"
 
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/domain"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/snapshot"
@@ -84,4 +85,13 @@ func (b *PreviewBook) Preview(ctx context.Context, r Request, q tg.Query, src tg
 	winner, err := b.engine.choose(ctx, &input, candidates, nil)
 	result.Winner = winner
 	return result, err
+}
+
+// LegacyPreviewEligible checks one original manifest row without index recall.
+func LegacyPreviewEligible(m *snapshot.Manifest, id string, r Request, at time.Time, allow []domain.WhiteListEntry) bool {
+	line := m.LineItems[id]
+	candidate := snapshot.Candidate{Item: line, Campaign: m.Campaigns[line.CampaignID], Creatives: m.Creatives}
+	in := decisionInput{req: r, now: at, domainName: normalizeDomain(r.SiteDomain), size: domain.BannerSize{Width: r.BannerWidth, Height: r.BannerHeight}}
+	_, reason := (FixtureDecisioner{Whitelist: allow}).eligible(&in, &candidate)
+	return reason == ""
 }

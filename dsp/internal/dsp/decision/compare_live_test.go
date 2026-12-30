@@ -177,3 +177,19 @@ func comparePreview(t *testing.T, n int) {
 	}
 	t.Logf("seed=5001 n=%d requests=1000 scanned=%d recalled=%d eligible=%d empty=%d indexed_mean=%v reference_mean=%v", n, n*1000, recalled, matched, empty, indexed/1000, scan/1000)
 }
+
+func TestLegacyPreviewScope(t *testing.T) {
+	m := exampleManifest()
+	id := syntheticID(1)
+	addLine(m, id, 1)
+	allow := []domain.WhiteListEntry{{Host: "asset.test", MIME: "image/png"}}
+	req := contextRequest()
+	eligible := func() bool { return LegacyPreviewEligible(m, hex.EncodeToString(id[:]), req, time.Now().UTC(), allow) }
+	if !eligible() {
+		t.Fatal("expected original eligibility")
+	}
+	req.SiteDomain = "other.test"
+	if eligible() {
+		t.Fatal("bypassed domain restriction")
+	}
+}
