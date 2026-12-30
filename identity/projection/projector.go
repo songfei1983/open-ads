@@ -62,6 +62,9 @@ func (r projectionRow) valid(ctx context.Context, tx *sql.Tx, p *Projector) erro
 	if !ok || key != (identity.EventKey{Tenant: p.tenantID, Source: p.source, EventID: r.id}) || string(f["synthetic"]) != "true" || string(f["consent_decision_ref"]) != "null" {
 		return ErrQuarantined
 	}
+	if p.source == "ssp" && string(f["event_type"]) == `"click"` {
+		return anonymousClick(f)
+	}
 	if p.source == "ssp" {
 		if string(f["event_type"]) != `"impression"` {
 			return ErrQuarantined
@@ -204,4 +207,17 @@ func (p *Projector) query(ctx context.Context, statement string) ([]byte, error)
 		return nil, errUnconfirmed
 	}
 	return b, nil
+}
+
+// Anonymous clicks carry neither billing fields nor attribution identifiers.
+func anonymousClick(f map[string]json.RawMessage) error {
+	for _, name := range strings.Fields("auction_id imp_id bid_id config_version policy_version experiment_version model_version consent_decision_ref") {
+		if string(f[name]) != "null" {
+			return ErrQuarantined
+		}
+	}
+	if len(f) != 16 || !bytes.Equal(f["occurred_at"], f["received_at"]) {
+		return ErrQuarantined
+	}
+	return nil
 }

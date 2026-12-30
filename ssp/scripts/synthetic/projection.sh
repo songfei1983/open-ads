@@ -8,8 +8,8 @@ run_source() (
 out="$root/$1"
 mkdir "$out"
 case "$1" in
- ssp) db=supply; pkg=../../internal/ssp/ledger; set -- ../../migrations/*.up.sql projection.sql ;;
- dsp) db=demand; pkg=../../../dsp/internal/dsp/conversion; set -- ../../../dsp/migrations/000001_init_dsp_schema.up.sql ../../../dsp/migrations/000008_dsp_conversion.up.sql ../../../dsp/scripts/synthetic/projection.sql ;;
+ ssp) db=supply; module=../..; pkg=./internal/ssp/ledger; tags=projectionlive,financeprojection; set -- ../../migrations/*.up.sql projection.sql seal.sql ;;
+ dsp) db=demand; module=../../../dsp; pkg=./internal/dsp/conversion; tags=projectionlive; set -- ../../../dsp/migrations/000001_init_dsp_schema.up.sql ../../../dsp/migrations/000008_dsp_conversion.up.sql ../../../dsp/scripts/synthetic/projection.sql ;;
  *) exit 2 ;;
 esac
 
@@ -43,10 +43,10 @@ for f in "$@"; do
 done
 query < analytics.sql
 run(){
- if ! go test -tags projectionlive -race -count=1 -covermode=atomic -coverpkg="$pkg",github.com/songfei1983/open-ads/identity/projection -coverprofile="$out/$1.out" -run "$2" -v "$pkg" >"$out/$1.log" 2>&1;then
+ if ! go -C "$module" test -tags "$tags" -race -count=1 -covermode=atomic -coverpkg="$pkg",github.com/songfei1983/open-ads/identity/projection -coverprofile="$out/$1.out" -run "$2" -v "$pkg" >"$out/$1.log" 2>&1;then
  tail -22 "$out/$1.log";exit 1
  fi
- grep -E 'PASS: TestProjection|coverage:' "$out/$1.log"
+ grep -E 'PASS: Test(Projection|Supply)|coverage:' "$out/$1.log"
  if grep -q -- '--- SKIP:' "$out/$1.log";then exit 1;fi
 }
 unset PROJECTION_RESTART
@@ -54,11 +54,12 @@ run before 'Test'
 docker restart "$sql" "$ch" >/dev/null
 ready
 export PROJECTION_RESTART=yes
-run after '^TestProjectionRecovery$'
+run after '^Test(ProjectionRecovery|SupplySeal)$'
 if [ "$db" = demand ];then
  set -- TestProjectionRollback TestProjectionVersions TestProjectionQuarantine TestProjectionRecovery
 else
- set -- TestProjectionAckFence TestProjectionQuarantine TestProjectionCommit TestProjectionRecovery
+ grep -q -- "--- PASS: TestSupplySeal (" "$out/after.log"
+ set -- TestSupplySeal TestSupplyUnmatched TestSupplyClickMinimization TestProjectionAckFence TestProjectionQuarantine TestProjectionCommit TestProjectionRecovery
 fi
 for name in "$@";do
  grep -q -- "--- PASS: $name (" "$out/before.log"
@@ -78,3 +79,4 @@ run_source dsp
 gate '/ssp/internal/ssp/ledger/' "$root"/ssp/*.out
 gate '/dsp/internal/dsp/conversion/' "$root"/dsp/*.out
 gate '/identity/projection/' "$root"/ssp/*.out "$root"/dsp/*.out
+gate '/ssp/internal/ssp/ledger/seal.go:' "$root"/ssp/*.out

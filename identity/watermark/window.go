@@ -77,7 +77,9 @@ func prefix(ctx context.Context, db Reader, tenant, source string) uint64 {
  AND BINARY JSON_EXTRACT(o.payload,'$.synthetic')='true'
  AND BINARY JSON_EXTRACT(o.payload,'$.source')=JSON_QUOTE(?)
  AND BINARY JSON_EXTRACT(o.payload,'$.tenant')=JSON_QUOTE(?)
- AND BINARY JSON_EXTRACT(o.payload,'$.currency')='"USD"'
+ AND CASE WHEN BINARY JSON_EXTRACT(o.payload,'$.event_type')='"click"' THEN
+     BINARY JSON_EXTRACT(o.payload,'$.source')='"ssp"' AND JSON_CONTAINS_PATH(o.payload,'one','$.currency','$.amount_micros')=0
+     ELSE BINARY JSON_EXTRACT(o.payload,'$.currency')='"USD"' END
  AND BINARY JSON_EXTRACT(o.payload,'$.event_id')=JSON_QUOTE(LOWER(HEX(o.event_id)))
  THEN 1 END)=s.tail`, tenant, source, tenant).Scan(&tail)
 	if err != nil {

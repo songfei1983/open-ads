@@ -26,3 +26,8 @@ func (s SealBinding) Matches(current SealBinding) bool {
 func ConfirmedDSP(ctx context.Context, tx *sql.Tx, v SealBinding) bool {
 	return v.Source == "dsp" && v.Tail > 0 && prefix(ctx, tx, v.Tenant, v.Source) == v.Tail
 }
+
+// ConfirmedSSP checks impressions and money-free clicks on the locked stream.
+func ConfirmedSSP(ctx context.Context, tx *sql.Tx, v SealBinding) bool {
+	return v.Source == "ssp" && v.Tail > 0 && prefix(ctx, tx, v.Tenant, v.Source) == v.Tail
+}
