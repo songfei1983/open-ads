@@ -128,3 +128,23 @@ TestPublishedSlate 实际发布三行，含 v1/v2 同价及高价排除行。二
 真实 MariaDB 两池并发同事件仅提交一次；正反顺序分池顺序调用。跨午夜只计实际日三层，未知超时占用，完整无事件证明释放后仅多一空位。错误释放后在次日重新填满 3 个位置，再收原有效事实，实查 line committed_after=4、cap_at_commit=3、overage=1，三层共12条实际分配，重复不增。回执 AFTER INSERT 故障回滚计数、状态与回执。COMMIT 未送达与 OK 丢失分别经新 SELECT-only 连接查得仍 held/零已用和 committed/三已用，保留 1 hold/6 分配。未验证结算跨进程崩溃或主从切换。
 
 日志 /tmp/oa053g.CVPb7Dun。red 缺类型、first 多余导入、second/third/fourth 复杂度与静态检查问题、conflict-red 缺隔离表，均已修正。最终 SHA 在新建隔离 MariaDB 13.1 的 frequency_live 导入 testdata/frequency.sql。GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，在 dsp/internal/dsp/frequency 执行 go test -tags frequencylive -count=1 -race -v -coverprofile=$d/final.out .、go vet -tags frequencylive .、golangci-lint run --build-tags frequencylive .。final.log 顶层 24/24 零跳过，91.3%，settle_live.go 106/120、store_live.go 106/119；final.vet、final.lint 通过。临时容器已停止。仍待真实 SSP 终态认证及契约对齐、DMP 独立许可、Valkey 重建和预算协同，B 不计，完整业务 0/3。
+
+### 05.3h — isolated signed SSP terminal → DSP settlement
+
+Tested code `57472494aaca13456080989fc152e7efb359358a`. Only frequencylive, paired test additionally requires frequencypair. The DSP test starts an independent race-built SSP binary. Its private inherited pipes pin the per-process Ed25519 public key and exact registration before allowing the SSP to proceed. An untrusted packet cannot set that key or registration. Fixed-width, domain-separated v1 binds issuer, seat, tenant, opportunity, auction, imp, bid, hold hash, generation, policy, latest issue, upper bound, source/token/claims digests, deadline, terminal kind, event/proof ID and UTC ns. Synthetic IDs are canonical 32-hex. Signing queries the locked durable fact with nil clock. Neither an unregistered nor an open opportunity signs. No raw subject or token on the proof port.
+
+* Real loopback signed impression 202 then 200. SSP delivery/payable/outbox/acceptance each remain one through repeated signing. DSP recomputes the original hold, commits three actual midnight allocations of six and replays the same result through a new pool.
+* Durable no-event seal with full skew coverage releases once, expired first report 400 and zero SSP rows. A signed token ending 1 ns short, even sealed at the upper bound, leaves phase held, one hold and six allocations. Wrong event, seat and policy fail. Wire tests mutate every packet byte and separately sign mismatched scopes and invalid times.
+* Initial red missing contract/issuer/adapter, then two test complexity lint failures fixed by extracting helpers. Final race top-level 1 identity + 61 SSP + 25 DSP, zero skips, paired subcases 3/3 included. Coverage identity/frequencyproof 95.0%, SSP ledger 701/765 (91.63%), render 340/377 (90.19%) by union of identical blocks in combined coverpkg profile, DSP frequency 91.6%. Matching tagged go vet and golangci-lint run --build-tags passed.
+* Local evidence /tmp/oa053h.twfsrdkC/ (check, final.check, final.log, ssp/{run,final.log,final.out,cov}, dsp/{pair,final.log,final.out}, wire-red, ssp/red, dsp/red). Ran `bash /tmp/oa053h.twfsrdkC/check final` with GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly. Dedicated MariaDB frequency_supply and frequency_live, existing SSP migrations plus each package testdata/frequency.sql, isolated test DSNs including DSP read-only recovery. Stopped both owned containers.
+
+Equivalent commands from module roots with isolated test env loaded and tmp directory $d:
+
+```sh
+(cd identity && go test -race -tags frequencylive -count=1 -v -coverprofile=$d/final.out ./frequencyproof)
+export FREQUENCY_SSP_BIN=$d/issuer.test
+(cd ssp && go test -tags frequencylive -count=1 -race -v -coverpkg=./internal/ssp/ledger,./internal/ssp/render -coverprofile=$d/ssp/final.out ./internal/ssp/ledger ./internal/ssp/render && go test -race -tags frequencylive -c -o "$FREQUENCY_SSP_BIN" ./internal/ssp/render)
+(cd dsp/internal/dsp/frequency && go test -tags frequencylive,frequencypair -count=1 -race -v -coverprofile=$d/dsp/final.out .)
+```
+
+B remains open. No network key provisioning, mTLS, persistent pin recovery across issuer restart, cross-service commit-loss orchestration, actual bidding, DMP permission, budget or Valkey integration tested here. Unknown outcomes require lookup only. No production path enabled.
