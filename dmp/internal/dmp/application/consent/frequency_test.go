@@ -14,7 +14,7 @@ func frequencyFixture(t *testing.T) (*Synthetic, *Synthetic, Frequency) {
 	s.Tenant = "frequency-test"
 	a, b := replica(t, s, k), replica(t, s, k)
 	must(t, a.Recover(t.Context()))
-	return a, b, Frequency{Subject: [32]byte{1}, Seat: [16]byte{2}, Opportunity: [16]byte{3}, Auction: [16]byte{4}, Imp: [16]byte{5}, Generation: 6, Policy: 7, Revision: 8, Epoch: 9, Until: time.Now().UTC().Add(40 * time.Second).Truncate(time.Microsecond)}
+	return a, b, Frequency{Hold: [32]byte{77}, Subject: [32]byte{1}, Seat: [16]byte{2}, Opportunity: [16]byte{3}, Auction: [16]byte{4}, Imp: [16]byte{5}, Generation: 6, Policy: 7, Revision: 8, Epoch: 9, Until: time.Now().UTC().Add(40 * time.Second).Truncate(time.Microsecond)}
 }
 
 func TestFrequencyGrant(t *testing.T) {
@@ -41,7 +41,7 @@ func TestFrequencyGrant(t *testing.T) {
 	wrong.NormalizedDigest = s.SubjectRef
 	rejectFrequency(t, b, wrong, d, sig)
 	for _, change := range []func(*Frequency){
-		func(x *Frequency) { x.Seat[0]++ }, func(x *Frequency) { x.Subject[0]++ }, func(x *Frequency) { x.Opportunity[0]++ },
+		func(x *Frequency) { x.Hold[0]++ }, func(x *Frequency) { x.Seat[0]++ }, func(x *Frequency) { x.Subject[0]++ }, func(x *Frequency) { x.Opportunity[0]++ },
 		func(x *Frequency) { x.Auction[0]++ }, func(x *Frequency) { x.Imp[0]++ }, func(x *Frequency) { x.Generation++ },
 		func(x *Frequency) { x.Policy++ }, func(x *Frequency) { x.Revision++ }, func(x *Frequency) { x.Epoch++ }, func(x *Frequency) { x.Until = x.Until.Add(time.Microsecond) },
 	} {

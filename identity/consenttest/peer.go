@@ -22,6 +22,8 @@ import (
 )
 
 type Setup struct {
+	FrequencyDigest             [32]byte
+	FrequencyUntil              int64
 	Client, Server, Key         []byte
 	Ticket, Tenant, AudienceKey string
 	Drop                        bool
