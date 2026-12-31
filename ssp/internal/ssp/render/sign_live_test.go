@@ -53,7 +53,11 @@ func registerIssuer(t *testing.T, f *sample, r p.Route, mode string, dec *json.D
 	if _, err = issue(); err == nil {
 		t.Fatal("unregistered")
 	}
-	if err = f.tracker.RegisterFrequency(t.Context(), f.scope, f.sealed, func() time.Time { return f.scope.LatestIssue }); err != nil {
+	clock := func() time.Time { return f.scope.LatestIssue }
+	if mode == "history" {
+		clock = time.Now
+	}
+	if err = f.tracker.RegisterFrequency(t.Context(), f.scope, f.sealed, clock); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = issue(); err == nil {
@@ -108,6 +112,12 @@ func TestFrequencyIssuer(t *testing.T) {
 }
 func finishIssuer(t *testing.T, f *sample, mode string) int {
 	c := f.scope.Expected
+	if mode == "history" {
+		time.Sleep(time.Until(f.scope.LatestIssue))
+		f.send(t, time.Now().UTC(), f.sealed, c.EventKey(), 202)
+		f.send(t, time.Now().UTC(), f.sealed, c.EventKey(), 200)
+		return 1
+	}
 	if mode == "accepted" || mode == "" {
 		f.send(t, c.ExpiresAt.Add(-time.Second), f.sealed, c.EventKey(), 202)
 		f.send(t, c.ExpiresAt.Add(-time.Millisecond), f.sealed, c.EventKey(), 200)

@@ -68,15 +68,8 @@ func TestFrequencyBridge(t *testing.T) {
 	}
 	db := bridgeDB(t)
 	ctx := t.Context()
-	var v permit
-	if _, e := hex.Decode(v.ticket[:], []byte(os.Getenv("PLAN_TICKET"))); e != nil || len(os.Getenv("PLAN_TICKET")) != 64 {
-		t.Fatal("ticket")
-	}
-	var binding []byte
-	if e := db.QueryRowContext(ctx, "SELECT request_binding FROM frequency_inbox WHERE tenant=? AND ticket=? AND received=1 AND hold_digest=?", fmt.Sprintf("%x", r.Tenant), os.Getenv("PLAN_TICKET"), hold[:]).Scan(&binding); e != nil || len(binding) != 32 {
-		t.Fatal("missing authenticated receipt", e)
-	}
-	copy(v.binding[:], binding)
+	v := bridgePermit(t, db, r, hold)
+	phase := "held"
 	switch mode {
 	case "reserve":
 		cfg := configHash(r)
@@ -92,17 +85,21 @@ func TestFrequencyBridge(t *testing.T) {
 			t.Fatal("hold mismatch", e)
 		}
 		permitRow(t, db, r, v, true, false)
+	case "history":
+		history(t, db, r, v, hold)
+		phase = "committed"
 	case "closed":
+		phase = "committed"
 		permitRow(t, db, r, v, true, true)
 	default:
 		t.Fatal("missing action")
 	}
-	verifyRetained(t, db, r, v)
+	verifyRetained(t, db, r, v, phase)
 	if err := json.NewEncoder(os.Stdout).Encode(hold); err != nil {
 		t.Fatal(err)
 	}
 }
-func verifyRetained(t *testing.T, db *sql.DB, r Request, v permit) {
+func verifyRetained(t *testing.T, db *sql.DB, r Request, v permit, want string) {
 	t.Helper()
 	ctx := t.Context()
 	if _, e := v.reserve(ctx, db, r, r.Earliest); e == nil {
@@ -111,7 +108,18 @@ func verifyRetained(t *testing.T, db *sql.DB, r Request, v permit) {
 	if _, e := v.reserve(ctx, db, opportunity(r, 42), r.Earliest); e == nil {
 		t.Fatal("new opportunity")
 	}
-	if phase, e := inspect(ctx, db, r); e != nil || phase != "held" {
+	if want == "committed" {
+		plan, err := Build(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := receiptID(r, plan)
+		var n int
+		err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM fc_hold WHERE tenant=? AND opportunity=? AND receipt=? AND phase='committed'", r.Tenant[:], r.Opportunity[:], id[:]).Scan(&n)
+		if err != nil || n != 1 {
+			t.Fatal("original commit missing", err)
+		}
+	} else if phase, e := inspect(ctx, db, r); e != nil || phase != want {
 		t.Fatal("missing original hold", phase, e)
 	}
 	p, e := Build(r)
@@ -119,4 +127,19 @@ func verifyRetained(t *testing.T, db *sql.DB, r Request, v permit) {
 		t.Fatal(e)
 	}
 	countRows(t, db, r, 1, len(p.holds))
+}
+
+func bridgePermit(t *testing.T, db *sql.DB, r Request, hold [32]byte) permit {
+	t.Helper()
+	ctx := t.Context()
+	var v permit
+	if _, e := hex.Decode(v.ticket[:], []byte(os.Getenv("PLAN_TICKET"))); e != nil || len(os.Getenv("PLAN_TICKET")) != 64 {
+		t.Fatal("ticket")
+	}
+	var binding []byte
+	if e := db.QueryRowContext(ctx, "SELECT request_binding FROM frequency_inbox WHERE tenant=? AND ticket=? AND received=1 AND hold_digest=?", fmt.Sprintf("%x", r.Tenant), os.Getenv("PLAN_TICKET"), hold[:]).Scan(&binding); e != nil || len(binding) != 32 {
+		t.Fatal("missing authenticated receipt", e)
+	}
+	copy(v.binding[:], binding)
+	return v
 }

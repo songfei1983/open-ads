@@ -1,4 +1,4 @@
-//go:build frequencylive && frequencypair
+//go:build frequencylive && (frequencypair || frequencybridge)
 
 package frequency
 

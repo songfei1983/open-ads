@@ -41,7 +41,12 @@ sql=$(docker run --rm -d -p 127.0.0.1::3306 -e MARIADB_RANDOM_ROOT_PASSWORD=1 -e
 cache=
 inbox=
 dsp=
+supply=
+supply_sql(){
+ docker exec -i "$supply" sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -N -uprobe frequency_supply'
+}
 cleanup(){
+ if [ -n "$supply" ];then docker stop "$supply" >/dev/null;fi
  if [ -n "$dsp" ];then docker stop "$dsp" >/dev/null;fi
  if [ -n "$inbox" ];then docker stop "$inbox" >/dev/null;fi
  if [ -n "$cache" ];then docker stop "$cache" >/dev/null;fi
@@ -92,6 +97,18 @@ if [ "$profile" = consentlive,qualitylive ];then
  for name in Grant Binding Delivery Revoked Expired Drop Untrusted Media Uncertain; do grep -q "^--- PASS: TestBrand$name (" "$out/brand.log" || exit 1;done
 fi
 if [ "${1:-}" = --frequency ];then
+ export FREQUENCY_SSP_BIN="$out/issuer$(go env GOEXE)"
+ test_ssp -tags frequencylive -race -c -o "$FREQUENCY_SSP_BIN" ./internal/ssp/render
+ supply_pw=$(openssl rand -hex 24)
+ supply=$(docker run --pull never --rm -d -p 127.0.0.1::3306 -e MARIADB_RANDOM_ROOT_PASSWORD=1 -e MARIADB_DATABASE=frequency_supply -e MARIADB_USER=probe -e MARIADB_PASSWORD="$supply_pw" mariadb:13.1)
+ n=0
+ until docker exec "$supply" healthcheck.sh --connect --innodb_initialized >/dev/null 2>&1;do
+  n=$((n+1)); [ "$n" -lt 60 ] || exit 1
+  sleep 1
+ done
+ for migration in "$ssp"/migrations/*.up.sql;do supply_sql <"$migration";done
+ supply_sql <"$ssp/internal/ssp/ledger/testdata/frequency.sql"
+ export SSP_MARIADB_TEST_DSN="probe:$supply_pw@tcp($(docker port "$supply" 3306/tcp))/frequency_supply?parseTime=true"
  export FREQUENCY_PLAN_BIN="$out/plan$(go env GOEXE)"
  go -C "$dsp_module" test -race -tags consentlive,frequencylive,frequencybridge -c -o "$FREQUENCY_PLAN_BIN" ./internal/dsp/frequency
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/frequency.sql"
@@ -120,7 +137,15 @@ if [ "$profile" = consentlive,frequencylive ];then
  test "$(echo 'SELECT COUNT(*) FROM frequency_inbox WHERE closed=1' | dsp_sql)" = 4
  test "$(echo 'SELECT COUNT(*) FROM frequency_inbox WHERE received=1' | dsp_sql)" = 3
  test "$(echo 'SELECT COUNT(*) FROM fc_hold' | dsp_sql)" = 1
- test "$(echo "SELECT COUNT(*) FROM fc_hold h JOIN frequency_inbox i ON i.tenant=LOWER(HEX(h.tenant)) AND i.hold_digest=h.receipt WHERE i.closed=1 AND i.consumed=1 AND h.phase='held'" | dsp_sql)" = 1
+ test "$(echo "SELECT COUNT(*) FROM fc_hold h JOIN frequency_inbox i ON i.tenant=LOWER(HEX(h.tenant)) AND i.hold_digest=h.receipt WHERE i.closed=1 AND i.consumed=1 AND h.phase='committed'" | dsp_sql)" = 1
+ for tbl in ssp_delivery_event publisher_payable_ledger ssp_billable_outbox fc_acceptance;do
+  test "$(echo "SELECT COUNT(*) FROM $tbl" | supply_sql)" = 1
+ done
+ test "$(echo 'SELECT COUNT(*) FROM fc_fact' | dsp_sql)" = 1
+ accepted=$(echo 'SELECT HEX(tenant_id),HEX(hold_ref),HEX(opportunity),HEX(event_id),accepted_ns FROM fc_acceptance' | supply_sql)
+ committed=$(echo "SELECT HEX(h.tenant),HEX(h.receipt),HEX(h.opportunity),HEX(f.event_id),f.fact_at FROM fc_fact f JOIN fc_hold h USING(tenant,opportunity) WHERE f.kind='accepted'" | dsp_sql)
+ test -n "$accepted" && test "$accepted" = "$committed" || exit 1
+ echo 'SSP/DSP historical acceptance matched once'
  awk 'NF==3 && /frequency_inbox.go:/{n[$1]=$2;if($3>0)h[$1]=$2} END{for(i in n){a+=n[i];b+=h[i]} print "frequency inbox",b "/" a;if(!a||100*b<85*a)exit 1}' "$out"/dsp-*.out
  run binding-recovery '^TestFrequencyRestart$'
  grep -q '^--- PASS: TestFrequencyRestart (' "$out/binding-recovery.log"

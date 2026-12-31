@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -42,7 +43,7 @@ func TestFrequencyPaired(t *testing.T) {
 	base.Tenant = "01000000000000000000000000000000"
 	a, b := replica(t, base, key), replica(t, base, key)
 	must(t, a.Recover(ctx))
-	second := strconv.FormatInt(time.Now().Unix()+20, 10)
+	second := strconv.FormatInt(time.Now().Unix()+6, 10)
 	f := Frequency{Hold: runPlan(t, "plan", second, ""), Subject: [32]byte{31}, Seat: [16]byte{2}, Opportunity: [16]byte{3}, Auction: [16]byte{4}, Imp: [16]byte{5}, Generation: 8, Policy: 7, Revision: 8, Epoch: 9, Until: time.Now().UTC().Add(40 * time.Second).Truncate(time.Microsecond)}
 	s, e := a.FrequencyScope(f)
 	must(t, e)
@@ -60,13 +61,56 @@ func TestFrequencyPaired(t *testing.T) {
 	if runPlan(t, "reserve", second, id) != f.Hold {
 		t.Fatal("different plan")
 	}
+	finish := beforeWithdrawal(t, second, id, f.Hold)
 	must(t, a.BeginDeny(ctx, s.SubjectRef))
 	requireDenied(t, b, s)
 	if o.Send(ctx, u) == nil {
 		t.Fatal("reopened")
 	}
 	must(t, o.completeFrequency(ctx, s))
+	finish()
 	if runPlan(t, "closed", second, id) != f.Hold {
 		t.Fatal("different plan")
+	}
+}
+
+// The first digest is emitted only after authenticated HTTP acceptance and
+// replay. Release the original verifier only after close and drain succeed.
+func beforeWithdrawal(t *testing.T, second, id string, hold [32]byte) func() {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 22*time.Second)
+	cmd := exec.CommandContext(ctx, os.Getenv("FREQUENCY_PLAN_BIN"), "-test.run=^TestFrequencyBridge$")
+	cmd.Env = []string{"GORACE=atexit_sleep_ms=0", "PLAN_ACTION=history", "PLAN_SECOND=" + second, "PLAN_TICKET=" + id, "INBOX_SQL=" + os.Getenv("DSP_SQL"), "INBOX_PASSWORD=" + os.Getenv("DSP_PASSWORD"), "SSP_MARIADB_TEST_DSN=" + os.Getenv("SSP_MARIADB_TEST_DSN"), "FREQUENCY_SSP_BIN=" + os.Getenv("FREQUENCY_SSP_BIN")}
+	in, e := cmd.StdinPipe()
+	must(t, e)
+	out, e := cmd.StdoutPipe()
+	must(t, e)
+	must(t, cmd.Start())
+	waited := false
+	t.Cleanup(func() {
+		cancel()
+		if !waited {
+			if e := cmd.Wait(); e != nil {
+				t.Error(e)
+			}
+		}
+	})
+	dec := json.NewDecoder(io.LimitReader(out, 4096))
+	read := func() {
+		var got [32]byte
+		must(t, dec.Decode(&got))
+		if got != hold {
+			t.Fatal("wrong historical plan")
+		}
+	}
+	read()
+	return func() {
+		must(t, json.NewEncoder(in).Encode(true))
+		must(t, in.Close())
+		read()
+		_, e := io.Copy(io.Discard, out)
+		must(t, e)
+		waited = true
+		must(t, cmd.Wait())
 	}
 }
