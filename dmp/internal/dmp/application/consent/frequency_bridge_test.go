@@ -1,0 +1,72 @@
+//go:build consentlive && frequencylive
+
+package consent
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"strconv"
+	"testing"
+	"time"
+)
+
+func runPlan(t *testing.T, action, second, id string) [32]byte {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Getenv("FREQUENCY_PLAN_BIN"), "-test.run=^TestFrequencyBridge$")
+	cmd.Env = []string{"GORACE=atexit_sleep_ms=0", "PLAN_ACTION=" + action, "PLAN_SECOND=" + second, "PLAN_TICKET=" + id}
+	if action != "plan" {
+		cmd.Env = append(cmd.Env, "INBOX_SQL="+os.Getenv("DSP_SQL"), "INBOX_PASSWORD="+os.Getenv("DSP_PASSWORD"))
+	}
+	out, e := cmd.Output()
+	if e != nil {
+		t.Fatal("DSP", action, e)
+	}
+	var hold [32]byte
+	must(t, json.NewDecoder(bytes.NewReader(out)).Decode(&hold))
+	if !bytes.Contains(out, []byte("PASS\n")) {
+		t.Fatal("missing DSP success")
+	}
+	return hold
+}
+
+func TestFrequencyPaired(t *testing.T) {
+	ctx := t.Context()
+	base, _, key := fixture(t)
+	base.Tenant = "01000000000000000000000000000000"
+	a, b := replica(t, base, key), replica(t, base, key)
+	must(t, a.Recover(ctx))
+	second := strconv.FormatInt(time.Now().Unix()+20, 10)
+	f := Frequency{Hold: runPlan(t, "plan", second, ""), Subject: [32]byte{31}, Seat: [16]byte{2}, Opportunity: [16]byte{3}, Auction: [16]byte{4}, Imp: [16]byte{5}, Generation: 8, Policy: 7, Revision: 8, Epoch: 9, Until: time.Now().UTC().Add(40 * time.Second).Truncate(time.Microsecond)}
+	s, e := a.FrequencyScope(f)
+	must(t, e)
+	id := hex.EncodeToString(ticket(s))
+	port, server, client := pinnedPeer(t, s, false, "DSP", "DSPFrequency", "", sha256.Sum256([]byte(f.body(s))), f.Hold, f.Until.UnixMicro())
+	o, e := b.bindFrequency(f, port, server.Leaf, client)
+	must(t, e)
+	must(t, a.GrantFrequency(ctx, f))
+	d, sig, e := a.Issue(ctx, s)
+	must(t, e)
+	u, e := b.Admit(ctx, s, d, sig)
+	must(t, e)
+	must(t, a.Finalize(ctx, u))
+	must(t, o.Send(ctx, u))
+	if runPlan(t, "reserve", second, id) != f.Hold {
+		t.Fatal("different plan")
+	}
+	must(t, a.BeginDeny(ctx, s.SubjectRef))
+	requireDenied(t, b, s)
+	if o.Send(ctx, u) == nil {
+		t.Fatal("reopened")
+	}
+	must(t, o.completeFrequency(ctx, s))
+	if runPlan(t, "closed", second, id) != f.Hold {
+		t.Fatal("different plan")
+	}
+}

@@ -1,0 +1,122 @@
+//go:build frequencylive && consentlive && frequencybridge
+
+package frequency
+
+import (
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-sql-driver/mysql"
+)
+
+// The isolated seat has a synthetic pseudonym pinned before registration.
+// No DMP subject, key, permission or callback supplied by the requester.
+func bridgePlan(t *testing.T) (Request, [32]byte) {
+	t.Helper()
+	r := request()
+	at, err := strconv.ParseInt(os.Getenv("PLAN_SECOND"), 10, 64)
+	if err != nil {
+		t.Fatal("missing plan clock")
+	}
+	r.Earliest = time.Unix(at, 0).UTC()
+	r.Deadline = r.Earliest.Add(time.Minute)
+	r.Skew = time.Second
+	if _, err = hex.Decode(r.Subject[:], []byte("484e4869776f38bad5fa2082f5a6e714fbf161e9c2c0db9a2873b1ad20356d6e")); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Build(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r, receiptID(r, p)
+}
+
+func bridgeDB(t *testing.T) *sql.DB {
+	t.Helper()
+	c := mysql.NewConfig()
+	c.User, c.Passwd, c.Net, c.Addr, c.DBName = "inbox", os.Getenv("INBOX_PASSWORD"), "tcp", os.Getenv("INBOX_SQL"), "inbox"
+	if c.Passwd == "" || !strings.HasPrefix(c.Addr, "127.0.0.1:") || os.Getenv("CONSENT_PASSWORD") != "" {
+		t.Fatal("isolated DSP required")
+	}
+	db, err := sql.Open("mysql", c.FormatDSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if e := db.Close(); e != nil {
+			t.Error(e)
+		}
+	})
+	return db
+}
+
+func TestFrequencyBridge(t *testing.T) {
+	r, hold := bridgePlan(t)
+	mode := os.Getenv("PLAN_ACTION")
+	if mode == "plan" {
+		if err := json.NewEncoder(os.Stdout).Encode(hold); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	db := bridgeDB(t)
+	ctx := t.Context()
+	var v permit
+	if _, e := hex.Decode(v.ticket[:], []byte(os.Getenv("PLAN_TICKET"))); e != nil || len(os.Getenv("PLAN_TICKET")) != 64 {
+		t.Fatal("ticket")
+	}
+	var binding []byte
+	if e := db.QueryRowContext(ctx, "SELECT request_binding FROM frequency_inbox WHERE tenant=? AND ticket=? AND received=1 AND hold_digest=?", fmt.Sprintf("%x", r.Tenant), os.Getenv("PLAN_TICKET"), hold[:]).Scan(&binding); e != nil || len(binding) != 32 {
+		t.Fatal("missing authenticated receipt", e)
+	}
+	copy(v.binding[:], binding)
+	switch mode {
+	case "reserve":
+		cfg := configHash(r)
+		limits, e := json.Marshal(r.Limits)
+		if e != nil {
+			t.Fatal(e)
+		}
+		execLive(t, db, "INSERT INTO fc_guard(tenant,subject_ref,gen,policy_ver,config_hash,limits_json) VALUES(?,?,?,?,?,?)", r.Tenant[:], r.Subject[:], r.Generation, r.PolicyVersion, cfg[:], limits)
+		countRows(t, db, r, 0, 0)
+		permitRow(t, db, r, v, false, false)
+		id, e := v.reserve(ctx, db, r, time.Now().UTC())
+		if e != nil || id != hold {
+			t.Fatal("hold mismatch", e)
+		}
+		permitRow(t, db, r, v, true, false)
+	case "closed":
+		permitRow(t, db, r, v, true, true)
+	default:
+		t.Fatal("missing action")
+	}
+	verifyRetained(t, db, r, v)
+	if err := json.NewEncoder(os.Stdout).Encode(hold); err != nil {
+		t.Fatal(err)
+	}
+}
+func verifyRetained(t *testing.T, db *sql.DB, r Request, v permit) {
+	t.Helper()
+	ctx := t.Context()
+	if _, e := v.reserve(ctx, db, r, r.Earliest); e == nil {
+		t.Fatal("replay")
+	}
+	if _, e := v.reserve(ctx, db, opportunity(r, 42), r.Earliest); e == nil {
+		t.Fatal("new opportunity")
+	}
+	if phase, e := inspect(ctx, db, r); e != nil || phase != "held" {
+		t.Fatal("missing original hold", phase, e)
+	}
+	p, e := Build(r)
+	if e != nil {
+		t.Fatal(e)
+	}
+	countRows(t, db, r, 1, len(p.holds))
+}

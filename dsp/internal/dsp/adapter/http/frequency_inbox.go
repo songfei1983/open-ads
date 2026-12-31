@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"github.com/songfei1983/open-ads/identity/consenttest"
 	"io"
 	"net/http"
@@ -28,7 +30,7 @@ func frequencyInbox(db *sql.DB, c consenttest.Setup) http.Handler {
 				w.WriteHeader(403)
 				return
 			}
-			_, err = db.ExecContext(r.Context(), "INSERT INTO frequency_inbox(tenant,ticket,digest,received,closed,hold_digest,until_us) VALUES(?,?,?,1,0,?,?)", c.Tenant, c.Ticket, c.FrequencyDigest[:], c.FrequencyHold[:], c.FrequencyUntil)
+			err = recordFrequency(db, c, r, raw)
 			if err != nil {
 				w.WriteHeader(409)
 				return
@@ -59,4 +61,22 @@ func frequencyPeer(c consenttest.Setup, r *http.Request) bool {
 func closeInbox(db *sql.DB, c consenttest.Setup, r *http.Request) bool {
 	_, err := db.ExecContext(r.Context(), "INSERT INTO frequency_inbox(tenant,ticket,digest,received,closed) VALUES(?,?,?,0,1) ON DUPLICATE KEY UPDATE closed=1", c.Tenant, c.Ticket, c.FrequencyDigest[:])
 	return err == nil
+}
+
+// The exact bytes were authenticated against the locally pinned digest.
+// Retain the opaque binding for digest reconstruction, never the subject.
+func recordFrequency(db *sql.DB, c consenttest.Setup, r *http.Request, raw []byte) error {
+	var payload struct{ Binding string }
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return err
+	}
+	var binding [32]byte
+	if len(payload.Binding) != 64 {
+		return hex.ErrLength
+	}
+	if _, err := hex.Decode(binding[:], []byte(payload.Binding)); err != nil {
+		return err
+	}
+	_, err := db.ExecContext(r.Context(), "INSERT INTO frequency_inbox(tenant,ticket,digest,received,closed,hold_digest,until_us,request_binding) VALUES(?,?,?,1,0,?,?,?)", c.Tenant, c.Ticket, c.FrequencyDigest[:], c.FrequencyHold[:], c.FrequencyUntil, binding[:])
+	return err
 }

@@ -78,6 +78,9 @@ func TestFrequencyLost(t *testing.T) {
 		t.Fatal("unknown drained")
 	}
 	must(t, o.closeFrequency(ctx, s))
+	if !errors.Is(o.completeFrequency(ctx, s), ErrPending) {
+		t.Fatal("closed with pending delivery")
+	}
 	if o.Send(ctx, u) == nil {
 		t.Fatal("resent")
 	}
@@ -86,6 +89,7 @@ func TestFrequencyLost(t *testing.T) {
 	if done, e := o.a.Drained(ctx, s.SubjectRef); !done || e != nil {
 		t.Fatal("missing receipt", e)
 	}
+	must(t, o.completeFrequency(ctx, s))
 }
 func TestFrequencyClosed(t *testing.T) {
 	o, u := frequencyPort(t, 33, false)

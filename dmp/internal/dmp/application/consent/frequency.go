@@ -97,3 +97,20 @@ func (o *Outbound) closeFrequency(ctx context.Context, s identity.ConsentScope) 
 	}
 	return nil
 }
+
+// completeFrequency returns success only for this immutable registration.
+// A lost close acknowledgement may be queried by repeating the monotone PUT.
+// Never infer delivery or cancellation from that acknowledgement.
+func (o *Outbound) completeFrequency(ctx context.Context, s identity.ConsentScope) error {
+	if err := o.closeFrequency(ctx, s); err != nil {
+		return err
+	}
+	var one int
+	if err := o.a.db.QueryRowContext(ctx, "SELECT 1 FROM synthetic_handoff WHERE tenant=? AND subject_ref=? AND ticket=? AND state IN ('delivered','cancelled')", s.Tenant, s.SubjectRef, ticket(s)).Scan(&one); err != nil {
+		return ErrPending
+	}
+	if done, err := o.a.Drained(ctx, s.SubjectRef); err != nil || !done {
+		return ErrPending
+	}
+	return nil
+}

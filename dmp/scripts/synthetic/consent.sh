@@ -92,9 +92,12 @@ if [ "$profile" = consentlive,qualitylive ];then
  for name in Grant Binding Delivery Revoked Expired Drop Untrusted Media Uncertain; do grep -q "^--- PASS: TestBrand$name (" "$out/brand.log" || exit 1;done
 fi
 if [ "${1:-}" = --frequency ];then
+ export FREQUENCY_PLAN_BIN="$out/plan$(go env GOEXE)"
+ go -C "$dsp_module" test -race -tags consentlive,frequencylive,frequencybridge -c -o "$FREQUENCY_PLAN_BIN" ./internal/dsp/frequency
+ dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/frequency.sql"
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/inbox.sql"
- run binding '^TestFrequency(Grant|Fence|Pending|Invalid|Delivery|Lost|Closed)$'
- for name in Grant Fence Pending Invalid Delivery Lost Closed;do grep -q "^--- PASS: TestFrequency$name (" "$out/binding.log";done
+ run binding '^TestFrequency(Grant|Fence|Pending|Invalid|Delivery|Lost|Closed|Paired)$'
+ for name in Grant Fence Pending Invalid Delivery Lost Closed Paired;do grep -q "^--- PASS: TestFrequency$name (" "$out/binding.log";done
  awk 'NF==3 && /consent\/frequency.go:/{n+=$2;if($3>0)h+=$2} END{print "frequency",h "/" n;if(!n||100*h<85*n)exit 1}' "$out/binding.out"
 fi
 run before '^(TestCheckpointScopeDigest|TestWithdrawalHandoffLock|TestStoredOrderBinding|TestStoredWithdrawalBinding|TestDSPUncertain|TestPurposeSplit|TestMediaNoDisclosure|TestMediaLookup|TestLookupSend|TestLookupExit|TestLookupFence|TestHandoffFaults|TestDelivery|TestLostReceipt|TestHandoffOrder|TestHandoffInvalid|TestConsentLive|TestConsentFailures|TestDenyOutage)$'
@@ -114,8 +117,10 @@ if [ "$profile" = consentlive,qualitylive ];then
  test "$(echo "SELECT COUNT(*) FROM brand_receipt WHERE outcome='review'" | dsp_sql)" = 4
 fi
 if [ "$profile" = consentlive,frequencylive ];then
- test "$(echo 'SELECT COUNT(*) FROM frequency_inbox WHERE closed=1' | dsp_sql)" = 3
- test "$(echo 'SELECT COUNT(*) FROM frequency_inbox WHERE received=1' | dsp_sql)" = 2
+ test "$(echo 'SELECT COUNT(*) FROM frequency_inbox WHERE closed=1' | dsp_sql)" = 4
+ test "$(echo 'SELECT COUNT(*) FROM frequency_inbox WHERE received=1' | dsp_sql)" = 3
+ test "$(echo 'SELECT COUNT(*) FROM fc_hold' | dsp_sql)" = 1
+ test "$(echo "SELECT COUNT(*) FROM fc_hold h JOIN frequency_inbox i ON i.tenant=LOWER(HEX(h.tenant)) AND i.hold_digest=h.receipt WHERE i.closed=1 AND i.consumed=1 AND h.phase='held'" | dsp_sql)" = 1
  awk 'NF==3 && /frequency_inbox.go:/{n[$1]=$2;if($3>0)h[$1]=$2} END{for(i in n){a+=n[i];b+=h[i]} print "frequency inbox",b "/" a;if(!a||100*b<85*a)exit 1}' "$out"/dsp-*.out
  run binding-recovery '^TestFrequencyRestart$'
  grep -q '^--- PASS: TestFrequencyRestart (' "$out/binding-recovery.log"
