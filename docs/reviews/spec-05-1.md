@@ -90,3 +90,11 @@ TestPublishedSlate 实际发布三行，含 v1/v2 同价及高价排除行。二
 代码 41ad2201ebc1c7fc9e41279625bf91d10020ec6c，frequencylive。inspect 单条一致性 SELECT 核对 tenant/subject/opportunity/auction/imp/bid、原版本/代次和当前 guard、策略与回执摘要、时间界限及逐层逐窗明细。只返回持久状态观察，缺失或不确定不授予重试、出价或释放权。实际 MariaDB 回滚后查无结果，另一个机会成功提交后主动丢弃应用返回值。五个新进程只带独立 SELECT 账号，依次核实 unknown、held、held、expired_pending、stale（最后为旧代查无可用结果）。同一已提交记录仍 1 hold/6 分配。另租户测试未提交不可见、提交可见、取消、篡改及缺行拒绝。未注入 COMMIT 协议丢包或 SIGKILL，未重启数据库。
 
 /tmp/oa053c.gPusdfjC 的 start/run/sha/stopped。隔离回环 MariaDB 13.1 的 frequency_live 空库导入 testdata/frequency.sql，observer 仅 SELECT。dsp/internal/dsp/frequency 内 GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，go test -tags frequencylive -count=1 -race -v -coverprofile=$d/final.out .、go vet -tags frequencylive .、golangci-lint run --build-tags frequencylive .。red 缺方法，trial 子进程覆盖未合入为 78.8%，增加独立父进程只读事务负控，check.lint 复杂度拆分后 verified、final 均通过。final.log 顶层 14/14（五个进程不另计），92.5%，store_live.go 105/119；final.vet 和 final.lint 通过。尚待真实协议故障与持久终态、授权及预算接线，B 不计。
+
+### 05.3d MariaDB COMMIT 协议断连与重启
+
+实测代码 8f0caaef3d96e53fead72f0ddc41df992742049f。仅 frequencylive 测试，复用 SSP ticket_commit_test.go 的未压缩回环连接故障注入模式。TestFrequencyCommit 各调用 reserve 一次。before_send 识别 COM_QUERY COMMIT 后在写入前关闭，server_ok_lost 则读取服务器序号 1 的 OK 标志才断连，驱动均报错且无可用回执。用独立事务重取同一 guard 锁等待原事务结束。每例两次新 SELECT-only 子进程回查，分别 unknown 0 hold/0 allocation、held 1/6。缺失仍是未知，任何观察都不授权重发、释放或出价。
+
+原始目录 /tmp/oa053d.g5NJ5Ml8。red 缺故障包装，first 两例触发，check 后换全新隔离 MariaDB 13.1 的 frequency_live 空库，导入 testdata/frequency.sql。GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，在 dsp/internal/dsp/frequency 执行 go test -tags frequencylive -count=1 -race -v -coverprofile=$d/final.out .、go vet -tags frequencylive .、golangci-lint run --build-tags frequencylive .。final.log 顶层 15/15 零跳过，包 92.9%，final.vet、final.lint 通过。协议断连产生的 closed connection 和 unexpected EOF 为预期故障。
+
+同一代码用 go test -race -tags frequencylive -c 编译独立读进程。临时脚本 restart 和 restart.log 记录同容器 docker restart，StartedAt 从 2026-12-31T03:01:15Z 变为 03:01:40Z，启动期首次健康探测尚未就绪，恢复后以 observer 重新连接原两租户，仍为 unknown 0/0、held 1/6；仅测试控制端推进后者 generation，再以新 observer 进程查 stale，仍 1/6。两临时容器均已停止。此为真实协议断连及正常数据库重启，未测 SIGKILL、断电或主从切换。未改生产或 SSP，可信首曝服务时间与签发上界、终态、DMP 和预算仍待，B 不计。
