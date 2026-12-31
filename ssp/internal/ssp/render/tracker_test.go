@@ -286,3 +286,27 @@ func TestMalformedMeasurementOptionCannotRejectImpression(t *testing.T) {
 		t.Fatal("invalid option affected billing or enabled tracking")
 	}
 }
+
+func TestTrackerLegacyCPM(t *testing.T) {
+	codec := newCodec(t)
+	store := &fakeLedger{}
+	tracker := &render.Tracker{Codec: codec, TenantID: tenantID, Store: store}
+	c := claims(t, time.Now().Add(time.Hour))
+	c.BillableMicros = 0
+	for _, tc := range []struct {
+		cpm  int64
+		want int
+	}{{0, http.StatusBadRequest}, {4200000, http.StatusAccepted}} {
+		c.BidCPMMicros = tc.cpm
+		sealed, err := codec.Seal(token.AudienceEvent, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w, _ := serve(t, tracker, token.AudienceEvent, sealed); w.Code != tc.want {
+			t.Fatalf("CPM %d: status %d", tc.cpm, w.Code)
+		}
+	}
+	if len(store.calls) != 1 || store.calls[0].AmountMicros != 4200 {
+		t.Fatal("legacy amount changed")
+	}
+}

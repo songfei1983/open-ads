@@ -76,6 +76,19 @@ type ImpressionResult struct {
 // the billable outbox row in one transaction. A replay of the same source event
 // returns the original event id and books nothing.
 func (s *Store) RecordImpression(ctx context.Context, imp Impression) (result ImpressionResult, resultErr error) {
+	return s.recordImpression(ctx, imp, nil)
+}
+
+type impressionAppend func(context.Context, *sql.Tx, []byte) error
+
+func (a impressionAppend) write(ctx context.Context, tx *sql.Tx, event []byte) error {
+	if a == nil {
+		return nil
+	}
+	return a(ctx, tx, event)
+}
+
+func (s *Store) recordImpression(ctx context.Context, imp Impression, appendFact impressionAppend) (result ImpressionResult, resultErr error) {
 	ctx, finish := telemetry.Stage(ctx, "storage", "mariadb.impression")
 	defer finish()
 	defer func() { traceImpression(ctx, imp, result, resultErr) }()
@@ -127,6 +140,9 @@ func (s *Store) RecordImpression(ctx context.Context, imp Impression) (result Im
 	}
 
 	if err := s.insertPayable(ctx, tx, imp, sourceKey, eventBytes, publisher, dsp, occurredAt); err != nil {
+		return ImpressionResult{}, err
+	}
+	if err := appendFact.write(ctx, tx, eventBytes); err != nil {
 		return ImpressionResult{}, err
 	}
 	if err := tx.Commit(); err != nil {
