@@ -39,3 +39,8 @@ CREATE TABLE fc_fact (
  PRIMARY KEY(tenant,event_id), UNIQUE(tenant,opportunity,kind),
  FOREIGN KEY(tenant,opportunity) REFERENCES fc_hold(tenant,opportunity)
 ) ENGINE=InnoDB;
+
+CREATE TABLE fc_conflict (
+ tenant BINARY(16), attempt BINARY(32), event_id BINARY(16) NOT NULL, opportunity BINARY(16) NOT NULL,
+ PRIMARY KEY(tenant,attempt), FOREIGN KEY(tenant,opportunity) REFERENCES fc_hold(tenant,opportunity)
+) ENGINE=InnoDB;

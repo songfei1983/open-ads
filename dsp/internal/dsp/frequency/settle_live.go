@@ -3,6 +3,7 @@
 package frequency
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -72,9 +73,19 @@ func consumeLocked(ctx context.Context, tx *sql.Tx, r Request, p Plan, fact stat
 		return outcome{}, err
 	}
 	prev, err := readOutcome(ctx, tx, fact)
+	if errors.Is(err, ErrPlan) {
+		return outcome{}, quarantine(ctx, tx, fact)
+	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return prev, err
 	}
+	if st.phase == committed || (st.phase == released && fact.Kind == noAcceptance) {
+		return outcome{}, quarantine(ctx, tx, fact)
+	}
+	return writeSettlement(ctx, tx, g, st, fact)
+}
+
+func writeSettlement(ctx context.Context, tx *sql.Tx, g fence, st state, fact statement) (outcome, error) {
 	next, changes, err := st.apply(fact.receipt)
 	if err != nil {
 		return outcome{}, err
@@ -107,13 +118,18 @@ func (f statement) bound(r Request, event ID, id [32]byte) bool {
 
 func currentFence(ctx context.Context, tx *sql.Tx, r Request) (fence, error) {
 	var g fence
-	var data []byte
-	err := tx.QueryRowContext(ctx, `SELECT gen,policy_ver,frozen,limits_json FROM fc_guard
-WHERE tenant=? AND subject_ref=? FOR UPDATE`, r.Tenant[:], r.Subject[:]).Scan(&g.gen, &g.version, &g.frozen, &data)
+	var data, hash []byte
+	err := tx.QueryRowContext(ctx, `SELECT gen,policy_ver,frozen,limits_json,config_hash FROM fc_guard
+WHERE tenant=? AND subject_ref=? FOR UPDATE`, r.Tenant[:], r.Subject[:]).Scan(&g.gen, &g.version, &g.frozen, &data, &hash)
 	if err != nil {
 		return g, err
 	}
 	if json.Unmarshal(data, &g.limits) != nil || g.gen < r.Generation || g.version < r.PolicyVersion {
+		return g, ErrPlan
+	}
+	r.Limits = g.limits
+	cfg := configHash(r)
+	if !bytes.Equal(cfg[:], hash) {
 		return g, ErrPlan
 	}
 	return g, nil
@@ -218,4 +234,22 @@ func publishOutcome(ctx context.Context, tx *sql.Tx, f statement, g fence, out o
 	_, err := tx.ExecContext(ctx, `INSERT INTO fc_fact(tenant,event_id,opportunity,kind,source_digest,fact_at,correction,frozen,max_overage,guard_gen,guard_policy)
 VALUES(?,?,?,?,?,?,?,?,?,?,?)`, f.Tenant[:], f.Proof[:], f.Opportunity[:], name, digest[:], f.At.UnixNano(), out.Correction, out.Frozen, out.MaxOverage, g.gen, g.version)
 	return err
+}
+
+// Only an authenticated contradiction reaches here. Persist the attempt
+// once and fence this subject without rewriting any original outcome.
+func quarantine(ctx context.Context, tx *sql.Tx, f statement) error {
+	digest := f.digest()
+	_, err := tx.ExecContext(ctx, `INSERT INTO fc_conflict(tenant,attempt,event_id,opportunity)
+VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE attempt=attempt`, f.Tenant[:], digest[:], f.Proof[:], f.Opportunity[:])
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE fc_guard SET frozen=1 WHERE tenant=? AND subject_ref=?", f.Tenant[:], f.Subject[:]); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	return ErrPlan
 }

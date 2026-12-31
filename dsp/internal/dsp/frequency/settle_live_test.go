@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -69,10 +70,10 @@ func TestTerminalConsumption(t *testing.T) {
 	if again, e := s.consume(ctx, r, event); e != nil || out != again {
 		t.Fatal("replay", e)
 	}
-	if _, e := s.consume(ctx, r, a.add(t, r, 11, noAcceptance, later.Earliest)); e == nil {
+	book(t, db, later)
+	if _, e := (settler{liveDB(t), a}).consume(ctx, r, a.add(t, r, 11, noAcceptance, later.Earliest)); e == nil {
 		t.Fatal("release after commit")
 	}
-	book(t, db, later)
 	if _, e := s.consume(ctx, later, a.add(t, later, 9, accepted, later.Earliest)); e == nil {
 		t.Fatal("cross hold event")
 	}
@@ -110,7 +111,7 @@ func TestDurableCorrection(t *testing.T) {
 	}
 	assertWindows(t, db, r, 9, 0)
 	event := a.add(t, r, 2, accepted, r.Deadline)
-	out, err := s.consume(ctx, r, event)
+	out, err := (settler{liveDB(t), a}).consume(ctx, r, event)
 	if err != nil || !out.Frozen || !out.Correction || out.MaxOverage != 1 {
 		t.Fatal(out, err)
 	}
@@ -127,6 +128,18 @@ func TestDurableCorrection(t *testing.T) {
 		t.Fatal("not frozen", e)
 	}
 	assertWindows(t, db, r, 12, 1)
+	checkOverage(t, db, r)
+}
+
+func checkOverage(t *testing.T, db *sql.DB, r Request) {
+	t.Helper()
+	ctx := t.Context()
+	var total int
+	err := db.QueryRowContext(ctx, `SELECT committed_after FROM fc_allocation WHERE tenant=? AND opportunity=? AND lvl=3 AND used=1 AND cap_at_commit=3 AND overage=1`, r.Tenant[:], r.Opportunity[:]).Scan(&total)
+	if err != nil || total != 4 {
+		t.Fatal("durable overage", total, err)
+	}
+	t.Log("line cap=3 committed=4 overage=1 frozen; 12 actual allocations")
 }
 
 func TestSettlementFence(t *testing.T) {
@@ -265,5 +278,97 @@ func TestMissingSettlementInputs(t *testing.T) {
 	cancel()
 	if _, err := s.consume(cancelled, r, event); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+func TestQuarantine(t *testing.T) {
+	db := liveDB(t)
+	r := seed(t, db, 25)
+	ctx := t.Context()
+	a := trustedFixture{}
+	s := settler{db, a}
+	book(t, db, r)
+	event := a.add(t, r, 1, accepted, r.Deadline)
+	orig, err := s.consume(ctx, r, event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := a.add(t, r, 2, accepted, r.Deadline)
+	for range 2 {
+		if _, err = s.consume(ctx, r, other); !errors.Is(err, ErrPlan) {
+			t.Fatal("different event", err)
+		}
+	}
+	var count int
+	err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM fc_conflict WHERE tenant=?", r.Tenant[:]).Scan(&count)
+	if err != nil || count != 1 {
+		t.Fatal("quarantine", count, err)
+	}
+	if replay, e := s.consume(ctx, r, event); e != nil || replay != orig {
+		t.Fatal("lost original", e)
+	}
+	if _, err = reserve(ctx, db, opportunity(r, 17), r.Earliest); !errors.Is(err, ErrPlan) {
+		t.Fatal("unfrozen", err)
+	}
+	assertWindows(t, db, r, 3, 0)
+}
+
+func TestReleaseCapacity(t *testing.T) {
+	db := liveDB(t)
+	r := seed(t, db, 26)
+	ctx := t.Context()
+	a := trustedFixture{}
+	s := settler{db, a}
+	for i := range 3 {
+		book(t, db, opportunity(r, byte(i+1)))
+	}
+	next := opportunity(r, 10)
+	next.Earliest = r.Deadline.Add(5 * time.Second)
+	next.Deadline = next.Earliest.Add(time.Minute)
+	if _, err := reserve(ctx, db, next, next.Earliest); !errors.Is(err, errCapacity) {
+		t.Fatal("full", err)
+	}
+	released := opportunity(r, 1)
+	if _, err := s.consume(ctx, released, a.add(t, released, 14, noAcceptance, r.Deadline.Add(r.Skew))); err != nil {
+		t.Fatal(err)
+	}
+	book(t, db, next)
+	if _, err := reserve(ctx, db, opportunity(next, 11), next.Earliest); !errors.Is(err, errCapacity) {
+		t.Fatal("extra slot", err)
+	}
+}
+
+func TestSettlementCommitLoss(t *testing.T) {
+	for i, name := range []string{"before_send", "server_ok_lost"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			db := liveDB(t)
+			r := seed(t, db, byte(27+i))
+			book(t, db, r)
+			a := trustedFixture{}
+			event := a.add(t, r, 1, accepted, r.Deadline)
+			var fired atomic.Bool
+			s := settler{commitDB(t, i == 1, &fired), a}
+			out, err := s.consume(ctx, r, event)
+			if err == nil || !fired.Load() || out != (outcome{}) {
+				t.Fatal("missing fault", err)
+			}
+			waitForGuard(t, db, r)
+			t.Setenv("FREQUENCY_DSN", os.Getenv("FREQUENCY_READ_DSN"))
+			reader := liveDB(t)
+			got, e := readOutcome(ctx, reader, a[event])
+			if i == 0 {
+				if !errors.Is(e, sql.ErrNoRows) {
+					t.Fatal("unexpected receipt", got, e)
+				}
+				if status, err := inspect(ctx, reader, r); err != nil || status != "held" {
+					t.Fatal("lost occupancy", err)
+				}
+			} else if e != nil || got.Phase != "committed" {
+				t.Fatal("missing receipt", got, e)
+			}
+			assertWindows(t, reader, r, i*3, 0)
+			countRows(t, reader, r, 1, 6)
+		})
 	}
 }
