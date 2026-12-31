@@ -50,6 +50,15 @@ type sample struct {
 
 func fixture(t *testing.T) *sample {
 	t.Helper()
+	f := unregistered(t)
+	if err := f.tracker.RegisterFrequency(t.Context(), f.scope, f.sealed, func() time.Time { return f.scope.LatestIssue }); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func unregistered(t *testing.T) *sample {
+	t.Helper()
 	db := frequencyDB(t)
 	c := claims(t, time.Date(2026, 1, 2, 0, 1, 0, 0, time.UTC))
 	id, err := domain.NewUUIDv7()
@@ -66,7 +75,7 @@ func fixture(t *testing.T) *sample {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &sample{db, render.Tracker{Codec: codec, TenantID: id, Store: s}, render.FrequencyScope{Expected: c, TokenDigest: sha256.Sum256([]byte(sealed)), Opportunity: [16]byte{3}, Hold: [32]byte{8}, Generation: 4, Policy: 7, Upper: c.ExpiresAt}, sealed}
+	return &sample{db, render.Tracker{Codec: codec, TenantID: id, Store: s}, render.FrequencyScope{Expected: c, TokenDigest: sha256.Sum256([]byte(sealed)), Opportunity: [16]byte{3}, Hold: [32]byte{8}, Generation: 4, Policy: 7, LatestIssue: c.ExpiresAt.Add(-2 * time.Minute), Upper: c.ExpiresAt}, sealed}
 }
 
 func (f *sample) send(t *testing.T, at time.Time, sealed, event string, want int) {
@@ -183,7 +192,7 @@ func TestFrequencyRollback(t *testing.T) {
 }
 
 func TestFrequencyNoLegacyBackfill(t *testing.T) {
-	f := fixture(t)
+	f := unregistered(t)
 	c := f.scope.Expected
 	c.ExpiresAt = time.Now().UTC().Add(time.Hour)
 	sealed, err := f.tracker.Codec.Seal(token.AudienceEvent, c)
@@ -197,6 +206,13 @@ func TestFrequencyNoLegacyBackfill(t *testing.T) {
 	f.scope.Expected = c
 	f.scope.Upper = c.ExpiresAt
 	f.scope.TokenDigest = sha256.Sum256([]byte(sealed))
+	f.scope.LatestIssue = c.ExpiresAt.Add(-time.Minute)
+	if e := f.tracker.RegisterFrequency(t.Context(), f.scope, sealed, time.Now); e == nil {
+		t.Fatal("legacy registration")
+	}
+	if _, e := f.tracker.SealFrequency(t.Context(), f.scope, time.Now); e == nil {
+		t.Fatal("legacy proof")
+	}
 	f.send(t, time.Now().UTC(), sealed, c.EventKey(), 503)
 	var facts int
 	if err = f.db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM fc_acceptance WHERE tenant_id=UNHEX(?)", c.TenantID).Scan(&facts); err != nil || facts != 0 {

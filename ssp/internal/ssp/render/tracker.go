@@ -41,12 +41,12 @@ type impressionRequest struct {
 
 // Handle records one token-authenticated impression for the given audience.
 func (t *Tracker) Handle(w http.ResponseWriter, r *http.Request, audience string) {
-	t.handle(w, r, audience, time.Now, nil)
+	t.handle(w, r, audience, func(context.Context) time.Time { return time.Now() }, nil)
 }
 
 type impressionBinding func(token.EventClaims, impressionRequest, time.Time) Impressions
 
-func (t *Tracker) handle(w http.ResponseWriter, r *http.Request, audience string, clock func() time.Time, bind impressionBinding) {
+func (t *Tracker) handle(w http.ResponseWriter, r *http.Request, audience string, clock func(context.Context) time.Time, bind impressionBinding) {
 	ctx, finish := telemetry.Stage(r.Context(), "business", "ssp.impression.process")
 	defer finish()
 
@@ -65,7 +65,7 @@ func (t *Tracker) handle(w http.ResponseWriter, r *http.Request, audience string
 		return
 	}
 	reason = "invalid_request"
-	request, claims, now, verified := t.verifyEvent(audience, r.Body, clock)
+	request, claims, now, verified := t.verifyEvent(ctx, audience, r.Body, clock)
 	if !verified {
 		respond(http.StatusBadRequest, "rejected")
 		return
@@ -105,14 +105,14 @@ func (t *Tracker) handle(w http.ResponseWriter, r *http.Request, audience string
 	respond(http.StatusAccepted, result.Status)
 }
 
-func (t *Tracker) verifyEvent(audience string, body io.Reader, clock func() time.Time) (impressionRequest, token.EventClaims, time.Time, bool) {
+func (t *Tracker) verifyEvent(ctx context.Context, audience string, body io.Reader, clock func(context.Context) time.Time) (impressionRequest, token.EventClaims, time.Time, bool) {
 	var request impressionRequest
 	var claims token.EventClaims
 	decoder := json.NewDecoder(io.LimitReader(body, 16<<10))
 	if decoder.Decode(&request) != nil || request.EventToken == "" || t.Codec.Open(audience, request.EventToken, &claims) != nil {
 		return request, claims, time.Time{}, false
 	}
-	now := clock().UTC()
+	now := clock(ctx).UTC()
 	return request, claims, now, claims.TenantID == t.TenantID && !claims.Expired(now)
 }
 
