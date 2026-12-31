@@ -98,3 +98,13 @@ TestPublishedSlate 实际发布三行，含 v1/v2 同价及高价排除行。二
 原始目录 /tmp/oa053d.g5NJ5Ml8。red 缺故障包装，first 两例触发，check 后换全新隔离 MariaDB 13.1 的 frequency_live 空库，导入 testdata/frequency.sql。GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，在 dsp/internal/dsp/frequency 执行 go test -tags frequencylive -count=1 -race -v -coverprofile=$d/final.out .、go vet -tags frequencylive .、golangci-lint run --build-tags frequencylive .。final.log 顶层 15/15 零跳过，包 92.9%，final.vet、final.lint 通过。协议断连产生的 closed connection 和 unexpected EOF 为预期故障。
 
 同一代码用 go test -race -tags frequencylive -c 编译独立读进程。临时脚本 restart 和 restart.log 记录同容器 docker restart，StartedAt 从 2026-12-31T03:01:15Z 变为 03:01:40Z，启动期首次健康探测尚未就绪，恢复后以 observer 重新连接原两租户，仍为 unknown 0/0、held 1/6；仅测试控制端推进后者 generation，再以新 observer 进程查 stale，仍 1/6。两临时容器均已停止。此为真实协议断连及正常数据库重启，未测 SIGKILL、断电或主从切换。未改生产或 SSP，可信首曝服务时间与签发上界、终态、DMP 和预算仍待，B 不计。
+
+### 05.3e SSP 首次服务接受事实
+
+实测代码 0ace9ccf87d20ad795bb871ca25a07c0e3cda15b。frequencylive 显式 SDK 回环入口，复用 Tracker 的解封、tenant 与过期检查、真实 ledger.Store 事件/应付/ssp_billable_outbox 事务。默认 Handle 继续使用 time.Now 且不绑定频控，默认 RecordImpression 不追加事实。独立表 ledger/testdata/frequency.sql 仅供临时库。受信合成装配提供完整预期 EventClaims、密封令牌摘要、最晚上界、机会与不透明 hold 引用、代次及策略，要求客户端事件键与已认证 claims.EventKey 一致；真正的 event_id 由 SSP 生成。仅保存关联键、摘要、首次校验服务 UTC 纳秒及实际签名截止。此处未接真实 DSP hold 签发，最晚界限是受控输入，未改 mintAd，未证明跨服务时钟边界。
+
+真实 token.Codec.Seal 和 HTTP + MariaDB，服务时钟受控。2026-01-01T23:59:59.999999999Z 首曝 202，客户端回填 2025 时间只留在旧事件字段，频控按原服务时刻。次日重放 200，在数据库禁止再次 INSERT 事件时也成功，按原事件查验绑定。四表各 1、应付 4200 micros。错误代次重放拒绝。精确截止及之后首次请求、损坏令牌、同 claims 重新密封、错误事件键/租户/bid、超出可信截止均拒绝。事实 AFTER INSERT 故障回滚四表为 0，旧路由已记账的事件不得补造频控事实。
+
+原始目录 /tmp/oa053e.Lo6gOeXG。start 创建独立回环 MariaDB 13.1 frequency_supply 并加载 ssp/migrations/*.up.sql，再导入上述测试表。red 缺接口；replay-red 禁止重插时原路径 503，增加预查并保留并发唯一键兜底。trial/check lint 超长函数与 ExecContext 修正；predefault render 84.9% 且临时 lint 参数拼接错误，修正脚本并补旧 CPM 正负控。GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，在 ssp 对 ./internal/ssp/{ledger,render} 运行 go test -count=1 -race -v -coverprofile=$d/finaldefault.out 和加 -tags frequencylive -coverpkg=./internal/ssp/ledger,./internal/ssp/render 的 final.out，分别运行对应 go vet 和 golangci-lint run（标签用 --build-tags frequencylive）。finaldefault.log 顶层 49/49，91.2%/86.8%；final.log 顶层 53/53（含原 49，新增 4），无跳过。按 cov 合并同标签相同语句块逐包 638/695、290/325，新增两文件 16/16、14/14，go tool cover 总 91.0%，两套 vet/lint 通过。stopped 已停止独立实例。
+
+下一步仍需 SSP 可信终态与水位、DSP 持久消费和结算、真实机会绑定、DMP 独立许可及预算协同。本次未接生产路由、未验证端到端 B，完整业务 0/3。
