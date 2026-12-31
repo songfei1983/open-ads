@@ -5,6 +5,7 @@ package frequency
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	p "github.com/songfei1983/open-ads/identity/frequencyproof"
 	"io"
 	"os"
@@ -58,12 +59,16 @@ func TestPairedSettlement(t *testing.T) {
 			db := liveDB(t)
 			r := seed(t, db, 38)
 			ctx := t.Context()
-			hold, err := reserve(ctx, db, r, r.Earliest)
+			v := permitFixture(t, db, r)
+			hold, err := v.reserve(ctx, db, r, r.Earliest)
 			if err != nil {
 				t.Fatal(err)
 			}
 			route := p.Route{Issuer: p.ID{1}, Seat: p.ID{2}, Tenant: r.Tenant, Opportunity: r.Opportunity, Auction: r.Auction, Imp: r.Imp, Bid: r.Bid.Bid, Hold: hold, Generation: r.Generation, Policy: r.PolicyVersion, Latest: r.Earliest.UnixNano(), Upper: r.Deadline.Add(r.Skew).UnixNano()}
 			a := pairIssuer(t, r, route, mode)
+			// Close after SSP terminal but before DSP settlement.
+			execLive(t, db, closeSQL, fmt.Sprintf("%x", r.Tenant), fmt.Sprintf("%x", v.ticket))
+			permitRow(t, db, r, v, true, true)
 			f, ok := p.Verify(a.key, a.scope, a.packet)
 			if !ok {
 				t.Fatal("invalid signature")

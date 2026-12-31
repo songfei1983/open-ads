@@ -15,11 +15,13 @@ func frequencyPort(t *testing.T, n byte, drop bool) (*Outbound, Admission) {
 	t.Helper()
 	a, b, f := frequencyFixture(t)
 	f.Subject[0] = n
-	// Deliberate alias: even this fixture must not put the raw hold on the wire.
-	f.Hold = f.Subject
+	f.Hold = sha256.Sum256([]byte{n, 77})
 	s, err := a.FrequencyScope(f)
 	must(t, err)
-	port, server, client := pinnedPeer(t, s, drop, "DSP", "DSPFrequency", "", sha256.Sum256([]byte(f.body(s))), f.Until.UnixMicro())
+	if strings.Contains(f.body(s), hex.EncodeToString(f.Hold[:])) {
+		t.Fatal("raw hold disclosed")
+	}
+	port, server, client := pinnedPeer(t, s, drop, "DSP", "DSPFrequency", "", sha256.Sum256([]byte(f.body(s))), f.Hold, f.Until.UnixMicro())
 	dst, err := b.bindFrequency(f, port, server.Leaf, client)
 	must(t, err)
 	ctx := t.Context()

@@ -92,7 +92,7 @@ if [ "$profile" = consentlive,qualitylive ];then
  for name in Grant Binding Delivery Revoked Expired Drop Untrusted Media Uncertain; do grep -q "^--- PASS: TestBrand$name (" "$out/brand.log" || exit 1;done
 fi
 if [ "${1:-}" = --frequency ];then
- echo 'CREATE TABLE frequency_inbox(tenant VARBINARY(64),ticket BINARY(64),digest BINARY(32) NOT NULL,received BOOLEAN NOT NULL,closed BOOLEAN NOT NULL,PRIMARY KEY(tenant,ticket), CHECK(received OR closed)) ENGINE=InnoDB' | dsp_sql
+ dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/inbox.sql"
  run binding '^TestFrequency(Grant|Fence|Pending|Invalid|Delivery|Lost|Closed)$'
  for name in Grant Fence Pending Invalid Delivery Lost Closed;do grep -q "^--- PASS: TestFrequency$name (" "$out/binding.log";done
  awk 'NF==3 && /consent\/frequency.go:/{n+=$2;if($3>0)h+=$2} END{print "frequency",h "/" n;if(!n||100*h<85*n)exit 1}' "$out/binding.out"

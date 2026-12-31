@@ -169,9 +169,9 @@ func rejectOtherInputs(t *testing.T, out *Outbound, s identity.ConsentScope) {
 
 func startPeer(t *testing.T, s identity.ConsentScope, drop bool, role, testName, audienceKey string) (int, tls.Certificate, tls.Certificate) {
 	t.Helper()
-	return pinnedPeer(t, s, drop, role, testName, audienceKey, [32]byte{}, 0)
+	return pinnedPeer(t, s, drop, role, testName, audienceKey, [32]byte{}, [32]byte{}, 0)
 }
-func pinnedPeer(t *testing.T, s identity.ConsentScope, drop bool, role, testName, audienceKey string, digest [32]byte, until int64) (int, tls.Certificate, tls.Certificate) {
+func pinnedPeer(t *testing.T, s identity.ConsentScope, drop bool, role, testName, audienceKey string, digest, hold [32]byte, until int64) (int, tls.Certificate, tls.Certificate) {
 	t.Helper()
 	server, client := leaf(t, x509.ExtKeyUsageServerAuth), leaf(t, x509.ExtKeyUsageClientAuth)
 	// t.Context is cancelled before cleanup. Allow the child to flush its race
@@ -201,7 +201,7 @@ func pinnedPeer(t *testing.T, s identity.ConsentScope, drop bool, role, testName
 	})
 	must(t, json.NewEncoder(in).Encode(map[string]any{
 		"Client": client.Leaf.Raw, "Server": server.Leaf.Raw, "Key": server.PrivateKey.(ed25519.PrivateKey).Seed(),
-		"FrequencyDigest": digest, "FrequencyUntil": until, "Ticket": hex.EncodeToString(ticket(s)), "Drop": drop, "AudienceKey": audienceKey, "Tenant": s.Tenant,
+		"FrequencyDigest": digest, "FrequencyHold": hold, "FrequencyUntil": until, "Ticket": hex.EncodeToString(ticket(s)), "Drop": drop, "AudienceKey": audienceKey, "Tenant": s.Tenant,
 	}))
 	var port int
 	must(t, json.NewDecoder(out).Decode(&port))

@@ -22,11 +22,11 @@ import (
 )
 
 type Setup struct {
-	FrequencyDigest             [32]byte
-	FrequencyUntil              int64
-	Client, Server, Key         []byte
-	Ticket, Tenant, AudienceKey string
-	Drop                        bool
+	FrequencyDigest, FrequencyHold [32]byte
+	FrequencyUntil                 int64
+	Client, Server, Key            []byte
+	Ticket, Tenant, AudienceKey    string
+	Drop                           bool
 }
 
 func Serve(t *testing.T, receiver func(*sql.DB, Setup) http.Handler) {

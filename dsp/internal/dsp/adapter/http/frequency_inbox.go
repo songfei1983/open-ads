@@ -28,7 +28,7 @@ func frequencyInbox(db *sql.DB, c consenttest.Setup) http.Handler {
 				w.WriteHeader(403)
 				return
 			}
-			_, err = db.ExecContext(r.Context(), "INSERT INTO frequency_inbox(tenant,ticket,digest,received,closed) VALUES(?,?,?,1,0)", c.Tenant, c.Ticket, c.FrequencyDigest[:])
+			_, err = db.ExecContext(r.Context(), "INSERT INTO frequency_inbox(tenant,ticket,digest,received,closed,hold_digest,until_us) VALUES(?,?,?,1,0,?,?)", c.Tenant, c.Ticket, c.FrequencyDigest[:], c.FrequencyHold[:], c.FrequencyUntil)
 			if err != nil {
 				w.WriteHeader(409)
 				return
@@ -54,7 +54,7 @@ func frequencyInbox(db *sql.DB, c consenttest.Setup) http.Handler {
 	})
 }
 func frequencyPeer(c consenttest.Setup, r *http.Request) bool {
-	return r.TLS != nil && r.TLS.Version == tls.VersionTLS13 && len(r.TLS.VerifiedChains) > 0 && len(c.Ticket) == 64 && c.Tenant != "" && c.FrequencyDigest != ([32]byte{}) && r.RequestURI == "/internal/v1/synthetic-frequency/"+c.Ticket
+	return r.TLS != nil && r.TLS.Version == tls.VersionTLS13 && len(r.TLS.VerifiedChains) > 0 && len(c.Ticket) == 64 && c.Tenant != "" && c.FrequencyHold != ([32]byte{}) && c.FrequencyDigest != ([32]byte{}) && r.RequestURI == "/internal/v1/synthetic-frequency/"+c.Ticket
 }
 func closeInbox(db *sql.DB, c consenttest.Setup, r *http.Request) bool {
 	_, err := db.ExecContext(r.Context(), "INSERT INTO frequency_inbox(tenant,ticket,digest,received,closed) VALUES(?,?,?,0,1) ON DUPLICATE KEY UPDATE closed=1", c.Tenant, c.Ticket, c.FrequencyDigest[:])

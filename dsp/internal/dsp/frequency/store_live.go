@@ -24,10 +24,10 @@ func configHash(r Request) [32]byte {
 
 // reserve is an isolated accounting experiment, never permission to bid.
 // Every writer must first acquire the same tenant/subject guard.
-func reserve(ctx context.Context, db *sql.DB, r Request, now time.Time) (result [32]byte, failure error) {
+func reservePlan(ctx context.Context, db *sql.DB, r Request, now time.Time, grant reservationGate) (result [32]byte, failure error) {
 	var zero [32]byte
 	p, err := Build(r)
-	if err != nil || !validClock(now, p) {
+	if grant == nil || err != nil || !validClock(now, p) {
 		return zero, ErrPlan
 	}
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
@@ -55,15 +55,23 @@ func reserve(ctx context.Context, db *sql.DB, r Request, now time.Time) (result 
 		return zero, err
 	}
 	if replayed {
-		return id, nil
+		return grant.replay(id)
 	}
 	if now.After(r.Earliest) {
 		return zero, ErrPlan
 	}
+	return writeReservation(ctx, tx, r, p, id, grant)
+}
+func writeReservation(ctx context.Context, tx *sql.Tx, r Request, p Plan, id [32]byte, grant reservationGate) ([32]byte, error) {
+	var zero [32]byte
+	var err error
 	if err = checkWindows(ctx, tx, p); err != nil {
 		return zero, err
 	}
 	if err = insertPlan(ctx, tx, r, p, id); err != nil {
+		return zero, err
+	}
+	if err = grant.consume(ctx, tx, r, id); err != nil {
 		return zero, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -163,7 +171,7 @@ func rollback(tx *sql.Tx, result *[32]byte, failure *error) {
 
 func receiptID(r Request, p Plan) [32]byte {
 	cfg := configHash(r)
-	return sha256.Sum256(fmt.Appendf(nil, "hold/v1/%x/%v/%d/%d/%d/%d/%d", cfg, r.Bid, r.Generation, r.PolicyVersion, p.from.UnixNano(), p.until.UnixNano(), p.pending.UnixNano()))
+	return sha256.Sum256(fmt.Appendf(nil, "hold/v2/%x/%v/%d/%d/%d/%d/%d/%d", cfg, r.Bid, r.Generation, r.PolicyVersion, p.from.UnixNano(), p.until.UnixNano(), p.pending.UnixNano(), r.Skew))
 }
 
 // inspect only reports a durable observation. Neither a match nor absence
