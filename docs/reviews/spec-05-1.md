@@ -194,3 +194,17 @@ TDD missing completeFrequency, then functional pass but inbox 32/39 below thresh
 - Raw logs /tmp/oa053l.vUJVOm5t/{red,trial,check,final-wire,final.log,static.log}, profiles in consent.YIwt2h3p under macOS temporary directory. Owned isolated containers stopped.
 
 B open. The same ticket preserves its hold. Historical signed SSP settlement is covered separately, not on that DMP ticket. Real bidding, budget coordination, Valkey frequency execution, multi-opportunity grant lifecycle and production activation remain unverified.
+
+### 05.3m — historical acceptance on the same withdrawn ticket
+
+Tested `85eff8f85de43b3cc7deb4f986a7bc49264cba25`. In TestFrequencyPaired the DSP verifier reads the consumed, open receipt and same held plan. It pins the private SSP child registration before loopback HTTP first impression 202 and duplicate 200. Service clock samples are from time.Now at the scheduled start. The signed acceptance must already exist before the parent begins denial. The original verifier retains the key, registration and proof locally across the close/drain barrier. Only after completeFrequency and rechecking the consumed, closed DSP row does it settle, then replay through a new pool. Three levels counted in the actual accepted window, no correction or freeze. Another process checks the original committed hold, rejects replay reservation and changed opportunity. No synthetic inserts into acceptance, payable or facts.
+
+After DSP restart the runner requires one consumed closed ticket joined to the only committed hold, one DSP accepted fact, and one SSP event, payable, billable outbox row and acceptance each. It compares tenant, hold digest, opportunity, event ID and acceptance nanoseconds across the separate databases. SSP remains online for comparison. The test uses an inherited process channel, not production key management.
+
+Initial red missing phase-aware retention assertion. Extracted actual-window checks after lint complexity failure. Final GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly:
+
+- `bash dmp/scripts/synthetic/consent.sh --frequency`: 32 race passes including TestFrequencyPaired 6.69s, “SSP/DSP historical acceptance matched once”. Tagged union DMP 356/406, DSP receiver 463/540, SSP inbox 77/85, media 551/637.
+- Separate isolated SSP `go test -tags frequencylive -count=1 -race -v -coverpkg=./internal/ssp/ledger,./internal/ssp/render -coverprofile=$d/ssp/final.out ./internal/ssp/ledger ./internal/ssp/render`: 61 passes, union ledger 699/765 and render 340/377. DSP frequency `go test -tags frequencylive,frequencypair -count=1 -race -v -coverprofile=$d/final.out .`: 30 passes, 91.8%. No skips. Tagged vet and lint passed.
+- Evidence /tmp/oa053m.N5WntlWc/{red,trial,final,final.log,ssp/final.log,static,final.static}, consent.pRsKYjKH in macOS temp. Isolated resources stopped.
+
+B remains open. No production activation, live bid, budget coordination, Valkey frequency execution or general multi-opportunity lifecycle proven.
