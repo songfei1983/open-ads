@@ -208,3 +208,9 @@ Initial red missing phase-aware retention assertion. Extracted actual-window che
 - Evidence /tmp/oa053m.N5WntlWc/{red,trial,final,final.log,ssp/final.log,static,final.static}, consent.pRsKYjKH in macOS temp. Isolated resources stopped.
 
 B remains open. No production activation, live bid, budget coordination, Valkey frequency execution or general multi-opportunity lifecycle proven.
+
+### 05.3n — pure admission classification only
+
+Code bea7fb55f3e0fe8e3e552338938722c29d2ea8b8. Exact Bid, generation, policy, budget reservation ID and hold digest must agree. Only fresh dual confirmation can be ready. Explicit frequency refusal requires the exact confirmed budget receipt and trusted durable never-issued seal to classify a compensation candidate. Unknown or conflicting inputs yield observation only. No IO. Verification of seal durability, freshness and authority provenance remains an adapter prerequisite. No live release, SSP no-event proof, bid or B acceptance.
+
+Red missing types, then missing generation/policy rejected a valid pair. From dsp/internal/dsp/frequency with GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly, go test -race -tags frequencylive -count=1 -run '^TestDual' -v -coverprofile=/tmp/oa053n.uKpK9tMa/out . passed 2/2. File 8/9 statements, package 2.4% for this narrow selection only. go vet -tags frequencylive,frequencypair . and golangci-lint run --build-tags frequencylive,frequencypair . passed. Logs beside profile. No containers.
