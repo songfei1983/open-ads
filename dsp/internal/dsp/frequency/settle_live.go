@@ -13,7 +13,7 @@ import (
 )
 
 // The trusted adapter must authenticate SSP origin, terminality and binding.
-// There is deliberately no wire implementation or caller-supplied kind.
+// The signed adapter never accepts a caller-supplied kind.
 type authority interface {
 	verified(context.Context, [32]byte, ID) (statement, error)
 }
