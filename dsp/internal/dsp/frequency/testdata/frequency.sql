@@ -1,7 +1,7 @@
 -- Disposable frequency_live database only. One pre-provisioned hierarchy per subject.
 CREATE TABLE fc_guard (
  tenant BINARY(16), subject_ref BINARY(32), gen BIGINT UNSIGNED NOT NULL,
- policy_ver BIGINT UNSIGNED NOT NULL, config_hash BINARY(32) NOT NULL,
+ policy_ver BIGINT UNSIGNED NOT NULL, config_hash BINARY(32) NOT NULL, limits_json JSON NOT NULL,
  frozen BOOLEAN NOT NULL DEFAULT FALSE, PRIMARY KEY(tenant,subject_ref)
 ) ENGINE=InnoDB;
 
@@ -21,17 +21,21 @@ CREATE TABLE fc_hold (
 CREATE TABLE fc_allocation (
  tenant BINARY(16), opportunity BINARY(16), lvl TINYINT, resource_id BINARY(16),
  starts BIGINT, ends BIGINT NOT NULL, cap_count INT UNSIGNED NOT NULL,
+ used BOOLEAN NOT NULL DEFAULT FALSE, committed_after BIGINT UNSIGNED NOT NULL DEFAULT 0,
+ cap_at_commit INT UNSIGNED NOT NULL DEFAULT 0, overage BIGINT UNSIGNED NOT NULL DEFAULT 0,
  CHECK(lvl BETWEEN 1 AND 3 AND starts<ends AND cap_count>0),
  PRIMARY KEY(tenant,opportunity,lvl,starts),
  FOREIGN KEY(tenant,opportunity) REFERENCES fc_hold(tenant,opportunity),
  INDEX(tenant,lvl,resource_id,starts,ends)
 ) ENGINE=InnoDB;
 
--- Future authenticated SSP facts. No fact writer in this slice.
+-- Source proofs and immutable historical results.
 CREATE TABLE fc_fact (
  tenant BINARY(16), event_id BINARY(16), opportunity BINARY(16) NOT NULL,
  kind VARCHAR(16) NOT NULL, source_digest BINARY(32) NOT NULL,
- fact_at BIGINT NOT NULL, CHECK(kind IN ('accepted','no_acceptance')),
+ fact_at BIGINT NOT NULL, correction BOOLEAN NOT NULL DEFAULT FALSE,
+ frozen BOOLEAN NOT NULL DEFAULT FALSE, max_overage BIGINT UNSIGNED NOT NULL DEFAULT 0,
+ guard_gen BIGINT UNSIGNED NOT NULL DEFAULT 0, guard_policy BIGINT UNSIGNED NOT NULL DEFAULT 0, CHECK(kind IN ('accepted','no_acceptance')),
  PRIMARY KEY(tenant,event_id), UNIQUE(tenant,opportunity,kind),
  FOREIGN KEY(tenant,opportunity) REFERENCES fc_hold(tenant,opportunity)
 ) ENGINE=InnoDB;

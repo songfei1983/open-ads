@@ -117,9 +117,10 @@ func checkWindows(ctx context.Context, tx *sql.Tx, p Plan) error {
 	for _, h := range p.holds {
 		k := h.Key
 		u := usage{CurrentCap: h.Cap, Generation: h.Generation, Version: h.PolicyVersion}
-		// No release/commit writer yet. Count even terminal rows conservatively.
+		// Preserve every allocation. Only live holds and actual accepted windows count.
 		err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM fc_allocation a JOIN fc_hold h USING(tenant,opportunity)
-WHERE a.tenant=? AND h.subject_ref=? AND a.lvl=? AND a.resource_id=? AND a.starts=? AND a.ends=?`,
+WHERE a.tenant=? AND h.subject_ref=? AND a.lvl=? AND a.resource_id=? AND a.starts=? AND a.ends=?
+AND (h.phase IN ('held','expired_pending') OR a.used=1)`,
 			k.Tenant[:], k.Subject[:], k.Level, k.Resource[:], k.Start.Unix(), k.End.Unix()).Scan(&u.Active)
 		if err != nil {
 			return err

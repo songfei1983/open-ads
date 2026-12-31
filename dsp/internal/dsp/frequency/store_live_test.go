@@ -5,6 +5,7 @@ package frequency
 import (
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"testing"
@@ -44,8 +45,12 @@ func seed(t *testing.T, db *sql.DB, n byte) Request {
 	rand.Read(r.Tenant[:])
 	r.Tenant[0] = n
 	r.Skew = time.Second
+	b, err := json.Marshal(r.Limits)
+	if err != nil {
+		t.Fatal(err)
+	}
 	hash := configHash(r)
-	execLive(t, db, "INSERT INTO fc_guard(tenant,subject_ref,gen,policy_ver,config_hash) VALUES(?,?,?,?,?)", r.Tenant[:], r.Subject[:], r.Generation, r.PolicyVersion, hash[:])
+	execLive(t, db, "INSERT INTO fc_guard(tenant,subject_ref,gen,policy_ver,config_hash,limits_json) VALUES(?,?,?,?,?,?)", r.Tenant[:], r.Subject[:], r.Generation, r.PolicyVersion, hash[:], b)
 	return r
 }
 func opportunity(r Request, i byte) Request {
