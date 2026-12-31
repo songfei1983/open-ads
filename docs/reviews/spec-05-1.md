@@ -118,3 +118,13 @@ TestPublishedSlate 实际发布三行，含 v1/v2 同价及高价排除行。二
 原始 /tmp/oa053f.RL54vSSP。red 缺接口；check 反序争用测试的 INNODB_LOCK_WAITS 没有出现预期行，改用专属连接 ID 和 PROCESSLIST 观测实际锁查询后再放行。locks.log 两种顺序各 3 次通过，不重复计数。time-red 发现 UnixNano 超界别名，先校验时间范围后拒绝。另验证精确截止前拒绝、边界封口、回拨不能复活、旧路由不能伪造、错代次/摘要/租户/最晚签发、跨午夜先接收后封口和封口写失败回滚。未做 SSP COMMIT 协议丢包、数据库崩溃或主从切换。
 
 同 SHA 新建独立 MariaDB 13.1 frequency_supply，加载 ssp/migrations/*.up.sql 和 internal/ssp/ledger/testdata/frequency.sql。GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，在 ssp 对 ./internal/ssp/{ledger,render} 执行 go test -count=1 -race -v -coverprofile=$d/finaldefault.out，另以 -tags frequencylive -coverpkg=./internal/ssp/ledger,./internal/ssp/render 写 final.out。两组对应 go vet、golangci-lint run（带标签用 --build-tags frequencylive）均通过。finaldefault.log 49/49，91.1%/86.9%；final.log 59/59 含前述49，无跳过，按 cov 合并同标签语句块逐包 701/765、317/353，ledger/terminal_live.go 55/60，ledger 与 render 的 frequency_live.go 各 19/21、40/41。两次独立容器均已停止。B 仍待 DSP 持久 commit/release/correction、授权与预算协同，完整业务 0/3。
+
+### 05.3g DSP 持久终态消费（仅 frequencylive）
+
+首步 a97c27ac7ac7cad26caf580b3ca64860a6f65994，最终代码 aa561d4b2f5fc7c9c7ac5c8b11e851177d2002c0。settler.consume 仅取原请求与证明 ID，事实种类、时间和来源摘要来自独立注入的 authority.verified。测试用可信合成映射，不具备 SSP 验签或跨服务认证能力。缺证明、绑定错误、过早无事件证明均不释放。沿用保守的完整截止含偏差条件，SSP 实际截止较短时不能自行补齐水位。
+
+同一个 DSP 事务锁定 tenant/subject guard 及全量原 hold/分配，核对原请求摘要、代次、策略、三层稳定 scope 和全部窗。当前限额快照核对 config_hash，仅支持原时区与单层级集合、单调策略及代次。升版、撤权冻结或降额不抹去已验证历史事实。持久分配保留，准入仅统计未决占用和实际窗 used。接受先到则拒绝冲突释放，释放先到允许后来发现的真实接受纠正；历史释放回执只作观察。按 tenant/event 唯一及完整摘要重放，不同事件或矛盾摘要隔离到 fc_conflict 并冻结该主体，不覆盖原始结果。独立库不含财务权威。
+
+真实 MariaDB 两池并发同事件仅提交一次；正反顺序分池顺序调用。跨午夜只计实际日三层，未知超时占用，完整无事件证明释放后仅多一空位。错误释放后在次日重新填满 3 个位置，再收原有效事实，实查 line committed_after=4、cap_at_commit=3、overage=1，三层共12条实际分配，重复不增。回执 AFTER INSERT 故障回滚计数、状态与回执。COMMIT 未送达与 OK 丢失分别经新 SELECT-only 连接查得仍 held/零已用和 committed/三已用，保留 1 hold/6 分配。未验证结算跨进程崩溃或主从切换。
+
+日志 /tmp/oa053g.CVPb7Dun。red 缺类型、first 多余导入、second/third/fourth 复杂度与静态检查问题、conflict-red 缺隔离表，均已修正。最终 SHA 在新建隔离 MariaDB 13.1 的 frequency_live 导入 testdata/frequency.sql。GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，在 dsp/internal/dsp/frequency 执行 go test -tags frequencylive -count=1 -race -v -coverprofile=$d/final.out .、go vet -tags frequencylive .、golangci-lint run --build-tags frequencylive .。final.log 顶层 24/24 零跳过，91.3%，settle_live.go 106/120、store_live.go 106/119；final.vet、final.lint 通过。临时容器已停止。仍待真实 SSP 终态认证及契约对齐、DMP 独立许可、Valkey 重建和预算协同，B 不计，完整业务 0/3。
