@@ -148,3 +148,15 @@ export FREQUENCY_SSP_BIN=$d/issuer.test
 ```
 
 B remains open. No network key provisioning, mTLS, persistent pin recovery across issuer restart, cross-service commit-loss orchestration, actual bidding, DMP permission, budget or Valkey integration tested here. Unknown outcomes require lookup only. No production path enabled.
+
+### 05.3i — independent synthetic DMP frequency permission
+
+Code `bce02b3acf2d8cf2a195fb0ddf1bba3198b374b1`. Under consentlive + frequencylive only, local trusted GrantFrequency uses the existing immutable synthetic_consent row, DMP Ed25519 Issue, online Admit, Finalize, claim and BeginDeny. The tenant's opaque 32-byte DMP reference remains stable across seat, policy and opportunity changes. The v1 digest binds a seat-specific pseudonym to the tenant, seat, opportunity, auction, imp, generation, policy, revision, deny epoch and exact UTC microsecond expiry (at most one minute). No receiver payload leaves this adapter. One immutable grant per tenant/subject limits this fixture to one opportunity. No renewal or second authority.
+
+Red missing Frequency/FrequencyScope, then from dmp with GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly:
+
+- `bash scripts/synthetic/consent.sh --frequency` exit 0, race, 28 top-level passes, zero skips including Grant/Fence/Pending/Invalid/Restart 5/5. Disposable MariaDB and Valkey restart checked the tombstone. Separately, a fresh connection with the same key verified the still-live signature but refused re-admission, finalization and claim after deny. An already claimed unknown handoff stayed undrained. Wrong purpose, tenant, seat, subject, opportunity, versions, digest and expiry denied. Expiry uses a controlled authority clock.
+- Union by statement block across tagged runs: DMP consent 323/371, frequency.go 17/17, SSP inbox 77/85, media 551/637, DSP receiver 428/501. Existing SSP/DSP counts cover prior disclosure routes only. `go vet -tags consentlive,frequencylive ./internal/dmp/application/consent` and `golangci-lint run --build-tags consentlive,frequencylive ./internal/dmp/application/consent` exit 0.
+- Logs /tmp/oa053i.vWtx69Tw/{red,trial,final,vet,lint}, profiles /var/folders/3x/b0yshfmx7qx_m4522sy8m54w0000gn/T/consent.Q18x4a6m/.
+
+B remains open. Next bind a dedicated authenticated DSP receiver to the seat pseudonym and immutable hold digest, serialize new reservations with withdrawal, reconcile unknown commits by lookup only and test historical SSP acceptance settlement after withdrawal. No DSP hold, production identity, hot-path I/O claim, Valkey frequency execution, budget or bid here.
