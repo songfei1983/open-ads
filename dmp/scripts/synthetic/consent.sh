@@ -90,6 +90,12 @@ if [ "$profile" = consentlive,qualitylive ];then
  test "$(echo "SELECT COUNT(*) FROM brand_receipt WHERE outcome='review'" | dsp_sql)" = 4
  for name in Grant Binding Delivery Revoked Expired Drop Untrusted Media Uncertain; do grep -q "^--- PASS: TestBrand$name (" "$out/brand.log" || exit 1;done
 fi
+if [ "${1:-}" = --frequency ];then
+ profile=consentlive,frequencylive
+ run binding '^TestFrequency(Grant|Fence|Pending|Invalid)$'
+ for name in Grant Fence Pending Invalid;do grep -q "^--- PASS: TestFrequency$name (" "$out/binding.log";done
+ awk 'NF==3 && /consent\/frequency.go:/{n+=$2;if($3>0)h+=$2} END{print "frequency",h "/" n;if(!n||100*h<85*n)exit 1}' "$out/binding.out"
+fi
 run before '^(TestCheckpointScopeDigest|TestWithdrawalHandoffLock|TestStoredOrderBinding|TestStoredWithdrawalBinding|TestDSPUncertain|TestPurposeSplit|TestMediaNoDisclosure|TestMediaLookup|TestLookupSend|TestLookupExit|TestLookupFence|TestHandoffFaults|TestDelivery|TestLostReceipt|TestHandoffOrder|TestHandoffInvalid|TestConsentLive|TestConsentFailures|TestDenyOutage)$'
 receipts=$(echo 'SELECT COUNT(*) FROM lookup_receipt' | inbox_sql)
 echo "independent SSP receipts $receipts"
@@ -105,6 +111,10 @@ if [ "$profile" = consentlive,qualitylive ];then
  test -s "$out/dsp-TestBrandRecovery.out"
  test "$(echo "SELECT COUNT(*) FROM brand_receipt" | dsp_sql)" = 4
  test "$(echo "SELECT COUNT(*) FROM brand_receipt WHERE outcome='review'" | dsp_sql)" = 4
+fi
+if [ "$profile" = consentlive,frequencylive ];then
+ run binding-recovery '^TestFrequencyRestart$'
+ grep -q '^--- PASS: TestFrequencyRestart (' "$out/binding-recovery.log"
 fi
 run after '^(TestDSPRecovery|TestLookupRecovery|TestConsentRestart|TestReceiptRestart)$'
 receipts=$(echo 'SELECT COUNT(*) FROM lookup_receipt' | inbox_sql)
