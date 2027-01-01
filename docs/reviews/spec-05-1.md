@@ -423,3 +423,18 @@ The synthetic signer is not the SSP auction engine. No actual approved asset del
 - GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly。在 dsp/internal/dsp/frequency 中运行 `bash "$d/restart"`（调用 coverage/start/run，独立回环 MariaDB 和 Valkey）。`go test -p 1 -race -tags frequencylive,budgetpair,frequencypair -count=1 -v -coverpkg=./...,../lease -coverprofile=$d/core.out . ../lease`，core.log 顶层 129/129、无跳过，含 6 项 TestHot。两个 SQL 池并发 20 个合成收件夹许可，跨日 3 层 6 窗，3 hold、18 分配、17 拒绝。验证丢 EVAL 回复、删键、过期、错误版本、冻结、旧 epoch、SQL COMMIT 未发送和 OK 丢失。TestHotHistory 用 HOT_RESTART_DIR 的 ready/done 同步，SAVE 后由外部脚本重启本次独立容器，等待 PONG；证实恢复的旧 hash 存在且不能准入。独立连接从 1 个已提交实际窗和 2 个未决 hold 重建仍拒第 4 次。此历史测试的终态使用测试验证端口；无环境变量时仅断连接。
 - `PAIR_RETIRE=1 PAIR_DROP=reservation bash dmp/scripts/synthetic/consent.sh --frequency`（verified）和取消 PAIR_DROP（normal）各 exit 0、46/46 无跳过，同一清单两种运行。真实 DMP 票据/mTLS、SSP 签名拍卖及 DSP 双准入，检查实际所有热窗口计数均为 3。两组各 3 胜出及曝光、17 封口返还，3 笔共 21 micros；重启核对正常 20 对退役，预算丢键 19 对退役、1 对仍锁定。combined 按语句合并 core.out 和 verified 的 issue-*.out，frequency 564/611，lease 1421/1533，单独 hot_live.go 48/54。static.log、core.vet、core.lint 对应默认及标签目标包 vet/lint 通过。
 - red 为接口缺失，bypass-red 实证原路径绕过，修复后复验。first.log 既有 TestRuntimeReserveLostReply/caller 一次未触发预期超时，未复现，未改 25ms 门槛。restart-port.log 首次 Docker 重启动态映射变化导致旧端口拒连，改为独占固定回环端口后复验。未证明跨主机双副本、无 SQL 热路径、全量跨版本连续切换或正式性能，尚不将 B 全项计过。下一步按冻结矩阵核双副本与历史更正、A/C、05.4。
+
+### 05.3ai 冻结 B 本地合成矩阵 1/3（A、C 待统一验收）
+
+代码 `6b5c2e248cc4aaffc34b8193b506964f92fb6304`，仅测试。原始目录 `/tmp/oa053ai.2c3b807`（d），candidate 三个文件 SHA256。按 §4 B 同候选组合验证，以下三组独立隔离数据，未把运行次数相加计为多个场景。
+
+|冻结要求|实际证据|
+|---|---|
+|双副本 20 并发、正常 cap=3、跨午夜不重置|TestHotReplica 起两个独立本机 DSP 测试子进程，各自 SQL 池及 Valkey 客户端，各 10 goroutine 就绪后父进程放行。共享同主体 guard 与 Lua，合成已授权 inbox。3 次成功、17 次明确容量拒绝，18 个分配（广告主、活动、行 × 两日）。升 generation 和 policy 后旧策略拒绝；一个副本重建在 SQL COMMIT 成功后丢 OK，不发布未知结果，另一副本拒旧 epoch，重建后仍满 3。TestReplicaTenantScope 同 ID 双租户错视图拒绝，各自 1 hold。|
+|未知不释放、无事件封口、有效迟到与截止拒绝|TestHotSignedRelease 复用 05.3h 真实 SSP 子进程及 HTTP。三笔过期待查，先提交两笔签名接受，每步重建及同张有效第 4 票都被拒绝，余一笔未知也不能准入。最后验证 SSP 签名 absent 才 release，重建后原票准入一次。真实接受按午夜后的实际窗提交，独立连接重放结果一致。TestPairedSettlement/short 拒绝不完整上界，TestFrequencyReject 精确截止及之后首报 400。|
+|异常更正不得漏账|TestHotSignedCorrection 只在 DSP 验证端口注入错误释放。独立 SSP 真实接收、HTTP 重放、签发 4 笔接受，每次核对同租户事件、应付、outbox、首曝各增一条。后 3 笔先结，首笔迟到提交并独立回查重放，实际窗 12 项，行 cap=3、committed=4、overage=1、冻结，禁止重建准入。此异常组核对 SSP 原账记录数，未执行额外 DSP 资金动作。|
+|故障、降额、撤回及双准入|TestHotHistory 真 Valkey 保存及容器重启，旧 run 拒绝，重建含历史和未决；TestHotGuard/HotRebuild/HotCommitUnknown、TestSettlementFence 覆盖 TTL、丢键、未知提交、降额及冻结。独立 TestFrequencyTwenty 真实 DMP 票、mTLS、SSP 签名拍卖、DSP 3 胜出及曝光、17 封口补偿、20 撤回关闭、3 次历史提交。三笔支出共 21 micros，预算丢键仍 pending，19 对退役、1 对锁定。|
+
+GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly。DSP frequency 目录 `bash "$d/restart"`（独立回环 SQL/Valkey，ready/done 重启），run 内 `go test -p 1 -race -tags frequencylive,budgetpair,frequencypair -count=1 -v -coverpkg=./...,../lease -coverprofile=$d/core.out . ../lease` 133/133，SSP `go test -race -tags frequencylive -count=1 -v -coverprofile=$d/render.out ./internal/ssp/render` 30/30、90.2%。仓库根 `PAIR_RETIRE=1 PAIR_DROP=reservation bash dmp/scripts/synthetic/consent.sh --frequency` 46/46，均无 FAIL/SKIP。combined 合并同候选 core 与 issue-* 同语句，frequency 564/611、lease 1421/1533。static.log、core/render.vet 和 .lint 均通过。red 初测同租户第 2 笔未取得终态，扩展 SSP 隔离 issuer 逐笔检查前后累计条数；初版子进程顺序处理已改为各 10 并发并重验，修复 lint 后仅计最终 core.log、render.log、verified。
+
+本地同机进程验证，双副本故障为协议丢确认。未验证跨主机容灾、线上供应商、真实身份/资金、生产吞吐。未改变上限、生产路由或默认开关。下一步 05.4 和统一门禁。
