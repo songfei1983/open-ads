@@ -34,3 +34,13 @@ CREATE TRIGGER fc_prepared_fixed BEFORE UPDATE ON fc_prepared FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable plan';
 CREATE TRIGGER fc_prepared_keep BEFORE DELETE ON fc_prepared FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='plan deletion prohibited';
+
+-- One dispatch ever, including when the Valkey response is unknown.
+CREATE TABLE fc_return_intent (
+ reservation VARBINARY(64) PRIMARY KEY, seal BINARY(32) NOT NULL UNIQUE,
+ FOREIGN KEY(reservation) REFERENCES fc_attempt(reservation)
+) ENGINE=InnoDB;
+CREATE TRIGGER fc_return_fixed BEFORE UPDATE ON fc_return_intent FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable return';
+CREATE TRIGGER fc_return_keep BEFORE DELETE ON fc_return_intent FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='return deletion prohibited';
