@@ -462,3 +462,23 @@ GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly。DSP frequency 目录 `bash "$d/re
 pair-red 缺 worker；trial 真库通过后 lint 报复杂度及签名测试缺标签，拆出 rolloutRequest 并补齐 frequencypair。最终 vet/lint 均通过。check 的 control.log 42/42、89.6%，rollout_live.go 15/16。hot.log 六项仅覆盖频控包 48.6%，hot_live.go 47/54。另在 dsp/internal/dsp/frequency 用 pkg/check 按 frequencylive,budgetpair,frequencypair 运行独立包 race 全测，pkg/frequency.log 63/63、92.0%，无跳过，未将不同标签覆盖率合并。脚本仅停止各自隔离容器。
 
 C 仍待实际入口同负载 cap 拒绝、unknown、延迟分位数与原门禁。按 SPEC01 A03 和 release-gate strict，独立机 300 QPS × 30 min、540000 实发、完整操作 P99 ≤100 ms 及错误、账务、安全、恢复和证书轮换要求不变。本机 ≤10 min，以上均值不证明正式压力通过。
+
+### 05.4c 同机有界负载对照（Draft）
+
+代码 7994b5e45201f08f60d6c24897389dd6092a0679。仓库根执行 `bash dsp/scripts/synthetic/targeting-load.sh`，非 race 退出 0。原始证据 `/tmp/oa054c.3b4c1e0/oa05load.jrfbKPVP/{environment,run.log,status,stopped}`。Apple M4 10 逻辑核 16 GiB，Darwin arm64 Go 1.27.5，GOMAXPROCS=4，Docker 8 CPU / 8290402304 B，独立 MariaDB 13.1、Valkey 9.2-alpine，两容器已停止。每 40 ms 投放 4 个，最多 4 并发，目标 100/s，每组 200 次约 1.97 s，交叉次序减少顺序偏差。下表为各组 P50/P95/P99，单位 µs，排期耗时含队列等待。两个独立入口，不能相加推算整场拍卖。
+
+|顺序|匹配|HTTP 或双准入操作|从排期至完成|
+|---|---|---|---|
+|全扫 1|43/67/78|6702/9002/11501|8750/11093/13719|
+|索引 1|50/71/84|7597/9666/10947|9417/11716/12637|
+|索引 2|40/69/118|6756/9124/10401|8689/11093/12475|
+|全扫 2|46/69/83|7200/9108/10195|9276/11249/12339|
+|SQL 1|—|14277/16020/19735|16020/18084/21809|
+|SQL+Lua 1|—|14334/17138/19581|16082/18279/21624|
+|SQL+Lua 2|—|14150/16482/21417|16046/18126/23496|
+|SQL 2|—|14144/15751/18931|15895/17788/21029|
+
+- 签名回环 POST /openrtb2/bid，实发/有效 800/800，失败 0。每组先另预热 8 次。真实管理发布 30 行，同轮同机会及正文、独立签名 nonce、相同授权与版本复核，全扫仅移除倒排召回限制。每组精筛输入 6000→3500，减少 41.7%，合格均 2500，空候选均 50，逐请求排序和首选相同。匹配仅计 Index.Match，HTTP 包含发布复核且一律 no-store、no-bid。小清单未见稳定延迟改善。
+- 双准入实发/有效 800/800，失败 0。每组另预热 40 次。相同请求结构、限额和时序，独立租户键与合成许可夹具，20 租户各 10 个机会、风险 7。两侧均经真实 Valkey 预算及 SQL 频控，候选额外经频控 Lua。每组持久 ready 60、明确容量拒绝封口 140、unknown 0，逐租户 3 hold、两预算范围各余 30。另两组各一次 COMMIT OK 丢失，两次均 unknown，只读查到 ready，issue 0、容量拒绝 0。未在此负载中接入真实 DMP 授权或实际发行。
+- 定向验证日志根 `/tmp/oa054c.3b4c1e0`。初版未用变量与 contextcheck 已修复。DSP 模块 `go test -race -count=1 -v -coverprofile=... -tags targetinglive,loadpair -p 1 ./internal/dsp/{control,adapter/http,decision,targeting,loadcheck}`，httpcov/res 顶层 103 通过，覆盖 89.6/85.6/88.1/96.9/100%。frequency 包用 frequencylive,budgetpair,frequencypair,loadpair，pkg/final/frequency.log 顶层 65 通过 92.1%。均零跳过，同标签 vet、golangci-lint 通过。旧 JSON、暂停切换、错域/撤回与重放、拒绝自报授权、用户字段及 IP/精确坐标、未授权不读投影负控通过。预览无训练或信号缓存出口，不推及外部系统。
+- A 固定种子 5001 再验 3000/3000，B 沿用 05.3ai。C 本地分段对照已测，统一端到端同负载、独立机 300 QPS × 30 min、SPEC01 release-gate 原阈值及同 SHA 全仓门禁尚待。保留 2/3，不作生产 SLA 结论。
