@@ -32,3 +32,20 @@ CREATE TRIGGER fc_checkpoint_fixed BEFORE UPDATE ON fc_return_checkpoint FOR EAC
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable checkpoint';
 CREATE TRIGGER fc_checkpoint_keep BEFORE DELETE ON fc_return_checkpoint FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='checkpoint deletion prohibited';
+
+-- An observation, never an authorization to reclaim or reinstall funds.
+CREATE TABLE fc_terminal_evidence(
+ tenant BINARY(16) NOT NULL, reservation VARBINARY(64) PRIMARY KEY,
+ opportunity BINARY(16) NOT NULL, generation BIGINT UNSIGNED NOT NULL, policy BIGINT UNSIGNED NOT NULL,
+ hold_digest BINARY(32) NOT NULL, receipt BINARY(32) NOT NULL, terminal BINARY(32) NOT NULL,
+ daily BINARY(16) NOT NULL, lifetime BINARY(16) NOT NULL, spent BIGINT NOT NULL CHECK(spent IN (0,7)),
+ runtime_run BINARY(40) NOT NULL, not_before DATETIME(6) NOT NULL,
+ UNIQUE(tenant,opportunity), UNIQUE(tenant,daily), UNIQUE(tenant,lifetime),
+ FOREIGN KEY(tenant,opportunity) REFERENCES fc_attempt(tenant,opportunity),
+ FOREIGN KEY(tenant,daily) REFERENCES budget_lease(tenant_id,lease_id),
+ FOREIGN KEY(tenant,lifetime) REFERENCES budget_lease(tenant_id,lease_id)
+) ENGINE=InnoDB;
+CREATE TRIGGER fc_terminal_fixed BEFORE UPDATE ON fc_terminal_evidence FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable terminal evidence';
+CREATE TRIGGER fc_terminal_keep BEFORE DELETE ON fc_terminal_evidence FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='terminal evidence deletion prohibited';

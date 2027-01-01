@@ -238,6 +238,7 @@ func billWinners(t *testing.T, pairs [20]*coordinator, req [20]Request, holds [2
 			t.Fatal("spend", count, total, err)
 		}
 	}
+ checkpointTwenty(t,pairs,req,holds,b.invoices)
 }
 
 func (x invoice) matches(p lease.SettlementParams) bool {

@@ -177,6 +177,13 @@ if [ "$profile" = consentlive,frequencylive ];then
   echo "One missing runtime reservation remains pending after two signed retries"
  fi
  test "$(echo "SELECT COUNT(*) FROM ssp_billable_outbox WHERE tenant_id=UNHEX('$batch') AND published_at IS NOT NULL AND last_http_status=204" | supply_sql)" = "$delivered"
+ test "$(echo "SELECT COUNT(*) FROM fc_terminal_evidence WHERE tenant=UNHEX('$batch') AND spent=0" | dsp_sql)" = 17
+ test "$(echo "SELECT COUNT(*) FROM fc_terminal_evidence WHERE tenant=UNHEX('$batch') AND spent=7" | dsp_sql)" = "$delivered"
+ test "$(echo "SELECT COUNT(*) FROM fc_terminal_evidence t JOIN budget_lease d ON d.tenant_id=t.tenant AND d.lease_id=t.daily JOIN budget_lease l ON l.tenant_id=t.tenant AND l.lease_id=t.lifetime
+ WHERE t.tenant=UNHEX('$batch') AND d.status='active' AND l.status='active' AND d.budget_scope='daily' AND l.budget_scope='lifetime'
+ AND d.held_micros=100-t.spent AND l.held_micros=100-t.spent AND t.not_before=GREATEST(d.settlement_grace_until,l.settlement_grace_until)" | dsp_sql)" = "$((17+delivered))"
+ awk 'NF==3 && /lease\/terminal_live.go:/{n+=$2;if($3>0)h+=$2} END{print "terminal evidence",h "/" n;if(!n||100*h<85*n)exit 1}' "$out/issue-billing.out"
+ echo "17 sealed and $delivered billed runtime checkpoints, no retirement"
  echo "restarted DSP: 20 consumed, 3 committed frequency holds, 3 ready, 17 sealed checkpoints, 40 leases pinned"
  test "$(echo "SELECT COUNT(*) FROM fc_hold h JOIN frequency_inbox i ON i.tenant=LOWER(HEX(h.tenant)) AND i.hold_digest=h.receipt WHERE i.closed=1 AND i.consumed=1 AND h.phase='committed'" | dsp_sql)" = 4
  for tbl in ssp_delivery_event publisher_payable_ledger ssp_billable_outbox fc_acceptance;do
