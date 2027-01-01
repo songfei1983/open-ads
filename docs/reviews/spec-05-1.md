@@ -240,3 +240,17 @@ Tested 6b0ee2906ea9310868dbec9218ef655c556b9e7b with GOWORK=off GOPROXY=off GOFL
 - Tagged vet and lint passed. Local evidence /tmp/oa053p.G83VxGBX/{red,static,pair,final.static,final.log,final.out,final.lint,final-wire,stopped}. Stopped the isolated resources.
 
 B remains open. Synthetic leases and fixed risk only. No cross-store atomicity, actual bid, budget settlement or compensation. Next prove conditional compensation inside the budget authority and recovery fencing. Multi-opportunity consent and Valkey frequency execution remain pending.
+
+### 05.3q — isolated lease return after definitive non-issuance
+
+Tested 5023afbdc0e446711bc93bcd0499d3ba4fe312fa. Build tags frequencylive + budgetpair only. Preallocated one-use runtime leases per reservation (100 per daily/lifetime constraint, risk 7). SQL locks the active guard and exact prepared, consumed and sealed refusal with no hold, commits a unique immutable dispatch intent, then rechecks under lock. The lease allocator compares the original serialized reservation, owner, both runtime IDs, server generation, expiry and full 93 available + 7 held state before a single Lua mutation to 100 + 0 and a distinct terminal receipt. No notice or spend settlement. EVAL_RO checks the receipt and both current states. The SQL intent outlives Valkey expiry and forbids a second dispatch even without an acknowledgement.
+
+TDD initially lacked returnRisk. Legacy test leases lacked scope and server generation and correctly failed CAS. Switched to InstallRuntimeGrants. The first expanded run lacked SSP ledger/testdata/frequency.sql in frequency_supply. Loaded that schema and corrected lint errors before retesting. Local evidence /tmp/oa053q.phWsjkgu/{red,trial.lint,second.log,ready.log,run,final.log,final.out,final.vet,final.lint,cov,stopped}. Isolated MariaDB 13.1 and Valkey 9.2 stopped.
+
+From dsp/internal/dsp/frequency with GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly and isolated DSNs, SSP race test issuer and cache credentials:
+- go test -p 1 -race -tags frequencylive,budgetpair,frequencypair -count=1 -v -coverpkg=./...,../lease -coverprofile=/tmp/oa053q.phWsjkgu/final.out . ../lease passed 48 frequency + 70 lease top-level tests, zero skips. Union by statement block across binaries was 463/500 frequency and 1251/1346 lease, including 15/16 and 51/57 new statements respectively.
+- go vet -tags frequencylive,budgetpair,frequencypair . ../lease and golangci-lint run --build-tags frequencylive,budgetpair,frequencypair . ../lease passed.
+
+Two pools produced one return. Wrong ticket/tenant, ready, stale guard or second runtime generation prevented return. Lost MariaDB COMMIT OK left the intent and balances at 93 with no retry. A TCP proxy observed Valkey's actual returned response and dropped it. A fresh connection verified 100 and the exact terminal state without replaying the mutation.
+
+B remains open. Synthetic permit fixture and dedicated grants only. No shared grant recycling, durable SQL budget reconciliation, server restart/failover proof, cross-store atomicity, live DMP-to-compensation chain or actual bid. Missing evidence stays unresolved. Before generalization prove reconciliation and runtime rebuild fencing against the durable budget authority.
