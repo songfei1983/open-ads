@@ -139,13 +139,26 @@ func (s *SQLStore) previewCurrent(ctx context.Context, p *approvedPreview) (vali
 	if p == nil || p.key.Tenant != tg.ID(s.tenantID) || len(p.lines) == 0 {
 		return false
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT l.line_item_id,l.version,l.targeting_version,p.config_version,c.manifest_version,x.digest
+	return s.matchPreview(ctx, p, nil)
+}
+
+func (s *SQLStore) matchPreview(ctx context.Context, p *approvedPreview, tx *sql.Tx) (valid bool) {
+	const query = `SELECT l.line_item_id,l.version,l.targeting_version,p.config_version,c.manifest_version,x.digest
 FROM line_item l JOIN line_item_targeting_version v USING(tenant_id,line_item_id,targeting_version)
 JOIN dsp_published_config p ON p.tenant_id=l.tenant_id AND p.aggregate_type='line_item'
 AND p.aggregate_id=l.line_item_id AND p.aggregate_version=l.version
 JOIN dsp_config_manifest_clock c ON c.tenant_id=l.tenant_id
 JOIN synthetic_preview_approval x ON x.tenant=l.tenant_id AND x.line_id=l.line_item_id AND x.generation=p.config_version
-WHERE l.tenant_id=? AND x.withdrawn=FALSE ORDER BY l.line_item_id`, s.tenantID)
+WHERE l.tenant_id=? AND x.withdrawn=FALSE`
+	const order = " ORDER BY l.line_item_id"
+	var rows *sql.Rows
+	var err error
+	if tx != nil {
+		rows, err = tx.QueryContext(ctx, query+order+" FOR UPDATE", s.tenantID)
+	} else {
+		rows, err = s.db.QueryContext(ctx, query+` AND EXISTS(SELECT 1 FROM synthetic_preview_rollout g
+ WHERE g.tenant=l.tenant_id AND g.manifest_clock=c.manifest_version AND g.edition=UNHEX(?) AND g.capability=? AND NOT g.paused)`+order, s.tenantID, p.key.Manifest, coarseV1)
+	}
 	if err != nil {
 		return false
 	}

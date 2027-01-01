@@ -44,6 +44,7 @@ func TestPublishedSlate(t *testing.T) {
 	if controlStore(t).previewCurrent(ctx, p) {
 		t.Fatal("foreign tenant")
 	}
+	readyPreview(t, s, p)
 	checkSlate(t, s, p, rules)
 	old := signedPreview(t, s, p, "USD", false)
 	other.BidCPMMicros++
@@ -58,6 +59,7 @@ func TestPublishedSlate(t *testing.T) {
 	if err != nil || next.key == p.key {
 		t.Fatal("republish", err)
 	}
+	readyPreview(t, s, next)
 	signedPreview(t, s, next, "USD", false)(200, true)
 	if err = s.withdrawPreview(ctx, next); err != nil {
 		t.Fatal(err)

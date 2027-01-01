@@ -32,6 +32,12 @@ withdrawn BOOLEAN NOT NULL DEFAULT FALSE, PRIMARY KEY(tenant,line_id,generation)
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, err = s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS synthetic_preview_rollout (
+tenant BINARY(16), manifest_clock BIGINT UNSIGNED, edition BINARY(32) NOT NULL,
+capability VARBINARY(48) NOT NULL, paused BOOLEAN NOT NULL, PRIMARY KEY(tenant,manifest_clock)) ENGINE=InnoDB`)
+	if err != nil {
+		t.Fatal(err)
+	}
 	h := NewHandler(s, "test-admin")
 	c := publishedCampaign(t, h)
 	meta := uploadBanner(t, h)
@@ -70,6 +76,7 @@ func TestPublishedTargetPreview(t *testing.T) {
 	if same, e := s.approvePreview(ctx, a, raw); e != nil || same.key != p.key {
 		t.Fatal("exact replay", e)
 	}
+	readyPreview(t, s, p)
 	send := signedPreview(t, s, p, "USD", false)
 	send(200, true)
 	signedPreview(t, s, p, "EUR", false)(200, false)
@@ -90,6 +97,7 @@ func TestPublishedTargetPreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	readyPreview(t, s, next)
 	check := signedPreview(t, s, next, "USD", false)
 	check(200, false)
 	if err = s.withdrawPreview(ctx, next); err != nil {
@@ -117,13 +125,14 @@ func sendPreview(t *testing.T, s *SQLStore, p *approvedPreview, currency string,
 	if wrong {
 		grant.Opportunity[0]++
 	}
-	var hits atomic.Int32
+	var hits, observed atomic.Int32
 	ts := httptest.NewServer(server.AuditPreview(p.key, p.book, func() *adapter.ContextGrant {
 		if !s.previewCurrent(t.Context(), p) {
 			return nil
 		}
 		return &grant
 	}, func(r decision.Request, q tg.Query, snap tg.Snapshot, result decision.PreviewResult) {
+		observed.Add(1)
 		if audit != nil {
 			audit(r, q, snap, result)
 		}
@@ -146,9 +155,7 @@ func sendPreview(t *testing.T, s *SQLStore, p *approvedPreview, currency string,
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err = resp.Body.Close(); err != nil {
-			t.Fatal(err)
-		}
+		assertPreviewOutput(t, resp, opportunity, code, observed.Swap(0))
 		got := hits.Swap(0)
 		if resp.StatusCode != code || (got == 1) != want {
 			t.Fatalf("status=%d hits=%d", resp.StatusCode, got)
@@ -183,5 +190,23 @@ func rejectDrift(t *testing.T, s *SQLStore, a previewStamp, raw []byte) {
 		if _, err = s.approvePreview(ctx, bad, raw); err == nil {
 			t.Fatal("wrong scope")
 		}
+	}
+}
+
+func assertPreviewOutput(t *testing.T, resp *http.Response, opportunity tg.ID, code int, n int32) {
+	t.Helper()
+	payload, readErr := io.ReadAll(io.LimitReader(resp.Body, 512))
+	if err := resp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if readErr != nil || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatal("cache or read", readErr)
+	}
+
+	if code == 403 && (len(payload) != 0 || n != 0) {
+		t.Fatal("denied preview disclosed data")
+	}
+	if code == 200 && (n != 1 || strings.TrimSpace(string(payload)) != `{"id":"`+hex.EncodeToString(opportunity[:])+`","nbr":2}`) {
+		t.Fatal("expected only no-bid")
 	}
 }
