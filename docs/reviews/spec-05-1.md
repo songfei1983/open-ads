@@ -482,3 +482,27 @@ C 仍待实际入口同负载 cap 拒绝、unknown、延迟分位数与原门禁
 - 双准入实发/有效 800/800，失败 0。每组另预热 40 次。相同请求结构、限额和时序，独立租户键与合成许可夹具，20 租户各 10 个机会、风险 7。两侧均经真实 Valkey 预算及 SQL 频控，候选额外经频控 Lua。每组持久 ready 60、明确容量拒绝封口 140、unknown 0，逐租户 3 hold、两预算范围各余 30。另两组各一次 COMMIT OK 丢失，两次均 unknown，只读查到 ready，issue 0、容量拒绝 0。未在此负载中接入真实 DMP 授权或实际发行。
 - 定向验证日志根 `/tmp/oa054c.3b4c1e0`。初版未用变量与 contextcheck 已修复。DSP 模块 `go test -race -count=1 -v -coverprofile=... -tags targetinglive,loadpair -p 1 ./internal/dsp/{control,adapter/http,decision,targeting,loadcheck}`，httpcov/res 顶层 103 通过，覆盖 89.6/85.6/88.1/96.9/100%。frequency 包用 frequencylive,budgetpair,frequencypair,loadpair，pkg/final/frequency.log 顶层 65 通过 92.1%。均零跳过，同标签 vet、golangci-lint 通过。旧 JSON、暂停切换、错域/撤回与重放、拒绝自报授权、用户字段及 IP/精确坐标、未授权不读投影负控通过。预览无训练或信号缓存出口，不推及外部系统。
 - A 固定种子 5001 再验 3000/3000，B 沿用 05.3ai。C 本地分段对照已测，统一端到端同负载、独立机 300 QPS × 30 min、SPEC01 release-gate 原阈值及同 SHA 全仓门禁尚待。保留 2/3，不作生产 SLA 结论。
+
+### 05.4d 同一签名拍卖的定向、双准入与结算（本地合成，Draft）
+
+实测代码 `3cedba0089be22834fb5228f40698f564920a45b`。在仓库根设置 `GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly`，依次执行 `PAIR_TARGET=scan PAIR_RETIRE=1 bash dmp/scripts/synthetic/consent.sh --frequency` 和 `PAIR_TARGET=index PAIR_RETIRE=1 bash dmp/scripts/synthetic/consent.sh --frequency`。原始日志根 `/tmp/oa054d.9f71ed9`，scan / index 退出均为 0，目录 consent.VHeSkalu / consent.w7CcanWi。每组 46 项顶层 race，零失败零跳过，包含同一个 TestFrequencyTwenty，各自独立的 MariaDB、Valkey 和测试进程。DMP 与 DSP 收件端独立进程，SSP 与 DSP 拍卖在同一测试进程经回环 HTTP 通信。
+
+- 每组同机一次 20 并发。固定租户、机会及席位，隔离重建资源。20 条受签名约束的 OpenRTB 正文按机会顺序汇总，SHA256 前 16 字节均为 `a068dfb0cfea9e90973b35264b462b23`。签名、票据、预算预留与时间独立生成。并发抢占下不要求两轮同三个 ID 先到。
+- 存量独占预算行各 100 micros，实际上传 PNG、发布活动、素材和 20 行，批准完整策略和启用版本。受信测试装配只提供设备、语言、运营商、OS 四个合成字段，未从请求读取身份或 Geo。两组使用相同的规则、原生资格排序和发布复核，全扫只移除倒排过滤。独立频控票据和预算仍是必要条件。受限预绑行只能在完整清单的唯一首选与它相符时进入原发行流程。缺失、错租户、过期或选中另一行的上下文在真实签名 HTTP 下无出价且零 hold。未引入训练或信号缓存，未验证外部数据源和生产授权。
+- 原无测量链红测缺 timing.json。首次联测中 DSP 有 3 个 bid，SSP 因占位白名单与实际上传不符全部拒绝。改为竞价前由可信装配固定 PNG 原字节摘要、租户资源引用及落地页，保留交易所原校验。原始失败见 red、try2。lint 初次函数复杂度超限已拆分。
+
+|模式|实发/有效/失败|召回/合格|匹配 µs|DSP handler ms|SSP /auction ms|
+|---|---|---|---|---|---|
+|全扫|20/20/0|400/20|93.834/233.875/249.208|75.377/106.193/107.735|78.361/10948.067/10948.321|
+|索引|20/20/0|20/20|27.208/123.458/201.708|76.253/104.286/106.061|78.481/10865.820/10866.061|
+
+P50/P95/P99 取第 10/19/20 项。匹配仅含 Index.Match，DSP 含验签、两次发布状态核对、双准入与响应。SSP 从首次 HTTP POST 到读完响应，包含赢家登记后等待预定 Earliest 才可返回 token，不含后续曝光及通知。两组 DSP P99 均超过 100 ms，SSP 尾部约 11 秒。带 race 和覆盖探针的小批数据没有证明正式性能通过，不能扣除等待后代替验收。
+
+每组 3 个真实返回 token 均实际曝光并重放，17 个明确容量拒绝经封口和预算返还，准入 unknown 0。丢曝光回复、撤回待核清、撤回后按历史事实提交、签名通知回滚及丢 204 均经过原测试断言。源应付与支出逐行相等，3 × 7 = 21 micros，每个预算范围退役未用 1979。重启保留 20 个已消费票据、3 个已提交 hold、17 个封口检查点。脚本另有单独拒绝用例，不并入这 20 个机会。准入 COMMIT 丢确认见 05.4c 独立故障证据，未在该批注入。
+
+定向验证记录（同一源树，原始命令与退出状态在日志根）：
+
+- `static`、`static.log`、`static.status` 下默认和组合标签 frequencylive,consentlive,frequencybridge,budgetpair,targetinglive,loadpair 的相关 go vet、golangci-lint 均通过，旧 bridge 标签亦可编译。未改生产默认。
+- `core/run` 下 frequencylive,budgetpair,frequencypair 真库 frequency/lease race 顶层 133 项；`http/httpcoverage` 下 targetinglive,loadpair race 顶层 103 项，无跳过，含旧 JSON、暂停、隐私和 A 3000/3000，也随包运行了原预览负载测试，不将其计作联合测量。verify.status 为 0。
+- `unionall` 按源码块去重合并 core/core.out、http/http.out 与每组 issue-*.out、dsp-*.out 的命中，分别见 scan.full 和 index.full。两组最低 frequency 92.1%、lease 92.6%、control 89.7%、decision 87.9%、targeting 96.9%、DSP adapter/http 86.6%（漏算独立收件进程时为 76.5%）。新增 auction_pair.go 13/13，SSP frequency_auction_live.go 57/66。独立脚本 DMP consent 426/482、SSP media 557/642、DSP receiver 471/548。不同标签的联合覆盖仅说明本轮相关代码，不能替代统一候选默认及真库门禁。
+- 冻结 A/B 本地证据已具备。C 的同笔合成链和隐私负控已测，独立机 300 QPS × 30 min、无性能门禁回退及生产 SLA 仍未证实。保留 2/3，Draft / release-blocked。下一步同候选全仓门禁。
