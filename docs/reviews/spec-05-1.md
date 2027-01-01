@@ -292,3 +292,11 @@ Initial TDD hit the old duplicate subject key. An update negative control expose
 
 - GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly bash dmp/scripts/synthetic/consent.sh --frequency passed 38 top-level race runs, zero skips, including four new multi tests and the prior authenticated budget and historical acceptance checks. Consent union 398/452, frequency_grant.go 40/44, frequency.go 43/49, DSP receiver 463/540.
 - In dmp/internal/dmp/application/consent with the same environment, go test -race -tags consentlive -run '^TestFrequencyDisabled$' -count=1 -v passed separately. go vet -tags and golangci-lint run --build-tags passed for consentlive and consentlive,frequencylive. Disposable resources stopped. Existing production settings and budget pins unchanged.
+
+### 05.3u — pending multi-ticket withdrawal manifest
+
+Tested ff93f20be764d111d77b7111844bbc7926f82d53. TestFrequencyMultiDrain initially reproduced a false drained result for two grants without handoffs. The synthetic withdrawal transaction now enumerates every opportunity and scope ticket for a multi-grant subject under the existing exclusive lock. The immutable manifest records the withdrawal epoch and nullable handoff state. Missing handoff stays unknown. Repeated denial and fresh replica recovery preserved both exact tickets and Drained remained false.
+
+With GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly, bash dmp/scripts/synthetic/consent.sh --frequency passed 39 top-level isolated race runs without skips, including Lost, Closed, Pending and MultiDrain. Consent 401/456, frequency grant 40/44, frequency 43/49. Tagged go vet and golangci-lint passed in DMP consent with consentlive and consentlive,frequencylive. Logs /tmp/oa053u.T2PrYcBp/{red,green.log,final.static,final.wire,stopped}. Disposable resources stopped.
+
+Every multi-ticket manifest remains pending. No authenticated per-ticket close ACK processing or positive completion yet. Multi Finalize/dispatch remains disabled. Single-ticket closure and budget pins remain unchanged. B stays open.
