@@ -120,8 +120,10 @@ if [ "${1:-}" = --frequency ];then
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/frequency.sql"
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/inbox.sql"
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/attempt.sql"
- run binding '^TestFrequency(Grant|Fence|Pending|Invalid|Delivery|Lost|Closed|Paired)$'
- for name in Grant Fence Pending Invalid Delivery Lost Closed Paired;do grep -q "^--- PASS: TestFrequency$name (" "$out/binding.log";done
+ for f in "$dsp_module"/migrations/*.up.sql;do dsp_sql <"$f";done
+ dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/reconcile.sql"
+ run binding '^TestFrequency(Grant|Fence|Pending|Invalid|Delivery|Lost|Closed|Paired|Refused|Withdrawn)$'
+ for name in Grant Fence Pending Invalid Delivery Lost Closed Paired Refused Withdrawn;do grep -q "^--- PASS: TestFrequency$name (" "$out/binding.log";done
  awk 'NF==3 && /consent\/frequency.go:/{n+=$2;if($3>0)h+=$2} END{print "frequency",h "/" n;if(!n||100*h<85*n)exit 1}' "$out/binding.out"
 fi
 run before '^(TestCheckpointScopeDigest|TestWithdrawalHandoffLock|TestStoredOrderBinding|TestStoredWithdrawalBinding|TestDSPUncertain|TestPurposeSplit|TestMediaNoDisclosure|TestMediaLookup|TestLookupSend|TestLookupExit|TestLookupFence|TestHandoffFaults|TestDelivery|TestLostReceipt|TestHandoffOrder|TestHandoffInvalid|TestConsentLive|TestConsentFailures|TestDenyOutage)$'
@@ -141,16 +143,26 @@ if [ "$profile" = consentlive,qualitylive ];then
  test "$(echo "SELECT COUNT(*) FROM brand_receipt WHERE outcome='review'" | dsp_sql)" = 4
 fi
 if [ "$profile" = consentlive,frequencylive ];then
- test "$(echo 'SELECT COUNT(*) FROM frequency_inbox WHERE closed=1' | dsp_sql)" = 4
- test "$(echo 'SELECT COUNT(*) FROM frequency_inbox WHERE received=1' | dsp_sql)" = 3
- test "$(echo 'SELECT COUNT(*) FROM fc_hold' | dsp_sql)" = 1
+ test "$(echo 'SELECT COUNT(*) FROM frequency_inbox WHERE closed=1' | dsp_sql)" = 6
+ test "$(echo 'SELECT COUNT(*) FROM frequency_inbox WHERE received=1' | dsp_sql)" = 5
+ test "$(echo 'SELECT COUNT(*) FROM fc_hold' | dsp_sql)" = 4
  test "$(echo "SELECT COUNT(*) FROM fc_hold h JOIN frequency_inbox i ON i.tenant=LOWER(HEX(h.tenant)) AND i.hold_digest=h.receipt WHERE i.closed=1 AND i.consumed=1 AND h.phase='committed'" | dsp_sql)" = 1
  for tbl in ssp_delivery_event publisher_payable_ledger ssp_billable_outbox fc_acceptance;do
   test "$(echo "SELECT COUNT(*) FROM $tbl" | supply_sql)" = 1
  done
- test "$(echo 'SELECT COUNT(*) FROM fc_attempt' | dsp_sql)" = 1
+ test "$(echo 'SELECT COUNT(*) FROM fc_attempt' | dsp_sql)" = 2
  test "$(echo "SELECT COUNT(*) FROM fc_attempt a JOIN fc_prepared p USING(tenant,opportunity,reservation,hold_digest,risk) JOIN fc_hold h ON h.tenant=a.tenant AND h.opportunity=a.opportunity AND h.receipt=a.hold_digest AND h.bid=a.bid AND h.imp=a.imp AND h.auction=a.auction JOIN frequency_inbox i ON i.ticket=LOWER(HEX(a.ticket)) AND i.tenant=LOWER(HEX(a.tenant)) AND i.hold_digest=a.hold_digest WHERE i.closed=1 AND i.consumed=1 AND a.phase='ready' AND a.receipt IS NOT NULL AND a.risk=7" | dsp_sql)" = 1
  echo "one prebound budget attempt matched closed ticket and hold"
+ test "$(echo 'SELECT COUNT(*) FROM fc_return_intent' | dsp_sql)" = 1
+ test "$(echo 'SELECT COUNT(*) FROM fc_return_checkpoint' | dsp_sql)" = 1
+ test "$(echo "SELECT COUNT(*) FROM fc_return_checkpoint c JOIN fc_return_intent z USING(reservation,seal)
+ JOIN fc_attempt a USING(tenant,reservation,seal)
+ JOIN fc_prepared p USING(tenant,opportunity,reservation,hold_digest,risk)
+ JOIN frequency_inbox i ON i.tenant=LOWER(HEX(a.tenant)) AND i.ticket=LOWER(HEX(a.ticket)) AND i.hold_digest=a.hold_digest
+ WHERE a.phase='sealed' AND a.receipt IS NOT NULL AND a.risk=7 AND i.received AND i.closed AND i.consumed
+ AND NOT EXISTS(SELECT 1 FROM fc_hold h WHERE h.tenant=a.tenant AND h.opportunity=a.opportunity)" | dsp_sql)" = 1
+ test "$(echo 'SELECT COUNT(*) FROM budget_reservation_settlement' | dsp_sql)" = 0
+ echo "one authenticated refusal checkpoint, zero ordinary budget settlements"
  test "$(echo 'SELECT COUNT(*) FROM fc_fact' | dsp_sql)" = 1
  accepted=$(echo 'SELECT HEX(tenant_id),HEX(hold_ref),HEX(opportunity),HEX(event_id),accepted_ns FROM fc_acceptance' | supply_sql)
  committed=$(echo "SELECT HEX(h.tenant),HEX(h.receipt),HEX(h.opportunity),HEX(f.event_id),f.fact_at FROM fc_fact f JOIN fc_hold h USING(tenant,opportunity) WHERE f.kind='accepted'" | dsp_sql)

@@ -98,33 +98,8 @@ func TestReturnLostCommit(t *testing.T) {
 // Forward AUTH and EVAL to the real server. Drop only the terminal reply.
 func TestReturnLostValkeyReply(t *testing.T) {
 	c, r, v := returnCase(t, true)
-	addr := os.Getenv("PAIR_VALKEY")
-	listener, e := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer func() {
-		if err := listener.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	got := make(chan bool, 1)
-	go dropReply(t, listener, addr, got)
-	t.Setenv("PAIR_VALKEY", listener.Addr().String())
-	proxy := budgetPair(t, liveDB(t), r, false)
+	loseReturn(t, c, r, v)
 	ctx := t.Context()
-	if proxy.returnRisk(ctx, r, v, false) {
-		t.Fatal("unexpected confirmation")
-	}
-	select {
-	case ok := <-got:
-		if !ok {
-			t.Fatal("missing remote confirmation")
-		}
-	case <-time.After(4 * time.Second):
-		t.Fatal("proxy timeout")
-	}
-	t.Setenv("PAIR_VALKEY", addr)
 	fresh := budgetPair(t, liveDB(t), r, false)
 	if !fresh.returnRisk(ctx, r, v, true) || fresh.returnRisk(ctx, r, v, false) {
 		t.Fatal("unknown retried")
@@ -203,4 +178,34 @@ func TestReturnStaleRuntime(t *testing.T) {
 			}
 		}
 	}
+}
+
+func loseReturn(t *testing.T, c *coordinator, r Request, v permit) {
+	addr := os.Getenv("PAIR_VALKEY")
+	listener, e := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer func() {
+		if err := listener.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	got := make(chan bool, 1)
+	go dropReply(t, listener, addr, got)
+	t.Setenv("PAIR_VALKEY", listener.Addr().String())
+	proxy := budgetPair(t, c.db, r, false)
+	ctx := t.Context()
+	if proxy.returnRisk(ctx, r, v, false) {
+		t.Fatal("unexpected confirmation")
+	}
+	select {
+	case ok := <-got:
+		if !ok {
+			t.Fatal("missing remote confirmation")
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("proxy timeout")
+	}
+	t.Setenv("PAIR_VALKEY", addr)
 }

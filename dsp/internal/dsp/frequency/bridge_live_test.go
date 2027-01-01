@@ -28,7 +28,22 @@ func bridgePlan(t *testing.T, db *sql.DB, mode string) (Request, [32]byte) {
 	r.Earliest = time.Unix(at, 0).UTC()
 	r.Deadline = r.Earliest.Add(time.Minute)
 	r.Skew = time.Second
-	if _, err = hex.Decode(r.Subject[:], []byte("484e4869776f38bad5fa2082f5a6e714fbf161e9c2c0db9a2873b1ad20356d6e")); err != nil {
+	// Fixed test-only seat projections. No subject supplied by the caller.
+	ref := "484e4869776f38bad5fa2082f5a6e714fbf161e9c2c0db9a2873b1ad20356d6e"
+	if prefix, action, ok := strings.Cut(mode, "-"); ok {
+		mode = action
+		switch prefix {
+		case "refused":
+			r.Tenant[0] = 2
+			ref = "b36afd8c3e277528cd21f2c2593e2bc701062a98d5015ca1d16e1462b9e2b317"
+		case "withdrawn":
+			r.Tenant[0] = 3
+			ref = "dcbb9ed53d61a7e68e42b4a7d6a4ef30f6bcd83a2baaf82904f3e983c155b4b5"
+		default:
+			t.Fatal("unconfigured profile")
+		}
+	}
+	if _, err = hex.Decode(r.Subject[:], []byte(ref)); err != nil {
 		t.Fatal(err)
 	}
 	if mode == "plan" {
@@ -53,6 +68,7 @@ func bridgePlan(t *testing.T, db *sql.DB, mode string) (Request, [32]byte) {
 func bridgeDB(t *testing.T) *sql.DB {
 	t.Helper()
 	c := mysql.NewConfig()
+	c.ParseTime = true
 	c.User, c.Passwd, c.Net, c.Addr, c.DBName = "inbox", os.Getenv("INBOX_PASSWORD"), "tcp", os.Getenv("INBOX_SQL"), "inbox"
 	if c.Passwd == "" || !strings.HasPrefix(c.Addr, "127.0.0.1:") || os.Getenv("CONSENT_PASSWORD") != "" {
 		t.Fatal("isolated DSP required")
@@ -83,12 +99,7 @@ func TestFrequencyBridge(t *testing.T) {
 	phase := "held"
 	switch mode {
 	case "reserve":
-		cfg := configHash(r)
-		limits, e := json.Marshal(r.Limits)
-		if e != nil {
-			t.Fatal(e)
-		}
-		execLive(t, db, "INSERT INTO fc_guard(tenant,subject_ref,gen,policy_ver,config_hash,limits_json) VALUES(?,?,?,?,?,?)", r.Tenant[:], r.Subject[:], r.Generation, r.PolicyVersion, cfg[:], limits)
+		bridgeGuard(t, db, r)
 		countRows(t, db, r, 0, 0)
 		permitRow(t, db, r, v, false, false)
 		reserveBudgetPair(t, db, r, v)
@@ -187,4 +198,13 @@ func observePair(t *testing.T, db *sql.DB, r Request, v permit) {
 			t.Fatal("budget changed", amount, err)
 		}
 	}
+}
+
+func bridgeGuard(t *testing.T, db *sql.DB, r Request) {
+	cfg := configHash(r)
+	limits, e := json.Marshal(r.Limits)
+	if e != nil {
+		t.Fatal(e)
+	}
+	execLive(t, db, "INSERT INTO fc_guard(tenant,subject_ref,gen,policy_ver,config_hash,limits_json) VALUES(?,?,?,?,?,?)", r.Tenant[:], r.Subject[:], r.Generation, r.PolicyVersion, cfg[:], limits)
 }

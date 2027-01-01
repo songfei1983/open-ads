@@ -8,10 +8,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -20,10 +22,14 @@ func runPlan(t *testing.T, action, second, id string) [32]byte {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Getenv("FREQUENCY_PLAN_BIN"), "-test.run=^TestFrequencyBridge$")
+	test := "TestFrequencyBridge"
+	if strings.Contains(action, "-") {
+		test = "TestReturnBridge"
+	}
+	cmd := exec.CommandContext(ctx, os.Getenv("FREQUENCY_PLAN_BIN"), "-test.run=^"+test+"$")
 	cmd.Env = []string{"GORACE=atexit_sleep_ms=0", "PLAN_ACTION=" + action, "PLAN_SECOND=" + second, "PLAN_TICKET=" + id}
 	cmd.Env = append(cmd.Env, "INBOX_SQL="+os.Getenv("DSP_SQL"), "INBOX_PASSWORD="+os.Getenv("DSP_PASSWORD"))
-	if action != "plan" {
+	if action == "withdrawn-plan" || !strings.HasSuffix(action, "plan") {
 		cmd.Env = append(cmd.Env, "PAIR_VALKEY="+os.Getenv("PAIR_VALKEY"), "PAIR_PASSWORD="+os.Getenv("PAIR_PASSWORD"))
 	}
 	out, e := cmd.Output()
@@ -38,18 +44,26 @@ func runPlan(t *testing.T, action, second, id string) [32]byte {
 	return hold
 }
 
-func TestFrequencyPaired(t *testing.T) {
+func TestFrequencyPaired(t *testing.T) { pairedCase(t, "", "01000000000000000000000000000000") }
+func TestFrequencyRefused(t *testing.T) {
+	pairedCase(t, "refused-", "02000000000000000000000000000000")
+}
+func TestFrequencyWithdrawn(t *testing.T) {
+	pairedCase(t, "withdrawn-", "03000000000000000000000000000000")
+}
+
+func pairedCase(t *testing.T, prefix, tenant string) {
 	ctx := t.Context()
 	base, _, key := fixture(t)
-	base.Tenant = "01000000000000000000000000000000"
+	base.Tenant = tenant
 	a, b := replica(t, base, key), replica(t, base, key)
 	must(t, a.Recover(ctx))
 	second := strconv.FormatInt(time.Now().Unix()+6, 10)
-	f := Frequency{Hold: runPlan(t, "plan", second, ""), Subject: [32]byte{31}, Seat: [16]byte{2}, Opportunity: [16]byte{3}, Auction: [16]byte{4}, Imp: [16]byte{5}, Generation: 8, Policy: 7, Revision: 8, Epoch: 9, Until: time.Now().UTC().Add(40 * time.Second).Truncate(time.Microsecond)}
+	f := Frequency{Hold: runPlan(t, prefix+"plan", second, ""), Subject: [32]byte{31}, Seat: [16]byte{2}, Opportunity: [16]byte{3}, Auction: [16]byte{4}, Imp: [16]byte{5}, Generation: 8, Policy: 7, Revision: 8, Epoch: 9, Until: time.Now().UTC().Add(40 * time.Second).Truncate(time.Microsecond)}
 	s, e := a.FrequencyScope(f)
 	must(t, e)
 	id := hex.EncodeToString(ticket(s))
-	port, server, client := pinnedPeer(t, s, false, "DSP", "DSPFrequency", "", sha256.Sum256([]byte(f.body(s))), f.Hold, f.Until.UnixMicro())
+	port, server, client := pinnedPeer(t, s, prefix == "withdrawn-", "DSP", "DSPFrequency", "", sha256.Sum256([]byte(f.body(s))), f.Hold, f.Until.UnixMicro())
 	o, e := b.bindFrequency(f, port, server.Leaf, client)
 	must(t, e)
 	must(t, a.GrantFrequency(ctx, f))
@@ -58,6 +72,10 @@ func TestFrequencyPaired(t *testing.T) {
 	u, e := b.Admit(ctx, s, d, sig)
 	must(t, e)
 	must(t, a.Finalize(ctx, u))
+	if prefix != "" {
+		checkRefusal(t, a, b, o, u, f, second, id, prefix)
+		return
+	}
 	must(t, o.Send(ctx, u))
 	if runPlan(t, "reserve", second, id) != f.Hold {
 		t.Fatal("different plan")
@@ -116,5 +134,38 @@ func beforeWithdrawal(t *testing.T, second, id string, hold [32]byte) func() {
 		must(t, e)
 		waited = true
 		must(t, cmd.Wait())
+	}
+}
+
+func checkRefusal(t *testing.T, a, b *Synthetic, o *Outbound, u Admission, f Frequency, second, id, prefix string) {
+	ctx := t.Context()
+	s := u.expected
+	if prefix == "withdrawn-" {
+		if !errors.Is(o.Send(ctx, u), ErrPending) {
+			t.Fatal("lost consent reply")
+		}
+		must(t, a.BeginDeny(ctx, s.SubjectRef))
+		requireDenied(t, b, s)
+		must(t, o.closeFrequency(ctx, s))
+		if !errors.Is(o.completeFrequency(ctx, s), ErrPending) {
+			t.Fatal("pending drained")
+		}
+		if runPlan(t, prefix+"closed", second, id) != f.Hold {
+			t.Fatal("closed plan")
+		}
+		must(t, o.Reconcile(ctx, s))
+		must(t, o.completeFrequency(ctx, s))
+		return
+	}
+	must(t, o.Send(ctx, u))
+
+	if runPlan(t, prefix+"reserve", second, id) != f.Hold {
+		t.Fatal("sealed plan")
+	}
+	must(t, a.BeginDeny(ctx, s.SubjectRef))
+	requireDenied(t, b, s)
+	must(t, o.completeFrequency(ctx, s))
+	if runPlan(t, prefix+"closed", second, id) != f.Hold {
+		t.Fatal("closed plan")
 	}
 }
