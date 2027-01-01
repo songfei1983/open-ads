@@ -26,6 +26,7 @@ DELIMITER ;
 
 -- DSP-only allocation before DMP registration. No budget or consent authority.
 CREATE TABLE fc_prepared (
+ line_id BINARY(16) NOT NULL,
  tenant BINARY(16), opportunity BINARY(16), reservation VARBINARY(64) NOT NULL,
  hold_digest BINARY(32) NOT NULL, risk BIGINT NOT NULL CHECK(risk>0),
  PRIMARY KEY(tenant,opportunity), UNIQUE(reservation), UNIQUE(hold_digest)

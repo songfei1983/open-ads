@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // ReturnFence identifies a persisted refusal. No field alone authorizes release.
@@ -33,8 +34,8 @@ const refusal = `SELECT 1 FROM fc_guard g
 
 // ReturnSynthetic permits one dispatch. A committed intent with no terminal
 // receipt is unresolved indefinitely. Never retry a possibly sent EVAL.
-func (a *ValkeyBudgetAllocator) ReturnSynthetic(ctx context.Context, db *sql.DB, r Reservation, f ReturnFence, lookup bool) bool {
-	if sha256.Sum256(fmt.Appendf(nil, "synthetic/never-issued/v1/%x/%s/%x/%x", f.Hold, r.ID, f.Receipt, f.Ticket)) != f.Seal {
+func (a *ValkeyBudgetAllocator) ReturnSynthetic(ctx context.Context, db *sql.DB, r Reservation, f ReturnFence, lookup, checkpoint bool) bool {
+	if (checkpoint && !lookup) || sha256.Sum256(fmt.Appendf(nil, "synthetic/never-issued/v1/%x/%s/%x/%x", f.Hold, r.ID, f.Receipt, f.Ticket)) != f.Seal {
 		return false
 	}
 	keys := a.returnKeys(r, f)
@@ -45,18 +46,8 @@ func (a *ValkeyBudgetAllocator) ReturnSynthetic(ctx context.Context, db *sql.DB,
 		var one int
 		return tx.QueryRowContext(ctx, refusal, a.tenant, f.Subject[:], f.Generation, f.Policy, f.Config[:], f.Opportunity[:], f.Auction[:], f.Imp[:], f.Bid[:], r.ID, f.Hold[:], f.Ticket[:], f.Digest[:], f.Receipt[:], f.Seal[:]).Scan(&one) == nil
 	}
-	if !lookup {
-		tx, e := db.BeginTx(ctx, nil)
-		if e != nil {
-			return false
-		}
-		defer rollbackTx(tx)
-		if !check(tx) {
-			return false
-		}
-		if _, e = tx.ExecContext(ctx, "INSERT INTO fc_return_intent VALUES(?,?)", r.ID, f.Seal[:]); e != nil || tx.Commit() != nil {
-			return false
-		}
+	if !lookup && !claimReturn(ctx, db, r, f, check) {
+		return false
 	}
 	// Revalidate and serialize against generation changes during dispatch.
 	tx, e := db.BeginTx(ctx, nil)
@@ -68,7 +59,14 @@ func (a *ValkeyBudgetAllocator) ReturnSynthetic(ctx context.Context, db *sql.DB,
 	if !check(tx) || tx.QueryRowContext(ctx, "SELECT 1 FROM fc_return_intent WHERE reservation=? AND seal=?", r.ID, f.Seal[:]).Scan(&one) != nil {
 		return false
 	}
-	return a.applyReturn(ctx, r, f, keys, lookup)
+	if !a.pinned(ctx, tx, r) || !a.applyReturn(ctx, r, f, keys, lookup) {
+		return false
+	}
+	if !checkpoint {
+		return true
+	}
+	_, e = tx.ExecContext(ctx, "INSERT INTO fc_return_checkpoint(tenant,reservation,seal,generation,daily,lifetime) VALUES(UNHEX(?),?,?,?,UNHEX(?),UNHEX(?))", a.tenant, r.ID, f.Seal[:], f.Generation, r.LeaseIDs[r.Demands[0].ScopeID], r.LeaseIDs[r.Demands[1].ScopeID])
+	return e == nil && tx.Commit() == nil
 }
 func (a *ValkeyBudgetAllocator) returnKeys(r Reservation, f ReturnFence) []string {
 	if a.owner != "frequency-pair" || len(r.Demands) != 2 || len(r.LeaseIDs) != 2 || r.Outcome != "" || r.ActualMicros != 0 || !r.SettledAt.IsZero() {
@@ -139,6 +137,69 @@ return 'returned'`
 
 // SyntheticLeaseID isolates this one-attempt profile from shared grants.
 func SyntheticLeaseID(id, scope string) string {
-	h := sha256.Sum256([]byte("frequency-pair/v1/" + id + "/" + scope))
+	line, kind, _ := strings.Cut(scope, ":")
+	h := sha256.Sum256([]byte("runtime-grant-v1|frequency-pair|" + id + "|" + line + "|" + kind))
 	return hex.EncodeToString(h[:16])
+}
+
+// Both constraints remain charged in SQL. Cache evidence never credits an account.
+func (a *ValkeyBudgetAllocator) pinned(ctx context.Context, tx *sql.Tx, r Reservation) bool {
+	for _, d := range r.Demands {
+		line, kind, _ := strings.Cut(d.ScopeID, ":")
+		var one int
+		if tx.QueryRowContext(ctx, `SELECT 1 FROM budget_lease l JOIN budget_account b
+ USING(tenant_id,line_item_id,budget_scope,period_start)
+ WHERE tenant_id=UNHEX(?) AND line_item_id=UNHEX(?) AND budget_scope=? AND lease_id=UNHEX(?)
+ AND l.owner_instance=? AND l.status='active' AND l.runtime_managed AND l.runtime_install_attempted
+ AND l.amount_micros=100 AND l.held_micros=100 AND l.expires_at>UTC_TIMESTAMP(6)
+ AND b.budget_limit_micros=100 AND b.leased_micros=100 AND b.spent_micros=0 FOR UPDATE`,
+			a.tenant, line, kind, r.LeaseIDs[d.ScopeID], a.owner).Scan(&one) != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// InstallDedicated never accepts a caller's cached creation flags. On partial
+// claim or ambiguous installation the pair stays unavailable indefinitely.
+func (r *ValkeyReserver) InstallDedicated(ctx context.Context, s *SQLBudgetStore, id string) error {
+	a := r.allocator
+	if a.owner != "frequency-pair" || hex.EncodeToString(s.tenantID) != a.tenant {
+		return ErrInvalidLease
+	}
+	var line string
+	if err := s.db.QueryRowContext(ctx, `SELECT LOWER(HEX(line_id)) FROM fc_prepared WHERE tenant=? AND reservation=? AND risk=7
+ AND EXISTS (SELECT 1 FROM information_schema.triggers WHERE trigger_schema=DATABASE()
+ AND trigger_name='fc_runtime_pin' AND event_object_table='budget_lease')`, s.tenantID, id).Scan(&line); err != nil {
+		return ErrInvalidLease
+	}
+	grants, e := s.AllocateRuntimeGrants(ctx, line, a.owner, id, 100, time.Now().UTC())
+	if e != nil || len(grants) != 2 {
+		return ErrInvalidLease
+	}
+	for _, g := range grants {
+		if g.Available != 100 || g.LeaseID != SyntheticLeaseID(id, g.ScopeID) {
+			return ErrInvalidLease
+		}
+		ok, err := s.ClaimRuntimeInstall(ctx, g.LeaseID)
+		if err != nil || !ok {
+			return ErrInvalidLease
+		}
+	}
+	return r.InstallRuntimeGrants(ctx, grants, []bool{true, true})
+}
+
+func claimReturn(ctx context.Context, db *sql.DB, r Reservation, f ReturnFence, check func(*sql.Tx) bool) bool {
+	tx, e := db.BeginTx(ctx, nil)
+	if e != nil {
+		return false
+	}
+	defer rollbackTx(tx)
+	if !check(tx) {
+		return false
+	}
+	if _, e = tx.ExecContext(ctx, "INSERT INTO fc_return_intent VALUES(?,?)", r.ID, f.Seal[:]); e != nil || tx.Commit() != nil {
+		return false
+	}
+	return true
 }

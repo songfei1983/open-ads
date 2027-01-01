@@ -35,13 +35,7 @@ func returnCase(t *testing.T, full bool) (*coordinator, Request, permit) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	grants := make([]lease.LeaseGrant, 0, 2)
-	for _, d := range risks(r, 7) {
-		grants = append(grants, lease.LeaseGrant{ScopeID: d.ScopeID, LeaseID: lease.SyntheticLeaseID(id, d.ScopeID), Available: 100, ExpiresAt: time.Now().Add(time.Minute), RetainUntil: time.Now().Add(10 * time.Minute)})
-	}
-	if e = c.budget.InstallRuntimeGrants(t.Context(), grants, []bool{true, true}); e != nil {
-		t.Fatal(e)
-	}
+	installPinned(t, c, r, id)
 	if c.enterPrepared(t.Context(), r, v, 7) != want {
 		t.Fatal("setup")
 	}

@@ -29,7 +29,7 @@ func prepare(ctx context.Context, db *sql.DB, base Request, risk domain.Micros) 
 		return Request{}, ErrPlan
 	}
 	hold := receiptID(r, p)
-	_, e = db.ExecContext(ctx, "INSERT INTO fc_prepared(tenant,opportunity,reservation,hold_digest,risk) VALUES(?,?,?,?,?)", r.Tenant[:], r.Opportunity[:], id, hold[:], risk)
+	_, e = db.ExecContext(ctx, "INSERT INTO fc_prepared(line_id,tenant,opportunity,reservation,hold_digest,risk) VALUES(UNHEX(?),?,?,?,?,?)", risks(r, risk)[0].ScopeID[:32], r.Tenant[:], r.Opportunity[:], id, hold[:], risk)
 	if e != nil {
 		return Request{}, e
 	}

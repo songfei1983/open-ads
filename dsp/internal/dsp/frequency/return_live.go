@@ -10,6 +10,12 @@ import (
 
 // Single synthetic risk profile. Lookup never grants another dispatch.
 func (c *coordinator) returnRisk(ctx context.Context, r Request, v permit, lookup bool) bool {
+	return c.checkReturn(ctx, r, v, lookup, false)
+}
+func (c *coordinator) reconcile(ctx context.Context, r Request, v permit) bool {
+	return c.checkReturn(ctx, r, v, true, true)
+}
+func (c *coordinator) checkReturn(ctx context.Context, r Request, v permit, lookup, checkpoint bool) bool {
 	k, ok := c.key(r, 7)
 	if !ok {
 		return false
@@ -32,5 +38,5 @@ func (c *coordinator) returnRisk(ctx context.Context, r Request, v permit, looku
 		Subject: r.Subject, Config: cfg, Generation: r.Generation, Policy: r.PolicyVersion,
 		Opportunity: r.Opportunity, Auction: r.Auction, Imp: r.Imp, Bid: r.Bid.Bid,
 		Hold: k.hold, Ticket: v.ticket, Digest: digest, Receipt: receipt, Seal: seal,
-	}, lookup)
+	}, lookup, checkpoint)
 }
