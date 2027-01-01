@@ -15,7 +15,8 @@ import (
 
 // pinFrequencyMint binds one isolated server before use. Only expiry and
 // ciphertext digest are generated here. Never retry an ambiguous registration.
-func (s *Server) pinFrequencyMint(plan render.FrequencyScope) {
+func (s *Server) pinFrequencyMint(plan render.FrequencyScope) *render.FrequencyScope {
+	var confirmed render.FrequencyScope
 	var attempted atomic.Bool
 	s.registerMint = func(ctx context.Context, c token.EventClaims, sealed string) error {
 		scope := plan
@@ -30,6 +31,11 @@ func (s *Server) pinFrequencyMint(plan render.FrequencyScope) {
 		if time.Now().After(scope.LatestIssue) {
 			return errors.New("frequency issue window closed")
 		}
-		return ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		confirmed = scope
+		return nil
 	}
+	return &confirmed
 }

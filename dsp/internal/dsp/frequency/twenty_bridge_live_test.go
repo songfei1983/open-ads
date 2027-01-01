@@ -17,6 +17,11 @@ import (
 
 // Pin a synthetic seat projection independently of every disclosure. Only
 // precomputed plan receipts travel back to the grant assembly.
+type batchResult struct {
+	Holds [20][32]byte
+	Pins  map[string]registration
+}
+
 func TestFrequencyTwentyBridge(t *testing.T) {
 	at, e := strconv.ParseInt(os.Getenv("PLAN_SECOND"), 10, 64)
 	if e != nil {
@@ -62,19 +67,24 @@ func TestFrequencyTwentyBridge(t *testing.T) {
 		holds[i] = receiptID(q, p)
 	}
 
+	var pins map[string]registration
 	switch mode {
 	case "plan":
 	case "reserve", "closed":
-		verifyTwenty(t, pairs, req, holds, mode == "closed")
+		pins = verifyTwenty(t, pairs, req, holds, mode == "closed")
+		if mode == "closed" {
+			consumeHistory(t, db, req)
+		}
 	default:
 		t.Fatal("bad mode")
 	}
-	if e = json.NewEncoder(os.Stdout).Encode(holds); e != nil {
+	if e = json.NewEncoder(os.Stdout).Encode(batchResult{holds, pins}); e != nil {
 		t.Fatal(e)
 	}
 }
 
-func verifyTwenty(t *testing.T, pairs [20]*coordinator, req [20]Request, holds [20][32]byte, closed bool) {
+func verifyTwenty(t *testing.T, pairs [20]*coordinator, req [20]Request, holds [20][32]byte, closed bool) map[string]registration {
+	var pins map[string]registration
 	ctx := t.Context()
 	db := pairs[0].db
 	permits := verifiedPermits(t, db, req, holds, closed)
@@ -88,7 +98,7 @@ func verifyTwenty(t *testing.T, pairs [20]*coordinator, req [20]Request, holds [
 			t.Fatal("swapped line/ticket")
 		}
 		countRows(t, db, req[0], 0, 0)
-		competeTwenty(t, pairs, req, permits)
+		pins = competeTwenty(t, pairs, req, permits)
 	}
 	used := 0
 	for i, q := range req {
@@ -113,6 +123,7 @@ func verifyTwenty(t *testing.T, pairs [20]*coordinator, req [20]Request, holds [
 		t.Fatal(e)
 	}
 	countRows(t, db, req[0], 3, 3*len(p.holds))
+	return pins
 }
 
 func planDedicated(t *testing.T, c *coordinator, r Request) Request {

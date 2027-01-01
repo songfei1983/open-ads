@@ -20,20 +20,37 @@ import (
 	"github.com/songfei1983/open-ads/identity/consenttest"
 )
 
-func twentyDSP(t *testing.T, mode, second string, tickets []string) [20][32]byte {
+type batchProofs struct {
+	dir  string
+	pins json.RawMessage
+}
+
+func (b *batchProofs) twentyDSP(t *testing.T, mode, second string, tickets []string) [20][32]byte {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 38*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 26*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Getenv("FREQUENCY_PLAN_BIN"), "-test.run=^TestFrequencyTwentyBridge$", "-test.coverprofile="+filepath.Join(filepath.Dir(os.Getenv("FREQUENCY_PLAN_BIN")), "issue-"+mode+".out"))
 	cmd.Env = []string{"GORACE=atexit_sleep_ms=0", "INBOX_SQL=" + os.Getenv("DSP_SQL"), "INBOX_PASSWORD=" + os.Getenv("DSP_PASSWORD"), "PLAN_ACTION=" + mode, "PLAN_SECOND=" + second, "PLAN_TICKET=" + strings.Join(tickets, ",")}
-	cmd.Env = append(cmd.Env, "SSP_MARIADB_TEST_DSN="+os.Getenv("SSP_MARIADB_TEST_DSN"), "PAIR_VALKEY="+os.Getenv("PAIR_VALKEY"), "PAIR_PASSWORD="+os.Getenv("PAIR_PASSWORD"))
+	cmd.Env = append(cmd.Env, "PROOF_DIR="+b.dir, "PAIR_VALKEY="+os.Getenv("PAIR_VALKEY"), "PAIR_PASSWORD="+os.Getenv("PAIR_PASSWORD"))
+	if mode == "reserve" {
+		cmd.Env = append(cmd.Env, "SSP_MARIADB_TEST_DSN="+os.Getenv("SSP_MARIADB_TEST_DSN"))
+	}
+	if mode == "closed" {
+		cmd.Stdin = bytes.NewReader(b.pins)
+	}
 	out, e := cmd.Output()
 	if e != nil || !bytes.Contains(out, []byte("PASS\n")) {
 		t.Fatalf("DSP %s: %v", mode, e)
 	}
-	var holds [20][32]byte
-	must(t, json.NewDecoder(bytes.NewReader(out)).Decode(&holds))
-	return holds
+	var result struct {
+		Holds [20][32]byte
+		Pins  json.RawMessage
+	}
+	must(t, json.NewDecoder(bytes.NewReader(out)).Decode(&result))
+	if mode == "reserve" {
+		b.pins = result.Pins
+	}
+	return result.Holds
 }
 
 func TestFrequencyTwenty(t *testing.T) {
@@ -42,8 +59,9 @@ func TestFrequencyTwenty(t *testing.T) {
 	base.Tenant = "04000000000000000000000000000000"
 	a, b := replica(t, base, key), replica(t, base, key)
 	must(t, a.Recover(ctx))
-	second := strconv.FormatInt(time.Now().Unix()+25, 10)
-	holds := twentyDSP(t, "plan", second, nil)
+	second := strconv.FormatInt(time.Now().Unix()+12, 10)
+	batch := batchProofs{dir: t.TempDir()}
+	holds := batch.twentyDSP(t, "plan", second, nil)
 	f := Frequency{Subject: [32]byte{31}, Seat: [16]byte{2}, Imp: [16]byte{5}, Generation: 8, Policy: 7, Revision: 8, Epoch: 9, Until: time.Now().UTC().Add(40 * time.Second).Truncate(time.Microsecond)}
 	var pins [20]consenttest.FrequencyPin
 	var grants [20]Frequency
@@ -78,7 +96,7 @@ func TestFrequencyTwenty(t *testing.T) {
 			must(t, e)
 		}
 	}
-	if twentyDSP(t, "reserve", second, ids[:]) != holds {
+	if batch.twentyDSP(t, "reserve", second, ids[:]) != holds {
 		t.Fatal("plan changed")
 	}
 	must(t, a.BeginDeny(ctx, u[0].expected.SubjectRef))
@@ -90,10 +108,10 @@ func TestFrequencyTwenty(t *testing.T) {
 	verifyTwentyManifest(t, a, u)
 	must(t, peers[0].Reconcile(ctx, u[0].expected))
 	must(t, peers[0].completeFrequency(ctx, u[0].expected))
-	if twentyDSP(t, "closed", second, ids[:]) != holds {
+	if batch.twentyDSP(t, "closed", second, ids[:]) != holds {
 		t.Fatal("changed on close")
 	}
-	t.Log("20 pinned receipts, 3 actual SSP winners registered before token return, 17 no-bids sealed and returned, 20 closures, 1 receipt recovered")
+	t.Log("20 pinned receipts, 3 actual SSP winners, 3 accepted and replayed (1 HTTP reply lost), 17 no-bids sealed and returned, 20 closures, 3 historical frequency commits")
 }
 
 func verifyTwentyManifest(t *testing.T, a *Synthetic, u [20]Admission) {

@@ -14,6 +14,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -75,7 +76,10 @@ func (w *observationWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-type observations struct{ wire sync.Map }
+type observations struct {
+	wire, winners sync.Map
+	pins          map[string]registration
+}
 
 func (o *observations) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -101,23 +105,8 @@ func runSupply(t *testing.T, db *sql.DB, p synthetic.FrequencyAuction, key, orig
 	if e != nil {
 		return wireBid{}, e
 	}
-	srv := httptest.NewServer(h)
-	defer srv.Close()
-	trigger := func() (int, []byte) {
-		r, err := http.NewRequestWithContext(t.Context(), "POST", srv.URL+"/auction", nil)
-		if err != nil {
-			return 0, nil
-		}
-		resp, err := srv.Client().Do(r)
-		if err != nil {
-			return 0, nil
-		}
-		b, err := io.ReadAll(io.LimitReader(resp.Body, 16384))
-		if resp.Body.Close() != nil || err != nil {
-			return 0, nil
-		}
-		return resp.StatusCode, b
-	}
+	srv, abort := exposureServer(t, h)
+	trigger := func() (int, []byte) { return triggerAuction(t, srv) }
 	status, token := trigger()
 	v, ok := o.wire.LoadAndDelete(p.Auction)
 	if !ok {
@@ -136,7 +125,10 @@ func runSupply(t *testing.T, db *sql.DB, p synthetic.FrequencyAuction, key, orig
 	source := p.SourceKey()
 	hash := sha256.Sum256(token)
 	var one int
-	err := db.QueryRowContext(t.Context(), "SELECT 1 FROM fc_gate WHERE tenant_id=UNHEX(?) AND opportunity=? AND hold_ref=? AND gen=? AND policy_ver=? AND binding=? AND upper_ns=? AND issued_ns>=? AND source_key=?", p.Tenant, p.Opportunity[:], p.Hold[:], p.Generation, p.Policy, hash[:], p.Deadline.UnixNano(), p.Earliest.UnixNano(), source[:]).Scan(&one)
+	err := db.QueryRowContext(t.Context(), "SELECT 1 FROM fc_gate WHERE tenant_id=UNHEX(?) AND opportunity=? AND hold_ref=? AND gen=? AND policy_ver=? AND binding=? AND upper_ns=? AND issued_ns<=? AND source_key=?", p.Tenant, p.Opportunity[:], p.Hold[:], p.Generation, p.Policy, hash[:], p.Deadline.UnixNano(), p.Earliest.UnixNano(), source[:]).Scan(&one)
+	if err == nil && len(res.SeatBid[0].Bid) == 1 {
+		o.winners.Store(p.Auction, exposure{abort, srv, h, p, token, res.SeatBid[0].Bid[0].Ext.Token})
+	}
 	return res, err
 }
 
@@ -160,6 +152,8 @@ func runAuctions(t *testing.T, db *sql.DB, plans [20]synthetic.FrequencyAuction,
 	}
 	close(start)
 	done.Wait()
+	obs.pins = make(map[string]registration)
+	exposeWinners(t, db, obs)
 
 	return results
 }
@@ -184,4 +178,37 @@ func rejectUnauthorizedSupply(t *testing.T, db *sql.DB, p synthetic.FrequencyAuc
 	if e := db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM fc_gate WHERE tenant_id=UNHEX(?)", p.Tenant).Scan(&n); e != nil || n != 0 {
 		t.Fatal("unexpected registration", n, e)
 	}
+}
+
+func exposureServer(t *testing.T, h *synthetic.FrequencySession) (*httptest.Server, *atomic.Bool) {
+	abort := new(atomic.Bool)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(abortAccepted{w, abort}, r) }))
+	t.Cleanup(srv.Close)
+	if _, _, e := h.Registration(); e == nil {
+		t.Error("premature registration")
+	}
+	if _, e := h.Terminal(t.Context()); e == nil {
+		t.Error("premature proof")
+	}
+	if (exposure{srv: srv}).send(t.Context(), nil, "", path) != 403 {
+		t.Error("early access")
+	}
+	return srv, abort
+}
+
+func triggerAuction(t *testing.T, srv *httptest.Server) (int, []byte) {
+
+	r, err := http.NewRequestWithContext(t.Context(), "POST", srv.URL+"/auction", nil)
+	if err != nil {
+		return 0, nil
+	}
+	resp, err := srv.Client().Do(r)
+	if err != nil {
+		return 0, nil
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 16384))
+	if resp.Body.Close() != nil || err != nil {
+		return 0, nil
+	}
+	return resp.StatusCode, b
 }

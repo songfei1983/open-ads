@@ -45,8 +45,8 @@ func pinnedBanner(t *testing.T, c *coordinator, q Request, v permit, codec *leas
 		t.Fatal("line price", price, err)
 	}
 	m := &snapshot.Manifest{Version: line, Campaigns: map[string]domain.Campaign{campaign: {ID: campaign, Active: true, LineItemIDs: []string{line}}},
-		LineItems: map[string]domain.LineItem{line: {ID: line, CampaignID: campaign, Active: true, Currency: "USD", BidCPMMicros: price, BannerWidth: 300, BannerHeight: 250, CreativeIDs: []string{"banner"}}},
-		Creatives: map[string]domain.Creative{"banner": {ID: "banner", Active: true, AssetMeta: domain.AssetMeta{Host: "asset.test", MIMEType: "image/png", SizeKB: 1, AssetRef: "synthetic", Hash: "synthetic", Width: 300, Height: 250}}}}
+		LineItems: map[string]domain.LineItem{line: {ID: line, CampaignID: campaign, Active: true, Currency: "USD", BidCPMMicros: price, BannerWidth: 300, BannerHeight: 250, CreativeIDs: []string{"018f7a3b2c9d7e1fa3b4c5d6e7f89008"}}},
+		Creatives: map[string]domain.Creative{"018f7a3b2c9d7e1fa3b4c5d6e7f89008": {ID: "018f7a3b2c9d7e1fa3b4c5d6e7f89008", Active: true, AssetMeta: domain.AssetMeta{Host: "asset.test", MIMEType: "image/png", SizeKB: 1, AssetRef: "synthetic", Hash: "synthetic", Width: 300, Height: 250}}}}
 	if e := snapshot.Register(m); e != nil {
 		t.Fatal(e)
 	}
@@ -56,7 +56,7 @@ func pinnedBanner(t *testing.T, c *coordinator, q Request, v permit, codec *leas
 	}}
 }
 
-func competeTwenty(t *testing.T, pairs [20]*coordinator, req [20]Request, v [20]permit) {
+func competeTwenty(t *testing.T, pairs [20]*coordinator, req [20]Request, v [20]permit) map[string]registration {
 	key := rand.Text() + rand.Text()
 	var tokenKey [32]byte
 	rand.Read(tokenKey[:])
@@ -113,6 +113,7 @@ func competeTwenty(t *testing.T, pairs [20]*coordinator, req [20]Request, v [20]
 	if bids != 3 {
 		t.Fatal("bid count", bids)
 	}
+	return obs.pins
 }
 
 type wireBid struct {
