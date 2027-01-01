@@ -446,3 +446,19 @@ GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly。DSP frequency 目录 `bash "$d/re
 - 原始目录 /tmp/oa0534a.5783c8e（d）。red.log 证实仅审批就得到 200 和候选；trial.lint、second.lint 为 contextcheck/复杂度，均已修复。dsp 下 GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，`bash "$d/test" final`，隔离 MariaDB 13.1 全部 DSP up 与 Valkey 9.2，退出后停止自建资源。run 执行 `go test -race -tags targetinglive -count=1 -v -coverprofile=$d/final.out ./internal/dsp/{control,adapter/http,decision,targeting}`、同标签 go vet、golangci-lint。final.log 顶层 100/100 零跳过，exit 0，依次 89.6%、85.6%、89.0%、98.4%，rollout_live.go 15/16，lint 0。
 - TestRolloutPausedByDefault、TestPreviewRollout、TestPublishedSlate、TestPublishedTargetPreview 走真实签名回环 HTTP；错租户/能力/版本、未启用、草稿漂移、暂停/撤回均保持关闭。403 空正文且无观察回调；200 只有机会 ID 与 nbr=2，均 no-store。TestLegacyTargetingJSON 旧 JSON 回读等价并拒绝未知扩展。TestAuthorizedProjection 未授权不调用信号源；TestSignedTargetPreview 和 TestTargetWithdrawalAndReplay 核对伪造身份/精确位置、日志和二次复核。此入口无训练或缓存写入接线，不据此推断全域数据出口。
 - TestFrozenContext，seed 5001，每档 1000 次，共 3000/3000 有序候选、首选及无候选均与独立全扫相同。100/1000/10000 行分别召回 36185/348977/3549173，精筛 25692/255880/2569279，各 110 次无候选。race 下的均值只供诊断。冻结 A 算法判据通过，B 证据沿用 05.3ai，未作同候选全量复验。C 同机同负载、cap/unknown、独立机 300 QPS × 30 min 等尚未验收，仍 Draft。
+
+### 05.4b 非 race 对照及暂停时的持久占用
+
+基线 `15bc4ee27e82bba24a44035ea09463e4a2844212`。本机 Apple M4，10 逻辑核，16 GiB，macOS 26.7.3，Go 1.27.5 darwin/arm64。证据目录 `/tmp/oa054b.15bc4ee`（d），host 为恢复后复核。GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly。dsp 下 `go test -tags targetinglive -run '^TestFrozenContext$' -count=1 -v ./internal/dsp/decision`（run、log、status=0）。seed 5001，每档同请求先索引后全扫，候选顺序、首选、无候选 3000/3000 一致。以下为一次非 race 进程内算术均值及每档累计量。
+
+|规则|请求|全扫|召回|合格|空|索引 µs|全扫 µs|
+|---:|---:|---:|---:|---:|---:|---:|---:|
+|100|1000|100000|36185|25692|110|12.737|38.343|
+|1000|1000|1000000|348977|255880|110|67.627|257.735|
+|10000|1000|10000000|3549173|2569279|110|810.951|2722.815|
+
+测试提交 `5b4ebafeb99c45af503a57fd34b638700f40faaa` 仅增加两份测试。独立 MariaDB 13.1 应用 DSP up 和 frequency/inbox 测试表，独立 Valkey 9.2。dsp 下 `bash "$d/pair" final`（pair-final、pair.status=0），标签 frequencylive,frequencypair,budgetpair,targetinglive,rolloutpair。先 go test -race -c 构建频控子进程，再以 -race -count=1 -run '^TestRolloutHolds$' 运行 control。真实管理发布、签名回环预览与独立频控进程共享库和受信 tenant/line ID。fill、paused、republished、enabled 各自从 SQL 重建 Valkey，3 个原始 held 回执和 9 条分配均保留，各阶段用不同新机会验证 errCapacity 且票据未消耗。旧版暂停及重发后一直 403；新版显式启用前 403，启用后预览仅 no-bid。频控用合成许可与固定时间，未把两条入口当成同一生产请求或重新验收 B。
+
+pair-red 缺 worker；trial 真库通过后 lint 报复杂度及签名测试缺标签，拆出 rolloutRequest 并补齐 frequencypair。最终 vet/lint 均通过。check 的 control.log 42/42、89.6%，rollout_live.go 15/16。hot.log 六项仅覆盖频控包 48.6%，hot_live.go 47/54。另在 dsp/internal/dsp/frequency 用 pkg/check 按 frequencylive,budgetpair,frequencypair 运行独立包 race 全测，pkg/frequency.log 63/63、92.0%，无跳过，未将不同标签覆盖率合并。脚本仅停止各自隔离容器。
+
+C 仍待实际入口同负载 cap 拒绝、unknown、延迟分位数与原门禁。按 SPEC01 A03 和 release-gate strict，独立机 300 QPS × 30 min、540000 实发、完整操作 P99 ≤100 ms 及错误、账务、安全、恢复和证书轮换要求不变。本机 ≤10 min，以上均值不证明正式压力通过。
