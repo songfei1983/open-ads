@@ -396,3 +396,13 @@ The synthetic signer is not the SSP auction engine. No actual approved asset del
 - GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，d=/tmp/oa053ae.59ec3e3。五文件 candidate 校验一致。bash $d/static 默认及四标签 vet/lint 通过。DSP frequency 目录 bash $d/coverage 独立真库 race 123/123。bash $d/combined 按语句合并 core.out 和故障组 issue-*.out，frequency 503/543、lease 1320/1423。DMP consent 426/482、DSP receiver 471/548。各组无跳过，不累计重复项。
 
 未自动重建、解冻、共享或重新分配资金。仅验证原键丢失，未验证整机断网、跨库原子性或跨主机容灾。仍需独立证明退役水位和频控热执行重建栅栏，B 未验。
+
+### 05.3af · 独占租约退役前的单次终态取证
+
+候选 `6b9c04747b7ac70a4fc492780086f2f835762ac7`。仅隔离测试。原 SQLBudgetStore.reclaimExpiredLease 按单条租约和账户提交，无法原子核销同一风险的日限与累计限。runtime_grants.go 的 30 秒租约另有 15 分钟结算宽限，而本批 Valkey reservation 保留 11 分钟。宽限结束时不能以原键缺失推断安全。保留 fc_runtime_pin 原保护，实际释放为零。
+
+- TestFrequencyTwenty 在原签名通知结束后调用 SQLBudgetStore.PinTerminal。锁定原代次、策略、主体、机会、已关闭票据及双租约账户。拒绝路径核对 never-issued seal、return intent、checkpoint、无发行及无 hold；成交路径核对真实签名历史接受摘要、发行、已提交 hold、事件、支出和双范围结算。EVAL_RO 同次读取原 reservation 和两份租约，核对指纹、运行实例、余额、零在途、原到期毫秒及终态。只向隔离库追加唯一证据与原宽限下界，拒绝错误代次、票据、摘要、终态类型及二次写入，新连接查证，重启后按双租约复核。
+- `bash dmp/scripts/synthetic/consent.sh --frequency` normal 退出 0，46/46，新增文件 30/33，17 封口 + 3 已结算。`PAIR_DROP=reservation bash dmp/scripts/synthetic/consent.sh --frequency` verified 退出 0，46/46，31/33，17 + 2；缺键的一笔仍 pending，无终态记录。均保留 40 条 pin、6 份范围回执和 21 micros 支出。两批不累加。
+- GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，d=/tmp/oa053af.bb11734。red2 为缺少 PinTerminal 的编译红测。DSP frequency 目录 bash $d/coverage 隔离真库 race 123/123，无跳过。bash $d/combined 合并 core.out 与 verified 的 issue-*.out，frequency 503/543、lease 1351/1456。bash $d/static 默认及四标签 vet/lint 通过，见 static2.log。五文件校验见 candidate。
+
+未证明最终退役水位。取证仅是观察，不能阻止观察后旧 worker 活动。后续须在原权威证明停止使用、来源无未决及真实截止已过，双范围同事务核销并可按原键只读查证未知提交。本次未注入取证 COMMIT 丢回复，未重建缓存、共享或再分配，未验收 B。
