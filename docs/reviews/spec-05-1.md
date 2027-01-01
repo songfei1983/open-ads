@@ -386,3 +386,13 @@ The synthetic signer is not the SSP auction engine. No actual approved asset del
 - DSP MariaDB 重启后，原三条 SSP 通知与 DSP 事件、支出、首次接受时间逐笔相符，3 × 7 = 21 micros。daily/lifetime 共 6 份回执，同一风险只记一次。34 条租约各占用 100，另 6 条各占用 93，17 个拒绝检查点保留。无新分配、无退役或 loss。既有另一租户单票不参与扣款。B 未验，真实资金、生产启用、跨主机容灾均不在范围。
 
 离线 GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，d=/tmp/oa053ad.472b826。旧代码在新余额断言失败（red），首次断连位置被中间件截获（trial），移到 Handler 返回之后（trial2）。首次联合通过但 charge 33/39，补测授权建立/清除失败及低金额后重跑。最终 `bash dmp/scripts/synthetic/consent.sh --frequency` 退出 0，verified、consent.vwSBKu3X，46/46 race，consent 426/482、DSP receiver 471/548、charge 36/39。参考 `bash $d/local`（local.log、render.log），默认定向 66/66，SSP auction/HTTP 85.4/85.6%、DSP frequency 97.8%、DMP consent 100%。tagged SSP 59/59、render 4/4，DSP frequency/lease 真库 123/123。各组无 skip，重复项不相加。按 `bash $d/report` 和 `bash $d/combined` 语句并集，SSP HTTP 587/683、auction 435/505、frequency_live.go 7/7，DSP frequency 503/543、lease 1312/1415。local 之后仅补四标签 billing 测试与 runner 断言，最终四标签已实跑。默认和四标签 `bash $d/static` vet/lint 均过（static4.log）。脚本与测试证据留本机临时目录。
+
+### 05.3ae · SQL 入账后丢失运行时预占
+
+实测代码 `4a647586dbf93c2518a8a8fe2297c8e721ed2157`。沿用 05.3ad 同批真实签名通知，限隔离合成标签。首次故障测试 TestFrequencyTwenty 失败（red）。预算 SQL 提交后、运行时结算前，仅删除第一笔原 Valkey reservation 键，DEL 返回 1。重试以 AEAD 绑定的原始需求及租约计算收据摘要，通过只读可重复读事务核对历史发行、接受事实、两份范围回执、原事件和支出。错收据拒绝，旧写请求返回 ErrRuntimePending。四路并发回查保持未决，故障钩子仅触发一次，结束时原键仍不存在。
+
+- `PAIR_DROP=reservation bash dmp/scripts/synthetic/consent.sh --frequency` 退出 0，verified 46/46，charge 44/47。两笔 204，一笔在两次签名重试后仍 pending，累计 4 次尝试（含前置回滚），末次 HTTP 500。
+- `bash dmp/scripts/synthetic/consent.sh --frequency` 原 normal 日志完整但中断时未取回退出码。复跑 normal_exit.log、normal.status 退出 0，46/46，charge 43/47，三笔均 204。两组均在重启后逐笔对齐，3 笔支出共 21 micros、6 份范围回执、该批 17 个返还检查点、40 条租约仍受保护。
+- GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，d=/tmp/oa053ae.59ec3e3。五文件 candidate 校验一致。bash $d/static 默认及四标签 vet/lint 通过。DSP frequency 目录 bash $d/coverage 独立真库 race 123/123。bash $d/combined 按语句合并 core.out 和故障组 issue-*.out，frequency 503/543、lease 1320/1423。DMP consent 426/482、DSP receiver 471/548。各组无跳过，不累计重复项。
+
+未自动重建、解冻、共享或重新分配资金。仅验证原键丢失，未验证整机断网、跨库原子性或跨主机容灾。仍需独立证明退役水位和频控热执行重建栅栏，B 未验。
