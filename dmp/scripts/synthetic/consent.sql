@@ -54,3 +54,22 @@ CREATE TABLE synthetic_withdrawal_task (
  PRIMARY KEY (tenant,subject_ref,scope_digest,deny_epoch,action),
  FOREIGN KEY (tenant,subject_ref) REFERENCES synthetic_consent(tenant,subject_ref)
 ) ENGINE=InnoDB;
+
+-- Frequency-only children never confer permission without the live subject row.
+CREATE TABLE synthetic_frequency_grant (
+ tenant VARBINARY(64) NOT NULL,
+ subject_ref BINARY(64) NOT NULL,
+ opportunity BINARY(16) NOT NULL,
+ hold_digest BINARY(32) NOT NULL,
+ deny_epoch BIGINT UNSIGNED NOT NULL,
+ scope_ticket BINARY(32) NOT NULL,
+ expires_at DATETIME(6) NOT NULL,
+ PRIMARY KEY (tenant,subject_ref,opportunity),
+ UNIQUE (tenant,subject_ref,hold_digest),
+ UNIQUE (tenant,subject_ref,scope_ticket),
+ FOREIGN KEY (tenant,subject_ref) REFERENCES synthetic_consent(tenant,subject_ref)
+) ENGINE=InnoDB;
+CREATE TRIGGER frequency_grant_immutable BEFORE UPDATE ON synthetic_frequency_grant
+ FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable opportunity';
+CREATE TRIGGER frequency_grant_keep BEFORE DELETE ON synthetic_frequency_grant
+ FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='retain opportunity until a retirement protocol exists';

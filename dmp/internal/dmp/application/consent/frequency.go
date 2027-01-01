@@ -52,7 +52,7 @@ func (a *Synthetic) GrantFrequency(ctx context.Context, f Frequency) error {
 	if err != nil || f.Until.After(a.authority.now().Add(time.Minute)) {
 		return ErrDenied
 	}
-	return a.provision(ctx, s, f.Until.UTC())
+	return a.registerOpportunity(ctx, s, f)
 }
 
 // The only wire identity is a stable seat pseudonym. The subject, grant,
