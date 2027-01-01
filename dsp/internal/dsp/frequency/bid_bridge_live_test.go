@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 
@@ -58,12 +59,8 @@ func pinnedBanner(t *testing.T, c *coordinator, q Request, v permit, codec *leas
 
 func competeTwenty(t *testing.T, pairs [20]*coordinator, req [20]Request, v [20]permit) map[string]registration {
 	key := rand.Text() + rand.Text()
-	var tokenKey [32]byte
-	rand.Read(tokenKey[:])
-	codec, e := lease.NewTokenCodec("test", tokenKey[:])
-	if e != nil {
-		t.Fatal(e)
-	}
+	codec := billingCodec(t)
+	var e error
 	routes := batchRoutes{}
 	var bodies [20][]byte
 	var hashes [20][32]byte
@@ -225,4 +222,16 @@ func checkUnavailable(t *testing.T, c coordinator, q Request, v permit, routes b
 			t.Fatal("unavailable or wrong auction")
 		}
 	}
+}
+
+func billingCodec(t *testing.T) *lease.TokenCodec {
+	var key [32]byte
+	if _, e := io.ReadFull(os.Stdin, key[:]); e != nil {
+		t.Fatal(e)
+	}
+	codec, e := lease.NewTokenCodec("test", key[:])
+	if e != nil {
+		t.Fatal(e)
+	}
+	return codec
 }

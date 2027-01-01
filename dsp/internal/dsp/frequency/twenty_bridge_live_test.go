@@ -69,6 +69,8 @@ func TestFrequencyTwentyBridge(t *testing.T) {
 
 	var pins map[string]registration
 	switch mode {
+	case "billing":
+		billWinners(t, pairs, req, holds)
 	case "plan":
 	case "reserve", "closed":
 		pins = verifyTwenty(t, pairs, req, holds, mode == "closed")

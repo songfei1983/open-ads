@@ -116,7 +116,7 @@ if [ "${1:-}" = --frequency ];then
  PAIR_VALKEY=$(docker port "$budget" 6379/tcp)
  export PAIR_PASSWORD PAIR_VALKEY
  export FREQUENCY_PLAN_BIN="$out/plan$(go env GOEXE)"
- go -C "$dsp_module" test -race -covermode=atomic -coverpkg=./internal/dsp/decision,./internal/dsp/adapter/http,./internal/dsp/frequency,github.com/songfei1983/open-ads/ssp/internal/ssp/auction,github.com/songfei1983/open-ads/ssp/internal/ssp/adapter/http -tags consentlive,frequencylive,frequencybridge,budgetpair -c -o "$FREQUENCY_PLAN_BIN" ./internal/dsp/frequency
+ go -C "$dsp_module" test -race -covermode=atomic -coverpkg=github.com/songfei1983/open-ads/ssp/synthetic,./internal/dsp/lease,./internal/dsp/decision,./internal/dsp/adapter/http,./internal/dsp/frequency,github.com/songfei1983/open-ads/ssp/internal/ssp/auction,github.com/songfei1983/open-ads/ssp/internal/ssp/adapter/http -tags consentlive,frequencylive,frequencybridge,budgetpair -c -o "$FREQUENCY_PLAN_BIN" ./internal/dsp/frequency
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/frequency.sql"
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/inbox.sql"
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/attempt.sql"
@@ -167,7 +167,10 @@ if [ "$profile" = consentlive,frequencylive ];then
  JOIN budget_lease l ON l.tenant_id=p.tenant AND l.line_item_id=p.line_id AND l.lease_id=c.lifetime AND l.budget_scope='lifetime'
  WHERE c.tenant=UNHEX('$batch') AND c.generation=8 AND a.phase='sealed'" | dsp_sql)" = 17
  test "$(echo "SELECT COUNT(*) FROM budget_lease l JOIN budget_account a USING(tenant_id,line_item_id,budget_scope,period_start)
- WHERE tenant_id=UNHEX('$batch') AND l.held_micros=100 AND a.leased_micros=100 AND a.spent_micros=0" | dsp_sql)" = 40
+ WHERE tenant_id=UNHEX('$batch') AND l.held_micros=100 AND a.leased_micros=100 AND a.spent_micros=0" | dsp_sql)" = 34
+ test "$(echo "SELECT COUNT(*) FROM budget_lease l JOIN budget_account a USING(tenant_id,line_item_id,budget_scope,period_start)
+ WHERE tenant_id=UNHEX('$batch') AND l.held_micros=93 AND a.leased_micros=93 AND a.spent_micros=7" | dsp_sql)" = 6
+ test "$(echo "SELECT COUNT(*) FROM ssp_billable_outbox WHERE tenant_id=UNHEX('$batch') AND published_at IS NOT NULL AND last_http_status=204" | supply_sql)" = 3
  echo "restarted DSP: 20 consumed, 3 committed frequency holds, 3 ready, 17 sealed checkpoints, 40 leases pinned"
  test "$(echo "SELECT COUNT(*) FROM fc_hold h JOIN frequency_inbox i ON i.tenant=LOWER(HEX(h.tenant)) AND i.hold_digest=h.receipt WHERE i.closed=1 AND i.consumed=1 AND h.phase='committed'" | dsp_sql)" = 4
  for tbl in ssp_delivery_event publisher_payable_ledger ssp_billable_outbox fc_acceptance;do
@@ -184,8 +187,14 @@ if [ "$profile" = consentlive,frequencylive ];then
  JOIN frequency_inbox i ON i.tenant=LOWER(HEX(a.tenant)) AND i.ticket=LOWER(HEX(a.ticket)) AND i.hold_digest=a.hold_digest
  WHERE a.phase='sealed' AND a.receipt IS NOT NULL AND a.risk=7 AND i.received AND i.closed AND i.consumed
  AND NOT EXISTS(SELECT 1 FROM fc_hold h WHERE h.tenant=a.tenant AND h.opportunity=a.opportunity)" | dsp_sql)" = 18
- test "$(echo 'SELECT COUNT(*) FROM budget_reservation_settlement' | dsp_sql)" = 0
- echo "18 authenticated refusal checkpoints, zero ordinary budget settlements"
+ test "$(echo 'SELECT COUNT(*) FROM budget_reservation_settlement' | dsp_sql)" = 6
+ test "$(echo "SELECT SUM(amount_micros) FROM advertiser_spend_ledger WHERE tenant_id=UNHEX('$batch')" | dsp_sql)" = 21
+ test "$(echo 'SELECT COUNT(*) FROM fc_charge_gate' | dsp_sql)" = 0
+ paid=$(echo "SELECT HEX(event_id),HEX(source_event_key),auction_id,bid_id,imp_id,amount_micros FROM ssp_billable_outbox WHERE tenant_id=UNHEX('$batch') AND status='delivered' ORDER BY event_id" | supply_sql)
+ booked=$(echo "SELECT HEX(e.event_id),HEX(e.source_event_key),e.auction_id,e.bid_id,e.imp_id,l.amount_micros FROM dsp_delivery_event e JOIN advertiser_spend_ledger l ON l.tenant_id=e.tenant_id AND l.source_event_id=e.event_id JOIN fc_fact f ON f.tenant=e.tenant_id AND f.event_id=e.event_id WHERE e.tenant_id=UNHEX('$batch') AND ABS(UNIX_TIMESTAMP(e.occurred_at)*1000000000-f.fact_at)<1000 ORDER BY e.event_id" | dsp_sql)
+ test -n "$paid" && test "$paid" = "$booked" || exit 1
+ awk 'NF==3 && /lease\/charge_live.go:/{n+=$2;if($3>0)h+=$2} END{print "charge",h "/" n;if(!n||100*h<85*n)exit 1}' "$out/issue-billing.out"
+ echo "18 authenticated refusal checkpoints, 6 scope receipts, 3 distinct billable events, 21 micros"
  test "$(echo 'SELECT COUNT(*) FROM fc_fact' | dsp_sql)" = 4
  accepted=$(echo 'SELECT HEX(tenant_id),HEX(hold_ref),HEX(opportunity),HEX(event_id),accepted_ns FROM fc_acceptance ORDER BY tenant_id,opportunity' | supply_sql)
  committed=$(echo "SELECT HEX(h.tenant),HEX(h.receipt),HEX(h.opportunity),HEX(f.event_id),f.fact_at FROM fc_fact f JOIN fc_hold h USING(tenant,opportunity) WHERE f.kind='accepted' ORDER BY h.tenant,h.opportunity" | dsp_sql)

@@ -5,6 +5,7 @@ package consent
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -23,6 +24,7 @@ import (
 type batchProofs struct {
 	dir  string
 	pins json.RawMessage
+	key  [32]byte
 }
 
 func (b *batchProofs) twentyDSP(t *testing.T, mode, second string, tickets []string) [20][32]byte {
@@ -33,6 +35,13 @@ func (b *batchProofs) twentyDSP(t *testing.T, mode, second string, tickets []str
 	cmd.Env = []string{"GORACE=atexit_sleep_ms=0", "INBOX_SQL=" + os.Getenv("DSP_SQL"), "INBOX_PASSWORD=" + os.Getenv("DSP_PASSWORD"), "PLAN_ACTION=" + mode, "PLAN_SECOND=" + second, "PLAN_TICKET=" + strings.Join(tickets, ",")}
 	cmd.Env = append(cmd.Env, "PROOF_DIR="+b.dir, "PAIR_VALKEY="+os.Getenv("PAIR_VALKEY"), "PAIR_PASSWORD="+os.Getenv("PAIR_PASSWORD"))
 	if mode == "reserve" {
+		rand.Read(b.key[:])
+		cmd.Stdin = bytes.NewReader(b.key[:])
+	}
+	if mode == "billing" {
+		cmd.Stdin = bytes.NewReader(append(b.key[:], b.pins...))
+	}
+	if mode == "reserve" || mode == "billing" {
 		cmd.Env = append(cmd.Env, "SSP_MARIADB_TEST_DSN="+os.Getenv("SSP_MARIADB_TEST_DSN"))
 	}
 	if mode == "closed" {
@@ -108,10 +117,10 @@ func TestFrequencyTwenty(t *testing.T) {
 	verifyTwentyManifest(t, a, u)
 	must(t, peers[0].Reconcile(ctx, u[0].expected))
 	must(t, peers[0].completeFrequency(ctx, u[0].expected))
-	if batch.twentyDSP(t, "closed", second, ids[:]) != holds {
-		t.Fatal("changed on close")
+	if batch.twentyDSP(t, "closed", second, ids[:]) != holds || batch.twentyDSP(t, "billing", second, ids[:]) != holds {
+		t.Fatal("billing plan drift")
 	}
-	t.Log("20 pinned receipts, 3 actual SSP winners, 3 accepted and replayed (1 HTTP reply lost), 17 no-bids sealed and returned, 20 closures, 3 historical frequency commits")
+	t.Log("20 pinned receipts, 3 actual SSP winners, 3 accepted and replayed (1 HTTP reply lost), 17 no-bids sealed and returned, 20 closures, 3 historical frequency commits, 3 signed outbox charges / 21 micros (rollback, lost 204 and replay)")
 }
 
 func verifyTwentyManifest(t *testing.T, a *Synthetic, u [20]Admission) {
