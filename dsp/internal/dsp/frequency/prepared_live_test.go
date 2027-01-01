@@ -151,5 +151,5 @@ func installCampaign(t *testing.T, db *sql.DB, r Request) {
 
 func installCampaignLine(t *testing.T, c *coordinator, r Request) {
 	execLive(t, c.db, `INSERT INTO line_item(tenant_id,line_item_id,campaign_id,status,currency,bid_cpm_micros,daily_budget_micros,lifetime_budget_micros,targeting_version,version,updated_at)
- VALUES(?,?,?,'active','USD',7,100,100,1,1,NOW())`, r.Tenant[:], c.dedicatedLine[:], r.Limits[1].Resource[:])
+ VALUES(?,?,?,'active','USD',7000,100,100,1,1,NOW())`, r.Tenant[:], c.dedicatedLine[:], r.Limits[1].Resource[:])
 }

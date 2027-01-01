@@ -11,6 +11,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -23,12 +24,12 @@ func twentyDSP(t *testing.T, mode, second string, tickets []string) [20][32]byte
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Getenv("FREQUENCY_PLAN_BIN"), "-test.run=^TestFrequencyTwentyBridge$")
+	cmd := exec.CommandContext(ctx, os.Getenv("FREQUENCY_PLAN_BIN"), "-test.run=^TestFrequencyTwentyBridge$", "-test.coverprofile="+filepath.Join(filepath.Dir(os.Getenv("FREQUENCY_PLAN_BIN")), "issue-"+mode+".out"))
 	cmd.Env = []string{"GORACE=atexit_sleep_ms=0", "INBOX_SQL=" + os.Getenv("DSP_SQL"), "INBOX_PASSWORD=" + os.Getenv("DSP_PASSWORD"), "PLAN_ACTION=" + mode, "PLAN_SECOND=" + second, "PLAN_TICKET=" + strings.Join(tickets, ",")}
 	cmd.Env = append(cmd.Env, "PAIR_VALKEY="+os.Getenv("PAIR_VALKEY"), "PAIR_PASSWORD="+os.Getenv("PAIR_PASSWORD"))
-	out, e := cmd.CombinedOutput()
+	out, e := cmd.Output()
 	if e != nil || !bytes.Contains(out, []byte("PASS\n")) {
-		t.Fatalf("DSP %s: %v %.400s", mode, e, out)
+		t.Fatalf("DSP %s: %v", mode, e)
 	}
 	var holds [20][32]byte
 	must(t, json.NewDecoder(bytes.NewReader(out)).Decode(&holds))
@@ -92,7 +93,7 @@ func TestFrequencyTwenty(t *testing.T) {
 	if twentyDSP(t, "closed", second, ids[:]) != holds {
 		t.Fatal("changed on close")
 	}
-	t.Log("20 pinned receipts, 3 dual ready, 17 sealed and returned, 20 closures, 1 receipt recovered")
+	t.Log("20 pinned receipts, 3 signed HTTP bids, 17 no-bids sealed and returned, 20 closures, 1 receipt recovered")
 }
 
 func verifyTwentyManifest(t *testing.T, a *Synthetic, u [20]Admission) {

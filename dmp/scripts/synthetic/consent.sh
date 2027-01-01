@@ -116,7 +116,7 @@ if [ "${1:-}" = --frequency ];then
  PAIR_VALKEY=$(docker port "$budget" 6379/tcp)
  export PAIR_PASSWORD PAIR_VALKEY
  export FREQUENCY_PLAN_BIN="$out/plan$(go env GOEXE)"
- go -C "$dsp_module" test -race -tags consentlive,frequencylive,frequencybridge,budgetpair -c -o "$FREQUENCY_PLAN_BIN" ./internal/dsp/frequency
+ go -C "$dsp_module" test -race -covermode=atomic -coverpkg=./internal/dsp/decision,./internal/dsp/adapter/http,./internal/dsp/frequency -tags consentlive,frequencylive,frequencybridge,budgetpair -c -o "$FREQUENCY_PLAN_BIN" ./internal/dsp/frequency
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/frequency.sql"
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/inbox.sql"
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/attempt.sql"
@@ -124,6 +124,9 @@ if [ "${1:-}" = --frequency ];then
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/reconcile.sql"
  run binding '^TestFrequency(Grant|Fence|Pending|Invalid|Delivery|Lost|Closed|Paired|Refused|Withdrawn|Multi|MultiConflict|MultiRace|MultiFence|MultiDrain|MultiAck|CloseConflict|PairLost|PairPending|PairBound|PairRace|Twenty)$'
  for name in Grant Fence Pending Invalid Delivery Lost Closed Paired Refused Withdrawn Multi MultiConflict MultiRace MultiFence MultiDrain MultiAck CloseConflict PairLost PairPending PairBound PairRace Twenty;do grep -q "^--- PASS: TestFrequency$name (" "$out/binding.log";done
+ for pkg in decision adapter/http; do
+  awk -v path="/$pkg/frequency_bridge.go:" 'NF==3 && index($1,path){n+=$2;if($3>0)h+=$2} END{print path,h "/" n;if(!n||100*h<85*n)exit 1}' "$out/issue-reserve.out"
+ done
  awk 'NF==3 && /consent\/frequency_ack.go:/{n+=$2;if($3>0)h+=$2} END{print "frequency ack",h "/" n;if(!n||100*h<85*n)exit 1}' "$out/binding.out"
  awk 'NF==3 && /consent\/frequency_grant.go:/{n+=$2;if($3>0)h+=$2} END{print "frequency grant",h "/" n;if(!n||100*h<85*n)exit 1}' "$out/binding.out"
  awk 'NF==3 && /consent\/frequency.go:/{n+=$2;if($3>0)h+=$2} END{print "frequency",h "/" n;if(!n||100*h<85*n)exit 1}' "$out/binding.out"
@@ -146,6 +149,7 @@ if [ "$profile" = consentlive,qualitylive ];then
 fi
 if [ "$profile" = consentlive,frequencylive ];then
  batch=04000000000000000000000000000000
+ test "$(echo "SELECT COUNT(*) FROM fc_issue x JOIN fc_attempt a USING(tenant,opportunity,bid,reservation,ticket,receipt) WHERE x.tenant=UNHEX('$batch') AND a.phase='ready'" | dsp_sql)" = 3 || { echo "missing issue fence";exit 1; }
  test "$(echo "SELECT COUNT(DISTINCT reservation) FROM fc_prepared WHERE tenant=UNHEX('$batch') AND risk=7" | dsp_sql)" = 20 || { echo "missing 20 independent budget plans"; exit 1; }
  test "$(echo 'SELECT COUNT(*) FROM frequency_inbox WHERE closed=1' | dsp_sql)" = 32
  test "$(echo 'SELECT COUNT(*) FROM frequency_inbox WHERE received=1' | dsp_sql)" = 28

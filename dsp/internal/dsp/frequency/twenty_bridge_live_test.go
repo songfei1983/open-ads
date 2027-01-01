@@ -152,30 +152,6 @@ func installTwenty(t *testing.T, c *coordinator, q Request) {
 	checkLeases(t, c, q, 100)
 }
 
-func competeTwenty(t *testing.T, pairs [20]*coordinator, req [20]Request, v [20]permit) {
-	ctx := t.Context()
-	start := make(chan struct{})
-	results := make(chan admissionStep, 20)
-	for i, q := range req {
-		go func() { <-start; results <- pairs[i].enterPrepared(ctx, q, v[i], 7) }()
-	}
-	close(start)
-	var won, denied int
-	for range req {
-		switch <-results {
-		case dualReady:
-			won++
-		case compensationCandidate:
-			denied++
-		default:
-			t.Error("unknown admission")
-		}
-	}
-	if won != 3 || denied != 17 {
-		t.Fatal(won, denied)
-	}
-}
-
 func verifyBudget(t *testing.T, c *coordinator, q Request, v permit, ready, closed bool) {
 	ctx := t.Context()
 	if c.enterPrepared(ctx, q, v, 7) != observeOnly || c.observed(ctx, q, v, 7) != ready {

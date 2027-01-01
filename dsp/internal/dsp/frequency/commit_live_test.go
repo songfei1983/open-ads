@@ -64,10 +64,14 @@ type lostCommit struct {
 	after    bool
 	fired    *atomic.Bool
 	awaiting atomic.Bool
+	skip     *atomic.Int32
 }
 
 func (c *lostCommit) Write(b []byte) (int, error) {
 	if len(b) == 11 && b[3] == 0 && b[4] == 3 && string(b[5:]) == "COMMIT" && !c.fired.Load() {
+		if c.skip.Add(-1) >= 0 {
+			return c.Conn.Write(b)
+		}
 		if !c.after {
 			c.fired.Store(true)
 			if err := c.Close(); err != nil {
@@ -100,6 +104,12 @@ func (c *lostCommit) Read(b []byte) (int, error) {
 
 func commitDB(t *testing.T, after bool, fired *atomic.Bool) *sql.DB {
 	t.Helper()
+	return commitAfterDB(t, after, fired, 0)
+}
+func commitAfterDB(t *testing.T, after bool, fired *atomic.Bool, skip int32) *sql.DB {
+	t.Helper()
+	var left atomic.Int32
+	left.Store(skip)
 	cfg, err := mysql.ParseDSN(os.Getenv("FREQUENCY_DSN"))
 	if err != nil || cfg.Net != "tcp" || cfg.DBName != "frequency_live" || !strings.HasPrefix(cfg.Addr, "127.0.0.1:") || cfg.Passwd == "" {
 		t.Fatal("isolated frequency database required")
@@ -109,7 +119,7 @@ func commitDB(t *testing.T, after bool, fired *atomic.Bool) *sql.DB {
 		if err != nil {
 			return nil, err
 		}
-		return &lostCommit{Conn: conn, after: after, fired: fired}, nil
+		return &lostCommit{Conn: conn, after: after, fired: fired, skip: &left}, nil
 	}
 	connector, err := mysql.NewConnector(cfg)
 	if err != nil {

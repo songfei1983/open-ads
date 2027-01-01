@@ -45,3 +45,17 @@ CREATE TRIGGER fc_return_fixed BEFORE UPDATE ON fc_return_intent FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable return';
 CREATE TRIGGER fc_return_keep BEFORE DELETE ON fc_return_intent FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='return deletion prohibited';
+
+-- Irreversible dispatch authorization, not evidence of receipt or a win.
+CREATE TABLE fc_issue (
+ tenant BINARY(16), opportunity BINARY(16), bid BINARY(16) NOT NULL,
+ reservation VARBINARY(64) NOT NULL UNIQUE, ticket BINARY(32) NOT NULL,
+ receipt BINARY(32) NOT NULL, request_hash BINARY(32) NOT NULL,
+ issued_at DATETIME(6) NOT NULL,
+ PRIMARY KEY(tenant,opportunity), UNIQUE(tenant,bid), UNIQUE(tenant,ticket),
+ FOREIGN KEY(tenant,opportunity) REFERENCES fc_attempt(tenant,opportunity)
+) ENGINE=InnoDB;
+CREATE TRIGGER fc_issue_fixed BEFORE UPDATE ON fc_issue FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable issue';
+CREATE TRIGGER fc_issue_keep BEFORE DELETE ON fc_issue FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='issue deletion prohibited';
