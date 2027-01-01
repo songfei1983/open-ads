@@ -438,3 +438,11 @@ The synthetic signer is not the SSP auction engine. No actual approved asset del
 GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly。DSP frequency 目录 `bash "$d/restart"`（独立回环 SQL/Valkey，ready/done 重启），run 内 `go test -p 1 -race -tags frequencylive,budgetpair,frequencypair -count=1 -v -coverpkg=./...,../lease -coverprofile=$d/core.out . ../lease` 133/133，SSP `go test -race -tags frequencylive -count=1 -v -coverprofile=$d/render.out ./internal/ssp/render` 30/30、90.2%。仓库根 `PAIR_RETIRE=1 PAIR_DROP=reservation bash dmp/scripts/synthetic/consent.sh --frequency` 46/46，均无 FAIL/SKIP。combined 合并同候选 core 与 issue-* 同语句，frequency 564/611、lease 1421/1533。static.log、core/render.vet 和 .lint 均通过。red 初测同租户第 2 笔未取得终态，扩展 SSP 隔离 issuer 逐笔检查前后累计条数；初版子进程顺序处理已改为各 10 并发并重验，修复 lint 后仅计最终 core.log、render.log、verified。
 
 本地同机进程验证，双副本故障为协议丢确认。未验证跨主机容灾、线上供应商、真实身份/资金、生产吞吐。未改变上限、生产路由或默认开关。下一步 05.4 和统一门禁。
+
+### 05.4a 按租户启用与暂停，A 算法复验
+
+候选 `3454e715826962d2b11aa1e9f5f09f70a347fafc`，仅 targetinglive。真实管理 handler 发布后，审批和启用分开。受信装配在事务内锁定所有行并复核真实发布版本和审批，按租户、manifest clock、整版摘要与 coarse-preview/v1 显式启用。关闭选择暂停；先关闭后迟到启用、重复暂停、旧版重建、撤权均不能恢复该版。新发布须重新审批、显式启用；旧暂停不影响新版。无生产迁移或路由。该开关没有频控表写权限需求，也没有回退到旧出价逻辑的分支；未在本轮将发布库与真实频控 hold 联库做切换试验。
+
+- 原始目录 /tmp/oa0534a.5783c8e（d）。red.log 证实仅审批就得到 200 和候选；trial.lint、second.lint 为 contextcheck/复杂度，均已修复。dsp 下 GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，`bash "$d/test" final`，隔离 MariaDB 13.1 全部 DSP up 与 Valkey 9.2，退出后停止自建资源。run 执行 `go test -race -tags targetinglive -count=1 -v -coverprofile=$d/final.out ./internal/dsp/{control,adapter/http,decision,targeting}`、同标签 go vet、golangci-lint。final.log 顶层 100/100 零跳过，exit 0，依次 89.6%、85.6%、89.0%、98.4%，rollout_live.go 15/16，lint 0。
+- TestRolloutPausedByDefault、TestPreviewRollout、TestPublishedSlate、TestPublishedTargetPreview 走真实签名回环 HTTP；错租户/能力/版本、未启用、草稿漂移、暂停/撤回均保持关闭。403 空正文且无观察回调；200 只有机会 ID 与 nbr=2，均 no-store。TestLegacyTargetingJSON 旧 JSON 回读等价并拒绝未知扩展。TestAuthorizedProjection 未授权不调用信号源；TestSignedTargetPreview 和 TestTargetWithdrawalAndReplay 核对伪造身份/精确位置、日志和二次复核。此入口无训练或缓存写入接线，不据此推断全域数据出口。
+- TestFrozenContext，seed 5001，每档 1000 次，共 3000/3000 有序候选、首选及无候选均与独立全扫相同。100/1000/10000 行分别召回 36185/348977/3549173，精筛 25692/255880/2569279，各 110 次无候选。race 下的均值只供诊断。冻结 A 算法判据通过，B 证据沿用 05.3ai，未作同候选全量复验。C 同机同负载、cap/unknown、独立机 300 QPS × 30 min 等尚未验收，仍 Draft。
