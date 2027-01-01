@@ -3,6 +3,7 @@
 package frequency
 
 import (
+	"database/sql"
 	"fmt"
 	"sync/atomic"
 	"testing"
@@ -109,4 +110,46 @@ func TestPreparedCapacity(t *testing.T) {
 	}
 	observeAttempt(t, r, compensationCandidate)
 	balances(t, c, r, 93)
+}
+
+func TestDedicatedLineScope(t *testing.T) {
+	db := liveDB(t)
+	ctx := t.Context()
+	r := budgetRequest(t, db)
+	c := &coordinator{db: db, tenant: r.Tenant, dedicatedLine: ID{22}}
+	if _, e := c.prepareLine(ctx, r, 7); e == nil {
+		t.Fatal("overrode line cap")
+	}
+	r.Limits = r.Limits[1:]
+	if _, e := c.prepareLine(ctx, r, 7); e == nil {
+		t.Fatal("unregistered line")
+	}
+	installCampaign(t, db, r)
+	installCampaignLine(t, c, r)
+	r.Limits[0].Resource[0]++
+	if _, e := c.prepareLine(ctx, r, 7); e == nil {
+		t.Fatal("foreign advertiser")
+	}
+	r.Limits[0].Resource[0]--
+	q, e := c.prepareLine(ctx, r, 7)
+	if e != nil {
+		t.Fatal(e)
+	}
+	execLive(t, db, "UPDATE line_item SET status='paused' WHERE tenant_id=? AND line_item_id=?", r.Tenant[:], c.dedicatedLine[:])
+	v := permit{ticket: [32]byte{1}, binding: [32]byte{2}}
+	if c.enterPrepared(ctx, q, v, 7) != observeOnly || c.matchesCampaign(ctx, q) {
+		t.Fatal("paused campaign line")
+	}
+}
+
+func installCampaign(t *testing.T, db *sql.DB, r Request) {
+	tenant, adv, campaign := r.Tenant[:], r.Limits[0].Resource[:], r.Limits[1].Resource[:]
+	execLive(t, db, "INSERT INTO tenant(tenant_id,display_name,status,default_currency,created_at,updated_at,version) VALUES(?,'synthetic','active','USD',NOW(),NOW(),1)", tenant)
+	execLive(t, db, "INSERT INTO advertiser(tenant_id,advertiser_id,status,default_currency,version,updated_at) VALUES(?,?,'active','USD',1,NOW())", tenant, adv)
+	execLive(t, db, "INSERT INTO campaign(tenant_id,campaign_id,advertiser_id,status,starts_at,version,updated_at) VALUES(?,?,?,'active',NOW(),1,NOW())", tenant, campaign, adv)
+}
+
+func installCampaignLine(t *testing.T, c *coordinator, r Request) {
+	execLive(t, c.db, `INSERT INTO line_item(tenant_id,line_item_id,campaign_id,status,currency,bid_cpm_micros,daily_budget_micros,lifetime_budget_micros,targeting_version,version,updated_at)
+ VALUES(?,?,?,'active','USD',7,100,100,1,1,NOW())`, r.Tenant[:], c.dedicatedLine[:], r.Limits[1].Resource[:])
 }

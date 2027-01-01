@@ -19,10 +19,11 @@ import (
 
 // One synthetic seat. No settlement client, fallback, or publication path.
 type coordinator struct {
-	db     *sql.DB
-	tenant ID
-	budget *lease.ValkeyReserver
-	reader *lease.ValkeyBudgetAllocator
+	db            *sql.DB
+	tenant        ID
+	budget        *lease.ValkeyReserver
+	reader        *lease.ValkeyBudgetAllocator
+	dedicatedLine ID // Only for campaign caps spanning independent financial lines.
 }
 
 func newCoordinator(db *sql.DB, client *valkey.Client, tenant ID) (*coordinator, error) {
@@ -34,23 +35,38 @@ func newCoordinator(db *sql.DB, client *valkey.Client, tenant ID) (*coordinator,
 	if e != nil {
 		return nil, e
 	}
-	return &coordinator{db, tenant, b, a}, nil
+	return &coordinator{db: db, tenant: tenant, budget: b, reader: a}, nil
 }
 
 // Synthetic fixed daily+lifetime profile, ordered as in the budget receipt.
 func risks(r Request, risk domain.Micros) []lease.Demand {
 	for _, l := range r.Limits {
 		if l.Level == LineItem {
-			prefix := fmt.Sprintf("%x:", l.Resource)
-			return []lease.Demand{{ScopeID: prefix + "daily", AmountMicros: risk}, {ScopeID: prefix + "lifetime", AmountMicros: risk}}
+			return lineDemands(l.Resource, risk)
 		}
 	}
 	return nil
 }
 
+func (c *coordinator) demands(r Request, risk domain.Micros) []lease.Demand {
+	if c.dedicatedLine == (ID{}) {
+		return risks(r, risk)
+	}
+	// A dedicated budget line must never override an explicit line cap.
+	if len(r.Limits) != 2 || r.Limits[0].Level != Advertiser || r.Limits[1].Level != Campaign {
+		return nil
+	}
+	return lineDemands(c.dedicatedLine, risk)
+}
+
+func lineDemands(line ID, risk domain.Micros) []lease.Demand {
+	prefix := fmt.Sprintf("%x:", line)
+	return []lease.Demand{{ScopeID: prefix + "daily", AmountMicros: risk}, {ScopeID: prefix + "lifetime", AmountMicros: risk}}
+}
+
 func (c *coordinator) key(r Request, risk domain.Micros) (attemptKey, bool) {
 	p, e := Build(r)
-	if e != nil || !validClock(time.Now(), p) || r.Tenant != c.tenant || risk <= 0 || len(risks(r, risk)) == 0 {
+	if e != nil || !validClock(time.Now(), p) || r.Tenant != c.tenant || risk <= 0 || len(c.demands(r, risk)) == 0 {
 		return attemptKey{}, false
 	}
 	return attemptKey{r.Generation, r.PolicyVersion, r.Bid, "", receiptID(r, p)}, true
@@ -58,7 +74,7 @@ func (c *coordinator) key(r Request, risk domain.Micros) (attemptKey, bool) {
 
 // Called only by the unique durable intent winner.
 func (c *coordinator) enterClaimed(ctx context.Context, r Request, v permit, risk domain.Micros, k attemptKey) admissionStep {
-	want := risks(r, risk)
+	want := c.demands(r, risk)
 	res, err := c.budget.ReserveForBid(ctx, k.reservation, want, time.Now().UTC())
 	if err != nil {
 		return observeOnly
@@ -165,7 +181,7 @@ WHERE a.tenant=? AND a.opportunity=? AND a.auction=? AND a.imp=? AND a.bid=?
 		return observeOnly
 	}
 	receipt, seal := [32]byte(raw), [32]byte(proof)
-	if sealID(k, receipt, [32]byte(ticket)) != seal || !c.exact(ctx, k, risks(r, risk), receipt) {
+	if sealID(k, receipt, [32]byte(ticket)) != seal || !c.exact(ctx, k, c.demands(r, risk), receipt) {
 		return observeOnly
 	}
 	return coordinate(k, budgetResult{k, confirmed, receipt}, frequencyResult{k, refused}, &neverIssued{k, receipt, seal})

@@ -25,7 +25,7 @@ func (c *coordinator) checkReturn(ctx context.Context, r Request, v permit, look
 		return false
 	}
 	k.reservation = id
-	want := risks(r, 7)
+	want := c.demands(r, 7)
 	res := lease.Reservation{ID: id, Demands: want, LeaseIDs: map[string]string{}}
 	for _, d := range want {
 		res.LeaseIDs[d.ScopeID] = lease.SyntheticLeaseID(id, d.ScopeID)

@@ -145,32 +145,41 @@ if [ "$profile" = consentlive,qualitylive ];then
  test "$(echo "SELECT COUNT(*) FROM brand_receipt WHERE outcome='review'" | dsp_sql)" = 4
 fi
 if [ "$profile" = consentlive,frequencylive ];then
+ batch=04000000000000000000000000000000
+ test "$(echo "SELECT COUNT(DISTINCT reservation) FROM fc_prepared WHERE tenant=UNHEX('$batch') AND risk=7" | dsp_sql)" = 20 || { echo "missing 20 independent budget plans"; exit 1; }
  test "$(echo 'SELECT COUNT(*) FROM frequency_inbox WHERE closed=1' | dsp_sql)" = 32
  test "$(echo 'SELECT COUNT(*) FROM frequency_inbox WHERE received=1' | dsp_sql)" = 28
  test "$(echo 'SELECT COUNT(*) FROM frequency_inbox WHERE received=1 AND closed=0' | dsp_sql)" = 1
  test "$(echo 'SELECT COUNT(*) FROM fc_hold' | dsp_sql)" = 7
- batch=04000000000000000000000000000000
  test "$(echo "SELECT COUNT(DISTINCT ticket) FROM frequency_inbox WHERE tenant='$batch' AND closed AND received" | dsp_sql)" = 20
  test "$(echo "SELECT COUNT(*) FROM frequency_inbox i JOIN fc_hold h ON h.tenant=UNHEX(i.tenant) AND h.receipt=i.hold_digest WHERE i.tenant='$batch' AND i.consumed AND h.phase='held'" | dsp_sql)" = 3
- test "$(echo "SELECT COUNT(*) FROM frequency_inbox WHERE tenant='$batch' AND consumed=0" | dsp_sql)" = 17
- echo "restarted DSP: 20 closed receipts, 3 matched holds, 17 unconsumed"
+ test "$(echo "SELECT COUNT(*) FROM frequency_inbox WHERE tenant='$batch' AND consumed=1" | dsp_sql)" = 20
+ test "$(echo "SELECT COUNT(*) FROM fc_attempt WHERE tenant=UNHEX('$batch') AND phase='ready'" | dsp_sql)" = 3
+ test "$(echo "SELECT COUNT(*) FROM fc_return_checkpoint c JOIN fc_attempt a USING(tenant,reservation,seal)
+ JOIN fc_prepared p USING(tenant,opportunity,reservation,hold_digest,risk)
+ JOIN budget_lease d ON d.tenant_id=p.tenant AND d.line_item_id=p.line_id AND d.lease_id=c.daily AND d.budget_scope='daily'
+ JOIN budget_lease l ON l.tenant_id=p.tenant AND l.line_item_id=p.line_id AND l.lease_id=c.lifetime AND l.budget_scope='lifetime'
+ WHERE c.tenant=UNHEX('$batch') AND c.generation=8 AND a.phase='sealed'" | dsp_sql)" = 17
+ test "$(echo "SELECT COUNT(*) FROM budget_lease l JOIN budget_account a USING(tenant_id,line_item_id,budget_scope,period_start)
+ WHERE tenant_id=UNHEX('$batch') AND l.held_micros=100 AND a.leased_micros=100 AND a.spent_micros=0" | dsp_sql)" = 40
+ echo "restarted DSP: 20 consumed, 3 ready, 17 sealed checkpoints, 40 leases pinned"
  test "$(echo "SELECT COUNT(*) FROM fc_hold h JOIN frequency_inbox i ON i.tenant=LOWER(HEX(h.tenant)) AND i.hold_digest=h.receipt WHERE i.closed=1 AND i.consumed=1 AND h.phase='committed'" | dsp_sql)" = 1
  for tbl in ssp_delivery_event publisher_payable_ledger ssp_billable_outbox fc_acceptance;do
   test "$(echo "SELECT COUNT(*) FROM $tbl" | supply_sql)" = 1
  done
- test "$(echo 'SELECT COUNT(*) FROM fc_attempt' | dsp_sql)" = 2
- test "$(echo "SELECT COUNT(*) FROM fc_attempt a JOIN fc_prepared p USING(tenant,opportunity,reservation,hold_digest,risk) JOIN fc_hold h ON h.tenant=a.tenant AND h.opportunity=a.opportunity AND h.receipt=a.hold_digest AND h.bid=a.bid AND h.imp=a.imp AND h.auction=a.auction JOIN frequency_inbox i ON i.ticket=LOWER(HEX(a.ticket)) AND i.tenant=LOWER(HEX(a.tenant)) AND i.hold_digest=a.hold_digest WHERE i.closed=1 AND i.consumed=1 AND a.phase='ready' AND a.receipt IS NOT NULL AND a.risk=7" | dsp_sql)" = 1
- echo "one prebound budget attempt matched closed ticket and hold"
- test "$(echo 'SELECT COUNT(*) FROM fc_return_intent' | dsp_sql)" = 1
- test "$(echo 'SELECT COUNT(*) FROM fc_return_checkpoint' | dsp_sql)" = 1
+ test "$(echo 'SELECT COUNT(*) FROM fc_attempt' | dsp_sql)" = 22
+ test "$(echo "SELECT COUNT(*) FROM fc_attempt a JOIN fc_prepared p USING(tenant,opportunity,reservation,hold_digest,risk) JOIN fc_hold h ON h.tenant=a.tenant AND h.opportunity=a.opportunity AND h.receipt=a.hold_digest AND h.bid=a.bid AND h.imp=a.imp AND h.auction=a.auction JOIN frequency_inbox i ON i.ticket=LOWER(HEX(a.ticket)) AND i.tenant=LOWER(HEX(a.tenant)) AND i.hold_digest=a.hold_digest WHERE i.closed=1 AND i.consumed=1 AND a.phase='ready' AND a.receipt IS NOT NULL AND a.risk=7" | dsp_sql)" = 4
+ echo "four prebound budget attempts matched closed tickets and holds"
+ test "$(echo 'SELECT COUNT(*) FROM fc_return_intent' | dsp_sql)" = 18
+ test "$(echo 'SELECT COUNT(*) FROM fc_return_checkpoint' | dsp_sql)" = 18
  test "$(echo "SELECT COUNT(*) FROM fc_return_checkpoint c JOIN fc_return_intent z USING(reservation,seal)
  JOIN fc_attempt a USING(tenant,reservation,seal)
  JOIN fc_prepared p USING(tenant,opportunity,reservation,hold_digest,risk)
  JOIN frequency_inbox i ON i.tenant=LOWER(HEX(a.tenant)) AND i.ticket=LOWER(HEX(a.ticket)) AND i.hold_digest=a.hold_digest
  WHERE a.phase='sealed' AND a.receipt IS NOT NULL AND a.risk=7 AND i.received AND i.closed AND i.consumed
- AND NOT EXISTS(SELECT 1 FROM fc_hold h WHERE h.tenant=a.tenant AND h.opportunity=a.opportunity)" | dsp_sql)" = 1
+ AND NOT EXISTS(SELECT 1 FROM fc_hold h WHERE h.tenant=a.tenant AND h.opportunity=a.opportunity)" | dsp_sql)" = 18
  test "$(echo 'SELECT COUNT(*) FROM budget_reservation_settlement' | dsp_sql)" = 0
- echo "one authenticated refusal checkpoint, zero ordinary budget settlements"
+ echo "18 authenticated refusal checkpoints, zero ordinary budget settlements"
  test "$(echo 'SELECT COUNT(*) FROM fc_fact' | dsp_sql)" = 1
  accepted=$(echo 'SELECT HEX(tenant_id),HEX(hold_ref),HEX(opportunity),HEX(event_id),accepted_ns FROM fc_acceptance' | supply_sql)
  committed=$(echo "SELECT HEX(h.tenant),HEX(h.receipt),HEX(h.opportunity),HEX(f.event_id),f.fact_at FROM fc_fact f JOIN fc_hold h USING(tenant,opportunity) WHERE f.kind='accepted'" | dsp_sql)
