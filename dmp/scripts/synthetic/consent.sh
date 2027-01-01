@@ -42,10 +42,12 @@ cache=
 inbox=
 dsp=
 supply=
+budget=
 supply_sql(){
  docker exec -i "$supply" sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -N -uprobe frequency_supply'
 }
 cleanup(){
+ if [ -n "$budget" ];then docker stop "$budget" >/dev/null;fi
  if [ -n "$supply" ];then docker stop "$supply" >/dev/null;fi
  if [ -n "$dsp" ];then docker stop "$dsp" >/dev/null;fi
  if [ -n "$inbox" ];then docker stop "$inbox" >/dev/null;fi
@@ -109,10 +111,15 @@ if [ "${1:-}" = --frequency ];then
  for migration in "$ssp"/migrations/*.up.sql;do supply_sql <"$migration";done
  supply_sql <"$ssp/internal/ssp/ledger/testdata/frequency.sql"
  export SSP_MARIADB_TEST_DSN="probe:$supply_pw@tcp($(docker port "$supply" 3306/tcp))/frequency_supply?parseTime=true"
+ PAIR_PASSWORD=$(openssl rand -hex 24)
+ budget=$(docker run --pull never --rm -d -p 127.0.0.1::6379 -e VALKEYCLI_AUTH="$PAIR_PASSWORD" valkey/valkey:9.2-alpine sh -c 'exec valkey-server --save "" --appendonly no --requirepass "$VALKEYCLI_AUTH"')
+ PAIR_VALKEY=$(docker port "$budget" 6379/tcp)
+ export PAIR_PASSWORD PAIR_VALKEY
  export FREQUENCY_PLAN_BIN="$out/plan$(go env GOEXE)"
- go -C "$dsp_module" test -race -tags consentlive,frequencylive,frequencybridge -c -o "$FREQUENCY_PLAN_BIN" ./internal/dsp/frequency
+ go -C "$dsp_module" test -race -tags consentlive,frequencylive,frequencybridge,budgetpair -c -o "$FREQUENCY_PLAN_BIN" ./internal/dsp/frequency
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/frequency.sql"
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/inbox.sql"
+ dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/attempt.sql"
  run binding '^TestFrequency(Grant|Fence|Pending|Invalid|Delivery|Lost|Closed|Paired)$'
  for name in Grant Fence Pending Invalid Delivery Lost Closed Paired;do grep -q "^--- PASS: TestFrequency$name (" "$out/binding.log";done
  awk 'NF==3 && /consent\/frequency.go:/{n+=$2;if($3>0)h+=$2} END{print "frequency",h "/" n;if(!n||100*h<85*n)exit 1}' "$out/binding.out"
@@ -141,6 +148,9 @@ if [ "$profile" = consentlive,frequencylive ];then
  for tbl in ssp_delivery_event publisher_payable_ledger ssp_billable_outbox fc_acceptance;do
   test "$(echo "SELECT COUNT(*) FROM $tbl" | supply_sql)" = 1
  done
+ test "$(echo 'SELECT COUNT(*) FROM fc_attempt' | dsp_sql)" = 1
+ test "$(echo "SELECT COUNT(*) FROM fc_attempt a JOIN fc_prepared p USING(tenant,opportunity,reservation,hold_digest,risk) JOIN fc_hold h ON h.tenant=a.tenant AND h.opportunity=a.opportunity AND h.receipt=a.hold_digest AND h.bid=a.bid AND h.imp=a.imp AND h.auction=a.auction JOIN frequency_inbox i ON i.ticket=LOWER(HEX(a.ticket)) AND i.tenant=LOWER(HEX(a.tenant)) AND i.hold_digest=a.hold_digest WHERE i.closed=1 AND i.consumed=1 AND a.phase='ready' AND a.receipt IS NOT NULL AND a.risk=7" | dsp_sql)" = 1
+ echo "one prebound budget attempt matched closed ticket and hold"
  test "$(echo 'SELECT COUNT(*) FROM fc_fact' | dsp_sql)" = 1
  accepted=$(echo 'SELECT HEX(tenant_id),HEX(hold_ref),HEX(opportunity),HEX(event_id),accepted_ns FROM fc_acceptance' | supply_sql)
  committed=$(echo "SELECT HEX(h.tenant),HEX(h.receipt),HEX(h.opportunity),HEX(f.event_id),f.fact_at FROM fc_fact f JOIN fc_hold h USING(tenant,opportunity) WHERE f.kind='accepted'" | dsp_sql)

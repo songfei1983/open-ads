@@ -1,12 +1,15 @@
-//go:build frequencylive && budgetpair
+//go:build frequencylive && (budgetpair || frequencybridge)
 
 package frequency
 
 import (
 	"bytes"
+	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/songfei1983/open-ads/dsp/internal/dsp/domain"
 	"os"
 	"os/exec"
 	"strings"
@@ -279,4 +282,22 @@ func TestBudgetSealRollback(t *testing.T) {
 	if err != nil || pending != 1 {
 		t.Fatal("lost pending attempt", err)
 	}
+}
+
+// Legacy standalone fixtures only.
+// Never let an external caller pick an already-booked reservation ID.
+// The durable unique insert precedes any remote operation, including retries.
+func (c *coordinator) enter(ctx context.Context, r Request, v permit, risk domain.Micros) admissionStep {
+	k, ok := c.key(r, risk)
+	if !ok || v.ticket == ([32]byte{}) || v.binding == ([32]byte{}) || !time.Now().Before(r.Earliest) {
+		return observeOnly
+	}
+	k.reservation = "res-" + rand.Text()
+	_, err := c.db.ExecContext(ctx, `INSERT INTO fc_attempt
+(tenant,opportunity,auction,imp,bid,reservation,hold_digest,ticket,risk)
+VALUES(?,?,?,?,?,?,?,?,?)`, r.Tenant[:], r.Opportunity[:], r.Auction[:], r.Imp[:], r.Bid.Bid[:], k.reservation, k.hold[:], v.ticket[:], risk)
+	if err != nil {
+		return observeOnly
+	}
+	return c.enterClaimed(ctx, r, v, risk, k)
 }

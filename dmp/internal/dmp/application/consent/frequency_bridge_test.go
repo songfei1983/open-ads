@@ -22,8 +22,9 @@ func runPlan(t *testing.T, action, second, id string) [32]byte {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Getenv("FREQUENCY_PLAN_BIN"), "-test.run=^TestFrequencyBridge$")
 	cmd.Env = []string{"GORACE=atexit_sleep_ms=0", "PLAN_ACTION=" + action, "PLAN_SECOND=" + second, "PLAN_TICKET=" + id}
+	cmd.Env = append(cmd.Env, "INBOX_SQL="+os.Getenv("DSP_SQL"), "INBOX_PASSWORD="+os.Getenv("DSP_PASSWORD"))
 	if action != "plan" {
-		cmd.Env = append(cmd.Env, "INBOX_SQL="+os.Getenv("DSP_SQL"), "INBOX_PASSWORD="+os.Getenv("DSP_PASSWORD"))
+		cmd.Env = append(cmd.Env, "PAIR_VALKEY="+os.Getenv("PAIR_VALKEY"), "PAIR_PASSWORD="+os.Getenv("PAIR_PASSWORD"))
 	}
 	out, e := cmd.Output()
 	if e != nil {
@@ -60,6 +61,9 @@ func TestFrequencyPaired(t *testing.T) {
 	must(t, o.Send(ctx, u))
 	if runPlan(t, "reserve", second, id) != f.Hold {
 		t.Fatal("different plan")
+	}
+	if runPlan(t, "observe", second, id) != f.Hold {
+		t.Fatal("changed recovery plan")
 	}
 	finish := beforeWithdrawal(t, second, id, f.Hold)
 	must(t, a.BeginDeny(ctx, s.SubjectRef))

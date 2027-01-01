@@ -23,3 +23,14 @@ END//
 CREATE TRIGGER fc_attempt_preserve BEFORE DELETE ON fc_attempt FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='attempt deletion prohibited'//
 DELIMITER ;
+
+-- DSP-only allocation before DMP registration. No budget or consent authority.
+CREATE TABLE fc_prepared (
+ tenant BINARY(16), opportunity BINARY(16), reservation VARBINARY(64) NOT NULL,
+ hold_digest BINARY(32) NOT NULL, risk BIGINT NOT NULL CHECK(risk>0),
+ PRIMARY KEY(tenant,opportunity), UNIQUE(reservation), UNIQUE(hold_digest)
+) ENGINE=InnoDB;
+CREATE TRIGGER fc_prepared_fixed BEFORE UPDATE ON fc_prepared FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable plan';
+CREATE TRIGGER fc_prepared_keep BEFORE DELETE ON fc_prepared FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='plan deletion prohibited';

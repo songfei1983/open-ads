@@ -17,7 +17,7 @@ import (
 func history(t *testing.T, db *sql.DB, r Request, v permit, hold [32]byte) {
 	t.Helper()
 	ctx := t.Context()
-	verifyRetained(t, db, r, v, "held")
+	verifyRetained(t, db, r, "held")
 	permitRow(t, db, r, v, true, false)
 	route := p.Route{Issuer: p.ID{1}, Seat: p.ID{2}, Tenant: r.Tenant, Opportunity: r.Opportunity, Auction: r.Auction, Imp: r.Imp, Bid: r.Bid.Bid, Hold: hold, Generation: r.Generation, Policy: r.PolicyVersion, Latest: r.Earliest.UnixNano(), Upper: r.Deadline.Add(r.Skew).UnixNano()}
 	a := pairIssuer(t, r, route, "history")
@@ -33,7 +33,10 @@ func history(t *testing.T, db *sql.DB, r Request, v permit, hold [32]byte) {
 		t.Fatal("missing withdrawal barrier")
 	}
 	permitRow(t, db, r, v, true, true)
-	verifyRetained(t, db, r, v, "held")
+	if _, err := v.reserve(ctx, db, opportunity(r, 42), r.Earliest); err == nil {
+		t.Fatal("closed ticket reused")
+	}
+	verifyRetained(t, db, r, "held")
 	s := settler{db, a}
 	out, err := s.consume(ctx, r, f.Event)
 	if err != nil || out.Phase != "committed" || out.Correction || out.Frozen {

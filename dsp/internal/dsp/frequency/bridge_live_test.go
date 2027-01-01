@@ -18,7 +18,7 @@ import (
 
 // The isolated seat has a synthetic pseudonym pinned before registration.
 // No DMP subject, key, permission or callback supplied by the requester.
-func bridgePlan(t *testing.T) (Request, [32]byte) {
+func bridgePlan(t *testing.T, db *sql.DB, mode string) (Request, [32]byte) {
 	t.Helper()
 	r := request()
 	at, err := strconv.ParseInt(os.Getenv("PLAN_SECOND"), 10, 64)
@@ -30,6 +30,18 @@ func bridgePlan(t *testing.T) (Request, [32]byte) {
 	r.Skew = time.Second
 	if _, err = hex.Decode(r.Subject[:], []byte("484e4869776f38bad5fa2082f5a6e714fbf161e9c2c0db9a2873b1ad20356d6e")); err != nil {
 		t.Fatal(err)
+	}
+	if mode == "plan" {
+		r, err = prepare(t.Context(), db, r, 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		id, e := preparedID(t.Context(), db, r, 7)
+		if e != nil {
+			t.Fatal(e)
+		}
+		r = withBudgetID(r, id, 7)
 	}
 	p, err := Build(r)
 	if err != nil {
@@ -58,16 +70,15 @@ func bridgeDB(t *testing.T) *sql.DB {
 }
 
 func TestFrequencyBridge(t *testing.T) {
-	r, hold := bridgePlan(t)
 	mode := os.Getenv("PLAN_ACTION")
+	db := bridgeDB(t)
+	r, hold := bridgePlan(t, db, mode)
 	if mode == "plan" {
 		if err := json.NewEncoder(os.Stdout).Encode(hold); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
-	db := bridgeDB(t)
-	ctx := t.Context()
 	v := bridgePermit(t, db, r, hold)
 	phase := "held"
 	switch mode {
@@ -80,34 +91,27 @@ func TestFrequencyBridge(t *testing.T) {
 		execLive(t, db, "INSERT INTO fc_guard(tenant,subject_ref,gen,policy_ver,config_hash,limits_json) VALUES(?,?,?,?,?,?)", r.Tenant[:], r.Subject[:], r.Generation, r.PolicyVersion, cfg[:], limits)
 		countRows(t, db, r, 0, 0)
 		permitRow(t, db, r, v, false, false)
-		id, e := v.reserve(ctx, db, r, time.Now().UTC())
-		if e != nil || id != hold {
-			t.Fatal("hold mismatch", e)
-		}
-		permitRow(t, db, r, v, true, false)
+		reserveBudgetPair(t, db, r, v)
+	case "observe":
+		observePair(t, db, r, v)
 	case "history":
 		history(t, db, r, v, hold)
 		phase = "committed"
 	case "closed":
+		observePair(t, db, r, v)
 		phase = "committed"
 		permitRow(t, db, r, v, true, true)
 	default:
 		t.Fatal("missing action")
 	}
-	verifyRetained(t, db, r, v, phase)
+	verifyRetained(t, db, r, phase)
 	if err := json.NewEncoder(os.Stdout).Encode(hold); err != nil {
 		t.Fatal(err)
 	}
 }
-func verifyRetained(t *testing.T, db *sql.DB, r Request, v permit, want string) {
+func verifyRetained(t *testing.T, db *sql.DB, r Request, want string) {
 	t.Helper()
 	ctx := t.Context()
-	if _, e := v.reserve(ctx, db, r, r.Earliest); e == nil {
-		t.Fatal("replay")
-	}
-	if _, e := v.reserve(ctx, db, opportunity(r, 42), r.Earliest); e == nil {
-		t.Fatal("new opportunity")
-	}
 	if want == "committed" {
 		plan, err := Build(r)
 		if err != nil {
@@ -142,4 +146,45 @@ func bridgePermit(t *testing.T, db *sql.DB, r Request, hold [32]byte) permit {
 	}
 	copy(v.binding[:], binding)
 	return v
+}
+
+func reserveBudgetPair(t *testing.T, db *sql.DB, r Request, v permit) {
+	t.Helper()
+	ctx := t.Context()
+	c := budgetPair(t, db, r, true)
+	bad := v
+	bad.binding[0]++
+	if c.enterPrepared(ctx, r, bad, 7) != observeOnly {
+		t.Fatal("wrong binding")
+	}
+	balances(t, c, r, 100)
+	if c.enterPrepared(ctx, r, v, 7) != dualReady {
+		t.Fatal("missing dual admission")
+	}
+	if c.enterPrepared(ctx, r, v, 7) != observeOnly || c.enterPrepared(ctx, opportunity(r, 42), v, 7) != observeOnly {
+		t.Fatal("duplicate admission")
+	}
+	if _, e := v.reserve(ctx, db, r, r.Earliest); e == nil {
+		t.Fatal("replay")
+	}
+	if _, e := v.reserve(ctx, db, opportunity(r, 42), r.Earliest); e == nil {
+		t.Fatal("new opportunity")
+	}
+	permitRow(t, db, r, v, true, false)
+	balances(t, c, r, 93)
+}
+
+func observePair(t *testing.T, db *sql.DB, r Request, v permit) {
+	t.Helper()
+	ctx := t.Context()
+	c := budgetPair(t, db, r, false)
+	if !c.observed(ctx, r, v, 7) || c.review(ctx, r, 7) != observeOnly {
+		t.Fatal("missing or reauthorized receipt")
+	}
+	for _, d := range risks(r, 7) {
+		amount, err := c.reader.ScopeAvailable(ctx, d.ScopeID, "test-"+d.ScopeID)
+		if err != nil || amount != 93 {
+			t.Fatal("budget changed", amount, err)
+		}
+	}
 }
