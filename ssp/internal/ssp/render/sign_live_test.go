@@ -92,7 +92,12 @@ func TestFrequencyIssuer(t *testing.T) {
 	}
 	configureIssuer(t, f, r, mode == "short")
 	pub, s, issue := registerIssuer(t, f, r, mode, dec, enc)
-	n := finishIssuer(t, f, mode)
+	prior := map[string]int{"accepted:1": 1, "accepted:2": 2, "accepted:3": 3}[mode]
+	if prior > 0 {
+		f.counts(t, prior)
+		mode = "accepted"
+	}
+	n := prior + finishIssuer(t, f, mode)
 	f.counts(t, n)
 	packet, err := issue()
 	if err != nil {
