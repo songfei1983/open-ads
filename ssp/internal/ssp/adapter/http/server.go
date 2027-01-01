@@ -36,6 +36,7 @@ import (
 
 // Server wraps the standard library http.Server for the SSP.
 type Server struct {
+	registerMint    func(context.Context, token.EventClaims, string) error
 	project         func([]byte, string, *supplyRequest) int
 	server          *http.Server
 	logger          *slog.Logger
@@ -675,6 +676,10 @@ func (s *Server) finalizeAuction(r *http.Request, manifest *snapshot.Manifest, p
 	if outcome.Filled {
 		ad, err = s.mintAd(r, manifest, placement, outcome)
 		if err != nil {
+			// An uncertain registration cannot establish a loss.
+			if s.registerMint != nil {
+				return adTokens{}, err
+			}
 			outcome.RejectWinner()
 		}
 	}
@@ -765,7 +770,15 @@ func (s *Server) mintAd(r *http.Request, manifest *snapshot.Manifest, placement 
 	if err != nil {
 		return adTokens{}, err
 	}
-	origin := s.requestOrigin(r)
+	if s.registerMint != nil {
+		if err := s.registerMint(r.Context(), claims, eventToken); err != nil {
+			return adTokens{}, err
+		}
+	}
+	return mintURLs(s.requestOrigin(r), supplyToken, renderToken, clickToken, eventToken, expires), nil
+}
+
+func mintURLs(origin, supplyToken, renderToken, clickToken, eventToken string, expires time.Time) adTokens {
 	return adTokens{
 		SupplyImpressionURL: origin + "/internal/v1/supply/impressions",
 		SupplyEventToken:    supplyToken,
@@ -773,7 +786,7 @@ func (s *Server) mintAd(r *http.Request, manifest *snapshot.Manifest, placement 
 		ClickURL:            origin + "/click/v1/" + clickToken,
 		EventToken:          eventToken,
 		ExpiresAt:           expires.Format(time.RFC3339),
-	}, nil
+	}
 }
 
 func (s *Server) sealClick(outcome auction.Outcome, expires time.Time) (string, error) {

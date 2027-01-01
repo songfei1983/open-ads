@@ -76,6 +76,19 @@ type ImpressionResult struct {
 // the billable outbox row in one transaction. A replay of the same source event
 // returns the original event id and books nothing.
 func (s *Store) RecordImpression(ctx context.Context, imp Impression) (result ImpressionResult, resultErr error) {
+	return s.recordImpression(ctx, imp, nil, nil)
+}
+
+type impressionAppend func(context.Context, *sql.Tx, []byte) error
+
+func (a impressionAppend) write(ctx context.Context, tx *sql.Tx, event []byte) error {
+	if a == nil {
+		return nil
+	}
+	return a(ctx, tx, event)
+}
+
+func (s *Store) recordImpression(ctx context.Context, imp Impression, tx *sql.Tx, appendFact impressionAppend) (result ImpressionResult, resultErr error) {
 	ctx, finish := telemetry.Stage(ctx, "storage", "mariadb.impression")
 	defer finish()
 	defer func() { traceImpression(ctx, imp, result, resultErr) }()
@@ -95,16 +108,14 @@ func (s *Store) RecordImpression(ctx context.Context, imp Impression) (result Im
 	creative, _ := encodeID(imp.CreativeID)
 
 	sourceKey := SourceEventKey(s.tenantID, imp.AuctionID, imp.BidID, imp.ImpID, eventType, 1)
-	eventID, err := domain.NewUUIDv7()
+	eventID, eventBytes, err := newImpressionID()
 	if err != nil {
-		return ImpressionResult{}, fmt.Errorf("create delivery event id: %w", err)
-	}
-	eventBytes, err := hex.DecodeString(eventID)
-	if err != nil {
-		return ImpressionResult{}, fmt.Errorf("decode event id: %w", err)
+		return ImpressionResult{}, err
 	}
 
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if tx == nil {
+		tx, err = s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	}
 	if err != nil {
 		return ImpressionResult{}, fmt.Errorf("begin impression transaction: %w", err)
 	}
@@ -119,7 +130,7 @@ func (s *Store) RecordImpression(ctx context.Context, imp Impression) (result Im
 		publisher, property, placement, nullBytes(dsp), nullBytes(creative), imp.Currency,
 		int64(imp.AmountMicros), occurredAt, time.Now().UTC())
 	if err != nil {
-		if isDuplicate(err) {
+		if appendFact == nil && isDuplicate(err) {
 			rollback(tx)
 			return s.duplicateImpression(ctx, sourceKey)
 		}
@@ -127,6 +138,9 @@ func (s *Store) RecordImpression(ctx context.Context, imp Impression) (result Im
 	}
 
 	if err := s.insertPayable(ctx, tx, imp, sourceKey, eventBytes, publisher, dsp, occurredAt); err != nil {
+		return ImpressionResult{}, err
+	}
+	if err := appendFact.write(ctx, tx, eventBytes); err != nil {
 		return ImpressionResult{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -598,4 +612,16 @@ func (s *Store) duplicateImpression(ctx context.Context, sourceKey [32]byte) (Im
 		return ImpressionResult{}, fmt.Errorf("read duplicate delivery event: %w", queryErr)
 	}
 	return ImpressionResult{EventID: hex.EncodeToString(existing), Status: "duplicate"}, nil
+}
+
+func newImpressionID() (string, []byte, error) {
+	eventID, err := domain.NewUUIDv7()
+	if err != nil {
+		return "", nil, fmt.Errorf("create delivery event id: %w", err)
+	}
+	eventBytes, err := hex.DecodeString(eventID)
+	if err != nil {
+		return "", nil, fmt.Errorf("decode event id: %w", err)
+	}
+	return eventID, eventBytes, nil
 }

@@ -50,6 +50,8 @@ const (
 
 // Request is the transport-neutral auction input.
 type Request struct {
+	pinnedImp        string
+	pinnedSeat       string
 	ContextBid       *ContextBid
 	MediaType        string
 	VideoMinSeconds  int
@@ -559,6 +561,8 @@ func (e *Engine) requestBid(ctx, callCtx context.Context, endpoint snapshot.DSPE
 	}
 	if c := request.ContextBid; c != nil {
 		httpRequest.Header.Set(requestauth.HeaderSeatID, c.Seat)
+	} else if request.pinnedSeat != "" {
+		httpRequest.Header.Set(requestauth.HeaderSeatID, request.pinnedSeat)
 	}
 	httpRequest.Header.Set("X-Request-ID", request.AuctionID)
 	// Include time spent dialing and transmitting the request in the bidder budget.
@@ -663,7 +667,7 @@ func (e *Engine) validateResponse(endpoint snapshot.DSPEndpoint, request Request
 						NoticeID: noticeID(request.AuctionID, endpoint.ID, wire.ID, lossCode), signingSecret: bid.signingSecret})
 				}
 			}
-			if reason, code := validateBid(&bid, wire, endpoint, placement, request.MediaType, deadline); reason != "" {
+			if reason, code := validateBid(&bid, wire, endpoint, placement, request, deadline); reason != "" {
 				reject(reason, code)
 				continue
 			}
@@ -673,8 +677,8 @@ func (e *Engine) validateResponse(endpoint snapshot.DSPEndpoint, request Request
 	return valid, notices, rejected
 }
 
-func validateBid(bid *Bid, wire wireBid, endpoint snapshot.DSPEndpoint, placement snapshot.Placement, mediaType string, deadline time.Time) (string, int) {
-	if wire.ImpID != "1" {
+func validateBid(bid *Bid, wire wireBid, endpoint snapshot.DSPEndpoint, placement snapshot.Placement, request Request, deadline time.Time) (string, int) {
+	if wire.ImpID != request.impressionID() {
 		return "invalid_response", LossExchangeFilter
 	}
 	if bid.Currency != placement.Currency {
@@ -691,7 +695,7 @@ func validateBid(bid *Bid, wire wireBid, endpoint snapshot.DSPEndpoint, placemen
 	if wire.ID == "" || bid.Reservation == "" {
 		return "invalid_response", LossExchangeFilter
 	}
-	return validateBidCreative(bid, wire, endpoint, placement, mediaType, deadline)
+	return validateBidCreative(bid, wire, endpoint, placement, request.MediaType, deadline)
 }
 
 func validateBidCreative(bid *Bid, wire wireBid, endpoint snapshot.DSPEndpoint, placement snapshot.Placement, mediaType string, deadline time.Time) (string, int) {
@@ -794,6 +798,13 @@ func noticeID(auctionID, endpointID, bidID string, outcome int) string {
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
+func (r Request) impressionID() string {
+	if r.pinnedImp != "" {
+		return r.pinnedImp
+	}
+	return "1"
+}
+
 func buildWireRequest(request Request) wireRequest {
 	wire := wireRequest{
 		ID:   request.AuctionID,
@@ -801,7 +812,7 @@ func buildWireRequest(request Request) wireRequest {
 		TMax: int(request.TMax / time.Millisecond),
 		Cur:  []string{request.Currency},
 		Imp: []wireImp{{
-			ID:       "1",
+			ID:       request.impressionID(),
 			TagID:    request.PlacementID,
 			BidFloor: json.Number(FormatCPMMicros(request.FloorCPMMicros)),
 			Currency: request.Currency,

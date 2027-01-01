@@ -41,6 +41,12 @@ type impressionRequest struct {
 
 // Handle records one token-authenticated impression for the given audience.
 func (t *Tracker) Handle(w http.ResponseWriter, r *http.Request, audience string) {
+	t.handle(w, r, audience, func(context.Context) time.Time { return time.Now() }, nil)
+}
+
+type impressionBinding func(token.EventClaims, impressionRequest, time.Time) Impressions
+
+func (t *Tracker) handle(w http.ResponseWriter, r *http.Request, audience string, clock func(context.Context) time.Time, bind impressionBinding) {
 	ctx, finish := telemetry.Stage(r.Context(), "business", "ssp.impression.process")
 	defer finish()
 
@@ -58,20 +64,9 @@ func (t *Tracker) Handle(w http.ResponseWriter, r *http.Request, audience string
 		respond(http.StatusServiceUnavailable, "rejected")
 		return
 	}
-	var request impressionRequest
-	decoder := json.NewDecoder(io.LimitReader(r.Body, 16<<10))
 	reason = "invalid_request"
-	if err := decoder.Decode(&request); err != nil || request.EventToken == "" {
-		respond(http.StatusBadRequest, "rejected")
-		return
-	}
-	var claims token.EventClaims
-	if err := t.Codec.Open(audience, request.EventToken, &claims); err != nil {
-		respond(http.StatusBadRequest, "rejected")
-		return
-	}
-	now := time.Now().UTC()
-	if claims.TenantID != t.TenantID || claims.Expired(now) {
+	request, claims, now, verified := t.verifyEvent(ctx, audience, r.Body, clock)
+	if !verified {
 		respond(http.StatusBadRequest, "rejected")
 		return
 	}
@@ -83,7 +78,15 @@ func (t *Tracker) Handle(w http.ResponseWriter, r *http.Request, audience string
 		return
 	}
 	reason = "ledger_failed"
-	result, err := t.Store.RecordImpression(ctx, imp)
+	store := t.Store
+	if bind != nil {
+		store = bind(claims, request, now)
+		if store == nil {
+			respond(http.StatusBadRequest, "rejected")
+			return
+		}
+	}
+	result, err := store.RecordImpression(ctx, imp)
 	if err != nil {
 		if errors.Is(err, ledger.ErrEntryNotFound) {
 			respond(http.StatusBadRequest, "rejected")
@@ -95,11 +98,22 @@ func (t *Tracker) Handle(w http.ResponseWriter, r *http.Request, audience string
 	eventID = result.EventID
 	reason = result.Status
 	t.beginView(audience, request, result.Status)
-	status := http.StatusAccepted
 	if result.Status == "duplicate" {
-		status = http.StatusOK
+		respond(http.StatusOK, result.Status)
+		return
 	}
-	respond(status, result.Status)
+	respond(http.StatusAccepted, result.Status)
+}
+
+func (t *Tracker) verifyEvent(ctx context.Context, audience string, body io.Reader, clock func(context.Context) time.Time) (impressionRequest, token.EventClaims, time.Time, bool) {
+	var request impressionRequest
+	var claims token.EventClaims
+	decoder := json.NewDecoder(io.LimitReader(body, 16<<10))
+	if decoder.Decode(&request) != nil || request.EventToken == "" || t.Codec.Open(audience, request.EventToken, &claims) != nil {
+		return request, claims, time.Time{}, false
+	}
+	now := clock(ctx).UTC()
+	return request, claims, now, claims.TenantID == t.TenantID && !claims.Expired(now)
 }
 
 func (t *Tracker) beginView(audience string, request impressionRequest, status string) {

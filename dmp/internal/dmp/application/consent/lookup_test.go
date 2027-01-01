@@ -23,6 +23,7 @@ import (
 	"github.com/songfei1983/open-ads/dmp/internal/dmp/gate"
 	"github.com/songfei1983/open-ads/dmp/internal/dmp/valkey"
 	"github.com/songfei1983/open-ads/identity"
+	"github.com/songfei1983/open-ads/identity/consenttest"
 )
 
 // The SSP binary inherits neither the authority environment nor its signing seed.
@@ -169,6 +170,10 @@ func rejectOtherInputs(t *testing.T, out *Outbound, s identity.ConsentScope) {
 
 func startPeer(t *testing.T, s identity.ConsentScope, drop bool, role, testName, audienceKey string) (int, tls.Certificate, tls.Certificate) {
 	t.Helper()
+	return pinnedPeer(t, s, drop, role, testName, audienceKey, [32]byte{}, [32]byte{}, 0)
+}
+func pinnedPeer(t *testing.T, s identity.ConsentScope, drop bool, role, testName, audienceKey string, digest, hold [32]byte, until int64, pins ...consenttest.FrequencyPin) (int, tls.Certificate, tls.Certificate) {
+	t.Helper()
 	server, client := leaf(t, x509.ExtKeyUsageServerAuth), leaf(t, x509.ExtKeyUsageClientAuth)
 	// t.Context is cancelled before cleanup. Allow the child to flush its race
 	// and coverage results after closing stdin, still with a hard time bound.
@@ -176,7 +181,11 @@ func startPeer(t *testing.T, s identity.ConsentScope, drop bool, role, testName,
 	ctx, cancel := context.WithTimeout(ctx2, 30*time.Second)
 	t.Cleanup(cancel)
 	bin := os.Getenv(role + "_INBOX_BIN")
-	cmd := exec.CommandContext(ctx, bin, "-test.run=^Test"+testName+"Inbox$", "-test.coverprofile="+filepath.Join(filepath.Dir(bin), strings.ToLower(role)+"-"+t.Name()+".out"))
+	profile := strings.ToLower(role) + "-" + t.Name()
+	if testName == "DSPFrequency" {
+		profile += "-" + rand.Text()
+	}
+	cmd := exec.CommandContext(ctx, bin, "-test.run=^Test"+testName+"Inbox$", "-test.coverprofile="+filepath.Join(filepath.Dir(bin), profile+".out"))
 	cmd.Env = []string{"INBOX_SQL=" + os.Getenv(role+"_SQL"), "INBOX_PASSWORD=" + os.Getenv(role+"_PASSWORD")}
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
@@ -197,7 +206,7 @@ func startPeer(t *testing.T, s identity.ConsentScope, drop bool, role, testName,
 	})
 	must(t, json.NewEncoder(in).Encode(map[string]any{
 		"Client": client.Leaf.Raw, "Server": server.Leaf.Raw, "Key": server.PrivateKey.(ed25519.PrivateKey).Seed(),
-		"Ticket": hex.EncodeToString(ticket(s)), "Drop": drop, "AudienceKey": audienceKey, "Tenant": s.Tenant,
+		"FrequencyPins": pins, "FrequencyDigest": digest, "FrequencyHold": hold, "FrequencyUntil": until, "Ticket": hex.EncodeToString(ticket(s)), "Drop": drop, "AudienceKey": audienceKey, "Tenant": s.Tenant,
 	}))
 	var port int
 	must(t, json.NewDecoder(out).Decode(&port))

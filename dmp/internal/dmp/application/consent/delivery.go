@@ -20,6 +20,7 @@ import (
 // Outbound supports opaque receipts and one fixed synthetic lookup profile. Endpoints and both identities
 // are fixed by the local harness, never by a request or redirect.
 type Outbound struct {
+	frequencyBody   string
 	brandBody       func(identity.ConsentScope) string
 	next            *Outbound
 	audienceKey     string
@@ -74,7 +75,7 @@ func (o *Outbound) Reconcile(ctx context.Context, s identity.ConsentScope) error
 	if !o.matches(s) || s.Tenant != o.a.authority.tenant || !validSubject(s.SubjectRef) {
 		return ErrDenied
 	}
-	if s.Purpose == "brand_disclosure" {
+	if s.Purpose == "brand_disclosure" || s.Purpose == "frequency" {
 		var one int
 		err := o.a.db.QueryRowContext(ctx, "SELECT 1 FROM synthetic_handoff WHERE tenant=? AND subject_ref=? AND ticket=? AND state IN ('sending','delivered')", s.Tenant, s.SubjectRef, ticket(s)).Scan(&one)
 		if err != nil {
@@ -93,6 +94,8 @@ func (o *Outbound) receipt(ctx context.Context, s identity.ConsentScope, method 
 	if o.lookup != nil && method == http.MethodPost {
 		label := `{"segments":[{"id":"synthetic-sports"}]}`
 		switch s.Purpose {
+		case "frequency":
+			label = o.frequencyBody
 		case "brand_disclosure":
 			label = o.brandBody(s)
 		case "audience_disclosure":
@@ -122,6 +125,9 @@ func (o *Outbound) receipt(ctx context.Context, s identity.ConsentScope, method 
 func (o *Outbound) matches(s identity.ConsentScope) bool {
 	if s.Recipient != o.recipient || (o.lookup != nil && s != *o.lookup) {
 		return false
+	}
+	if s.Purpose == "frequency" || o.frequencyBody != "" {
+		return s.Purpose == "frequency" && o.lookup != nil && o.frequencyBody != ""
 	}
 	if s.Purpose == "brand_disclosure" {
 		return o.lookup != nil && o.brandBody != nil && o.brandBody(s) != ""

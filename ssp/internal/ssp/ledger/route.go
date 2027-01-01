@@ -1,4 +1,4 @@
-//go:build inventorylive
+//go:build inventorylive || (frequencylive && frequencybridge && consentlive && budgetpair)
 
 package ledger
 

@@ -54,3 +54,59 @@ CREATE TABLE synthetic_withdrawal_task (
  PRIMARY KEY (tenant,subject_ref,scope_digest,deny_epoch,action),
  FOREIGN KEY (tenant,subject_ref) REFERENCES synthetic_consent(tenant,subject_ref)
 ) ENGINE=InnoDB;
+
+-- Frequency-only children never confer permission without the live subject row.
+CREATE TABLE synthetic_frequency_grant (
+ tenant VARBINARY(64) NOT NULL,
+ subject_ref BINARY(64) NOT NULL,
+ opportunity BINARY(16) NOT NULL,
+ hold_digest BINARY(32) NOT NULL,
+ body_digest BINARY(32) NOT NULL,
+ deny_epoch BIGINT UNSIGNED NOT NULL,
+ scope_ticket BINARY(32) NOT NULL,
+ expires_at DATETIME(6) NOT NULL,
+ PRIMARY KEY (tenant,subject_ref,opportunity),
+ UNIQUE (tenant,subject_ref,hold_digest),
+ UNIQUE (tenant,subject_ref,scope_ticket),
+ FOREIGN KEY (tenant,subject_ref) REFERENCES synthetic_consent(tenant,subject_ref)
+) ENGINE=InnoDB;
+CREATE TRIGGER frequency_grant_immutable BEFORE UPDATE ON synthetic_frequency_grant
+ FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable opportunity';
+CREATE TRIGGER frequency_grant_keep BEFORE DELETE ON synthetic_frequency_grant
+ FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='retain opportunity until a retirement protocol exists';
+
+-- Immutable withdrawal manifest. NULL means no handoff observed, never cancelled.
+CREATE TABLE synthetic_frequency_drain (
+ tenant VARBINARY(64) NOT NULL,
+ subject_ref BINARY(64) NOT NULL,
+ deny_epoch BIGINT UNSIGNED NOT NULL,
+ opportunity BINARY(16) NOT NULL,
+ scope_ticket BINARY(32) NOT NULL,
+ handoff_state VARBINARY(16) NULL,
+ PRIMARY KEY(tenant,subject_ref,deny_epoch,opportunity),
+ UNIQUE(tenant,subject_ref,deny_epoch,scope_ticket),
+ FOREIGN KEY(tenant,subject_ref,scope_ticket)
+ REFERENCES synthetic_frequency_grant(tenant,subject_ref,scope_ticket)
+) ENGINE=InnoDB;
+CREATE TRIGGER frequency_drain_fixed BEFORE UPDATE ON synthetic_frequency_drain
+ FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable withdrawal manifest';
+CREATE TRIGGER frequency_drain_keep BEFORE DELETE ON synthetic_frequency_drain
+ FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='withdrawal confirmation required';
+
+-- Receiver closure is distinct from delivery. Only authenticated PUT replies
+-- can append an observation for an existing withdrawal manifest entry.
+CREATE TABLE synthetic_frequency_ack (
+ tenant VARBINARY(64) NOT NULL,
+ subject_ref BINARY(64) NOT NULL,
+ deny_epoch BIGINT UNSIGNED NOT NULL,
+ scope_ticket BINARY(32) NOT NULL,
+ body_digest BINARY(32) NOT NULL,
+ confirmed_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+ PRIMARY KEY(tenant,subject_ref,deny_epoch,scope_ticket),
+ FOREIGN KEY(tenant,subject_ref,deny_epoch,scope_ticket)
+ REFERENCES synthetic_frequency_drain(tenant,subject_ref,deny_epoch,scope_ticket)
+) ENGINE=InnoDB;
+CREATE TRIGGER frequency_ack_fixed BEFORE UPDATE ON synthetic_frequency_ack
+ FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable close acknowledgement';
+CREATE TRIGGER frequency_ack_keep BEFORE DELETE ON synthetic_frequency_ack
+ FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='retain close acknowledgement';

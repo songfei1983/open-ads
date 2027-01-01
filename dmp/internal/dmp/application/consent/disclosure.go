@@ -43,6 +43,9 @@ func (a *Synthetic) ProvisionDisclosure(ctx context.Context, lookup, d identity.
 // Both admission and dispatch lock the same subject as withdrawal. A matched
 // lookup is necessary in addition to the exact independently provisioned grant.
 func grantEnd(ctx context.Context, tx *sql.Tx, s identity.ConsentScope, exclusive bool) (time.Time, error) {
+	if s.Purpose == "frequency" {
+		return frequencyEnd(ctx, tx, s, exclusive)
+	}
 	data, err := json.Marshal(s)
 	if err != nil {
 		return time.Time{}, err
