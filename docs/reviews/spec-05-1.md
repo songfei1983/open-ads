@@ -406,3 +406,12 @@ The synthetic signer is not the SSP auction engine. No actual approved asset del
 - GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly，d=/tmp/oa053af.bb11734。red2 为缺少 PinTerminal 的编译红测。DSP frequency 目录 bash $d/coverage 隔离真库 race 123/123，无跳过。bash $d/combined 合并 core.out 与 verified 的 issue-*.out，frequency 503/543、lease 1351/1456。bash $d/static 默认及四标签 vet/lint 通过，见 static2.log。五文件校验见 candidate。
 
 未证明最终退役水位。取证仅是观察，不能阻止观察后旧 worker 活动。后续须在原权威证明停止使用、来源无未决及真实截止已过，双范围同事务核销并可按原键只读查证未知提交。本次未注入取证 COMMIT 丢回复，未重建缓存、共享或再分配，未验收 B。
+
+### 05.3ag 独占合成租约退役
+
+代码 `6c3e825a3e5caa6627682a52104cee0d0c5fb891`。本机日志目录 `/tmp/oa053ag.3188927`，candidate 记录 8 文件哈希。red 为缺少退役接口，trial 首轮业务通过但重启断言仍要求全锁定。仅 PAIR_RETIRE=1 使用新增断言，默认保留原保护。GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly。
+
+* `PAIR_RETIRE=1 PAIR_DROP=reservation bash dmp/scripts/synthetic/consent.sh --frequency`（verified）和取消 PAIR_DROP 后同命令（normal）各 exit 0，race 各 46/46，零跳过。同组 20 次机会，17 个未发行 seal 与返还 checkpoint，3 个签名接受，6 个限制维度回执，支出仍为 3×7=21 micros。重启后正常 20 对退役，每个维度核销 1979；丢键 19 对、每维度 1886，1 笔 outbox pending、两项 93 继续锁定。
+* 监督进程等待本批唯一 bidder 和 billing 子进程退出，独立 retire 进程核对 SSP 登记、首曝和已投递 204 或未发行且无登记，锁原代次、票据、账本与独占租约。Valkey Lua 比对原运行实例和终态后停用两个 scope，成功后持久记录 stop。旧授权再次 reserve 失败。缺来源、错票、错代、取消均拒绝。原 SQLBudgetStore 同事务写唯一回执、扣减 leased 和关闭两份租约；累计约束更新注入错误时整笔回滚。首笔实际 COMMIT OK 丢失后新连接只读查证两次。受控 UTC 测试钟检验原库存 expires_at + 15 分钟下界前 1μs 拒绝、边界允许，未实等 15 分钟。
+* `cd dsp/internal/dsp/frequency` 后使用日志目录 coverage/start/run 脚本，`go test -p 1 -race -tags frequencylive,budgetpair,frequencypair -count=1 -v -coverpkg=./...,../lease -coverprofile=$d/core.out . ../lease`，core.log 123/123 无跳过。combined 合并 verified 下 issue-*.out 同语句，frequency 503/543、lease 1421/1533，新增 retire_live.go 67/74。static.log 和 core.lint 记录目标包默认与对应标签 go vet、golangci-lint 通过。首次临时 core 包装脚本错用了 relative path，未执行测试，恢复 05.3af run 后完成上述结果。
+* 仅隔离测试进程和独占 grant。没有跨库原子性或跨主机故障切换保证，未知 stop 不补发、不重新安装或分配。共享额度、生产资金、频控 Valkey 热执行与耐久重建、完整 B 仍未验收。
