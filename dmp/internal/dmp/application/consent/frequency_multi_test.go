@@ -47,9 +47,8 @@ func TestFrequencyMulti(t *testing.T) {
 			t.Fatal("grant mutated")
 		}
 	}
-	if a.Finalize(ctx, u) == nil {
-		t.Fatal("multi delivery requires close protocol")
-	}
+	must(t, a.Finalize(ctx, u))
+	must(t, b.Finalize(ctx, u))
 	wrong := other
 	wrong.Tenant = "other"
 	requireDenied(t, b, wrong)
@@ -121,12 +120,19 @@ func TestFrequencyMultiRace(t *testing.T) {
 	go func() { <-start; finalResult <- b.Finalize(ctx, u) }()
 	close(start)
 	added, finalized := <-appendResult, <-finalResult
-	if (added == nil) == (finalized == nil) {
-		t.Fatal("grant expansion and handoff must serialize")
+	must(t, finalized)
+	// Expansion can win before Finalize, never after the first handoff.
+	var n int
+	must(t, a.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM synthetic_frequency_grant WHERE tenant=? AND subject_ref=?", s.Tenant, s.SubjectRef).Scan(&n))
+	if (added == nil && n != 2) || (added != nil && n != 1) {
+		t.Fatal("grant set", n, added)
 	}
-	if finalized == nil {
-		must(t, b.Cancel(ctx, s))
+	f.Opportunity[0]++
+	f.Hold[0]++
+	if a.GrantFrequency(ctx, f) == nil {
+		t.Fatal("late expansion")
 	}
+	must(t, b.Cancel(ctx, s))
 	must(t, b.BeginDeny(ctx, s.SubjectRef))
 	requireDenied(t, a, s)
 }

@@ -81,13 +81,13 @@ func frequencyEnd(ctx context.Context, tx *sql.Tx, s identity.ConsentScope, excl
 	if err != nil {
 		return time.Time{}, ErrDenied
 	}
-	// Multi-opportunity delivery stays closed until every receiver close
-	// acknowledgement can be tracked. Parent lock excludes concurrent expansion.
+	// Only the single and paired drain protocols are enabled. The parent
+	// lock serializes this count with registration and withdrawal.
 	query := `SELECT expires_at FROM synthetic_frequency_grant g WHERE tenant=? AND subject_ref=? AND deny_epoch=?
  AND scope_ticket=? AND expires_at<=? AND expires_at>UTC_TIMESTAMP(6)`
 	if exclusive {
-		query += ` AND NOT EXISTS (SELECT 1 FROM synthetic_frequency_grant x
- WHERE x.tenant=g.tenant AND x.subject_ref=g.subject_ref AND x.opportunity<>g.opportunity)`
+		query += ` AND (SELECT COUNT(*) FROM synthetic_frequency_grant x
+ WHERE x.tenant=g.tenant AND x.subject_ref=g.subject_ref)<=2`
 	}
 	err = tx.QueryRowContext(ctx, query+lock, s.Tenant, s.SubjectRef, s.DenyEpoch, data, end).Scan(&end)
 	return end, err
