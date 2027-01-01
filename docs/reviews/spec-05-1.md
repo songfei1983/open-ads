@@ -358,3 +358,11 @@ The synthetic signer is not the SSP auction engine. No actual approved asset del
 在 ssp/internal/ssp/adapter/http 以 GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly 运行。初次 lint 长度、复杂度和 context 失败已修复，默认覆盖初测 84.9%，补默认签发与登记异常测试。最终 go test -race -count=1 -cover -v . 通过 23/23，85.6%。独立 mariadb:13.1 导入 SSP up migrations 和 ledger/testdata/frequency.sql，go test -race -tags frequencylive -count=1 -coverprofile=$d/verified.out -v . 通过 24/24，85.7%，新增登记文件 11/12 语句。均按顶层测试计，零跳过。两配置 go vet 和 golangci-lint run 均通过。原始 /tmp/oa053aa.933c803/{run,default.log,verified.log,verified.out,stopped}。
 
 未挂生产路由，未接同票据真实 SSP→DSP 竞价、曝光和结算。下一步需由可信装配传递登记后 scope 到专属曝光入口，隔离旧路由。B 未验。
+
+### 05.3ab · 实际签名拍卖到 SSP 登记
+
+候选 `11f62d33d8652b7577c4af1026bcc02ff76ca581`。在 05.3z 的同批 DMP mTLS 收件、独占预算和 SQL 频控上，20 个一次性回环 POST /auction 由受信装配固定参数。SSP auction.Engine.Run 编码并签名发送至 DSP /openrtb2/bid，DSP 仍独立核签、检查请求字节和签发栅栏。预绑定 imp 仅由 frequencylive 设置，默认仍校验 "1"。观察实际 HTTP 回复，逐笔核对原 reservation、issue 和 token claims。3 个真实 winner 用验证过的 reservation_ref 进入 mintAd，达到各自持有窗口起点后才允许签发。逐笔验证返回 token SHA-256、fc_gate 的 tenant/opportunity/hold/generation/policy/upper、签发下界和源事件键。其余 17 个无出价、封口归还、保留原 SQL pin。错误密钥和错误 imp 实际 DSP 401/400、SSP 204 零正文且登记数为零。重复触发 409。20 次关闭，1 个未知回执经独立查询恢复。
+
+离线 GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly。原始目录 d=/tmp/oa053ab.1a6142f。首次缺 PinImpression 编译失败，初跑期间修改覆盖采集导致 shell 读取中断，固定脚本后重跑。最终 bash dmp/scripts/synthetic/consent.sh --frequency 退出 0，verified 和 consent.cQNKYXhP，46/46 顶层 race，无跳过，consent 426/482，DSP receiver 471/548。独立 DSP frequency 目录 bash $d/coverage，frequencylive,budgetpair,frequencypair 的 frequency + lease 123/123，503/543 和 1276/1376。默认 go test -race -count=1 -v -coverprofile=... 对 SSP auction、adapter/http、DSP frequency、DMP consent 共 66/66，分别 85.4%、85.6%、97.8%、100%。SSP adapter/http 目录 bash $d/supply supply，frequencylive,frequencybridge,consentlive,budgetpair 真实 MariaDB race 59/59，含 05.3aa 丢确认无 token 无伪 loss。HTTP 单跑 79.3%，以 $d/report 按同标签语句合并 supply.out 和 issue-reserve.out 后 HTTP 560/652、auction 435/505、frequency_auction_live.go 43/49。bash $d/static 默认与同标签 vet/lint 全过。各组分列，存在重复测试。
+
+合成库存和素材元数据，独立 HTTP 监听但 SSP 与 DSP 同进程，使用测试内预算令牌校验闭包。未接真实审核发布、媒体 SDK、通知或曝光结算。等待窗口的合成触发器不代表线上延迟。丢确认负控仍是 05.3aa 的合成 Outcome。下一步按同一登记后的 scope 接专属曝光入口及 SSP 终态，核对 DSP 结算。B 未验。
