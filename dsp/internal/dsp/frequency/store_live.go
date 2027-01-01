@@ -66,6 +66,11 @@ func writeReservation(ctx context.Context, tx *sql.Tx, r Request, p Plan, id [32
 	var zero [32]byte
 	var err error
 	if err = checkWindows(ctx, tx, p); err != nil {
+		if gate, ok := grant.(interface {
+			rejectCapacity(context.Context, *sql.Tx, Request, [32]byte) error
+		}); ok && errors.Is(err, errCapacity) {
+			return zero, gate.rejectCapacity(ctx, tx, r, id)
+		}
 		return zero, err
 	}
 	if err = insertPlan(ctx, tx, r, p, id); err != nil {
