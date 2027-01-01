@@ -170,7 +170,13 @@ if [ "$profile" = consentlive,frequencylive ];then
  WHERE tenant_id=UNHEX('$batch') AND l.held_micros=100 AND a.leased_micros=100 AND a.spent_micros=0" | dsp_sql)" = 34
  test "$(echo "SELECT COUNT(*) FROM budget_lease l JOIN budget_account a USING(tenant_id,line_item_id,budget_scope,period_start)
  WHERE tenant_id=UNHEX('$batch') AND l.held_micros=93 AND a.leased_micros=93 AND a.spent_micros=7" | dsp_sql)" = 6
- test "$(echo "SELECT COUNT(*) FROM ssp_billable_outbox WHERE tenant_id=UNHEX('$batch') AND published_at IS NOT NULL AND last_http_status=204" | supply_sql)" = 3
+ delivered=3
+ if [ "${PAIR_DROP:-}" = reservation ];then
+  delivered=2
+  test "$(echo "SELECT COUNT(*) FROM ssp_billable_outbox WHERE tenant_id=UNHEX('$batch') AND published_at IS NULL AND status='pending' AND last_http_status=500 AND attempt_count=4" | supply_sql)" = 1
+  echo "One missing runtime reservation remains pending after two signed retries"
+ fi
+ test "$(echo "SELECT COUNT(*) FROM ssp_billable_outbox WHERE tenant_id=UNHEX('$batch') AND published_at IS NOT NULL AND last_http_status=204" | supply_sql)" = "$delivered"
  echo "restarted DSP: 20 consumed, 3 committed frequency holds, 3 ready, 17 sealed checkpoints, 40 leases pinned"
  test "$(echo "SELECT COUNT(*) FROM fc_hold h JOIN frequency_inbox i ON i.tenant=LOWER(HEX(h.tenant)) AND i.hold_digest=h.receipt WHERE i.closed=1 AND i.consumed=1 AND h.phase='committed'" | dsp_sql)" = 4
  for tbl in ssp_delivery_event publisher_payable_ledger ssp_billable_outbox fc_acceptance;do
@@ -190,7 +196,7 @@ if [ "$profile" = consentlive,frequencylive ];then
  test "$(echo 'SELECT COUNT(*) FROM budget_reservation_settlement' | dsp_sql)" = 6
  test "$(echo "SELECT SUM(amount_micros) FROM advertiser_spend_ledger WHERE tenant_id=UNHEX('$batch')" | dsp_sql)" = 21
  test "$(echo 'SELECT COUNT(*) FROM fc_charge_gate' | dsp_sql)" = 0
- paid=$(echo "SELECT HEX(event_id),HEX(source_event_key),auction_id,bid_id,imp_id,amount_micros FROM ssp_billable_outbox WHERE tenant_id=UNHEX('$batch') AND status='delivered' ORDER BY event_id" | supply_sql)
+ paid=$(echo "SELECT HEX(event_id),HEX(source_event_key),auction_id,bid_id,imp_id,amount_micros FROM ssp_billable_outbox WHERE tenant_id=UNHEX('$batch') AND status IN ('delivered','pending') ORDER BY event_id" | supply_sql)
  booked=$(echo "SELECT HEX(e.event_id),HEX(e.source_event_key),e.auction_id,e.bid_id,e.imp_id,l.amount_micros FROM dsp_delivery_event e JOIN advertiser_spend_ledger l ON l.tenant_id=e.tenant_id AND l.source_event_id=e.event_id JOIN fc_fact f ON f.tenant=e.tenant_id AND f.event_id=e.event_id WHERE e.tenant_id=UNHEX('$batch') AND ABS(UNIX_TIMESTAMP(e.occurred_at)*1000000000-f.fact_at)<1000 ORDER BY e.event_id" | dsp_sql)
  test -n "$paid" && test "$paid" = "$booked" || exit 1
  awk 'NF==3 && /lease\/charge_live.go:/{n+=$2;if($3>0)h+=$2} END{print "charge",h "/" n;if(!n||100*h<85*n)exit 1}' "$out/issue-billing.out"

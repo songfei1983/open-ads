@@ -39,6 +39,7 @@ func (b *batchProofs) twentyDSP(t *testing.T, mode, second string, tickets []str
 		cmd.Stdin = bytes.NewReader(b.key[:])
 	}
 	if mode == "billing" {
+		cmd.Env = append(cmd.Env, "PAIR_DROP="+os.Getenv("PAIR_DROP"))
 		cmd.Stdin = bytes.NewReader(append(b.key[:], b.pins...))
 	}
 	if mode == "reserve" || mode == "billing" {

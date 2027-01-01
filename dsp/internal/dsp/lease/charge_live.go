@@ -6,8 +6,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"time"
 )
+
+// ErrRuntimePending prevents dispatch from an old SQL success and stale live hold.
+var ErrRuntimePending = errors.New("runtime settlement pending")
 
 // ChargeFence ties the authenticated allocation receipt to a verified, already
 // committed historical impression. It cannot open a grant for reuse.
@@ -24,13 +28,19 @@ func (s *SQLBudgetStore) ChargeSynthetic(ctx context.Context, p SettlementParams
 	if err != nil || pair == nil || !s.validCharge(p) {
 		return ErrInvalidSettlement
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	opts := &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+	proof := chargeProof + " FOR UPDATE"
+	if f.Lookup {
+		opts = &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
+		proof = chargeProof
+	}
+	tx, err := s.db.BeginTx(ctx, opts)
 	if err != nil {
 		return err
 	}
 	defer rollbackTx(tx)
 	var one int
-	if err = tx.QueryRowContext(ctx, chargeProof, s.tenantID, p.ReservationID, pair.item, p.AuctionID, p.BidID, p.ImpID, f.Hold[:], f.Receipt[:], p.EventID, f.Fact[:], p.OccurredAt.UnixNano()).Scan(&one); err != nil {
+	if err = tx.QueryRowContext(ctx, proof, s.tenantID, p.ReservationID, pair.item, p.AuctionID, p.BidID, p.ImpID, f.Hold[:], f.Receipt[:], p.EventID, f.Fact[:], p.OccurredAt.UnixNano()).Scan(&one); err != nil {
 		return ErrInvalidSettlement
 	}
 	trace := s.SettlementMetrics.Start(true)
@@ -46,7 +56,7 @@ const chargeProof = `SELECT 1 FROM fc_attempt a JOIN fc_issue x USING(tenant,opp
  JOIN frequency_inbox i ON i.tenant=LOWER(HEX(a.tenant)) AND i.ticket=LOWER(HEX(a.ticket)) AND i.hold_digest=a.hold_digest
  WHERE a.tenant=? AND a.reservation=? AND p.line_id=? AND a.auction=UNHEX(?) AND a.bid=UNHEX(?) AND a.imp=UNHEX(?)
  AND a.hold_digest=? AND a.receipt=? AND f.event_id=UNHEX(?) AND f.source_digest=? AND f.fact_at=?
- AND i.received AND i.consumed AND i.closed AND a.phase='ready' AND a.risk=7 AND h.phase='committed' AND f.kind='accepted' FOR UPDATE`
+ AND i.received AND i.consumed AND i.closed AND a.phase='ready' AND a.risk=7 AND h.phase='committed' AND f.kind='accepted'`
 
 func (st *settlementTx) chargePinned(ctx context.Context, pair *runtimePair, lookup bool) error {
 	tx, tenant, p := st.tx, st.store.tenantID, st.params
@@ -54,6 +64,7 @@ func (st *settlementTx) chargePinned(ctx context.Context, pair *runtimePair, loo
 	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM budget_reservation_settlement WHERE tenant_id=? AND reservation_id=?", tenant, st.reservationID).Scan(&n); err != nil {
 		return err
 	}
+	nBefore := n
 	if lookup && n != 2 {
 		return ErrReservationConflict
 	}
@@ -81,6 +92,9 @@ func (st *settlementTx) chargePinned(ctx context.Context, pair *runtimePair, loo
 		tenant, st.reservationID, st.source, p.Outcome, pair.daily, pair.lifetime, p.EventID, pair.item, p.AuctionID, p.BidID, p.ImpID).Scan(&n)
 	if err != nil || n != 2 {
 		return ErrReservationConflict
+	}
+	if !lookup && nBefore != 0 {
+		return ErrRuntimePending
 	}
 	return tx.Commit()
 }

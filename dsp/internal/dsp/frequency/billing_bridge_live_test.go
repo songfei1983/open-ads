@@ -35,6 +35,7 @@ type invoice struct {
 	q      Request
 	f      statement
 	source string
+	fault  func(context.Context, string) error
 }
 type invoices map[string]invoice
 
@@ -46,7 +47,10 @@ func (b invoices) SettleReservation(ctx context.Context, p lease.SettlementParam
 	c := x.c
 	want := c.demands(x.q, 7)
 	r, e := c.reader.LoadReservation(ctx, p.ReservationID)
-	if e != nil || !slices.Equal(want, p.Demands) || !maps.Equal(p.LeaseIDs, r.LeaseIDs) || r.ID != p.ReservationID {
+	if e != nil {
+		return x.inspectMissing(ctx, p, want)
+	}
+	if !slices.Equal(want, p.Demands) || !maps.Equal(p.LeaseIDs, r.LeaseIDs) || r.ID != p.ReservationID {
 		return lease.ErrInvalidSettlement
 	}
 	paid := r.Outcome == lease.OutcomeBillable && r.ActualMicros == 7 && !r.SettledAt.IsZero()
@@ -68,12 +72,20 @@ func (b invoices) SettleReservation(ctx context.Context, p lease.SettlementParam
 	if e = store.ChargeSynthetic(ctx, p, fence); e != nil {
 		return e
 	}
-	return c.finishCharge(ctx, r, p, paid)
+	return x.finish(ctx, r, p, paid)
+}
+func (x invoice) finish(ctx context.Context, r lease.Reservation, p lease.SettlementParams, paid bool) error {
+	if x.fault != nil {
+		if err := x.fault(ctx, r.ID); err != nil {
+			return err
+		}
+	}
+	return x.c.finishCharge(ctx, r, p, paid)
 }
 func (c *coordinator) finishCharge(ctx context.Context, r lease.Reservation, p lease.SettlementParams, paid bool) error {
 	if !paid {
 		if _, e := c.reader.Settle(ctx, r, p.Outcome, p.ActualAmount, time.Now().UTC()); e != nil {
-			return e
+			return lease.ErrRuntimePending
 		}
 	}
 	got, e := c.reader.LoadReservation(ctx, r.ID)
@@ -108,7 +120,7 @@ func billingPlans(t *testing.T, pairs [20]*coordinator, req [20]Request, holds [
 		if e != nil || f.Kind != accepted {
 			t.Fatal("not accepted", e)
 		}
-		b[id] = invoice{pairs[i], q, f, fmt.Sprintf("%x", pin.Scope.Source)}
+		b[id] = invoice{pairs[i], q, f, fmt.Sprintf("%x", pin.Scope.Source), nil}
 	}
 	if len(b) != 3 {
 		t.Fatal("wrong winners")
@@ -203,7 +215,12 @@ func billWinners(t *testing.T, pairs [20]*coordinator, req [20]Request, holds [2
 	rollbackCharge(t, b, func() (int, error) {
 		return synthetic.DrainFrequency(t.Context(), db, fmt.Sprintf("%x", req[0].Tenant), client, secret, time.Now())
 	})
-	for i, want := range []int{2, 1, 0} {
+	counts := []int{2, 1, 0}
+	if os.Getenv("PAIR_DROP") == "reservation" {
+		armLoss(t, b)
+		counts[0] = 1
+	}
+	for i, want := range counts {
 		n, err := synthetic.DrainFrequency(t.Context(), db, fmt.Sprintf("%x", req[0].Tenant), client, secret, time.Now().Add(time.Duration(i+1)*5*time.Second))
 		if err != nil || n != want || drop.Load() {
 			t.Fatal("delivery", n, err, drop.Load())
@@ -290,12 +307,15 @@ func checkChargeRejections(t *testing.T, b *recordingStore) {
 func replayCharge(t *testing.T, b *recordingStore) {
 	ctx := t.Context()
 	p := *b.first.Load()
+	if x := b.invoices[p.AuctionID]; x.fault != nil {
+		checkMissing(t, x, p)
+	}
 	result := make(chan error, 4)
 	for range 4 {
 		go func() { result <- b.SettleReservation(ctx, p) }()
 	}
 	for range 4 {
-		if err := <-result; err != nil {
+		if err := <-result; !expectedReplay(b.invoices[p.AuctionID], err) {
 			t.Fatal("concurrent receipt", err)
 		}
 	}
