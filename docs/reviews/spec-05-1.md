@@ -350,3 +350,11 @@ On the same twenty DMP grants and mTLS receipts, 3 HTTP BidResponses matched pre
 GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly. bash dmp/scripts/synthetic/consent.sh --frequency passed 46/46 top-level race tests without skips. Tagged bridge files decision 24/28 and HTTP 5/5. Combined consent 426/482 and DSP receiver 471/548. Separate run from dsp/internal/dsp/frequency used go test -p 1 -race -tags frequencylive,budgetpair,frequencypair -count=1 -v -coverpkg=./...,../lease -coverprofile=/tmp/oa053z.7bc0d50/core.out . ../lease and passed 53 + 70 without skips. Combined frequency 503/543, issue_live.go 25/28 and lease 1276/1376. Tagged vet and golangci-lint passed. Evidence /tmp/oa053z.7bc0d50/{red,cleanup-failed.log,trial,trial2,final,final.static,core.log,core.out,core.vet,core.lint,stopped} and runner consent.FXxssNcX.
 
 The synthetic signer is not the SSP auction engine. No actual approved asset delivery, SSP mintAd, pre-visibility RegisterFrequency, impression, financial settlement or production latency claim for these bids. B remains open. Next pass the exact response through the SSP and register the opportunity durably before revealing any token.
+
+### 05.3aa · SSP 签发前登记
+
+代码 cc03bc65e01442f8b007fe8b09377a473ea3ef9b。仅 frequencylive 在隔离 Server 固定一个可信计划。合成 Outcome 进入实际 finalizeAuction → mintAd，完整 EventClaims 除服务端生成的截止时间外逐字段匹配，Tracker.RegisterFrequency 提交 fc_gate 后才返回令牌。核对机会、hold、代次、策略、密文摘要及截止。错 auction/imp/bid/seat/creative/金额/reservation、请求取消、提交后应用层丢确认均无令牌、不构造 loss。同实例一次尝试，已提交后新 Server 和新 SQL 池重放由唯一键拒绝。未模拟进程崩溃或数据库协议丢包。
+
+在 ssp/internal/ssp/adapter/http 以 GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly 运行。初次 lint 长度、复杂度和 context 失败已修复，默认覆盖初测 84.9%，补默认签发与登记异常测试。最终 go test -race -count=1 -cover -v . 通过 23/23，85.6%。独立 mariadb:13.1 导入 SSP up migrations 和 ledger/testdata/frequency.sql，go test -race -tags frequencylive -count=1 -coverprofile=$d/verified.out -v . 通过 24/24，85.7%，新增登记文件 11/12 语句。均按顶层测试计，零跳过。两配置 go vet 和 golangci-lint run 均通过。原始 /tmp/oa053aa.933c803/{run,default.log,verified.log,verified.out,stopped}。
+
+未挂生产路由，未接同票据真实 SSP→DSP 竞价、曝光和结算。下一步需由可信装配传递登记后 scope 到专属曝光入口，隔离旧路由。B 未验。
