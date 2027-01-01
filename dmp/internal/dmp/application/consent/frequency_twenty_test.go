@@ -35,6 +35,7 @@ func (b *batchProofs) twentyDSP(t *testing.T, mode, second string, tickets []str
 	cmd.Env = []string{"GORACE=atexit_sleep_ms=0", "INBOX_SQL=" + os.Getenv("DSP_SQL"), "INBOX_PASSWORD=" + os.Getenv("DSP_PASSWORD"), "PLAN_ACTION=" + mode, "PLAN_SECOND=" + second, "PLAN_TICKET=" + strings.Join(tickets, ",")}
 	cmd.Env = append(cmd.Env, "PROOF_DIR="+b.dir, "PAIR_VALKEY="+os.Getenv("PAIR_VALKEY"), "PAIR_PASSWORD="+os.Getenv("PAIR_PASSWORD"))
 	if mode == "reserve" {
+		cmd.Env = append(cmd.Env, "PAIR_TARGET="+os.Getenv("PAIR_TARGET"))
 		rand.Read(b.key[:])
 		cmd.Stdin = bytes.NewReader(b.key[:])
 	}
@@ -59,6 +60,7 @@ func (b *batchProofs) twentyDSP(t *testing.T, mode, second string, tickets []str
 	must(t, json.NewDecoder(bytes.NewReader(out)).Decode(&result))
 	if mode == "reserve" {
 		b.pins = result.Pins
+		b.readTiming(t)
 	}
 	return result.Holds
 }
@@ -139,4 +141,27 @@ func verifyTwentyManifest(t *testing.T, a *Synthetic, u [20]Admission) {
 			t.Fatal("reclaimed")
 		}
 	}
+}
+
+func (b *batchProofs) readTiming(t *testing.T) {
+	arm := os.Getenv("PAIR_TARGET")
+	if arm == "" {
+		return
+	}
+	data, err := os.ReadFile(filepath.Join(b.dir, "timing.json"))
+	must(t, err)
+	var stats struct {
+		Match, Handler, Auction [3]int64
+		Set                     [16]byte
+		Recalled, Eligible      int
+	}
+	must(t, json.Unmarshal(data, &stats))
+	expected := 20
+	if arm == "scan" {
+		expected = 400
+	}
+	if stats.Eligible != 20 || stats.Recalled != expected || stats.Handler[0] <= 0 || stats.Auction[0] <= 0 || stats.Match[0] <= 0 {
+		t.Fatal("missing paired measurements")
+	}
+	t.Logf("target=%s sent=20 eligible=%d recalled=%d set=%x match_ns=%v handler_ns=%v auction_ns=%v", arm, stats.Eligible, stats.Recalled, stats.Set, stats.Match, stats.Handler, stats.Auction)
 }

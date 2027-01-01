@@ -76,17 +76,21 @@ func competeTwenty(t *testing.T, pairs [20]*coordinator, req [20]Request, v [20]
 		routes[fmt.Sprintf("%x", q.Auction)] = pinnedBanner(t, pairs[i], q, v[i], codec, hashes[i])
 	}
 	obs := new(observations)
-	srv := newBidServer(routes, hashes[:], key, obs)
+	selected, report, pngHash := selectBatch(t, pairs, req, routes)
+	prepareBatch(t, selected, &plans, pngHash, bodies[0], key, pairs[0], req[0])
+	srv := newBidServer(selected, hashes[:], key, obs)
 	defer srv.Close()
 	send := func(body []byte, secret string, replay http.Header) wireBid {
 		return sendSigned(t, srv, body, secret, replay)
 	}
 	rejectMalformed(t, send, bodies[0], key)
 	results := runAuctions(t, db, plans, key, srv.URL, obs)
+	var elapsed, handler [20]time.Duration
 	var bids int
 	for range req {
 		res := <-results
 		i := res.index
+		elapsed[i], handler[i] = res.elapsed, res.handler
 		if res.status != 200 || res.ID != fmt.Sprintf("%x", req[i].Auction) {
 			t.Fatal("response", res.status, i)
 		}
@@ -110,15 +114,19 @@ func competeTwenty(t *testing.T, pairs [20]*coordinator, req [20]Request, v [20]
 	if bids != 3 {
 		t.Fatal("bid count", bids)
 	}
+	if report != nil {
+		report(elapsed[:], handler[:], hashes)
+	}
 	return obs.pins
 }
 
 type wireBid struct {
-	index, status  int
-	header         http.Header
-	ID, BidID, Cur string
-	NBR            int
-	SeatBid        []struct {
+	elapsed, handler time.Duration
+	index, status    int
+	header           http.Header
+	ID, BidID, Cur   string
+	NBR              int
+	SeatBid          []struct {
 		Seat string
 		Bid  []struct {
 			ID, ImpID, AdID, ADM string
@@ -192,7 +200,7 @@ func checkSeat(t *testing.T, r wireBid) {
 	}
 }
 
-func newBidServer(routes batchRoutes, hashes [][32]byte, key string, obs *observations) *httptest.Server {
+func newBidServer(routes decision.Decisioner, hashes [][32]byte, key string, obs *observations) *httptest.Server {
 	s := adapter.NewServer(&config.Config{ServiceName: "dsp", BidTimeout: 5 * time.Second, InboundSignatureTTL: time.Minute, InboundSeats: []config.InboundSeat{{SeatID: seat, APIKey: key}}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	s.PinFrequencyRequests(hashes)
 	s.SetDecisioner(routes)
@@ -234,4 +242,17 @@ func billingCodec(t *testing.T) *lease.TokenCodec {
 		t.Fatal(e)
 	}
 	return codec
+}
+
+func prepareBatch(t *testing.T, selected decision.Decisioner, plans *[20]synthetic.FrequencyAuction, pngHash [32]byte, body []byte, key string, c *coordinator, q Request) {
+	t.Helper()
+	for i := range plans {
+		plans[i].PublishedPNG = pngHash
+	}
+	if g, ok := selected.(interface {
+		rejectContexts(*testing.T, []byte, string, string)
+	}); ok {
+		g.rejectContexts(t, body, plans[0].Auction, key)
+		countRows(t, c.db, q, 0, 0)
+	}
 }

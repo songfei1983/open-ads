@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/url"
@@ -23,6 +24,8 @@ import (
 // FrequencyAuction is a single opportunity supplied entirely by trusted assembly.
 // The opaque DSP reference must verify against the prepared reservation.
 type FrequencyAuction struct {
+	// PublishedPNG pins the independently approved synthetic upload before bidding.
+	PublishedPNG                    [32]byte
 	Tenant, Auction, Imp, Bid, Seat string
 	Opportunity                     [16]byte
 	Hold                            [32]byte
@@ -54,6 +57,12 @@ func (p FrequencyAuction) Wire() ([]byte, error) { return p.request().FrequencyW
 func (p FrequencyAuction) inventory(origin, key string) *snapshot.Manifest {
 	const active = snapshot.StatusActive
 	creative := snapshot.Creative{ID: bannerID, Status: active, ReviewState: snapshot.ReviewStateApproved, Width: 300, Height: 250, MIMEType: "image/png", AssetRef: "synthetic", AssetSHA256: "synthetic"}
+	if p.PublishedPNG != ([32]byte{}) {
+		creative.AssetSHA256 = hex.EncodeToString(p.PublishedPNG[:])
+		creative.AssetRef = "as:" + p.Tenant + ":" + creative.AssetSHA256
+		creative.LandingURLHost = "ads.example.test"
+		creative.LandingURL = "https://ads.example.test/landing"
+	}
 	return &snapshot.Manifest{
 		Publishers:      map[string]snapshot.Publisher{publisherID: {ID: publisherID, Status: active}},
 		Properties:      map[string]snapshot.Property{propertyID: {ID: propertyID, PublisherID: publisherID, Status: active}},

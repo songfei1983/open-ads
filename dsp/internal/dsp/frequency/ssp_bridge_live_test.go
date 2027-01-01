@@ -90,9 +90,12 @@ func (o *observations) wrap(next http.Handler) http.Handler {
 		}
 		dst := &observationWriter{ResponseWriter: w, status: 200}
 		h := r.Header.Clone()
+		begin := time.Now()
 		next.ServeHTTP(dst, r)
+		elapsed := time.Since(begin)
 		var res wireBid
 		if dst.status != http.StatusOK || json.Unmarshal(dst.body.Bytes(), &res) == nil {
+			res.handler = elapsed
 			res.status = dst.status
 			res.header = h
 			o.wire.Store(id, res)
@@ -107,12 +110,15 @@ func runSupply(t *testing.T, db *sql.DB, p synthetic.FrequencyAuction, key, orig
 	}
 	srv, abort := exposureServer(t, h)
 	trigger := func() (int, []byte) { return triggerAuction(t, srv) }
+	start := time.Now()
 	status, token := trigger()
+	elapsed := time.Since(start)
 	v, ok := o.wire.LoadAndDelete(p.Auction)
 	if !ok {
 		return wireBid{}, fmt.Errorf("no observed response status=%d", status)
 	}
 	res := v.(wireBid)
+	res.elapsed = elapsed
 	if code, b := trigger(); code != 409 || len(b) != 0 {
 		return res, fmt.Errorf("reissued")
 	}

@@ -116,7 +116,17 @@ if [ "${1:-}" = --frequency ];then
  PAIR_VALKEY=$(docker port "$budget" 6379/tcp)
  export PAIR_PASSWORD PAIR_VALKEY
  export FREQUENCY_PLAN_BIN="$out/plan$(go env GOEXE)"
- go -C "$dsp_module" test -race -covermode=atomic -coverpkg=github.com/songfei1983/open-ads/ssp/synthetic,./internal/dsp/lease,./internal/dsp/decision,./internal/dsp/adapter/http,./internal/dsp/frequency,github.com/songfei1983/open-ads/ssp/internal/ssp/auction,github.com/songfei1983/open-ads/ssp/internal/ssp/adapter/http -tags consentlive,frequencylive,frequencybridge,budgetpair -c -o "$FREQUENCY_PLAN_BIN" ./internal/dsp/frequency
+ bridge=consentlive,frequencylive,frequencybridge,budgetpair
+ if [ -n "${PAIR_TARGET:-}" ]; then
+  case "$PAIR_TARGET" in scan|index) bridge="$bridge,targetinglive,loadpair";; *) exit 2;; esac
+  dsp_sql <<'SQL'
+CREATE TABLE synthetic_preview_approval (tenant BINARY(16), line_id BINARY(16), generation BIGINT UNSIGNED, digest BINARY(32) NOT NULL,
+ withdrawn BOOLEAN NOT NULL DEFAULT FALSE, PRIMARY KEY(tenant,line_id,generation)) ENGINE=InnoDB;
+CREATE TABLE synthetic_preview_rollout (tenant BINARY(16), manifest_clock BIGINT UNSIGNED, edition BINARY(32) NOT NULL,
+ capability VARBINARY(48) NOT NULL, paused BOOLEAN NOT NULL, PRIMARY KEY(tenant,manifest_clock)) ENGINE=InnoDB;
+SQL
+ fi
+ go -C "$dsp_module" test -race -covermode=atomic -coverpkg=github.com/songfei1983/open-ads/ssp/synthetic,./internal/dsp/control,./internal/dsp/targeting,./internal/dsp/lease,./internal/dsp/decision,./internal/dsp/adapter/http,./internal/dsp/frequency,github.com/songfei1983/open-ads/ssp/internal/ssp/auction,github.com/songfei1983/open-ads/ssp/internal/ssp/adapter/http -tags "$bridge" -c -o "$FREQUENCY_PLAN_BIN" ./internal/dsp/frequency
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/frequency.sql"
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/inbox.sql"
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/attempt.sql"
