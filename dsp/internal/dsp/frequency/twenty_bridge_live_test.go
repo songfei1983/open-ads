@@ -22,7 +22,7 @@ type batchResult struct {
 	Pins  map[string]registration
 }
 
-func TestFrequencyTwentyBridge(t *testing.T) {
+func twentyBase(t *testing.T) Request {
 	at, e := strconv.ParseInt(os.Getenv("PLAN_SECOND"), 10, 64)
 	if e != nil {
 		t.Fatal(e)
@@ -35,6 +35,11 @@ func TestFrequencyTwentyBridge(t *testing.T) {
 	r.Earliest = time.Unix(at, 0).UTC()
 	r.Deadline = r.Earliest.Add(time.Minute)
 	r.Limits = []Limit{{Advertiser, ID{9}, 4}, {Campaign, ID{10}, 3}}
+	return r
+}
+
+func TestFrequencyTwentyBridge(t *testing.T) {
+	r := twentyBase(t)
 	mode := os.Getenv("PLAN_ACTION")
 	db := bridgeDB(t)
 	var pairs [20]*coordinator
@@ -69,6 +74,8 @@ func TestFrequencyTwentyBridge(t *testing.T) {
 
 	var pins map[string]registration
 	switch mode {
+	case "retire":
+		retireTwenty(t, pairs, req, holds)
 	case "billing":
 		billWinners(t, pairs, req, holds)
 	case "plan":
@@ -80,7 +87,7 @@ func TestFrequencyTwentyBridge(t *testing.T) {
 	default:
 		t.Fatal("bad mode")
 	}
-	if e = json.NewEncoder(os.Stdout).Encode(batchResult{holds, pins}); e != nil {
+	if e := json.NewEncoder(os.Stdout).Encode(batchResult{holds, pins}); e != nil {
 		t.Fatal(e)
 	}
 }

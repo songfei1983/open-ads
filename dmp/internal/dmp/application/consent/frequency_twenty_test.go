@@ -42,7 +42,7 @@ func (b *batchProofs) twentyDSP(t *testing.T, mode, second string, tickets []str
 		cmd.Env = append(cmd.Env, "PAIR_DROP="+os.Getenv("PAIR_DROP"))
 		cmd.Stdin = bytes.NewReader(append(b.key[:], b.pins...))
 	}
-	if mode == "reserve" || mode == "billing" {
+	if mode == "reserve" || mode == "billing" || mode == "retire" {
 		cmd.Env = append(cmd.Env, "SSP_MARIADB_TEST_DSN="+os.Getenv("SSP_MARIADB_TEST_DSN"))
 	}
 	if mode == "closed" {
@@ -118,7 +118,7 @@ func TestFrequencyTwenty(t *testing.T) {
 	verifyTwentyManifest(t, a, u)
 	must(t, peers[0].Reconcile(ctx, u[0].expected))
 	must(t, peers[0].completeFrequency(ctx, u[0].expected))
-	if batch.twentyDSP(t, "closed", second, ids[:]) != holds || batch.twentyDSP(t, "billing", second, ids[:]) != holds {
+	if batch.twentyDSP(t, "closed", second, ids[:]) != holds || batch.twentyDSP(t, "billing", second, ids[:]) != holds || (os.Getenv("PAIR_RETIRE") == "1" && batch.twentyDSP(t, "retire", second, ids[:]) != holds) {
 		t.Fatal("billing plan drift")
 	}
 	t.Log("20 pinned receipts, 3 actual SSP winners, 3 accepted and replayed (1 HTTP reply lost), 17 no-bids sealed and returned, 20 closures, 3 historical frequency commits, 3 signed outbox charges / 21 micros (rollback, lost 204 and replay)")

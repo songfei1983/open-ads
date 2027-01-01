@@ -24,10 +24,6 @@ func (s *SQLBudgetStore) PinTerminal(ctx context.Context, a *ValkeyBudgetAllocat
 	}
 	defer rollbackTx(tx)
 	daily, life := r.LeaseIDs[r.Demands[0].ScopeID], r.LeaseIDs[r.Demands[1].ScopeID]
-	res, e := normalizeUUIDBytes(r.ID)
-	if e != nil {
-		return e
-	}
 	var cutoff, expires time.Time
 	spent := 0
 	terminal := fmt.Sprintf("never-issued-%x", f.Seal)
@@ -35,13 +31,8 @@ func (s *SQLBudgetStore) PinTerminal(ctx context.Context, a *ValkeyBudgetAllocat
 		spent = 7
 		terminal = string(OutcomeBillable)
 	}
-	line, _, _ := strings.Cut(r.Demands[0].ScopeID, ":")
-	query := terminalPair + sealedProof
-	if issued {
-		query = terminalPair + paidProof
-	}
-	e = tx.QueryRowContext(ctx, query+" FOR UPDATE", s.tenantID, f.Subject[:], f.Generation, f.Policy, f.Config[:], f.Opportunity[:], f.Auction[:], f.Imp[:], f.Bid[:], r.ID, f.Hold[:], f.Ticket[:], f.Digest[:], f.Receipt[:], line, daily, life, spent, spent, f.Seal[:], res).Scan(&cutoff, &expires)
-	if e != nil {
+	cutoff, expires, e = s.lockTerminal(ctx, tx, r, f, spent, daily, life)
+	if e != nil || !time.Now().Before(expires) {
 		return ErrInvalidLease
 	}
 	fp := reservationFingerprint(r.Demands, r.LeaseIDs)
@@ -56,6 +47,22 @@ func (s *SQLBudgetStore) PinTerminal(ctx context.Context, a *ValkeyBudgetAllocat
 		return e
 	}
 	return tx.Commit()
+}
+
+func (s *SQLBudgetStore) lockTerminal(ctx context.Context, tx *sql.Tx, r Reservation, f ReturnFence, spent int, daily, life string) (time.Time, time.Time, error) {
+	res, err := normalizeUUIDBytes(r.ID)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	var cutoff, expires time.Time
+	line, _, _ := strings.Cut(r.Demands[0].ScopeID, ":")
+	query := terminalPair + sealedProof
+	if spent == 7 {
+		query = terminalPair + paidProof
+	}
+	e := tx.QueryRowContext(ctx, query+" FOR UPDATE", s.tenantID, f.Subject[:], f.Generation, f.Policy, f.Config[:], f.Opportunity[:], f.Auction[:], f.Imp[:], f.Bid[:], r.ID, f.Hold[:], f.Ticket[:], f.Digest[:], f.Receipt[:], line, daily, life, spent, spent, f.Seal[:], res).Scan(&cutoff, &expires)
+
+	return cutoff, expires, e
 }
 
 const terminalPair = `SELECT GREATEST(d.settlement_grace_until,l.settlement_grace_until),d.expires_at
@@ -73,7 +80,7 @@ const terminalPair = `SELECT GREATEST(d.settlement_grace_until,l.settlement_grac
  AND d.runtime_managed AND l.runtime_managed AND d.runtime_install_attempted AND l.runtime_install_attempted
  AND d.amount_micros=100 AND l.amount_micros=100 AND d.held_micros=100-? AND l.held_micros=d.held_micros
  AND da.leased_micros=d.held_micros AND la.leased_micros=l.held_micros AND da.spent_micros=? AND la.spent_micros=da.spent_micros
- AND da.budget_limit_micros=100 AND la.budget_limit_micros=100 AND d.expires_at>UTC_TIMESTAMP(6) AND l.expires_at=d.expires_at
+ AND da.budget_limit_micros=100 AND la.budget_limit_micros=100 AND l.expires_at=d.expires_at
  AND l.settlement_grace_until=d.settlement_grace_until AND d.settlement_grace_until=d.expires_at+INTERVAL 15 MINUTE
  AND NOT EXISTS(SELECT 1 FROM fc_prepared other WHERE other.tenant=p.tenant AND other.line_id=p.line_id AND other.reservation<>p.reservation)
  `

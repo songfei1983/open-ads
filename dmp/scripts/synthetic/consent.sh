@@ -166,10 +166,6 @@ if [ "$profile" = consentlive,frequencylive ];then
  JOIN budget_lease d ON d.tenant_id=p.tenant AND d.line_item_id=p.line_id AND d.lease_id=c.daily AND d.budget_scope='daily'
  JOIN budget_lease l ON l.tenant_id=p.tenant AND l.line_item_id=p.line_id AND l.lease_id=c.lifetime AND l.budget_scope='lifetime'
  WHERE c.tenant=UNHEX('$batch') AND c.generation=8 AND a.phase='sealed'" | dsp_sql)" = 17
- test "$(echo "SELECT COUNT(*) FROM budget_lease l JOIN budget_account a USING(tenant_id,line_item_id,budget_scope,period_start)
- WHERE tenant_id=UNHEX('$batch') AND l.held_micros=100 AND a.leased_micros=100 AND a.spent_micros=0" | dsp_sql)" = 34
- test "$(echo "SELECT COUNT(*) FROM budget_lease l JOIN budget_account a USING(tenant_id,line_item_id,budget_scope,period_start)
- WHERE tenant_id=UNHEX('$batch') AND l.held_micros=93 AND a.leased_micros=93 AND a.spent_micros=7" | dsp_sql)" = 6
  delivered=3
  if [ "${PAIR_DROP:-}" = reservation ];then
   delivered=2
@@ -179,12 +175,35 @@ if [ "$profile" = consentlive,frequencylive ];then
  test "$(echo "SELECT COUNT(*) FROM ssp_billable_outbox WHERE tenant_id=UNHEX('$batch') AND published_at IS NOT NULL AND last_http_status=204" | supply_sql)" = "$delivered"
  test "$(echo "SELECT COUNT(*) FROM fc_terminal_evidence WHERE tenant=UNHEX('$batch') AND spent=0" | dsp_sql)" = 17
  test "$(echo "SELECT COUNT(*) FROM fc_terminal_evidence WHERE tenant=UNHEX('$batch') AND spent=7" | dsp_sql)" = "$delivered"
+ if [ "${PAIR_RETIRE:-}" = 1 ];then
+  test "$(echo "SELECT COUNT(*) FROM fc_retired r JOIN fc_worker_stop w USING(tenant,reservation)
+ JOIN fc_terminal_evidence t USING(tenant,reservation,daily,lifetime,terminal)
+ JOIN budget_lease d ON d.tenant_id=t.tenant AND d.lease_id=t.daily JOIN budget_lease l ON l.tenant_id=t.tenant AND l.lease_id=t.lifetime
+ WHERE r.tenant=UNHEX('$batch') AND w.run_id=t.runtime_run AND r.observed_at=t.not_before
+ AND t.not_before=GREATEST(d.settlement_grace_until,l.settlement_grace_until)
+ AND d.budget_scope='daily' AND l.budget_scope='lifetime' AND d.status='expired' AND l.status='expired'
+ AND d.held_micros=0 AND l.held_micros=0 AND r.released=100-t.spent AND (w.source_event IS NULL)=(t.spent=0)" | dsp_sql)" = "$((17+delivered))"
+  test "$(echo "SELECT COUNT(*) FROM budget_lease l JOIN budget_account a USING(tenant_id,line_item_id,budget_scope,period_start)
+ WHERE tenant_id=UNHEX('$batch') AND l.status='expired' AND a.leased_micros=0 AND a.spent_micros IN (0,7)" | dsp_sql)" = "$((2*(17+delivered)))"
+  test "$(echo "SELECT COUNT(*) FROM budget_lease l JOIN budget_account a USING(tenant_id,line_item_id,budget_scope,period_start)
+ WHERE tenant_id=UNHEX('$batch') AND l.status='active' AND l.held_micros=93 AND a.leased_micros=93 AND a.spent_micros=7" | dsp_sql)" = "$((2*(3-delivered)))"
+  test "$(echo "SELECT SUM(released) FROM fc_retired WHERE tenant=UNHEX('$batch')" | dsp_sql)" = "$((1700+93*delivered))"
+  test "$(echo "SELECT COUNT(*) FROM fc_worker_stop WHERE tenant=UNHEX('$batch')" | dsp_sql)" = "$((17+delivered))"
+ awk 'NF==3 && /lease\/retire_live.go:/{n+=$2;if($3>0)h+=$2} END{print "retirement",h "/" n;if(!n||100*h<85*n)exit 1}' "$out/issue-retire.out"
+  echo "retired $((17+delivered)) pairs, $((1700+93*delivered)) unused per scope, $((3-delivered)) pairs pinned"
+ else
+ test "$(echo "SELECT COUNT(*) FROM budget_lease l JOIN budget_account a USING(tenant_id,line_item_id,budget_scope,period_start)
+ WHERE tenant_id=UNHEX('$batch') AND l.held_micros=100 AND a.leased_micros=100 AND a.spent_micros=0" | dsp_sql)" = 34
+ test "$(echo "SELECT COUNT(*) FROM budget_lease l JOIN budget_account a USING(tenant_id,line_item_id,budget_scope,period_start)
+ WHERE tenant_id=UNHEX('$batch') AND l.held_micros=93 AND a.leased_micros=93 AND a.spent_micros=7" | dsp_sql)" = 6
  test "$(echo "SELECT COUNT(*) FROM fc_terminal_evidence t JOIN budget_lease d ON d.tenant_id=t.tenant AND d.lease_id=t.daily JOIN budget_lease l ON l.tenant_id=t.tenant AND l.lease_id=t.lifetime
  WHERE t.tenant=UNHEX('$batch') AND d.status='active' AND l.status='active' AND d.budget_scope='daily' AND l.budget_scope='lifetime'
  AND d.held_micros=100-t.spent AND l.held_micros=100-t.spent AND t.not_before=GREATEST(d.settlement_grace_until,l.settlement_grace_until)" | dsp_sql)" = "$((17+delivered))"
+ echo "40 leases pinned"
+ fi
  awk 'NF==3 && /lease\/terminal_live.go:/{n+=$2;if($3>0)h+=$2} END{print "terminal evidence",h "/" n;if(!n||100*h<85*n)exit 1}' "$out/issue-billing.out"
- echo "17 sealed and $delivered billed runtime checkpoints, no retirement"
- echo "restarted DSP: 20 consumed, 3 committed frequency holds, 3 ready, 17 sealed checkpoints, 40 leases pinned"
+ echo "17 sealed and $delivered billed runtime checkpoints"
+ echo "restarted DSP: 20 consumed, 3 committed frequency holds, 3 ready, 17 sealed checkpoints"
  test "$(echo "SELECT COUNT(*) FROM fc_hold h JOIN frequency_inbox i ON i.tenant=LOWER(HEX(h.tenant)) AND i.hold_digest=h.receipt WHERE i.closed=1 AND i.consumed=1 AND h.phase='committed'" | dsp_sql)" = 4
  for tbl in ssp_delivery_event publisher_payable_ledger ssp_billable_outbox fc_acceptance;do
   test "$(echo "SELECT COUNT(*) FROM $tbl" | supply_sql)" = 4
