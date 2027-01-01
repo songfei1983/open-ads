@@ -65,7 +65,13 @@ func reservePlan(ctx context.Context, db *sql.DB, r Request, now time.Time, gran
 func writeReservation(ctx context.Context, tx *sql.Tx, r Request, p Plan, id [32]byte, grant reservationGate) ([32]byte, error) {
 	var zero [32]byte
 	var err error
-	if err = checkWindows(ctx, tx, p); err != nil {
+	if g, ok := grant.(hotPermit); ok {
+		grant = g.reservationGate
+		err = g.view.check(ctx, tx, r, p)
+	} else {
+		err = checkWindows(ctx, tx, r, p)
+	}
+	if err != nil {
 		if gate, ok := grant.(interface {
 			rejectCapacity(context.Context, *sql.Tx, Request, [32]byte) error
 		}); ok && errors.Is(err, errCapacity) {
@@ -125,7 +131,22 @@ func lookup(ctx context.Context, tx *sql.Tx, r Request, id [32]byte) (bool, erro
 	return true, nil
 }
 
-func checkWindows(ctx context.Context, tx *sql.Tx, p Plan) error {
+func checkWindows(ctx context.Context, tx *sql.Tx, r Request, p Plan) error {
+	// An enrolled subject must never fall back to the accounting-only path.
+	var one int
+	if tx.QueryRowContext(ctx, "SELECT 1 FROM fc_guard WHERE tenant=? AND subject_ref=? AND hot_epoch IS NULL", r.Tenant[:], r.Subject[:]).Scan(&one) != nil {
+		return errHot
+	}
+	counts, err := windowUsage(ctx, tx, p)
+	if err != nil {
+		return err
+	}
+	if !p.fits(counts) {
+		return errCapacity
+	}
+	return nil
+}
+func windowUsage(ctx context.Context, tx *sql.Tx, p Plan) (map[Key]usage, error) {
 	counts := make(map[Key]usage, len(p.holds))
 	for _, h := range p.holds {
 		k := h.Key
@@ -136,14 +157,11 @@ WHERE a.tenant=? AND h.subject_ref=? AND a.lvl=? AND a.resource_id=? AND a.start
 AND (h.phase IN ('held','expired_pending') OR a.used=1)`,
 			k.Tenant[:], k.Subject[:], k.Level, k.Resource[:], k.Start.Unix(), k.End.Unix()).Scan(&u.Active)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		counts[k] = u
 	}
-	if !p.fits(counts) {
-		return errCapacity
-	}
-	return nil
+	return counts, nil
 }
 
 func insertPlan(ctx context.Context, tx *sql.Tx, r Request, p Plan, id [32]byte) error {

@@ -19,6 +19,7 @@ import (
 
 // One synthetic seat. No settlement client, fallback, or publication path.
 type coordinator struct {
+	hot           *hotView
 	db            *sql.DB
 	tenant        ID
 	budget        *lease.ValkeyReserver
@@ -87,7 +88,11 @@ func (c *coordinator) enterClaimed(ctx context.Context, r Request, v permit, ris
 		return observeOnly
 	}
 	g := pairedGate{v, budgetResult{k, confirmed, receipt}}
-	id, err := reservePlan(ctx, c.db, r, time.Now().UTC(), g)
+	var gate reservationGate = g
+	if c.hot != nil {
+		gate = hotPermit{g, *c.hot}
+	}
+	id, err := reservePlan(ctx, c.db, r, time.Now().UTC(), gate)
 	if errors.Is(err, errSealed) {
 		return c.review(ctx, r, risk)
 	}

@@ -2,7 +2,7 @@
 CREATE TABLE fc_guard (
  tenant BINARY(16), subject_ref BINARY(32), gen BIGINT UNSIGNED NOT NULL,
  policy_ver BIGINT UNSIGNED NOT NULL, config_hash BINARY(32) NOT NULL, limits_json JSON NOT NULL,
- frozen BOOLEAN NOT NULL DEFAULT FALSE, PRIMARY KEY(tenant,subject_ref)
+ hot_epoch BINARY(16) NULL, frozen BOOLEAN NOT NULL DEFAULT FALSE, PRIMARY KEY(tenant,subject_ref)
 ) ENGINE=InnoDB;
 
 CREATE TABLE fc_hold (

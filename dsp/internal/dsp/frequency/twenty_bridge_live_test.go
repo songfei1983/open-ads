@@ -99,7 +99,12 @@ func verifyTwenty(t *testing.T, pairs [20]*coordinator, req [20]Request, holds [
 	permits := verifiedPermits(t, db, req, holds, closed)
 	if !closed {
 		bridgeGuard(t, db, req[0])
+		view, err := rebuildHot(ctx, db, hotClient(t), req[0], time.Now().UTC())
+		if err != nil {
+			t.Fatal(err)
+		}
 		for i, q := range req {
+			pairs[i].hot = &view
 			installTwenty(t, pairs[i], q)
 		}
 		countRows(t, db, req[0], 0, 0)
@@ -108,6 +113,7 @@ func verifyTwenty(t *testing.T, pairs [20]*coordinator, req [20]Request, holds [
 		}
 		countRows(t, db, req[0], 0, 0)
 		pins = competeTwenty(t, pairs, req, permits)
+		assertHotCounts(t, view, req[0])
 	}
 	used := 0
 	for i, q := range req {
@@ -239,4 +245,17 @@ func verifiedPermits(t *testing.T, db *sql.DB, req [20]Request, holds [20][32]by
 		permits[i] = v
 	}
 	return permits
+}
+
+func assertHotCounts(t *testing.T, h hotView, r Request) {
+	p, e := Build(r)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, a := range p.holds {
+		key := windowField(a.Key)
+		if got, err := h.cache.Do(t.Context(), "HGET", h.key, key); err != nil || got != "3" {
+			t.Fatal("hot window", got, err)
+		}
+	}
 }
