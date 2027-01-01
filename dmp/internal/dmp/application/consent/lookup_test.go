@@ -180,7 +180,11 @@ func pinnedPeer(t *testing.T, s identity.ConsentScope, drop bool, role, testName
 	ctx, cancel := context.WithTimeout(ctx2, 30*time.Second)
 	t.Cleanup(cancel)
 	bin := os.Getenv(role + "_INBOX_BIN")
-	cmd := exec.CommandContext(ctx, bin, "-test.run=^Test"+testName+"Inbox$", "-test.coverprofile="+filepath.Join(filepath.Dir(bin), strings.ToLower(role)+"-"+t.Name()+".out"))
+	profile := strings.ToLower(role) + "-" + t.Name()
+	if testName == "DSPFrequency" {
+		profile += "-" + rand.Text()
+	}
+	cmd := exec.CommandContext(ctx, bin, "-test.run=^Test"+testName+"Inbox$", "-test.coverprofile="+filepath.Join(filepath.Dir(bin), profile+".out"))
 	cmd.Env = []string{"INBOX_SQL=" + os.Getenv(role+"_SQL"), "INBOX_PASSWORD=" + os.Getenv(role+"_PASSWORD")}
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()

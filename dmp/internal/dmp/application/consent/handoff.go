@@ -153,7 +153,7 @@ func (a *Synthetic) finish(ctx context.Context, s identity.ConsentScope, from, t
 }
 
 // Drained concerns this prototype's irreversible tombstone and durable
-// handoffs. Multi-grant manifests stay pending until per-ticket close exists.
+// handoffs. A close receipt never resolves an unknown send.
 // Neither elapsed time nor an empty Valkey lease set suffices.
 func (a *Synthetic) Drained(ctx context.Context, subject string) (bool, error) {
 	if !validSubject(subject) {
@@ -161,7 +161,17 @@ func (a *Synthetic) Drained(ctx context.Context, subject string) (bool, error) {
 	}
 	var done bool
 	err := a.db.QueryRowContext(ctx, `SELECT denied=1 AND NOT EXISTS(
- SELECT 1 FROM synthetic_frequency_drain d WHERE d.tenant=c.tenant AND d.subject_ref=c.subject_ref)
+ SELECT 1 FROM synthetic_frequency_drain d
+ JOIN synthetic_frequency_grant g USING(tenant,subject_ref,scope_ticket)
+ LEFT JOIN synthetic_frequency_ack a ON a.tenant=d.tenant AND a.subject_ref=d.subject_ref
+ AND a.deny_epoch=d.deny_epoch AND a.scope_ticket=d.scope_ticket AND a.body_digest=g.body_digest
+ LEFT JOIN synthetic_handoff h ON h.tenant=d.tenant AND h.subject_ref=d.subject_ref AND h.ticket=d.scope_ticket
+ WHERE d.tenant=c.tenant AND d.subject_ref=c.subject_ref AND
+ (d.deny_epoch<>c.deny_epoch OR g.deny_epoch+1<>d.deny_epoch OR a.scope_ticket IS NULL
+ OR (d.handoff_state IS NULL AND h.ticket IS NOT NULL)
+ OR (d.handoff_state IS NOT NULL AND (h.ticket IS NULL OR NOT (
+ (d.handoff_state IN ('ready','cancelled') AND h.state='cancelled') OR
+ (d.handoff_state IN ('sending','delivered') AND h.state='delivered'))))))
  AND NOT EXISTS(
  SELECT 1 FROM synthetic_handoff h WHERE h.tenant=c.tenant AND h.subject_ref=c.subject_ref AND h.state IN ('ready','sending'))
  FROM synthetic_consent c WHERE tenant=? AND subject_ref=?`, a.authority.tenant, subject).Scan(&done)

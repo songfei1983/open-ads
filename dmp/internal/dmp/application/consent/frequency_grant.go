@@ -56,8 +56,8 @@ func (a *Synthetic) registerOpportunity(ctx context.Context, s identity.ConsentS
 		return ErrDenied
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO synthetic_frequency_grant
- (tenant,subject_ref,opportunity,hold_digest,deny_epoch,scope_ticket,expires_at) VALUES(?,?,?,?,?,?,?)`,
-		s.Tenant, s.SubjectRef, f.Opportunity[:], f.Hold[:], s.DenyEpoch, data, f.Until.UTC())
+ (tenant,subject_ref,opportunity,hold_digest,deny_epoch,scope_ticket,body_digest,expires_at) VALUES(?,?,?,?,?,?,UNHEX(?),?)`,
+		s.Tenant, s.SubjectRef, f.Opportunity[:], f.Hold[:], s.DenyEpoch, data, s.NormalizedDigest, f.Until.UTC())
 	if err != nil {
 		return ErrDenied
 	}

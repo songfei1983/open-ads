@@ -73,14 +73,16 @@ func (a *Synthetic) bindFrequency(f Frequency, port int, server *x509.Certificat
 	return o, nil
 }
 
-// closeFrequency only installs the receiver tombstone. It never resolves
+// closeFrequency confirms the receiver tombstone. It never resolves
 // an uncertain delivery or fabricates an acknowledgement.
 func (o *Outbound) closeFrequency(ctx context.Context, s identity.ConsentScope) error {
-	if s.Purpose != "frequency" || !o.matches(s) {
+	if s.Tenant != o.a.authority.tenant || s.Purpose != "frequency" || !o.matches(s) {
 		return ErrDenied
 	}
 	var one int
-	if o.a.db.QueryRowContext(ctx, "SELECT 1 FROM synthetic_consent WHERE tenant=? AND subject_ref=? AND denied=1 AND deny_epoch>?", s.Tenant, s.SubjectRef, s.DenyEpoch).Scan(&one) != nil {
+	if o.a.db.QueryRowContext(ctx, `SELECT 1 FROM synthetic_consent c JOIN synthetic_frequency_grant g USING(tenant,subject_ref)
+ WHERE tenant=? AND subject_ref=? AND c.denied=1 AND c.deny_epoch=g.deny_epoch+1
+ AND g.deny_epoch=? AND g.scope_ticket=? AND g.body_digest=UNHEX(?)`, s.Tenant, s.SubjectRef, s.DenyEpoch, ticket(s), s.NormalizedDigest).Scan(&one) != nil {
 		return ErrDenied
 	}
 	id := hex.EncodeToString(ticket(s))
@@ -92,10 +94,10 @@ func (o *Outbound) closeFrequency(ctx context.Context, s identity.ConsentScope) 
 	if err != nil {
 		return ErrPending
 	}
-	if res.Body.Close() != nil || res.StatusCode != 204 || res.Header.Get("X-Closed-ID") != id {
+	if res.Body.Close() != nil || res.StatusCode != 204 || res.Header.Get("X-Closed-ID") != id || res.Header.Get("X-Closed-Digest") != s.NormalizedDigest {
 		return ErrPending
 	}
-	return nil
+	return o.a.recordClose(ctx, s)
 }
 
 // completeFrequency returns success only for this immutable registration.
@@ -106,7 +108,8 @@ func (o *Outbound) completeFrequency(ctx context.Context, s identity.ConsentScop
 		return err
 	}
 	var one int
-	if err := o.a.db.QueryRowContext(ctx, "SELECT 1 FROM synthetic_handoff WHERE tenant=? AND subject_ref=? AND ticket=? AND state IN ('delivered','cancelled')", s.Tenant, s.SubjectRef, ticket(s)).Scan(&one); err != nil {
+	if err := o.a.db.QueryRowContext(ctx, `SELECT 1 FROM synthetic_handoff WHERE tenant=? AND subject_ref=? AND ticket=? AND state IN ('delivered','cancelled')
+ UNION SELECT 1 FROM synthetic_frequency_ack WHERE tenant=? AND subject_ref=? AND deny_epoch=? AND scope_ticket=?`, s.Tenant, s.SubjectRef, ticket(s), s.Tenant, s.SubjectRef, s.DenyEpoch+1, ticket(s)).Scan(&one); err != nil {
 		return ErrPending
 	}
 	if done, err := o.a.Drained(ctx, s.SubjectRef); err != nil || !done {

@@ -37,10 +37,11 @@ func frequencyInbox(db *sql.DB, c consenttest.Setup) http.Handler {
 			}
 		case http.MethodPut:
 			header = "X-Closed-ID"
-			if !closeInbox(db, c, r) {
-				w.WriteHeader(503)
+			if status := closeInbox(db, c, r); status != 204 {
+				w.WriteHeader(status)
 				return
 			}
+			w.Header().Set("X-Closed-Digest", hex.EncodeToString(c.FrequencyDigest[:]))
 		case http.MethodGet:
 			var one int
 			if db.QueryRowContext(r.Context(), "SELECT 1 FROM frequency_inbox WHERE tenant=? AND ticket=? AND digest=? AND received=1", c.Tenant, c.Ticket, c.FrequencyDigest[:]).Scan(&one) != nil {
@@ -58,9 +59,21 @@ func frequencyInbox(db *sql.DB, c consenttest.Setup) http.Handler {
 func frequencyPeer(c consenttest.Setup, r *http.Request) bool {
 	return r.TLS != nil && r.TLS.Version == tls.VersionTLS13 && len(r.TLS.VerifiedChains) > 0 && len(c.Ticket) == 64 && c.Tenant != "" && c.FrequencyHold != ([32]byte{}) && c.FrequencyDigest != ([32]byte{}) && r.RequestURI == "/internal/v1/synthetic-frequency/"+c.Ticket
 }
-func closeInbox(db *sql.DB, c consenttest.Setup, r *http.Request) bool {
-	_, err := db.ExecContext(r.Context(), "INSERT INTO frequency_inbox(tenant,ticket,digest,received,closed) VALUES(?,?,?,0,1) ON DUPLICATE KEY UPDATE closed=1", c.Tenant, c.Ticket, c.FrequencyDigest[:])
-	return err == nil
+func closeInbox(db *sql.DB, c consenttest.Setup, r *http.Request) int {
+	_, err := db.ExecContext(r.Context(), `INSERT INTO frequency_inbox(tenant,ticket,digest,received,closed)
+ VALUES(?,?,?,0,1) ON DUPLICATE KEY UPDATE closed=IF(digest=VALUES(digest),1,closed)`, c.Tenant, c.Ticket, c.FrequencyDigest[:])
+	if err != nil {
+		return 503
+	}
+	// RowsAffected cannot distinguish an idempotent close from a conflict.
+	var matched bool
+	if db.QueryRowContext(r.Context(), "SELECT closed=1 AND digest=? FROM frequency_inbox WHERE tenant=? AND ticket=?", c.FrequencyDigest[:], c.Tenant, c.Ticket).Scan(&matched) != nil {
+		return 503
+	}
+	if !matched {
+		return 409
+	}
+	return 204
 }
 
 // The exact bytes were authenticated against the locally pinned digest.
