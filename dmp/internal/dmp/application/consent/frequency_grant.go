@@ -12,6 +12,8 @@ import (
 	"github.com/songfei1983/open-ads/identity"
 )
 
+const maxFrequencyGrants = 20
+
 // The parent pins the seat, policy, revision and epoch. Its first deadline
 // caps every child. It lacks a binding and can never be signed itself.
 func frequencyParent(s identity.ConsentScope) ([]byte, error) {
@@ -50,8 +52,9 @@ func (a *Synthetic) registerOpportunity(ctx context.Context, s identity.ConsentS
 	err = tx.QueryRowContext(ctx, `SELECT 1 FROM synthetic_consent c
  WHERE tenant=? AND subject_ref=? AND deny_epoch=? AND scope_bytes=? AND denied=0 AND deny_requested=0
  AND expires_at>=? AND ?>UTC_TIMESTAMP(6)
+ AND (SELECT COUNT(*) FROM synthetic_frequency_grant g WHERE g.tenant=c.tenant AND g.subject_ref=c.subject_ref)<?
  AND NOT EXISTS (SELECT 1 FROM synthetic_handoff h WHERE h.tenant=c.tenant AND h.subject_ref=c.subject_ref)
- FOR UPDATE`, s.Tenant, s.SubjectRef, s.DenyEpoch, parent, f.Until.UTC(), f.Until.UTC()).Scan(&one)
+ FOR UPDATE`, s.Tenant, s.SubjectRef, s.DenyEpoch, parent, f.Until.UTC(), f.Until.UTC(), maxFrequencyGrants).Scan(&one)
 	if err != nil {
 		return ErrDenied
 	}
@@ -81,14 +84,16 @@ func frequencyEnd(ctx context.Context, tx *sql.Tx, s identity.ConsentScope, excl
 	if err != nil {
 		return time.Time{}, ErrDenied
 	}
-	// Only the single and paired drain protocols are enabled. The parent
+	// Reject oversized historic sets even if previously registered. The parent
 	// lock serializes this count with registration and withdrawal.
 	query := `SELECT expires_at FROM synthetic_frequency_grant g WHERE tenant=? AND subject_ref=? AND deny_epoch=?
  AND scope_ticket=? AND expires_at<=? AND expires_at>UTC_TIMESTAMP(6)`
+	args := []any{s.Tenant, s.SubjectRef, s.DenyEpoch, data, end}
 	if exclusive {
+		args = append(args, maxFrequencyGrants)
 		query += ` AND (SELECT COUNT(*) FROM synthetic_frequency_grant x
- WHERE x.tenant=g.tenant AND x.subject_ref=g.subject_ref)<=2`
+ WHERE x.tenant=g.tenant AND x.subject_ref=g.subject_ref)<=?`
 	}
-	err = tx.QueryRowContext(ctx, query+lock, s.Tenant, s.SubjectRef, s.DenyEpoch, data, end).Scan(&end)
+	err = tx.QueryRowContext(ctx, query+lock, args...).Scan(&end)
 	return end, err
 }

@@ -146,13 +146,17 @@ func verifyRetained(t *testing.T, db *sql.DB, r Request, want string) {
 
 func bridgePermit(t *testing.T, db *sql.DB, r Request, hold [32]byte) permit {
 	t.Helper()
+	return readBridgePermit(t, db, r, hold, os.Getenv("PLAN_TICKET"))
+}
+func readBridgePermit(t *testing.T, db *sql.DB, r Request, hold [32]byte, id string) permit {
+	t.Helper()
 	ctx := t.Context()
 	var v permit
-	if _, e := hex.Decode(v.ticket[:], []byte(os.Getenv("PLAN_TICKET"))); e != nil || len(os.Getenv("PLAN_TICKET")) != 64 {
+	if _, e := hex.Decode(v.ticket[:], []byte(id)); e != nil || len(id) != 64 {
 		t.Fatal("ticket")
 	}
 	var binding []byte
-	if e := db.QueryRowContext(ctx, "SELECT request_binding FROM frequency_inbox WHERE tenant=? AND ticket=? AND received=1 AND hold_digest=?", fmt.Sprintf("%x", r.Tenant), os.Getenv("PLAN_TICKET"), hold[:]).Scan(&binding); e != nil || len(binding) != 32 {
+	if e := db.QueryRowContext(ctx, "SELECT request_binding FROM frequency_inbox WHERE tenant=? AND ticket=? AND received=1 AND hold_digest=?", fmt.Sprintf("%x", r.Tenant), id, hold[:]).Scan(&binding); e != nil || len(binding) != 32 {
 		t.Fatal("missing authenticated receipt", e)
 	}
 	copy(v.binding[:], binding)

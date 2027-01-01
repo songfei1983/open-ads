@@ -1,0 +1,112 @@
+//go:build consentlive && frequencylive
+
+package consent
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/songfei1983/open-ads/identity/consenttest"
+)
+
+func twentyDSP(t *testing.T, mode, second string, tickets []string) [20][32]byte {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Getenv("FREQUENCY_PLAN_BIN"), "-test.run=^TestFrequencyTwentyBridge$")
+	cmd.Env = []string{"GORACE=atexit_sleep_ms=0", "INBOX_SQL=" + os.Getenv("DSP_SQL"), "INBOX_PASSWORD=" + os.Getenv("DSP_PASSWORD"), "PLAN_ACTION=" + mode, "PLAN_SECOND=" + second, "PLAN_TICKET=" + strings.Join(tickets, ",")}
+	out, e := cmd.CombinedOutput()
+	if e != nil || !bytes.Contains(out, []byte("PASS\n")) {
+		t.Fatalf("DSP %s: %v %.400s", mode, e, out)
+	}
+	var holds [20][32]byte
+	must(t, json.NewDecoder(bytes.NewReader(out)).Decode(&holds))
+	return holds
+}
+
+func TestFrequencyTwenty(t *testing.T) {
+	ctx := t.Context()
+	base, _, key := fixture(t)
+	base.Tenant = "04000000000000000000000000000000"
+	a, b := replica(t, base, key), replica(t, base, key)
+	must(t, a.Recover(ctx))
+	second := strconv.FormatInt(time.Now().Unix()+25, 10)
+	holds := twentyDSP(t, "plan", second, nil)
+	f := Frequency{Subject: [32]byte{31}, Seat: [16]byte{2}, Imp: [16]byte{5}, Generation: 8, Policy: 7, Revision: 8, Epoch: 9, Until: time.Now().UTC().Add(40 * time.Second).Truncate(time.Microsecond)}
+	var pins [20]consenttest.FrequencyPin
+	var grants [20]Frequency
+	var u [20]Admission
+	var ids [20]string
+	for i, h := range holds {
+		f.Opportunity[0], f.Auction[0], f.Hold = byte(i+1), byte(i+1), h
+		grants[i] = f
+		must(t, a.GrantFrequency(ctx, f))
+		s, e := a.FrequencyScope(f)
+		must(t, e)
+		d, sig, e := a.Issue(ctx, s)
+		must(t, e)
+		u[i], e = b.Admit(ctx, s, d, sig)
+		must(t, e)
+		ids[i] = hex.EncodeToString(ticket(s))
+		pins[i] = consenttest.FrequencyPin{Ticket: ids[i], Digest: sha256.Sum256([]byte(f.body(s))), Hold: h}
+	}
+	port, server, client := pinnedPeer(t, u[0].expected, false, "DSP", "DSPFrequency", "", [32]byte{}, [32]byte{}, f.Until.UnixMicro(), pins[:]...)
+	var peers [20]*Outbound
+	for i, g := range grants {
+		o, e := b.bindFrequency(g, port, server.Leaf, client)
+		must(t, e)
+		peers[i] = o
+		must(t, a.Finalize(ctx, u[i]))
+		e = o.Send(ctx, u[i])
+		if i == 0 {
+			if !errors.Is(e, ErrPending) {
+				t.Fatal("missing lost reply", e)
+			}
+		} else {
+			must(t, e)
+		}
+	}
+	if twentyDSP(t, "reserve", second, ids[:]) != holds {
+		t.Fatal("plan changed")
+	}
+	must(t, a.BeginDeny(ctx, u[0].expected.SubjectRef))
+	for i, o := range peers {
+		if !errors.Is(o.completeFrequency(ctx, u[i].expected), ErrPending) {
+			t.Fatal("unknown drained", i)
+		}
+	}
+	verifyTwentyManifest(t, a, u)
+	must(t, peers[0].Reconcile(ctx, u[0].expected))
+	must(t, peers[0].completeFrequency(ctx, u[0].expected))
+	if twentyDSP(t, "closed", second, ids[:]) != holds {
+		t.Fatal("changed on close")
+	}
+	t.Log("20 pinned receipts, 3 held, 17 capacity refusals, 20 closures, 1 receipt recovered")
+}
+
+func verifyTwentyManifest(t *testing.T, a *Synthetic, u [20]Admission) {
+	t.Helper()
+	for i, v := range u {
+		s := v.expected
+		var state string
+		must(t, a.db.QueryRowContext(t.Context(), `SELECT d.handoff_state FROM synthetic_frequency_drain d
+ JOIN synthetic_frequency_ack k USING(tenant,subject_ref,deny_epoch,scope_ticket)
+ WHERE d.tenant=? AND d.subject_ref=? AND d.deny_epoch=? AND d.scope_ticket=? AND k.body_digest=UNHEX(?)`, s.Tenant, s.SubjectRef, s.DenyEpoch+1, ticket(s), s.NormalizedDigest).Scan(&state))
+		if (i == 0 && state != "sending") || (i != 0 && state != "delivered") {
+			t.Fatal("manifest", i, state)
+		}
+		if a.transition(t.Context(), v, true) == nil {
+			t.Fatal("reclaimed")
+		}
+	}
+}

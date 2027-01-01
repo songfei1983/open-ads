@@ -111,18 +111,32 @@ func TestFrequencyPairBound(t *testing.T) {
 	f.Subject[0] = 93
 	s, e := a.FrequencyScope(f)
 	must(t, e)
-	for range 3 {
+	for range 19 {
 		must(t, a.GrantFrequency(ctx, f))
 		f.Hold[0]++
 		f.Opportunity[0]++
+	}
+	next := f
+	next.Hold[0]++
+	next.Opportunity[0]++
+	start := make(chan struct{})
+	registered := make(chan error, 2)
+	go func() { <-start; registered <- a.GrantFrequency(ctx, f) }()
+	go func() { <-start; registered <- b.GrantFrequency(ctx, next) }()
+	close(start)
+	x, y := <-registered, <-registered
+	if (x == nil) == (y == nil) || !errors.Is(errors.Join(x, y), ErrDenied) {
+		t.Fatal("last grant race", x, y)
+	}
+	if a.GrantFrequency(ctx, f) == nil || a.GrantFrequency(ctx, next) == nil {
+		t.Fatal("21st registration accepted")
 	}
 	d, sig, e := a.Issue(ctx, s)
 	must(t, e)
 	u, e := b.Admit(ctx, s, d, sig)
 	must(t, e)
-	if b.Finalize(ctx, u) == nil {
-		t.Fatal("unproven fanout")
-	}
+	must(t, b.Finalize(ctx, u))
+	must(t, b.Cancel(ctx, s))
 }
 
 func TestFrequencyPairRace(t *testing.T) {

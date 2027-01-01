@@ -21,7 +21,12 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
+type FrequencyPin struct {
+	Ticket       string
+	Digest, Hold [32]byte
+}
 type Setup struct {
+	FrequencyPins                  []FrequencyPin
 	FrequencyDigest, FrequencyHold [32]byte
 	FrequencyUntil                 int64
 	Client, Server, Key            []byte

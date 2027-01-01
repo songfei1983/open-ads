@@ -122,8 +122,8 @@ if [ "${1:-}" = --frequency ];then
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/attempt.sql"
  for f in "$dsp_module"/migrations/*.up.sql;do dsp_sql <"$f";done
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/reconcile.sql"
- run binding '^TestFrequency(Grant|Fence|Pending|Invalid|Delivery|Lost|Closed|Paired|Refused|Withdrawn|Multi|MultiConflict|MultiRace|MultiFence|MultiDrain|MultiAck|CloseConflict|PairLost|PairPending|PairBound|PairRace)$'
- for name in Grant Fence Pending Invalid Delivery Lost Closed Paired Refused Withdrawn Multi MultiConflict MultiRace MultiFence MultiDrain MultiAck CloseConflict PairLost PairPending PairBound PairRace;do grep -q "^--- PASS: TestFrequency$name (" "$out/binding.log";done
+ run binding '^TestFrequency(Grant|Fence|Pending|Invalid|Delivery|Lost|Closed|Paired|Refused|Withdrawn|Multi|MultiConflict|MultiRace|MultiFence|MultiDrain|MultiAck|CloseConflict|PairLost|PairPending|PairBound|PairRace|Twenty)$'
+ for name in Grant Fence Pending Invalid Delivery Lost Closed Paired Refused Withdrawn Multi MultiConflict MultiRace MultiFence MultiDrain MultiAck CloseConflict PairLost PairPending PairBound PairRace Twenty;do grep -q "^--- PASS: TestFrequency$name (" "$out/binding.log";done
  awk 'NF==3 && /consent\/frequency_ack.go:/{n+=$2;if($3>0)h+=$2} END{print "frequency ack",h "/" n;if(!n||100*h<85*n)exit 1}' "$out/binding.out"
  awk 'NF==3 && /consent\/frequency_grant.go:/{n+=$2;if($3>0)h+=$2} END{print "frequency grant",h "/" n;if(!n||100*h<85*n)exit 1}' "$out/binding.out"
  awk 'NF==3 && /consent\/frequency.go:/{n+=$2;if($3>0)h+=$2} END{print "frequency",h "/" n;if(!n||100*h<85*n)exit 1}' "$out/binding.out"
@@ -145,10 +145,15 @@ if [ "$profile" = consentlive,qualitylive ];then
  test "$(echo "SELECT COUNT(*) FROM brand_receipt WHERE outcome='review'" | dsp_sql)" = 4
 fi
 if [ "$profile" = consentlive,frequencylive ];then
- test "$(echo 'SELECT COUNT(*) FROM frequency_inbox WHERE closed=1' | dsp_sql)" = 12
- test "$(echo 'SELECT COUNT(*) FROM frequency_inbox WHERE received=1' | dsp_sql)" = 8
+ test "$(echo 'SELECT COUNT(*) FROM frequency_inbox WHERE closed=1' | dsp_sql)" = 32
+ test "$(echo 'SELECT COUNT(*) FROM frequency_inbox WHERE received=1' | dsp_sql)" = 28
  test "$(echo 'SELECT COUNT(*) FROM frequency_inbox WHERE received=1 AND closed=0' | dsp_sql)" = 1
- test "$(echo 'SELECT COUNT(*) FROM fc_hold' | dsp_sql)" = 4
+ test "$(echo 'SELECT COUNT(*) FROM fc_hold' | dsp_sql)" = 7
+ batch=04000000000000000000000000000000
+ test "$(echo "SELECT COUNT(DISTINCT ticket) FROM frequency_inbox WHERE tenant='$batch' AND closed AND received" | dsp_sql)" = 20
+ test "$(echo "SELECT COUNT(*) FROM frequency_inbox i JOIN fc_hold h ON h.tenant=UNHEX(i.tenant) AND h.receipt=i.hold_digest WHERE i.tenant='$batch' AND i.consumed AND h.phase='held'" | dsp_sql)" = 3
+ test "$(echo "SELECT COUNT(*) FROM frequency_inbox WHERE tenant='$batch' AND consumed=0" | dsp_sql)" = 17
+ echo "restarted DSP: 20 closed receipts, 3 matched holds, 17 unconsumed"
  test "$(echo "SELECT COUNT(*) FROM fc_hold h JOIN frequency_inbox i ON i.tenant=LOWER(HEX(h.tenant)) AND i.hold_digest=h.receipt WHERE i.closed=1 AND i.consumed=1 AND h.phase='committed'" | dsp_sql)" = 1
  for tbl in ssp_delivery_event publisher_payable_ledger ssp_billable_outbox fc_acceptance;do
   test "$(echo "SELECT COUNT(*) FROM $tbl" | supply_sql)" = 1
