@@ -22,11 +22,11 @@ import (
 
 func twentyDSP(t *testing.T, mode, second string, tickets []string) [20][32]byte {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 38*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Getenv("FREQUENCY_PLAN_BIN"), "-test.run=^TestFrequencyTwentyBridge$", "-test.coverprofile="+filepath.Join(filepath.Dir(os.Getenv("FREQUENCY_PLAN_BIN")), "issue-"+mode+".out"))
 	cmd.Env = []string{"GORACE=atexit_sleep_ms=0", "INBOX_SQL=" + os.Getenv("DSP_SQL"), "INBOX_PASSWORD=" + os.Getenv("DSP_PASSWORD"), "PLAN_ACTION=" + mode, "PLAN_SECOND=" + second, "PLAN_TICKET=" + strings.Join(tickets, ",")}
-	cmd.Env = append(cmd.Env, "PAIR_VALKEY="+os.Getenv("PAIR_VALKEY"), "PAIR_PASSWORD="+os.Getenv("PAIR_PASSWORD"))
+	cmd.Env = append(cmd.Env, "SSP_MARIADB_TEST_DSN="+os.Getenv("SSP_MARIADB_TEST_DSN"), "PAIR_VALKEY="+os.Getenv("PAIR_VALKEY"), "PAIR_PASSWORD="+os.Getenv("PAIR_PASSWORD"))
 	out, e := cmd.Output()
 	if e != nil || !bytes.Contains(out, []byte("PASS\n")) {
 		t.Fatalf("DSP %s: %v", mode, e)
@@ -93,7 +93,7 @@ func TestFrequencyTwenty(t *testing.T) {
 	if twentyDSP(t, "closed", second, ids[:]) != holds {
 		t.Fatal("changed on close")
 	}
-	t.Log("20 pinned receipts, 3 signed HTTP bids, 17 no-bids sealed and returned, 20 closures, 1 receipt recovered")
+	t.Log("20 pinned receipts, 3 actual SSP winners registered before token return, 17 no-bids sealed and returned, 20 closures, 1 receipt recovered")
 }
 
 func verifyTwentyManifest(t *testing.T, a *Synthetic, u [20]Admission) {

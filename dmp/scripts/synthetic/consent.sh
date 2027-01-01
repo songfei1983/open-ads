@@ -116,7 +116,7 @@ if [ "${1:-}" = --frequency ];then
  PAIR_VALKEY=$(docker port "$budget" 6379/tcp)
  export PAIR_PASSWORD PAIR_VALKEY
  export FREQUENCY_PLAN_BIN="$out/plan$(go env GOEXE)"
- go -C "$dsp_module" test -race -covermode=atomic -coverpkg=./internal/dsp/decision,./internal/dsp/adapter/http,./internal/dsp/frequency -tags consentlive,frequencylive,frequencybridge,budgetpair -c -o "$FREQUENCY_PLAN_BIN" ./internal/dsp/frequency
+ go -C "$dsp_module" test -race -covermode=atomic -coverpkg=./internal/dsp/decision,./internal/dsp/adapter/http,./internal/dsp/frequency,github.com/songfei1983/open-ads/ssp/internal/ssp/auction,github.com/songfei1983/open-ads/ssp/internal/ssp/adapter/http -tags consentlive,frequencylive,frequencybridge,budgetpair -c -o "$FREQUENCY_PLAN_BIN" ./internal/dsp/frequency
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/frequency.sql"
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/inbox.sql"
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/attempt.sql"
@@ -149,6 +149,8 @@ if [ "$profile" = consentlive,qualitylive ];then
 fi
 if [ "$profile" = consentlive,frequencylive ];then
  batch=04000000000000000000000000000000
+ test "$(echo "SELECT COUNT(*) FROM fc_gate WHERE tenant_id=UNHEX('$batch')" | supply_sql)" = 3 || { echo "missing auction registrations";exit 1; }
+ echo "3 SSP frequency registrations"
  test "$(echo "SELECT COUNT(*) FROM fc_issue x JOIN fc_attempt a USING(tenant,opportunity,bid,reservation,ticket,receipt) WHERE x.tenant=UNHEX('$batch') AND a.phase='ready'" | dsp_sql)" = 3 || { echo "missing issue fence";exit 1; }
  test "$(echo "SELECT COUNT(DISTINCT reservation) FROM fc_prepared WHERE tenant=UNHEX('$batch') AND risk=7" | dsp_sql)" = 20 || { echo "missing 20 independent budget plans"; exit 1; }
  test "$(echo 'SELECT COUNT(*) FROM frequency_inbox WHERE closed=1' | dsp_sql)" = 32

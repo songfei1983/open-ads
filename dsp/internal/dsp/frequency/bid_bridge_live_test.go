@@ -23,6 +23,7 @@ import (
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/lease"
 	"github.com/songfei1983/open-ads/dsp/internal/dsp/snapshot"
 	"github.com/songfei1983/open-ads/identity/requestauth"
+	"github.com/songfei1983/open-ads/ssp/synthetic"
 )
 
 const seat = "dsp-02000000000000000000000000000000"
@@ -66,23 +67,25 @@ func competeTwenty(t *testing.T, pairs [20]*coordinator, req [20]Request, v [20]
 	routes := batchRoutes{}
 	var bodies [20][]byte
 	var hashes [20][32]byte
+	db := supplyDB(t)
+	var plans [20]synthetic.FrequencyAuction
 	for i, q := range req {
-		bodies[i] = fmt.Appendf(nil, `{"id":"%x","imp":[{"id":"%x","banner":{"w":300,"h":250}}],"cur":["USD"]}`, q.Auction, q.Imp)
+		plans[i] = supplyPlan(t, q, pairs[i], codec)
+		bodies[i], e = plans[i].Wire()
+		if e != nil {
+			t.Fatal(e)
+		}
 		hashes[i] = sha256.Sum256(bodies[i])
 		routes[fmt.Sprintf("%x", q.Auction)] = pinnedBanner(t, pairs[i], q, v[i], codec, hashes[i])
 	}
-	srv := newBidServer(routes, hashes[:], key)
+	obs := new(observations)
+	srv := newBidServer(routes, hashes[:], key, obs)
 	defer srv.Close()
 	send := func(body []byte, secret string, replay http.Header) wireBid {
 		return sendSigned(t, srv, body, secret, replay)
 	}
 	rejectMalformed(t, send, bodies[0], key)
-	start := make(chan struct{})
-	results := make(chan wireBid, 20)
-	for i, b := range bodies {
-		go func() { <-start; out := send(b, key, nil); out.index = i; results <- out }()
-	}
-	close(start)
+	results := runAuctions(t, db, plans, key, srv.URL, obs)
 	var bids int
 	for range req {
 		res := <-results
@@ -191,11 +194,11 @@ func checkSeat(t *testing.T, r wireBid) {
 	}
 }
 
-func newBidServer(routes batchRoutes, hashes [][32]byte, key string) *httptest.Server {
+func newBidServer(routes batchRoutes, hashes [][32]byte, key string, obs *observations) *httptest.Server {
 	s := adapter.NewServer(&config.Config{ServiceName: "dsp", BidTimeout: 5 * time.Second, InboundSignatureTTL: time.Minute, InboundSeats: []config.InboundSeat{{SeatID: seat, APIKey: key}}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	s.PinFrequencyRequests(hashes)
 	s.SetDecisioner(routes)
-	return httptest.NewServer(s.Handler())
+	return httptest.NewServer(obs.wrap(s.Handler()))
 }
 
 // Restart the seat adapter without its nonce cache. An unavailable authority
@@ -214,7 +217,7 @@ func checkUnavailable(t *testing.T, c coordinator, q Request, v permit, routes b
 	}
 	for _, auction := range []string{id, "wrong"} {
 		route.Auction = auction
-		srv := newBidServer(batchRoutes{id: route}, [][32]byte{hash}, key)
+		srv := newBidServer(batchRoutes{id: route}, [][32]byte{hash}, key, new(observations))
 		res := sendSigned(t, srv, body, key, nil)
 		srv.Close()
 		if res.status != 200 || res.NBR == 0 || len(res.SeatBid) != 0 {
