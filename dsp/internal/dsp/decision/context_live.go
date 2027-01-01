@@ -24,9 +24,10 @@ type PreviewBook struct {
 	engine FixtureDecisioner
 }
 type PreviewResult struct {
-	Winner   Response
-	IDs      []string
-	Recalled int
+	MatchElapsed time.Duration
+	Winner       Response
+	IDs          []string
+	Recalled     int
 }
 
 // CompilePreview is a synthetic control-plane operation. Require explicit
@@ -67,8 +68,9 @@ func (b *PreviewBook) Preview(ctx context.Context, r Request, q tg.Query, src tg
 		return PreviewResult{Winner: noBid(r.ID)}, nil
 	}
 	input := decisionInput{req: r, now: q.At, domainName: normalizeDomain(r.SiteDomain), size: domain.BannerSize{Width: r.BannerWidth, Height: r.BannerHeight}}
+	start := time.Now()
 	hits := b.index.Match(q, src)
-	result := PreviewResult{Recalled: hits.Recalled}
+	result := PreviewResult{Recalled: hits.Recalled, MatchElapsed: time.Since(start)}
 	for _, rank := range hits.Ranks {
 		line := &b.lines[rank]
 		if _, reason := b.engine.eligible(&input, line); reason == "" {
