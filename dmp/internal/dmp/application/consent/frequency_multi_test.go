@@ -178,3 +178,35 @@ func TestFrequencyMultiFence(t *testing.T) {
 		t.Fatal("epoch mismatch")
 	}
 }
+
+func TestFrequencyMultiDrain(t *testing.T) {
+	ctx := t.Context()
+	a, b, f := frequencyFixture(t)
+	f.Subject[0] = 85
+	must(t, a.GrantFrequency(ctx, f))
+	s, e := a.FrequencyScope(f)
+	must(t, e)
+	f.Opportunity[0]++
+	f.Hold[0]++
+	must(t, b.GrantFrequency(ctx, f))
+	must(t, a.BeginDeny(ctx, s.SubjectRef))
+	must(t, b.BeginDeny(ctx, s.SubjectRef))
+	if done, err := b.Drained(ctx, s.SubjectRef); err != nil || done {
+		t.Fatal("missing ticket confirmations reported drained", err)
+	}
+	second, e := b.FrequencyScope(f)
+	must(t, e)
+	fresh := replica(t, s, a.authority.key)
+	must(t, fresh.Recover(ctx))
+	var count int
+	must(t, fresh.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM synthetic_frequency_drain d
+ JOIN synthetic_frequency_grant g USING(tenant,subject_ref,opportunity,scope_ticket)
+ WHERE d.tenant=? AND d.subject_ref=? AND d.deny_epoch=g.deny_epoch+1
+ AND d.scope_ticket IN (?,?) AND d.handoff_state IS NULL`, s.Tenant, s.SubjectRef, ticket(s), ticket(second)).Scan(&count))
+	if count != 2 {
+		t.Fatal("incomplete manifest")
+	}
+	if done, err := fresh.Drained(ctx, s.SubjectRef); err != nil || done {
+		t.Fatal("recovery bypassed close")
+	}
+}

@@ -153,13 +153,16 @@ func (a *Synthetic) finish(ctx context.Context, s identity.ConsentScope, from, t
 }
 
 // Drained concerns this prototype's irreversible tombstone and durable
-// handoffs only. Neither elapsed time nor an empty Valkey lease set suffices.
+// handoffs. Multi-grant manifests stay pending until per-ticket close exists.
+// Neither elapsed time nor an empty Valkey lease set suffices.
 func (a *Synthetic) Drained(ctx context.Context, subject string) (bool, error) {
 	if !validSubject(subject) {
 		return false, ErrDenied
 	}
 	var done bool
 	err := a.db.QueryRowContext(ctx, `SELECT denied=1 AND NOT EXISTS(
+ SELECT 1 FROM synthetic_frequency_drain d WHERE d.tenant=c.tenant AND d.subject_ref=c.subject_ref)
+ AND NOT EXISTS(
  SELECT 1 FROM synthetic_handoff h WHERE h.tenant=c.tenant AND h.subject_ref=c.subject_ref AND h.state IN ('ready','sending'))
  FROM synthetic_consent c WHERE tenant=? AND subject_ref=?`, a.authority.tenant, subject).Scan(&done)
 	if err != nil || !done {

@@ -122,8 +122,8 @@ if [ "${1:-}" = --frequency ];then
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/attempt.sql"
  for f in "$dsp_module"/migrations/*.up.sql;do dsp_sql <"$f";done
  dsp_sql <"$dsp_module/internal/dsp/frequency/testdata/reconcile.sql"
- run binding '^TestFrequency(Grant|Fence|Pending|Invalid|Delivery|Lost|Closed|Paired|Refused|Withdrawn|Multi|MultiConflict|MultiRace|MultiFence)$'
- for name in Grant Fence Pending Invalid Delivery Lost Closed Paired Refused Withdrawn Multi MultiConflict MultiRace MultiFence;do grep -q "^--- PASS: TestFrequency$name (" "$out/binding.log";done
+ run binding '^TestFrequency(Grant|Fence|Pending|Invalid|Delivery|Lost|Closed|Paired|Refused|Withdrawn|Multi|MultiConflict|MultiRace|MultiFence|MultiDrain)$'
+ for name in Grant Fence Pending Invalid Delivery Lost Closed Paired Refused Withdrawn Multi MultiConflict MultiRace MultiFence MultiDrain;do grep -q "^--- PASS: TestFrequency$name (" "$out/binding.log";done
  awk 'NF==3 && /consent\/frequency_grant.go:/{n+=$2;if($3>0)h+=$2} END{print "frequency grant",h "/" n;if(!n||100*h<85*n)exit 1}' "$out/binding.out"
  awk 'NF==3 && /consent\/frequency.go:/{n+=$2;if($3>0)h+=$2} END{print "frequency",h "/" n;if(!n||100*h<85*n)exit 1}' "$out/binding.out"
 fi

@@ -49,6 +49,9 @@ func (a *Synthetic) commitWithdrawal(ctx context.Context, subject string) (resul
 	if err != nil {
 		return err
 	}
+	if err := freezeFrequency(ctx, tx, tenant, subject, epoch); err != nil {
+		return err
+	}
 	if err := queueOrder(ctx, tx, tenant, subject, epoch, order); err != nil {
 		return err
 	}

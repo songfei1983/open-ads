@@ -73,3 +73,21 @@ CREATE TRIGGER frequency_grant_immutable BEFORE UPDATE ON synthetic_frequency_gr
  FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable opportunity';
 CREATE TRIGGER frequency_grant_keep BEFORE DELETE ON synthetic_frequency_grant
  FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='retain opportunity until a retirement protocol exists';
+
+-- Immutable withdrawal manifest. NULL means no handoff observed, never cancelled.
+CREATE TABLE synthetic_frequency_drain (
+ tenant VARBINARY(64) NOT NULL,
+ subject_ref BINARY(64) NOT NULL,
+ deny_epoch BIGINT UNSIGNED NOT NULL,
+ opportunity BINARY(16) NOT NULL,
+ scope_ticket BINARY(32) NOT NULL,
+ handoff_state VARBINARY(16) NULL,
+ PRIMARY KEY(tenant,subject_ref,deny_epoch,opportunity),
+ UNIQUE(tenant,subject_ref,deny_epoch,scope_ticket),
+ FOREIGN KEY(tenant,subject_ref,scope_ticket)
+ REFERENCES synthetic_frequency_grant(tenant,subject_ref,scope_ticket)
+) ENGINE=InnoDB;
+CREATE TRIGGER frequency_drain_fixed BEFORE UPDATE ON synthetic_frequency_drain
+ FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='immutable withdrawal manifest';
+CREATE TRIGGER frequency_drain_keep BEFORE DELETE ON synthetic_frequency_drain
+ FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='withdrawal confirmation required';
