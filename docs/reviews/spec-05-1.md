@@ -230,3 +230,13 @@ From dsp/internal/dsp/frequency, GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly, i
 - Logs /tmp/oa053o.Rb9OKwDi/{red,trial.log,trial.lint,ready.log,final.log,final.out,final.vet,final.lint}. Stopped all three owned containers.
 
 B remains open. The coordinator uses a fixture-issued SQL permit and synthetic installed leases. The existing SSP and DMP chains were not integrated into this budget attempt. Next bind actual preallocated bidder IDs and authenticated consent delivery to this sole issuance path. Prove budget-authority atomic conditional compensation, pending reconciliation and restart fencing before any release. No production activation, Valkey frequency execution, monetary action or cross-store atomicity claimed.
+
+### 05.3p — authenticated permit and budget attempt
+
+Tested 6b0ee2906ea9310868dbec9218ef655c556b9e7b with GOWORK=off GOPROXY=off GOFLAGS=-mod=readonly. The initial test build lacked prepare/enterPrepared. The isolated planner now persists the reservation and binds risk into the bid before consent. Only a fresh attempt matching the open authenticated inbox and prepared opportunity can reserve budget. Only fresh dual success reaches ready.
+
+- bash dmp/scripts/synthetic/consent.sh --frequency passed 32 top-level race tests, zero skips. Combined coverage DMP 356/406, SSP inbox 77/85, media 551/637, DSP receiver 463/540. TestFrequencyPaired used GrantFrequency, admission/finalization and independent mTLS delivery without seeding a permit. Wrong binding left both balances at 100. One reservation left 93 each. Fresh processes observed the same attempt, hold and receipt across deny, close and drain. Historical SSP acceptance matched once.
+- In dsp/internal/dsp/frequency, go test -tags frequencylive,frequencypair,budgetpair -count=1 -race -v -coverprofile=/tmp/oa053p.G83VxGBX/final.out . passed 43 top-level tests, zero skips, 92.6% including prepared_live.go 34/34. Separate fixture-permit tests intercepted frequency COMMIT before send and after server OK. Both required lookup only, with absent and committed holds respectively and no second debit. Closed permit prevented debit. Capacity denial produced only a sealed compensation candidate.
+- Tagged vet and lint passed. Local evidence /tmp/oa053p.G83VxGBX/{red,static,pair,final.static,final.log,final.out,final.lint,final-wire,stopped}. Stopped the isolated resources.
+
+B remains open. Synthetic leases and fixed risk only. No cross-store atomicity, actual bid, budget settlement or compensation. Next prove conditional compensation inside the budget authority and recovery fencing. Multi-opportunity consent and Valkey frequency execution remain pending.
